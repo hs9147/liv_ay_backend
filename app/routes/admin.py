@@ -14,7 +14,6 @@ from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.temp_char_service import TempCharService
 from app.models.temp_character import TempCharCreateRequest
-from app.services.temp_character_service import TempCharacterService
 from pydantic import BaseModel
 from typing import Optional
 
@@ -31,9 +30,6 @@ def get_trust_service() -> TrustScoreService:
 
 def get_temp_char_service() -> TempCharService:
     return TempCharService(get_db())
-
-    return MonitorService(get_db())
-
 
 @router.get("/budget")
 async def get_server_budget(
@@ -140,112 +136,3 @@ async def get_trust_info(
     if not doc.exists:
         raise HTTPException(status_code=404, detail="No signup log found")
     return doc.to_dict()
-
-
-# ── 임시 캐릭터 풀 관리 ──────────────────────────────────
-
-class TempCharAddRequest(BaseModel):
-    temp_char_id: str
-    gender: str   # male | female | unknown
-    role: str     # noble | merchant | soldier | ...
-    image_url: str
-    description: str
-
-
-def get_temp_char_service() -> TempCharacterService:
-    return TempCharacterService(get_db())
-
-
-@router.get("/temp-chars")
-async def list_temp_chars(
-    gender: Optional[str] = None,
-    role: Optional[str] = None,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 풀 목록 조회"""
-    svc = get_temp_char_service()
-    return {"items": svc.list_pool(gender, role)}
-
-
-@router.post("/temp-chars", status_code=201)
-async def add_temp_char(
-    body: TempCharAddRequest,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 풀 등록"""
-    svc = get_temp_char_service()
-    result = svc.add_to_pool(
-        temp_char_id=body.temp_char_id,
-        gender=body.gender,
-        role=body.role,
-        image_url=body.image_url,
-        description=body.description,
-    )
-    return {"message": "등록 완료", "item": result}
-
-
-@router.delete("/temp-chars/{temp_char_id}")
-async def deactivate_temp_char(
-    temp_char_id: str,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 비활성화"""
-    svc = get_temp_char_service()
-    svc.deactivate(temp_char_id)
-    return {"message": f"{temp_char_id} deactivated"}
-
-
-@router.post("/temp-chars/cache/clear")
-async def clear_temp_char_cache(
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """인메모리 캐시 초기화 (풀 업데이트 후 즉시 반영)"""
-    svc = get_temp_char_service()
-    svc.clear_cache()
-    return {"message": "Cache cleared"}
-
-
-# ── 임시 캐릭터 풀 관리 ────────────────────────────────────
-
-@router.get("/temp-chars")
-async def list_temp_chars(
-    gender: Optional[str] = None,
-    role_id: Optional[str] = None,
-    char_type: Optional[str] = None,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 풀 목록 조회"""
-    svc = get_temp_char_service()
-    return {"items": svc.list_pool(gender, role_id, char_type)}
-
-
-@router.post("/temp-chars")
-async def add_temp_char(
-    body: TempCharCreateRequest,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 풀에 새 항목 추가"""
-    svc = get_temp_char_service()
-    pool_id = svc.add_to_pool(body.model_dump())
-    return {"message": "추가되었습니다.", "pool_id": pool_id}
-
-
-@router.delete("/temp-chars/{pool_id}")
-async def deactivate_temp_char(
-    pool_id: str,
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 비활성화"""
-    svc = get_temp_char_service()
-    svc.deactivate(pool_id)
-    return {"message": f"{pool_id} 비활성화되었습니다."}
-
-
-@router.post("/temp-chars/reload")
-async def reload_temp_char_pool(
-    admin: AuthenticatedUser = Depends(get_admin_user),
-):
-    """임시 캐릭터 인메모리 캐시 강제 갱신"""
-    svc = get_temp_char_service()
-    svc.reload_pool()
-    return {"message": "캐시가 갱신되었습니다.", "count": len(svc._pool_cache)}

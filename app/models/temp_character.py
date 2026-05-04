@@ -5,10 +5,10 @@ from enum import Enum
 
 class TempCharType(str, Enum):
     """
-    임시 캐릭터 타입
-    A: 일반 단역 (배경 인물 수준)
-    B: 중간 단역 (짧은 대사 있음)
-    C: 중요 단역 (씬 내 비중 있음)
+    임시 캐릭터 등장순서
+    A: 첫번째 단역
+    B: 두번째 단역
+    C: 세번째 단역
     향후 D, E 등 추가 가능
     """
     A = "A"
