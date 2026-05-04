@@ -39,12 +39,16 @@ async def get_current_user(
     uid = decoded["uid"]
     email = decoded.get("email")
 
-    # Firestore에서 어드민 여부 확인
-    db = get_db()
-    user_doc = db.collection("users").document(uid).get()
-    is_admin = False
-    if user_doc.exists:
-        is_admin = user_doc.to_dict().get("isAdmin", False)
+    # Custom claims 우선 확인 (Firestore read 없음)
+    # Firebase Admin SDK로 custom claims에 admin=True 설정 시 즉시 반영
+    is_admin = bool(decoded.get("admin", False))
+
+    if not is_admin:
+        # Custom claims 미설정 시 Firestore fallback
+        db = get_db()
+        user_doc = db.collection("users").document(uid).get()
+        if user_doc.exists:
+            is_admin = user_doc.to_dict().get("isAdmin", False)
 
     return AuthenticatedUser(uid=uid, email=email, is_admin=is_admin)
 

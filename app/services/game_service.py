@@ -22,7 +22,6 @@ from app.services.vertex_ai_service import VertexAIService
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
-from app.services.temp_char_service import TempCharService
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -47,7 +46,6 @@ class GameService:
         self.credit = CreditEngine(db)
         self.monitor = MonitorService(db)
         self.temp_char = TempCharService(db)
-        self.temp_char_svc = TempCharService(db)
 
     def _session_ref(self, uid: str, content_id: str):
         return self.db.collection("gameSessions").document(
@@ -69,21 +67,26 @@ class GameService:
             .order_by("updated_at", direction="DESCENDING")
             .get()
         )
-        sessions = []
-        for doc in docs:
-            d = doc.to_dict()
-            # 콘텐츠 제목 조회
-            pub = self._content_pub_ref(d["content_id"]).get()
-            title = pub.to_dict().get("title", "") if pub.exists else ""
-            sessions.append({
+        session_list = [d.to_dict() for d in docs]
+        if not session_list:
+            return []
+
+        # N+1 방지: 콘텐츠 제목 일괄 조회
+        content_ids = [d["content_id"] for d in session_list]
+        pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
+        pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
+
+        return [
+            {
                 "slot": d.get("slot"),
                 "session_id": d.get("session_id"),
                 "content_id": d["content_id"],
-                "content_title": title,
+                "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
                 "updated_at": d.get("updated_at"),
-            })
-        return sessions
+            }
+            for d in session_list
+        ]
 
     def delete_session(self, uid: str, content_id: str) -> None:
         """세션 삭제 (슬롯 확보용)"""
@@ -146,6 +149,7 @@ class GameService:
                 "choices_history": [],
                 "turn_count": 0,
                 "session_started_at": now,
+                "temp_char_cache": {},
             },
             "updated_at": now,
         }
@@ -156,8 +160,10 @@ class GameService:
             uid=uid,
             session_id=session_id,
             content_id=content_id,
+            pub_data=pub_data,
             priv_data=priv_data,
             layer2_state=session_doc["layer2_state"],
+            temp_cache=session_doc["layer2_state"]["temp_char_cache"],
             user_input=None,
             choice_text=None,
         )
@@ -194,14 +200,13 @@ class GameService:
         if session_data["session_id"] != req.session_id:
             raise ValueError("Session ID mismatch")
 
-        _, priv_data = self._load_content(req.content_id)
+        pub_data, priv_data = self._load_content(req.content_id)
         layer2 = session_data.get("layer2_state", {})
 
         # 선택지 텍스트 확인
         choice_text = None
         is_custom = False
         if req.choice_id is not None:
-            # 현재 장면의 선택지에서 텍스트 추출
             current = session_data.get("current_scene", {})
             choices = current.get("choices", [])
             for c in choices:
@@ -216,7 +221,6 @@ class GameService:
         coin_tx = None
 
         if user_input:
-            # 선차감
             try:
                 coin_tx = self.credit.spend_coin(
                     uid=uid,
@@ -243,12 +247,15 @@ class GameService:
 
         try:
             # AI 장면 생성
+            temp_cache = layer2.get("temp_char_cache", {})
             scene = await self._generate_scene(
                 uid=uid,
                 session_id=req.session_id,
                 content_id=req.content_id,
+                pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2,
+                temp_cache=temp_cache,
                 user_input=user_input,
                 choice_text=choice_text if not is_custom else None,
             )
@@ -265,16 +272,13 @@ class GameService:
 
             session_ref.update({
                 "layer2_state.turn_count": turn,
-                "layer2_state.choices_history": history[-20:],  # 최대 20턴 보관
+                "layer2_state.choices_history": history[-20:],
                 "updated_at": _now(),
             })
 
             self.monitor.log_request(uid, req_type, success=True, content_id=req.content_id)
 
-            # 평가 팝업 플래그 계산 (서버에서 판단, 프론트는 플래그만 수신)
             should_show_rating = self._should_show_rating(uid, req.content_id, turn)
-
-            # 잔액 조회 (프론트가 서버 응답으로만 잔액 갱신)
             coin_balance = self._get_coin_balance(uid)
 
             return {
@@ -287,19 +291,18 @@ class GameService:
 
         except Exception as e:
             self.monitor.log_request(uid, req_type, success=False, content_id=req.content_id)
-            # 실패 시 코인 롤백
+            # 실패 시 코인 환불
             if coin_tx:
                 try:
-                    self.credit.spend_coin(
+                    self.credit.refund_coin(
                         uid=uid,
-                        amount=-CUSTOM_TEXT_COIN_COST,  # 환불
-                        tx_type=TransactionType.CUSTOM_TEXT,
+                        amount=CUSTOM_TEXT_COIN_COST,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
                         content_id=req.content_id,
                     )
                 except Exception as re:
                     logger.error(f"Coin rollback failed: {re}")
 
-            # 에러 상태 Write
             session_ref.update({
                 "current_scene": {"status": SceneStatus.ERROR.value},
                 "updated_at": _now(),
@@ -311,7 +314,6 @@ class GameService:
         self, uid: str, content_id: str, character_id: str, req: GameChatRequest
     ) -> dict:
         """해금된 캐릭터와 1:1 대화"""
-        # 해금 확인
         session_ref = self._session_ref(uid, content_id)
         session_data = session_ref.get().to_dict() or {}
         unlocked = session_data.get("layer2_state", {}).get("unlocked_characters", [])
@@ -321,7 +323,6 @@ class GameService:
 
         _, priv_data = self._load_content(content_id)
 
-        # 해당 캐릭터 데이터 추출
         character = next(
             (c for c in priv_data.get("characters", []) if c["character_id"] == character_id),
             None,
@@ -366,8 +367,10 @@ class GameService:
         uid: str,
         session_id: str,
         content_id: str,
+        pub_data: dict,
         priv_data: dict,
         layer2_state: dict,
+        temp_cache: dict,
         user_input: Optional[str],
         choice_text: Optional[str],
     ) -> dict:
@@ -376,7 +379,7 @@ class GameService:
             context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
-            is_adult=False,  # pub_data에서 가져와야 하지만 단순화
+            is_adult=pub_data.get("is_adult", False),
             layer2_state=layer2_state,
             user_input=user_input,
             choice_text=choice_text,
@@ -384,34 +387,24 @@ class GameService:
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
 
-        # scene_id 부여
         scene_id = str(uuid.uuid4())[:8]
         scene_data["scene_id"] = scene_id
         scene_data["status"] = SceneStatus.READY.value
 
-        # 미등록 캐릭터 → 임시 캐릭터 풀 이미지 자동 주입
-        registered_ids = [c.get("character_id") for c in priv_data.get("characters", [])]
-        scene_data = self.temp_char_svc.resolve_scene_images(scene_data, registered_ids)
-
-        # 단역 캐릭터 이미지 매칭
-        # 원본 컨텐츠 캐릭터 ID 목록 추출
+        # 단역 캐릭터 이미지 매칭 (호출부에서 받은 temp_cache 재사용)
         content_char_ids = [
             c.get("character_id", "")
             for c in priv_data.get("characters", [])
         ]
-        # 세션 내 단역 이미지 일관성 캐시 (layer2_state에 보관)
-        session_snap = self._session_ref(uid, content_id).get()
-        session_dict = session_snap.to_dict() or {} if session_snap.exists else {}
-        temp_cache = session_dict.get("layer2_state", {}).get("temp_char_cache", {})
-
         scene_data = self.temp_char.resolve_scene_characters(
             scene_data=scene_data,
             content_character_ids=content_char_ids,
             session_temp_cache=temp_cache,
         )
 
-        # 단역 캐시 업데이트 (세션에 저장)
-        if temp_cache != session_dict.get("layer2_state", {}).get("temp_char_cache", {}):
+        # temp_cache 변경 시 세션에 저장
+        saved_cache = layer2_state.get("temp_char_cache", {})
+        if temp_cache != saved_cache:
             self._session_ref(uid, content_id).update({
                 "layer2_state.temp_char_cache": temp_cache,
             })
@@ -434,7 +427,6 @@ class GameService:
         - 3차: 25턴 이상 (미평가 시) → 이후 중단
         """
         try:
-            # 이미 평가했으면 팝업 불필요
             review_ref = (
                 self.db.collection("ratings")
                 .document(content_id)
@@ -444,7 +436,6 @@ class GameService:
             if review_ref.get().exists:
                 return False
 
-            # 세션 데이터에서 팝업 횟수 확인
             session_data = self._session_ref(uid, content_id).get().to_dict() or {}
             layer2 = session_data.get("layer2_state", {})
             popup_count = layer2.get("rating_popup_count", 0)
@@ -452,12 +443,10 @@ class GameService:
             if popup_count >= 3:
                 return False
 
-            # 팝업 조건 (턴 기반)
             thresholds = [5, 15, 25]
             threshold = thresholds[popup_count] if popup_count < len(thresholds) else 999
 
             if turn >= threshold:
-                # 1차는 추가로 1분 경과 확인
                 if popup_count == 0:
                     started_at = layer2.get("session_started_at")
                     if started_at and isinstance(started_at, datetime):
@@ -465,7 +454,6 @@ class GameService:
                         if elapsed < 60:
                             return False
 
-                # 팝업 횟수 증가
                 self._session_ref(uid, content_id).update({
                     "layer2_state.rating_popup_count": popup_count + 1
                 })
@@ -490,7 +478,6 @@ class GameService:
 
             updates = {"play_count": pub_data.get("play_count", 0) + 1}
 
-            # 고유 유저 카운트: plays/{contentId}/users/{uid} 서브컬렉션
             play_ref = (
                 self.db.collection("plays")
                 .document(content_id)

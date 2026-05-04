@@ -14,16 +14,17 @@ logger = logging.getLogger(__name__)
 
 
 class TempCharService:
+    # 프로세스 공유 클래스 레벨 캐시 — 인스턴스가 새로 생성돼도 유지됨
+    _class_pool_cache: list[dict] = []
+    _class_pool_loaded: bool = False
+
     def __init__(self, db: Client):
         self.db = db
-        # 인메모리 캐시 (pool 전체, 서버 재시작 시 갱신)
-        self._pool_cache: list[dict] = []
-        self._pool_loaded = False
 
-    # ── 풀 로드 (초기 1회) ────────────────────────────────
+    # ── 풀 로드 (프로세스당 1회) ──────────────────────────
     def _load_pool(self) -> None:
-        """Firestore에서 활성 풀 전체 로드 (인메모리 캐시)"""
-        if self._pool_loaded:
+        """Firestore에서 활성 풀 전체 로드 (클래스 레벨 캐시)"""
+        if TempCharService._class_pool_loaded:
             return
         try:
             docs = (
@@ -31,16 +32,16 @@ class TempCharService:
                 .where("is_active", "==", True)
                 .get()
             )
-            self._pool_cache = [d.to_dict() for d in docs]
-            self._pool_loaded = True
-            logger.info(f"Temp char pool loaded: {len(self._pool_cache)} entries")
+            TempCharService._class_pool_cache = [d.to_dict() for d in docs]
+            TempCharService._class_pool_loaded = True
+            logger.info(f"Temp char pool loaded: {len(TempCharService._class_pool_cache)} entries")
         except Exception as e:
             logger.error(f"Pool load failed: {e}")
-            self._pool_cache = []
+            TempCharService._class_pool_cache = []
 
     def reload_pool(self) -> None:
         """운영팀이 풀 수정 후 강제 갱신 (Admin API에서 호출)"""
-        self._pool_loaded = False
+        TempCharService._class_pool_loaded = False
         self._load_pool()
 
     # ── 단역 감지 및 이미지 매칭 ─────────────────────────
@@ -80,7 +81,7 @@ class TempCharService:
             if pool_id:
                 # 세션 캐시 히트 → 같은 이미지 재사용
                 pool_entry = next(
-                    (p for p in self._pool_cache if p.get("pool_id") == pool_id),
+                    (p for p in TempCharService._class_pool_cache if p.get("pool_id") == pool_id),
                     None,
                 )
             else:
@@ -117,14 +118,15 @@ class TempCharService:
         2순위: gender + role_keywords 일치
         3순위: gender만 일치 (폴백)
         """
-        if not self._pool_cache:
+        pool = TempCharService._class_pool_cache
+        if not pool:
             return None
 
         role_lower = role_hint.lower().strip()
 
         # 1순위: gender + keyword + type 모두 일치
         matches_full = [
-            p for p in self._pool_cache
+            p for p in pool
             if p.get("gender") == gender
             and p.get("type") == char_type
             and self._keyword_match(role_lower, p.get("role_keywords", []))
@@ -134,7 +136,7 @@ class TempCharService:
 
         # 2순위: gender + keyword 일치
         matches_role = [
-            p for p in self._pool_cache
+            p for p in pool
             if p.get("gender") == gender
             and self._keyword_match(role_lower, p.get("role_keywords", []))
         ]
@@ -143,7 +145,7 @@ class TempCharService:
 
         # 3순위: gender만 일치 (stranger 타입 우선)
         matches_gender = [
-            p for p in self._pool_cache
+            p for p in pool
             if p.get("gender") == gender
         ]
         if matches_gender:

@@ -5,8 +5,13 @@
 - 신고 처리
 - 콘텐츠 강제 비공개
 """
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 from app.core.dependencies import get_admin_user, AuthenticatedUser
 from app.core.firebase import get_db
@@ -14,8 +19,6 @@ from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.temp_char_service import TempCharService
 from app.models.temp_character import TempCharCreateRequest
-from pydantic import BaseModel
-from typing import Optional
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -77,7 +80,8 @@ async def hide_content(
         })
         return {"message": f"Content {content_id} hidden"}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"hide_content failed: content_id={content_id}, error={e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/reports/{report_id}")
@@ -122,7 +126,8 @@ async def restore_eligibility(
         svc.restore_eligibility(db, uid, admin.uid)
         return {"message": f"Eligibility restored for {uid}"}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"restore_eligibility failed: uid={uid}, error={e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/trust/{uid}")
