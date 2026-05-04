@@ -1,0 +1,201 @@
+"""
+임시 캐릭터 풀 서비스
+- AI가 생성한 장면에서 원본 컨텐츠에 없는 단역 감지
+- gender + role_keywords 매칭으로 pool에서 이미지 선택
+- 캐시: 동일 role_id+gender 조합은 세션 내 동일 이미지 재사용
+"""
+import logging
+import random
+from typing import Optional
+
+from google.cloud.firestore import Client
+
+logger = logging.getLogger(__name__)
+
+
+class TempCharService:
+    def __init__(self, db: Client):
+        self.db = db
+        # 인메모리 캐시 (pool 전체, 서버 재시작 시 갱신)
+        self._pool_cache: list[dict] = []
+        self._pool_loaded = False
+
+    # ── 풀 로드 (초기 1회) ────────────────────────────────
+    def _load_pool(self) -> None:
+        """Firestore에서 활성 풀 전체 로드 (인메모리 캐시)"""
+        if self._pool_loaded:
+            return
+        try:
+            docs = (
+                self.db.collection("temp_character_pool")
+                .where("is_active", "==", True)
+                .get()
+            )
+            self._pool_cache = [d.to_dict() for d in docs]
+            self._pool_loaded = True
+            logger.info(f"Temp char pool loaded: {len(self._pool_cache)} entries")
+        except Exception as e:
+            logger.error(f"Pool load failed: {e}")
+            self._pool_cache = []
+
+    def reload_pool(self) -> None:
+        """운영팀이 풀 수정 후 강제 갱신 (Admin API에서 호출)"""
+        self._pool_loaded = False
+        self._load_pool()
+
+    # ── 단역 감지 및 이미지 매칭 ─────────────────────────
+    def resolve_scene_characters(
+        self,
+        scene_data: dict,
+        content_character_ids: list[str],
+        session_temp_cache: dict,        # {temp_key: pool_id} — 세션 내 일관성
+    ) -> dict:
+        """
+        AI 장면 응답에서 원본 캐릭터에 없는 단역을 감지하고
+        temp_character_pool에서 이미지를 매칭하여 scene_data 보완
+
+        session_temp_cache: 같은 단역이 여러 씬에 등장할 때 동일 이미지 재사용
+        """
+        self._load_pool()
+
+        chars_on_scene = scene_data.get("characters_on_scene", [])
+        resolved = []
+
+        for char in chars_on_scene:
+            char_id = char.get("character_id", "")
+
+            # 원본 컨텐츠 캐릭터면 그대로 유지
+            if char_id in content_character_ids:
+                resolved.append(char)
+                continue
+
+            # 단역 감지 — AI가 임의로 생성한 character_id
+            role_hint = char.get("role_hint", "")         # AI 응답에 포함된 배역 힌트
+            gender = char.get("current_state", {}).get("gender", "male")
+            char_type = char.get("char_type", "A")        # AI가 판단한 등급
+
+            temp_key = f"{role_hint}_{gender}"
+            pool_id = session_temp_cache.get(temp_key)
+
+            if pool_id:
+                # 세션 캐시 히트 → 같은 이미지 재사용
+                pool_entry = next(
+                    (p for p in self._pool_cache if p.get("pool_id") == pool_id),
+                    None,
+                )
+            else:
+                # 풀에서 새로 매칭
+                pool_entry = self._match(role_hint, gender, char_type)
+                if pool_entry:
+                    session_temp_cache[temp_key] = pool_entry["pool_id"]
+
+            if pool_entry:
+                char["image_url"] = pool_entry["image_url"]
+                char["is_temp_char"] = True
+                char["temp_pool_id"] = pool_entry["pool_id"]
+            else:
+                # 풀에 매칭 없음 — 이미지 없이 진행 (프론트에서 기본 실루엣 표시)
+                char["image_url"] = None
+                char["is_temp_char"] = True
+                logger.warning(f"No temp char match: role={role_hint}, gender={gender}")
+
+            resolved.append(char)
+
+        scene_data["characters_on_scene"] = resolved
+        return scene_data
+
+    # ── 매칭 로직 ─────────────────────────────────────────
+    def _match(
+        self,
+        role_hint: str,
+        gender: str,
+        char_type: str = "A",
+    ) -> Optional[dict]:
+        """
+        role_hint(배역 힌트)와 gender로 풀에서 가장 적합한 항목 선택
+        1순위: gender + role_keywords 일치 + type 일치
+        2순위: gender + role_keywords 일치
+        3순위: gender만 일치 (폴백)
+        """
+        if not self._pool_cache:
+            return None
+
+        role_lower = role_hint.lower().strip()
+
+        # 1순위: gender + keyword + type 모두 일치
+        matches_full = [
+            p for p in self._pool_cache
+            if p.get("gender") == gender
+            and p.get("type") == char_type
+            and self._keyword_match(role_lower, p.get("role_keywords", []))
+        ]
+        if matches_full:
+            return random.choice(matches_full)
+
+        # 2순위: gender + keyword 일치
+        matches_role = [
+            p for p in self._pool_cache
+            if p.get("gender") == gender
+            and self._keyword_match(role_lower, p.get("role_keywords", []))
+        ]
+        if matches_role:
+            return random.choice(matches_role)
+
+        # 3순위: gender만 일치 (stranger 타입 우선)
+        matches_gender = [
+            p for p in self._pool_cache
+            if p.get("gender") == gender
+        ]
+        if matches_gender:
+            # stranger(낯선사람) 타입 우선 선택
+            stranger = [
+                p for p in matches_gender
+                if p.get("role_id") == "stranger"
+            ]
+            return random.choice(stranger if stranger else matches_gender)
+
+        return None
+
+    def _keyword_match(self, role_hint: str, keywords: list[str]) -> bool:
+        """role_hint가 keywords 중 하나와 부분 일치하는지 확인"""
+        if not role_hint:
+            return False
+        for kw in keywords:
+            if kw.lower() in role_hint or role_hint in kw.lower():
+                return True
+        return False
+
+    # ── 어드민: 풀 CRUD ──────────────────────────────────
+    def add_to_pool(self, data: dict) -> str:
+        """임시 캐릭터 풀에 새 항목 추가"""
+        import uuid
+        pool_id = f"tmp_{uuid.uuid4().hex[:10]}"
+        data["pool_id"] = pool_id
+        data["is_active"] = True
+        self.db.collection("temp_character_pool").document(pool_id).set(data)
+        self._pool_loaded = False  # 캐시 무효화
+        logger.info(f"Temp char added: {pool_id}")
+        return pool_id
+
+    def deactivate(self, pool_id: str) -> None:
+        """임시 캐릭터 비활성화 (이미지 삭제 없이)"""
+        self.db.collection("temp_character_pool").document(pool_id).update({
+            "is_active": False
+        })
+        self._pool_loaded = False
+
+    def list_pool(
+        self,
+        gender: Optional[str] = None,
+        role_id: Optional[str] = None,
+        char_type: Optional[str] = None,
+    ) -> list[dict]:
+        """풀 목록 조회 (어드민용)"""
+        query = self.db.collection("temp_character_pool")
+        if gender:
+            query = query.where("gender", "==", gender)
+        if role_id:
+            query = query.where("role_id", "==", role_id)
+        if char_type:
+            query = query.where("type", "==", char_type)
+        return [d.to_dict() for d in query.get()]

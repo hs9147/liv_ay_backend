@@ -20,7 +20,9 @@ from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService
 from app.services.credit_engine import CreditEngine
+from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
+from app.services.temp_char_service import TempCharService
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,8 @@ class GameService:
         self.ai_service = VertexAIService()
         self.credit = CreditEngine(db)
         self.monitor = MonitorService(db)
+        self.temp_char = TempCharService(db)
+        self.temp_char_svc = TempCharService(db)
 
     def _session_ref(self, uid: str, content_id: str):
         return self.db.collection("gameSessions").document(
@@ -384,6 +388,33 @@ class GameService:
         scene_id = str(uuid.uuid4())[:8]
         scene_data["scene_id"] = scene_id
         scene_data["status"] = SceneStatus.READY.value
+
+        # 미등록 캐릭터 → 임시 캐릭터 풀 이미지 자동 주입
+        registered_ids = [c.get("character_id") for c in priv_data.get("characters", [])]
+        scene_data = self.temp_char_svc.resolve_scene_images(scene_data, registered_ids)
+
+        # 단역 캐릭터 이미지 매칭
+        # 원본 컨텐츠 캐릭터 ID 목록 추출
+        content_char_ids = [
+            c.get("character_id", "")
+            for c in priv_data.get("characters", [])
+        ]
+        # 세션 내 단역 이미지 일관성 캐시 (layer2_state에 보관)
+        session_snap = self._session_ref(uid, content_id).get()
+        session_dict = session_snap.to_dict() or {} if session_snap.exists else {}
+        temp_cache = session_dict.get("layer2_state", {}).get("temp_char_cache", {})
+
+        scene_data = self.temp_char.resolve_scene_characters(
+            scene_data=scene_data,
+            content_character_ids=content_char_ids,
+            session_temp_cache=temp_cache,
+        )
+
+        # 단역 캐시 업데이트 (세션에 저장)
+        if temp_cache != session_dict.get("layer2_state", {}).get("temp_char_cache", {}):
+            self._session_ref(uid, content_id).update({
+                "layer2_state.temp_char_cache": temp_cache,
+            })
 
         # Firestore Write — Flutter Stream이 자동 감지
         self._session_ref(uid, content_id).update({
