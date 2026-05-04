@@ -22,14 +22,14 @@ def init_firebase() -> None:
     if _firebase_app is not None:
         return
 
-    if not settings.is_production and settings.firebase_credential_path:
-        # 개발 환경: 로컬 서비스 계정 키
-        cred = credentials.Certificate(settings.firebase_credential_path)
-        logger.info("Firebase initialized with service account key (dev)")
-    else:
-        # 운영 환경: ADC (Cloud Run 자동 인증)
-        cred = credentials.ApplicationDefault()
-        logger.info("Firebase initialized with ADC (production)")
+    # if not settings.is_production and settings.firebase_credential_path:
+    #     # 개발 환경: 로컬 서비스 계정 키
+    #     cred = credentials.Certificate(settings.firebase_credential_path)
+    #     logger.info("Firebase initialized with service account key (dev)")
+    # else:
+    # 운영 환경: ADC (Cloud Run 자동 인증)
+    cred = credentials.ApplicationDefault()
+    logger.info("Firebase initialized with ADC (production)")
 
     _firebase_app = firebase_admin.initialize_app(cred, {
         "storageBucket": f"{settings.gcs_bucket_name}.appspot.com",
