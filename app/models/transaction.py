@@ -1,0 +1,44 @@
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime
+from enum import Enum
+
+
+class TransactionType(str, Enum):
+    # 수입
+    DAILY_COIN = "daily_coin"                  # 매일 50코인
+    AD_WATCH = "ad_watch"                      # 광고 시청 20코인
+    PHONE_VERIFY_REWARD = "phone_verify"       # 전화번호 인증 50코인
+    FIRST_CONTENT_REWARD = "first_content"     # 첫 콘텐츠 게시 100코인
+    VIRAL_CONTENT_REWARD = "viral_content"     # 흥행 기대치 90점+ 200코인
+    CREATOR_REVENUE = "creator_revenue"        # 크리에이터 수익 정산
+    PURCHASE_GEM = "purchase_gem"              # 보석 구매
+    GEM_TO_COIN = "gem_to_coin"               # 보석→코인 교환 (1보석=50코인)
+    PRO_MONTHLY_GEM = "pro_monthly_gem"        # 프로 월정액 보석 60개
+
+    # 지출
+    IMAGE_GEN = "image_gen"                    # 이미지 생성 1보석
+    CUSTOM_TEXT = "custom_text"                # 임의 텍스트 입력 10코인
+    IMAGE_GEN_REFUND = "image_gen_refund"      # 이미지 생성 실패 환불
+
+
+class CurrencyType(str, Enum):
+    COIN = "coin"
+    GEM = "gem"
+
+
+class Transaction(BaseModel):
+    """Firestore transactions/{txId} 문서"""
+    tx_id: str
+    uid: str
+    type: TransactionType
+    currency: CurrencyType
+    amount: int                          # 양수=수입, 음수=지출
+    balance_after: int                   # 거래 후 잔액
+
+    content_id: Optional[str] = None     # 관련 콘텐츠 ID
+    consumer_uid: Optional[str] = None  # 크리에이터 수익의 경우 소비자 uid
+    expires_at: Optional[datetime] = None  # 코인 유효기간
+
+    created_at: datetime
+    note: Optional[str] = None

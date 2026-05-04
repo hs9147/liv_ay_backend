@@ -1,0 +1,186 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional
+
+from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.firebase import get_db
+from app.models.content import (
+    ContentCreateRequest, ContentUpdateRequest,
+    RatingRequest, ReportRequest,
+)
+from app.services.content_service import ContentService
+
+router = APIRouter(prefix="/content", tags=["content"])
+
+
+def get_content_service() -> ContentService:
+    return ContentService(get_db())
+
+
+# ── 목록 ──────────────────────────────────────────────────
+
+@router.get("/list")
+async def list_contents(
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=50),
+    featured: bool = Query(default=False),
+    trending: bool = Query(default=False),
+    adult: bool = Query(default=False),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 목록 조회"""
+    svc = get_content_service()
+
+    # 성인 콘텐츠 요청 시 인증 확인
+    include_adult = False
+    if adult:
+        db = get_db()
+        user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+        if not user_data.get("is_adult_verified"):
+            raise HTTPException(status_code=403, detail="Adult verification required")
+        include_adult = True
+
+    return svc.get_content_list(
+        page=page,
+        size=size,
+        featured_only=featured,
+        trending_only=trending,
+        include_adult=include_adult,
+    )
+
+
+# ── 상세 ──────────────────────────────────────────────────
+
+@router.get("/{content_id}")
+async def get_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 상세 조회 (게임 시작용)"""
+    svc = get_content_service()
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    is_adult_verified = user_data.get("is_adult_verified", False)
+
+    try:
+        return svc.get_content_detail(content_id, is_adult_verified)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 생성 ──────────────────────────────────────────────────
+
+@router.post("", status_code=201)
+async def create_content(
+    body: ContentCreateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 생성"""
+    svc = get_content_service()
+    content_id = svc.create_content(current_user.uid, body)
+    return {
+        "content_id": content_id,
+        "message": "콘텐츠가 생성되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
+    }
+
+
+# ── 수정 ──────────────────────────────────────────────────
+
+@router.patch("/{content_id}")
+async def update_content(
+    content_id: str,
+    body: ContentUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 수정 (퍼블리시 전에만)"""
+    svc = get_content_service()
+    try:
+        svc.update_content(current_user.uid, content_id, body)
+        return {"message": "수정되었습니다."}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 삭제 ──────────────────────────────────────────────────
+
+@router.delete("/{content_id}")
+async def delete_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 삭제"""
+    svc = get_content_service()
+    try:
+        svc.delete_content(current_user.uid, content_id)
+        return {"message": "삭제되었습니다."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 평가 ──────────────────────────────────────────────────
+
+@router.post("/{content_id}/evaluate")
+async def evaluate_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """흥행 기대치 AI 평가 (60점+ 등록, 90점+ 기대작)"""
+    svc = get_content_service()
+    try:
+        return await svc.evaluate_content(current_user.uid, content_id)
+    except ValueError as e:
+        status = 429 if "not allowed" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 별점 평가 ─────────────────────────────────────────────
+
+@router.post("/rate")
+async def rate_content(
+    body: RatingRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """별점 평가 (1~5점, 유저-콘텐츠당 1회)"""
+    svc = get_content_service()
+    try:
+        return svc.rate_content(current_user.uid, body.content_id, body.score)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+# ── 신고 ──────────────────────────────────────────────────
+
+@router.post("/{content_id}/report")
+async def report_content(
+    content_id: str,
+    body: ReportRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """저작권 침해 / 부적절 콘텐츠 신고"""
+    svc = get_content_service()
+    return svc.report_content(current_user.uid, content_id, body.reason, body.description)
+
+
+# ── 내 콘텐츠 목록 ─────────────────────────────────────────
+
+@router.get("/me/list")
+async def my_contents(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """내가 만든 콘텐츠 목록 (미공개 포함)"""
+    db = get_db()
+    docs = (
+        db.collection("contents_public")
+        .where("author_uid", "==", current_user.uid)
+        .order_by("created_at", direction="DESCENDING")
+        .get()
+    )
+    items = [doc.to_dict() for doc in docs]
+    return {"items": items, "total": len(items)}

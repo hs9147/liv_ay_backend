@@ -1,0 +1,190 @@
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+from typing import Optional
+
+from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.firebase import get_db
+from app.services.user_service import UserService
+from app.services.credit_engine import CreditEngine
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class RegisterRequest(BaseModel):
+    nickname: str
+    device_id: Optional[str] = None
+
+
+class PhoneVerifyRequest(BaseModel):
+    phone_number: str
+
+
+def get_user_service() -> UserService:
+    return UserService(get_db())
+
+def get_credit_engine() -> CreditEngine:
+    return CreditEngine(get_db())
+
+
+@router.post("/register")
+async def register(
+    request: Request,
+    body: RegisterRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    Firebase Auth 가입 후 Firestore 프로필 생성
+    - X-Forwarded-For (Cloud Run) 또는 client.host로 IP 추출
+    - TrustScoreService로 어뷰징 신뢰 점수 산출
+    - 가입은 항상 허용, 보상 자격만 점수에 따라 결정
+    """
+    # Cloud Run: X-Forwarded-For 헤더에 실제 클라이언트 IP
+    forwarded = request.headers.get("X-Forwarded-For")
+    signup_ip = forwarded.split(",")[0].strip() if forwarded else (
+        request.client.host if request.client else None
+    )
+
+    svc = get_user_service()
+    try:
+        profile = svc.create_user_profile(
+            uid=current_user.uid,
+            email=current_user.email,
+            nickname=body.nickname,
+            device_id=body.device_id,
+            signup_ip=signup_ip,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"message": "회원가입 완료", "uid": profile["uid"]}
+
+
+@router.get("/me")
+async def get_me(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """내 프로필 조회"""
+    svc = get_user_service()
+    try:
+        return svc.get_user_public(current_user.uid)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/phone-verify")
+async def phone_verify(
+    body: PhoneVerifyRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    전화번호 인증 완료 처리
+    - 기기/전화번호 첫 계정이면 50코인 지급
+    - 중복 계정이면 인증만 처리, 코인 미지급
+
+    [에러 정책]
+    - 이미 인증된 본인 번호(동일 uid 재호출): 409 → 모호한 메시지
+    - 타 계정에서 사용 중인 번호: 의도적으로 구분하지 않음
+    - 어뷰징 방지: 실패/성공 모두 동일한 "인증할 수 없는 번호" 메시지
+    """
+    svc = get_user_service()
+    credit = get_credit_engine()
+
+    try:
+        eligible = svc.register_phone(current_user.uid, body.phone_number)
+    except ValueError:
+        # 이유 노출 없이 모호한 메시지로 통일
+        # "이미 인증된 번호", "타 계정 사용 중" 등 구분 정보 미제공
+        raise HTTPException(
+            status_code=409,
+            detail="인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요.",
+        )
+
+    if eligible:
+        try:
+            result = credit.grant_phone_verify_reward(current_user.uid)
+            return {
+                "message": "전화번호 인증 완료. 50코인이 지급되었습니다.",
+                "coin_balance": result["balance_after"],
+                "reward_granted": True,
+            }
+        except ValueError:
+            pass  # 중복 호출 방어 (보상은 이미 지급됨)
+
+    return {
+        "message": "전화번호 인증이 완료되었습니다.",
+        "reward_granted": False,
+    }
+
+
+@router.post("/daily-coin")
+async def claim_daily_coin(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """매일 50코인 (모든 계정, 24시간 1회, 유효기간 24시간)"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_daily_coin(current_user.uid)
+        return {
+            "message": "50코인이 지급되었습니다. (유효기간 24시간)",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+
+@router.post("/ad-watch")
+async def claim_ad_coin(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """광고 시청 20코인 (모든 계정, 하루 5회, 유효기간 72시간)"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_ad_coin(current_user.uid)
+        return {
+            "message": "20코인이 지급되었습니다. (유효기간 72시간)",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+
+@router.post("/gem-to-coin")
+async def exchange_gem_to_coin(
+    gem_amount: int,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """보석 → 코인 교환 (1보석 = 50코인)"""
+    if gem_amount < 1:
+        raise HTTPException(status_code=400, detail="gem_amount must be >= 1")
+    credit = get_credit_engine()
+    try:
+        result = credit.gem_to_coin(current_user.uid, gem_amount)
+        return {
+            "message": f"{gem_amount}보석을 {gem_amount * 50}코인으로 교환했습니다.",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/withdraw")
+async def request_withdraw(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """탈퇴 요청 (24시간 보류)"""
+    svc = get_user_service()
+    try:
+        return svc.request_withdraw(current_user.uid)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/withdraw")
+async def cancel_withdraw(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """탈퇴 취소 (24시간 이내)"""
+    svc = get_user_service()
+    try:
+        return svc.cancel_withdraw(current_user.uid)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

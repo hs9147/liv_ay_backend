@@ -1,0 +1,226 @@
+"""
+모니터링 서비스
+- 유저별 일일 사용량 제한 (이미지/텍스트 각각 상한)
+- 서버 전체 일일 예산 캡 (5만원 초과 시 AI 요청 차단)
+- AI 요청 로그 (user_id / 요청 종류 / 비용)
+- Firestore 트랜잭션으로 동시성 안전
+"""
+import uuid
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from google.cloud.firestore import Client
+from google.cloud import firestore
+
+from app.models.monitor import (
+    RequestType, COST_KRW, USER_DAILY_LIMIT,
+    SERVER_DAILY_BUDGET_KRW,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _today() -> str:
+    return _now().strftime("%Y-%m-%d")
+
+
+# Firestore 필드명 매핑
+_COUNT_FIELD = {
+    RequestType.GAME_NEXT:    "game_next_count",
+    RequestType.IMAGE_GEN:    "image_gen_count",
+    RequestType.CONTENT_EVAL: "content_eval_count",
+    RequestType.CHAT:         "chat_count",
+}
+
+
+class MonitorService:
+    def __init__(self, db: Client):
+        self.db = db
+
+    # ── 메인: AI 요청 전 검사 ─────────────────────────────
+    def check_and_increment(
+        self,
+        uid: str,
+        request_type: RequestType,
+    ) -> None:
+        """
+        AI 요청 전 호출
+        1. 서버 예산 캡 확인
+        2. 유저 일일 한도 확인
+        3. 카운터 증가
+        4. 예산 누적
+
+        초과 시 ValueError 발생 → 라우터에서 429 반환
+        """
+        today = _today()
+
+        # 1. 서버 예산 캡 확인
+        self._check_server_budget(today)
+
+        # 2. 유저 한도 확인 + 카운터 증가 (트랜잭션)
+        self._check_and_increment_user(uid, today, request_type)
+
+        # 3. 서버 예산 누적 (best-effort, 실패해도 요청은 허용)
+        cost = COST_KRW.get(request_type, 0)
+        if cost > 0:
+            self._add_server_cost(today, cost)
+
+    # ── AI 요청 후 로그 ───────────────────────────────────
+    def log_request(
+        self,
+        uid: str,
+        request_type: RequestType,
+        success: bool,
+        content_id: Optional[str] = None,
+    ) -> None:
+        """AI 요청 완료 후 로그 기록 (best-effort)"""
+        try:
+            log_id = str(uuid.uuid4())
+            cost = COST_KRW.get(request_type, 0)
+            self.db.collection("ai_logs").document(log_id).set({
+                "log_id": log_id,
+                "uid": uid,
+                "request_type": request_type.value,
+                "cost_krw": cost,
+                "content_id": content_id,
+                "success": success,
+                "created_at": _now(),
+            })
+        except Exception as e:
+            logger.warning(f"Log write failed (non-critical): {e}")
+
+    # ── 서버 예산 캡 ──────────────────────────────────────
+    def _check_server_budget(self, today: str) -> None:
+        """서버 전체 일일 예산 초과 시 ValueError"""
+        try:
+            doc = self.db.collection("server_budget").document(today).get()
+            if doc.exists:
+                data = doc.to_dict()
+                if data.get("is_blocked"):
+                    raise ValueError(
+                        f"서버 일일 예산({SERVER_DAILY_BUDGET_KRW:,}원)이 초과되었습니다. "
+                        "내일 다시 시도해 주세요."
+                    )
+                total = data.get("total_cost_krw", 0)
+                if total >= SERVER_DAILY_BUDGET_KRW:
+                    # 차단 플래그 설정
+                    self.db.collection("server_budget").document(today).update({
+                        "is_blocked": True
+                    })
+                    raise ValueError(
+                        f"서버 일일 예산({SERVER_DAILY_BUDGET_KRW:,}원)이 초과되었습니다. "
+                        "내일 다시 시도해 주세요."
+                    )
+        except ValueError:
+            raise
+        except Exception as e:
+            # Firestore 오류는 무시 (서비스 중단 방지)
+            logger.warning(f"Budget check failed (allowing request): {e}")
+
+    def _add_server_cost(self, today: str, cost: float) -> None:
+        """서버 예산 누적 (best-effort)"""
+        try:
+            budget_ref = self.db.collection("server_budget").document(today)
+            budget_ref.set(
+                {
+                    "date": today,
+                    "total_cost_krw": firestore.Increment(cost),
+                    "is_blocked": False,
+                },
+                merge=True,
+            )
+        except Exception as e:
+            logger.warning(f"Budget update failed: {e}")
+
+    # ── 유저 일일 한도 ────────────────────────────────────
+    @firestore.transactional
+    def _txn_check_user(
+        self,
+        transaction,
+        usage_ref,
+        today: str,
+        uid: str,
+        request_type: RequestType,
+    ) -> None:
+        snap = usage_ref.get(transaction=transaction)
+        field = _COUNT_FIELD[request_type]
+        limit = USER_DAILY_LIMIT[request_type]
+
+        if snap.exists:
+            count = snap.to_dict().get(field, 0)
+        else:
+            count = 0
+
+        if count >= limit:
+            raise ValueError(
+                f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
+            )
+
+        # 카운터 증가
+        if snap.exists:
+            transaction.update(usage_ref, {field: firestore.Increment(1)})
+        else:
+            transaction.set(usage_ref, {
+                "uid": uid,
+                "date": today,
+                "game_next_count": 0,
+                "image_gen_count": 0,
+                "content_eval_count": 0,
+                "chat_count": 0,
+                field: 1,
+            })
+
+    def _check_and_increment_user(
+        self, uid: str, today: str, request_type: RequestType
+    ) -> None:
+        usage_ref = (
+            self.db.collection("daily_usage")
+            .document(today)
+            .collection("users")
+            .document(uid)
+        )
+        transaction = self.db.transaction()
+        self._txn_check_user(transaction, usage_ref, today, uid, request_type)
+
+    # ── 관리자용 현황 조회 ────────────────────────────────
+    def get_server_status(self, today: Optional[str] = None) -> dict:
+        """오늘의 서버 예산 현황"""
+        date = today or _today()
+        doc = self.db.collection("server_budget").document(date).get()
+        if not doc.exists:
+            return {"date": date, "total_cost_krw": 0.0, "is_blocked": False,
+                    "budget_krw": SERVER_DAILY_BUDGET_KRW, "usage_pct": 0.0}
+
+        data = doc.to_dict()
+        total = data.get("total_cost_krw", 0)
+        return {
+            "date": date,
+            "total_cost_krw": total,
+            "budget_krw": SERVER_DAILY_BUDGET_KRW,
+            "usage_pct": round(total / SERVER_DAILY_BUDGET_KRW * 100, 1),
+            "is_blocked": data.get("is_blocked", False),
+        }
+
+    def get_user_usage(self, uid: str, today: Optional[str] = None) -> dict:
+        """유저의 오늘 사용량 현황"""
+        date = today or _today()
+        doc = (
+            self.db.collection("daily_usage")
+            .document(date)
+            .collection("users")
+            .document(uid)
+            .get()
+        )
+        data = doc.to_dict() if doc.exists else {}
+        return {
+            "date": date,
+            "game_next":    {"used": data.get("game_next_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.GAME_NEXT]},
+            "image_gen":    {"used": data.get("image_gen_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.IMAGE_GEN]},
+            "content_eval": {"used": data.get("content_eval_count", 0), "limit": USER_DAILY_LIMIT[RequestType.CONTENT_EVAL]},
+            "chat":         {"used": data.get("chat_count", 0),         "limit": USER_DAILY_LIMIT[RequestType.CHAT]},
+        }

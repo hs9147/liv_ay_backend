@@ -1,0 +1,300 @@
+"""
+유저 서비스
+- 회원가입, 탈퇴, 프로필 조회
+- 탈퇴 보류 24시간 처리
+- 기기/전화번호 첫 계정 판별 (보상 지급 자격)
+"""
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+import logging
+
+from google.cloud.firestore import Client
+from firebase_admin import auth
+
+logger = logging.getLogger(__name__)
+
+
+def _get_request_ip() -> str:
+    """
+    FastAPI request context에서 IP 추출
+    실제 운영: Cloud Run은 X-Forwarded-For 헤더 사용
+    여기서는 서비스 레이어에 IP를 주입받는 구조
+    """
+    return "unknown"
+
+WITHDRAW_HOLD_HOURS = 24
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class UserService:
+    def __init__(self, db: Client):
+        self.db = db
+
+    def _user_ref(self, uid: str):
+        return self.db.collection("users").document(uid)
+
+    # ── 첫 계정 판별 ──────────────────────────────────────
+    UNKNOWN_DEVICE = "unknown_device"  # iOS ATT 거부/Android 권한 거부 시 프론트 더미값
+
+    def _is_first_account_by_device(self, device_id: str) -> bool:
+        """
+        해당 기기로 생성된 첫 번째 계정인지 확인
+        - unknown_device: 가입은 허용, 보상 자격만 미부여
+        """
+        if not device_id or device_id == self.UNKNOWN_DEVICE:
+            return False
+        docs = (
+            self.db.collection("users")
+            .where("device_id", "==", device_id)
+            .where("is_withdrawn", "==", False)
+            .limit(1)
+            .get()
+        )
+        return len(docs) == 0
+
+    def _is_first_account_by_phone(self, phone_number: str) -> bool:
+        """해당 전화번호로 생성된 첫 번째 계정인지 확인"""
+        if not phone_number:
+            return False
+        docs = (
+            self.db.collection("users")
+            .where("phone_number", "==", phone_number)
+            .where("is_withdrawn", "==", False)
+            .limit(1)
+            .get()
+        )
+        return len(docs) == 0  # 기존 계정 없으면 첫 계정
+
+    def is_reward_eligible(self, uid: str) -> bool:
+        """
+        출석 외 보상 지급 자격 확인
+        - 전화번호 인증 시점에 판별
+        - 해당 기기 OR 전화번호로 첫 번째 계정이면 자격 있음
+        """
+        data = self._user_ref(uid).get().to_dict() or {}
+        phone = data.get("phone_number")
+        device = data.get("device_id")
+
+        by_phone = self._is_first_account_by_phone(phone) if phone else False
+        by_device = self._is_first_account_by_device(device) if device else False
+
+        return by_phone or by_device
+
+    # ── 회원가입 ──────────────────────────────────────────
+    def create_user_profile(
+        self,
+        uid: str,
+        email: Optional[str],
+        nickname: str,
+        device_id: Optional[str] = None,
+        signup_ip: Optional[str] = None,
+    ) -> dict:
+        """
+        Firebase Auth 가입 후 Firestore 프로필 생성
+        - TrustScoreService로 어뷰징 신뢰 점수 산출
+        - 점수 낮으면 is_reward_eligible=False 강제 (보상 차단)
+        - 가입 자체는 항상 허용
+        """
+        user_ref = self._user_ref(uid)
+
+        if user_ref.get().exists:
+            raise ValueError("User profile already exists")
+
+        # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
+        from app.services.trust_score_service import TrustScoreService
+        trust_svc = TrustScoreService(self.db)
+        trust_result = trust_svc.evaluate(
+            uid=uid,
+            device_id=device_id,
+            signup_ip=signup_ip,
+        )
+        initial_eligible = trust_result["is_reward_eligible"]
+
+        now = _now()
+        profile = {
+            "uid": uid,
+            "email": email,
+            "nickname": nickname,
+            "device_id": device_id,
+            "phone_number": None,
+            "is_reward_eligible": initial_eligible,  # 신뢰 점수 기반 초기값
+            "trust_score": trust_result["trust_score"],
+            "trust_flags": trust_result["flags"],
+            "credits": {"coin": 0, "gem": 0, "ad_no_expiry": None},
+            "subscription": {
+                "plan": "free",
+                "started_at": None,
+                "expires_at": None,
+                "next_gem_grant": None,
+            },
+            "reward_flags": {
+                "phone_verified": False,
+                "first_content_posted": False,
+            },
+            "daily_status": {
+                "last_daily_coin": None,
+                "ad_watch_count": 0,
+                "last_ad_watch_date": None,
+            },
+            "is_admin": False,
+            "is_adult_verified": False,
+            "withdraw_requested_at": None,
+            "is_withdrawn": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        user_ref.set(profile)
+        logger.info(f"User profile created: {uid}")
+        return profile
+
+    # ── 프로필 조회 ───────────────────────────────────────
+    def get_user_profile(self, uid: str) -> dict:
+        doc = self._user_ref(uid).get()
+        if not doc.exists:
+            raise ValueError("User not found")
+        data = doc.to_dict()
+        if data.get("is_withdrawn"):
+            raise ValueError("Withdrawn user")
+        return data
+
+    def get_user_public(self, uid: str) -> dict:
+        """외부 노출용 (민감정보 제외)"""
+        data = self.get_user_profile(uid)
+        return {
+            "uid": data["uid"],
+            "nickname": data.get("nickname"),
+            "subscription_plan": data.get("subscription", {}).get("plan", "free"),
+            "coin": data.get("credits", {}).get("coin", 0),
+            "gem": data.get("credits", {}).get("gem", 0),
+            "is_adult_verified": data.get("is_adult_verified", False),
+            "is_reward_eligible": data.get("is_reward_eligible", False),
+        }
+
+    # ── 전화번호 정규화 ──────────────────────────────────
+    @staticmethod
+    def normalize_phone(phone: str) -> str:
+        """
+        전화번호 E.164 정규화
+        - "+821012345678" → "+821012345678" (그대로)
+        - "01012345678"   → "+821012345678" (한국 번호 자동 변환)
+        - 공백/하이픈 제거
+        규칙: DB는 항상 E.164(+국가코드) 형식으로 저장
+        → 010 vs +8210 중복 가입 방지
+        """
+        phone = phone.strip().replace("-", "").replace(" ", "")
+        if phone.startswith("+"):
+            return phone  # 이미 E.164
+        if phone.startswith("010") or phone.startswith("011"):
+            return "+82" + phone[1:]   # 0 제거 후 +82 추가
+        if phone.startswith("82"):
+            return "+" + phone
+        return phone  # 알 수 없는 포맷은 그대로 저장
+
+    # ── 전화번호 등록 + 보상 자격 확정 ───────────────────
+    def register_phone(self, uid: str, phone_number: str) -> bool:
+        """
+        전화번호 인증 완료 후 저장
+        - E.164 정규화 후 저장 (중복 가입 방지)
+        - 반환값: 보상 지급 자격 여부 (True면 보상 지급 진행)
+        """
+        # E.164 정규화
+        normalized = self.normalize_phone(phone_number)
+
+        user_ref = self._user_ref(uid)
+        data = user_ref.get().to_dict() or {}
+
+        if data.get("phone_number"):
+            raise ValueError("Phone number already registered")
+
+        # 전화번호 저장 전에 판별 (저장 후엔 본인도 카운트되므로)
+        by_phone = self._is_first_account_by_phone(normalized)
+        by_device = self._is_first_account_by_device(data.get("device_id"))
+        first_account = by_phone or by_device
+
+        # 신뢰 점수도 함께 검사 — 둘 다 통과해야 보상 자격
+        # (가입 시 낮은 신뢰 점수로 이미 false인 경우 유지)
+        current_eligible = data.get("is_reward_eligible", False)
+        eligible = first_account and current_eligible
+
+        user_ref.update({
+            "phone_number": normalized,   # 항상 E.164 저장
+            "is_reward_eligible": eligible,
+            "updated_at": _now(),
+        })
+
+        logger.info(
+            f"Phone registered: {uid}, "
+            f"first_account={first_account}, "
+            f"trust_ok={current_eligible}, "
+            f"final_eligible={eligible}"
+        )
+        return eligible
+
+    # ── 탈퇴 요청 ─────────────────────────────────────────
+    def request_withdraw(self, uid: str) -> dict:
+        """탈퇴 요청 → 24시간 보류"""
+        user_ref = self._user_ref(uid)
+        data = user_ref.get().to_dict() or {}
+
+        if data.get("is_withdrawn"):
+            raise ValueError("Already withdrawn")
+        if data.get("withdraw_requested_at"):
+            raise ValueError("Withdraw already requested")
+
+        now = _now()
+        scheduled_at = now + timedelta(hours=WITHDRAW_HOLD_HOURS)
+        user_ref.update({"withdraw_requested_at": now, "updated_at": now})
+
+        logger.info(f"Withdraw requested: {uid}, scheduled at {scheduled_at}")
+        return {
+            "message": f"탈퇴가 요청되었습니다. {WITHDRAW_HOLD_HOURS}시간 후 계정이 삭제됩니다.",
+            "scheduled_deletion_at": scheduled_at.isoformat(),
+        }
+
+    def cancel_withdraw(self, uid: str) -> dict:
+        """탈퇴 취소 (24시간 이내)"""
+        user_ref = self._user_ref(uid)
+        data = user_ref.get().to_dict() or {}
+
+        requested_at = data.get("withdraw_requested_at")
+        if not requested_at:
+            raise ValueError("No withdraw request found")
+        if isinstance(requested_at, datetime):
+            if (_now() - requested_at) > timedelta(hours=WITHDRAW_HOLD_HOURS):
+                raise ValueError("Withdraw hold period expired")
+
+        user_ref.update({"withdraw_requested_at": None, "updated_at": _now()})
+        logger.info(f"Withdraw cancelled: {uid}")
+        return {"message": "탈퇴 요청이 취소되었습니다."}
+
+    def execute_withdraw(self, uid: str) -> None:
+        """실제 계정 삭제 (배치/Cloud Scheduler 호출용)"""
+        user_ref = self._user_ref(uid)
+        data = user_ref.get().to_dict() or {}
+
+        requested_at = data.get("withdraw_requested_at")
+        if not requested_at:
+            raise ValueError("No withdraw request")
+        if isinstance(requested_at, datetime):
+            if (_now() - requested_at) < timedelta(hours=WITHDRAW_HOLD_HOURS):
+                raise ValueError("Hold period not expired yet")
+
+        # 개인정보 익명화
+        user_ref.update({
+            "is_withdrawn": True,
+            "email": None,
+            "nickname": "탈퇴한 사용자",
+            "phone_number": None,
+            "device_id": None,
+            "updated_at": _now(),
+        })
+        try:
+            auth.update_user(uid, disabled=True)
+        except Exception as e:
+            logger.error(f"Firebase Auth disable failed for {uid}: {e}")
+
+        logger.info(f"User withdrawn: {uid}")

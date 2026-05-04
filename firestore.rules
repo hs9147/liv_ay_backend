@@ -1,0 +1,122 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── 헬퍼 ───────────────────────────────────────────
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    function isAdultVerified() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid))
+               .data.is_adult_verified == true;
+    }
+
+    // ── users ──────────────────────────────────────────
+    // 본인만 읽기, 쓰기 완전 차단 (Admin SDK만)
+    match /users/{uid} {
+      allow read:  if isAuth() && isOwner(uid);
+      allow write: if false;
+    }
+
+    // ── contents_public ────────────────────────────────
+    // 전체 읽기 허용 (성인물은 인증자만)
+    // 쓰기 완전 차단
+    match /contents_public/{contentId} {
+      allow read:  if isAuth() &&
+                      (resource.data.is_adult == false || isAdultVerified());
+      allow write: if false;
+    }
+
+    // ── contents_private ───────────────────────────────
+    // 완전 차단 — AI 프롬프트 크롤링 방지
+    match /contents_private/{contentId} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    // ── gameSessions ───────────────────────────────────
+    // 본인 세션만 읽기 (Stream 구독용)
+    // 쓰기 완전 차단 — 백엔드만 기록
+    match /gameSessions/{sessionDoc} {
+      allow read:  if isAuth() &&
+                      sessionDoc.matches(request.auth.uid + '_.*');
+      allow write: if false;
+    }
+
+    // ── ratings ────────────────────────────────────────
+    // 집계 문서 읽기만 허용 (avg_rating 표시용)
+    // reviews 서브컬렉션 완전 차단
+    match /ratings/{contentId} {
+      allow read:  if isAuth();
+      allow write: if false;
+
+      match /reviews/{uid} {
+        allow read:  if false;
+        allow write: if false;
+      }
+    }
+
+    // ── 나머지 모든 컬렉션 ─────────────────────────────
+    // 완전 차단 — API 경유만 허용
+    match /transactions/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /revenue/{doc=**} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /cashouts/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /purchases/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /image_cache/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /plays/{doc=**} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /reports/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /withholding_logs/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /ai_logs/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /daily_usage/{doc=**} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
+    match /server_budget/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+  }
+}

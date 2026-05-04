@@ -1,0 +1,127 @@
+"""
+Animagine XL 프롬프트 빌더
+캐릭터 내부정보 / 배경 정보를 Stable Diffusion 프롬프트로 변환
+"""
+from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP
+
+# 감정 → 프롬프트 매핑
+MOOD_PROMPT_MAP = {
+    "neutral":    "neutral expression",
+    "happy":      "smile, happy expression",
+    "sad":        "sad expression, teary eyes",
+    "angry":      "angry expression, furrowed brows",
+    "suspicious": "suspicious look, narrowed eyes",
+    "nervous":    "nervous expression, anxious",
+    "surprised":  "surprised expression, wide eyes",
+    "cold":       "cold expression, emotionless",
+    "shy":        "shy expression, blushing",
+    "confident":  "confident expression, determined look",
+}
+
+# 시대 → 배경 프롬프트
+ERA_PROMPT_MAP = {
+    "ancient":              "ancient setting, stone architecture",
+    "medieval":             "medieval setting, castle, stone walls",
+    "modern":               "modern setting, contemporary architecture",
+    "contemporary":         "contemporary urban setting",
+    "near_future":          "near future setting, sleek technology",
+    "future":               "futuristic setting, sci-fi",
+    "80s":                  "1980s setting, retro aesthetic, neon lights",
+    "90s":                  "1990s setting, retro, vintage",
+    "china_three_kingdoms": "ancient Chinese setting, Three Kingdoms era, hanfu",
+    "korea_three_kingdoms": "ancient Korean setting, Three Kingdoms era, hanbok",
+}
+
+TIME_PROMPT_MAP = {
+    "dawn":      "dawn, early morning light, soft pink sky",
+    "morning":   "morning, bright daylight, clear sky",
+    "afternoon": "afternoon, warm sunlight",
+    "evening":   "evening, golden hour, sunset",
+    "midnight":  "night, moonlight, dark sky, stars",
+}
+
+SPECIAL_PROMPT_MAP = {
+    "magic":       "magical atmosphere, glowing effects, mystical",
+    "fantasy":     "fantasy world, magical elements",
+    "apocalypse":  "post-apocalyptic, ruined buildings, dramatic sky",
+    "real_history":"historical, realistic period setting",
+    "none":        "",
+}
+
+
+class PromptBuilder:
+
+    def build_character_prompt(
+        self,
+        character_internal: dict,
+        character_external: dict,
+        style: ImageStyle,
+    ) -> tuple[str, str]:
+        """
+        캐릭터 이미지 프롬프트 생성
+        Returns: (positive_prompt, negative_prompt)
+        """
+        intr = character_internal
+        ext = character_external
+
+        # 성별
+        gender = ext.get("gender", "")
+        gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
+
+        # 외모 / 체형
+        appearance = intr.get("appearance", "")
+        body_type = intr.get("body_type", "")
+
+        # 헤어 / 의상
+        hair = intr.get("hair", "")
+        outfit = intr.get("outfit", "")
+
+        # 감정
+        mood = intr.get("mood", "neutral")
+        mood_tag = MOOD_PROMPT_MAP.get(mood, "neutral expression")
+
+        # 배경 투명 (캐릭터 단독)
+        base_tags = [
+            gender_tag,
+            "solo",
+            "white background",
+            "full body",
+            "standing",
+        ]
+
+        desc_tags = [t for t in [appearance, body_type, hair, outfit, mood_tag] if t]
+        style_tag = STYLE_PROMPT_MAP.get(style, STYLE_PROMPT_MAP[ImageStyle.ANIME])
+
+        positive = f"{style_tag}, {', '.join(base_tags)}, {', '.join(desc_tags)}"
+        negative = STYLE_NEGATIVE_MAP.get(style, "") + ", background, scenery, multiple people"
+
+        return positive, negative
+
+    def build_background_prompt(
+        self,
+        background: dict,
+        style: ImageStyle,
+    ) -> tuple[str, str]:
+        """
+        배경 이미지 프롬프트 생성
+        Returns: (positive_prompt, negative_prompt)
+        """
+        era = background.get("era", "contemporary")
+        time_of_day = background.get("time_of_day", "afternoon")
+        special = background.get("special", "none")
+        description = background.get("description", "")
+
+        era_tag = ERA_PROMPT_MAP.get(era, "")
+        time_tag = TIME_PROMPT_MAP.get(time_of_day, "")
+        special_tag = SPECIAL_PROMPT_MAP.get(special, "")
+        style_tag = STYLE_PROMPT_MAP.get(style, STYLE_PROMPT_MAP[ImageStyle.ANIME])
+
+        tags = [t for t in [
+            style_tag, "background", "scenery", "no humans",
+            era_tag, time_tag, special_tag, description[:100],
+        ] if t]
+
+        positive = ", ".join(tags)
+        negative = STYLE_NEGATIVE_MAP.get(style, "") + ", people, characters, text"
+
+        return positive, negative

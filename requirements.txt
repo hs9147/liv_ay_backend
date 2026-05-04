@@ -1,0 +1,24 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+
+# Firebase
+firebase-admin==6.5.0
+
+# Google Cloud
+google-cloud-aiplatform==1.67.1
+google-cloud-secret-manager==2.20.2
+google-cloud-storage==2.18.2
+
+# Vertex AI
+vertexai==1.67.1
+
+# Image generation
+replicate==0.34.1
+Pillow==10.4.0
+httpx==0.27.2
+
+# Utils
+python-dotenv==1.0.1
+python-multipart==0.0.12
