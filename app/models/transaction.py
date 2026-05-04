@@ -20,6 +20,7 @@ class TransactionType(str, Enum):
     IMAGE_GEN = "image_gen"                    # 이미지 생성 1보석
     CUSTOM_TEXT = "custom_text"                # 임의 텍스트 입력 10코인
     IMAGE_GEN_REFUND = "image_gen_refund"      # 이미지 생성 실패 환불
+    CUSTOM_TEXT_REFUND = "custom_text_refund"  # 장면 생성 실패 시 코인 환불
 
 
 class CurrencyType(str, Enum):
