@@ -37,8 +37,7 @@ app = FastAPI(
 # CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # 실제 운영 시에는 특정 도메인만 지정
-    # allow_origins=settings.origins_list,
+    allow_origins=settings.origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -50,6 +49,7 @@ app.include_router(content.router, prefix="/api/v1")
 app.include_router(game.router,    prefix="/api/v1")
 app.include_router(image.router,   prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
+app.include_router(admin.router,   prefix="/api/v1")
 
 
 @app.get("/")

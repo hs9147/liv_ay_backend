@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -87,7 +87,7 @@ class CashoutRecord(BaseModel):
 
 class PurchaseRequest(BaseModel):
     product_id: str
-    store: str = Field(..., description="google_play | app_store")
+    store: Literal["google_play", "app_store"]
     store_receipt: str            # 앱스토어 영수증 원문
 
 

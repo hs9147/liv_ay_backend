@@ -33,7 +33,10 @@ class Settings(BaseSettings):
     # App
     app_env: str = Field(default="development", env="APP_ENV")
     debug: bool = Field(default=False, env="DEBUG")
-    allowed_origins: str = Field(default="http://localhost:3000", env="ALLOWED_ORIGINS")
+    allowed_origins: str = Field(
+        default="https://liv-ay.com,https://www.liv-ay.com",
+        env="ALLOWED_ORIGINS",
+    )
 
     @property
     def is_production(self) -> bool:
