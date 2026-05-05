@@ -22,14 +22,11 @@ from app.models.temp_character import TempCharCreateRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-
 def get_monitor_service() -> MonitorService:
     return MonitorService(get_db())
 
-
 def get_trust_service() -> TrustScoreService:
     return TrustScoreService(get_db())
-
 
 def get_temp_char_service() -> TempCharService:
     return TempCharService(get_db())
@@ -42,7 +39,6 @@ async def get_server_budget(
     """서버 전체 일일 예산 현황"""
     svc = get_monitor_service()
     return svc.get_server_status(date)
-
 
 @router.get("/usage/{uid}")
 async def get_user_usage(
