@@ -16,7 +16,7 @@ def get_content_service() -> ContentService:
     return ContentService(get_db())
 
 
-# ── 목록 ──────────────────────────────────────────────────
+# ── 목록 ──────────────────────────────────────────────
 
 @router.get("/list")
 async def list_contents(
@@ -48,7 +48,7 @@ async def list_contents(
     )
 
 
-# ── 상세 ──────────────────────────────────────────────────
+# ── 상세 ──────────────────────────────────────────────
 
 @router.get("/{content_id}")
 async def get_content(
@@ -69,7 +69,7 @@ async def get_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 생성 ──────────────────────────────────────────────────
+# ── 생성 ──────────────────────────────────────────────
 
 @router.post("", status_code=201)
 async def create_content(
@@ -85,7 +85,7 @@ async def create_content(
     }
 
 
-# ── 수정 ──────────────────────────────────────────────────
+# ── 수정 ──────────────────────────────────────────────
 
 @router.patch("/{content_id}")
 async def update_content(
@@ -104,7 +104,7 @@ async def update_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 삭제 ──────────────────────────────────────────────────
+# ── 삭제 ──────────────────────────────────────────────
 
 @router.delete("/{content_id}")
 async def delete_content(
@@ -122,7 +122,7 @@ async def delete_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 평가 ──────────────────────────────────────────────────
+# ── 평가 ──────────────────────────────────────────────
 
 @router.post("/{content_id}/evaluate")
 async def evaluate_content(
@@ -140,6 +140,23 @@ async def evaluate_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
+# ── 수동 퍼블리시 ─────────────────────────────────────────
+
+@router.post("/{content_id}/publish")
+async def publish_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
+    svc = get_content_service()
+    try:
+        return svc.publish_content(content_id, current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ── 별점 평가 ─────────────────────────────────────────────
 
 @router.post("/rate")
@@ -155,7 +172,7 @@ async def rate_content(
         raise HTTPException(status_code=409, detail=str(e))
 
 
-# ── 신고 ──────────────────────────────────────────────────
+# ── 신고 ──────────────────────────────────────────────
 
 @router.post("/{content_id}/report")
 async def report_content(

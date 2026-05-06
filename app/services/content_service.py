@@ -19,7 +19,7 @@ from app.models.content import (
 
 logger = logging.getLogger(__name__)
 
-# ── 상수 ─────────────────────────────────────────────────
+# ── 상수 ─────────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60       # 등록 가능 최소 점수
 EVAL_MIN_FEATURED = 90      # 오늘의 기대작 최소 점수
 EVAL_COOLDOWN_HOURS = 1     # 재평가 대기 시간
@@ -52,7 +52,7 @@ class ContentService:
     def _priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
-    # ── 생성 ──────────────────────────────────────────────
+    # ── 생성 ─────────────────────────────────────────────
     def create_content(self, author_uid: str, req: ContentCreateRequest) -> str:
         """
         콘텐츠 생성
@@ -120,7 +120,7 @@ class ContentService:
         logger.info(f"Content created: {content_id} by {author_uid}")
         return content_id
 
-    # ── 조회 ──────────────────────────────────────────────
+    # ── 조회 ─────────────────────────────────────────────
     def get_content_list(
         self,
         page: int = 1,
@@ -236,7 +236,7 @@ class ContentService:
 
         return {**pub_data, **priv_data}
 
-    # ── 수정 ──────────────────────────────────────────────
+    # ── 수정 ─────────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
         """퍼블리시 전에만 수정 가능"""
         pub = self._pub_ref(content_id).get()
@@ -268,7 +268,7 @@ class ContentService:
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
 
-    # ── 삭제 ──────────────────────────────────────────────
+    # ── 삭제 ─────────────────────────────────────────────
     def delete_content(self, author_uid: str, content_id: str) -> None:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
@@ -285,7 +285,41 @@ class ContentService:
         })
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
-    # ── 흥행 기대치 평가 ──────────────────────────────────
+    # ── 수동 퍼블리시 ────────────────────────────────────────
+    def publish_content(self, content_id: str, uid: str) -> dict:
+        """
+        수동 퍼블리시
+        - 작가 본인만 가능
+        - eval_score >= 60 이어야 함
+        - 이미 퍼블리시된 경우 멱등 처리 (200 반환)
+        """
+        pub_ref = self._pub_ref(content_id)
+        doc = pub_ref.get()
+        if not doc.exists:
+            raise ValueError("Content not found")
+        data = doc.to_dict()
+        if data.get("author_uid") != uid:
+            raise PermissionError("Not the content author")
+        if data.get("is_published"):
+            return {"message": "이미 퍼블리시된 작품입니다.", "content_id": content_id}
+        score = data.get("eval_score") or 0
+        if score < 60:
+            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 60점 필요)")
+
+        now = _now()
+        pub_ref.update({
+            "is_published": True,
+            "published_at": now,
+            "updated_at": now,
+        })
+        logger.info(f"Content published manually: {content_id} by {uid}")
+        return {
+            "message": "콘텐츠가 퍼블리시되었습니다.",
+            "content_id": content_id,
+            "published_at": now.isoformat(),
+        }
+
+    # ── 흥행 기대치 평가 ────────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
         """
         AI로 흥행 기대치 평가
@@ -384,11 +418,11 @@ class ContentService:
             message=msg,
         )
 
-    # ── 별점 평가 ─────────────────────────────────────────
+    # ── 별점 평가 ─────────────────────────────────────────────
     def rate_content(self, uid: str, content_id: str, score: int) -> dict:
         """
         별점 평가 (1~5점, 유저-콘텐츠당 1회)
-        ratings/{contentId}/reviews/{uid} 서브컬렉션에 저장
+        ratings/{contentId}/reviews/{uid} 서브콘렉션에 저장
         """
         review_ref = (
             self.db.collection("ratings")
@@ -424,9 +458,9 @@ class ContentService:
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
 
-    # ── 신고 ──────────────────────────────────────────────
+    # ── 신고 ─────────────────────────────────────────────
     def report_content(self, uid: str, content_id: str, reason: str, description: str) -> dict:
-        """신고 접수 — reports 컬렉션에 기록, 관리자 검토 후 처리"""
+        """신고 접수 — reports 콘렉션에 기록, 관리자 검토 후 처리"""
         report_id = str(uuid.uuid4())
         self.db.collection("reports").document(report_id).set({
             "report_id": report_id,
@@ -440,7 +474,7 @@ class ContentService:
         logger.info(f"Report filed: {report_id}, content={content_id}, reason={reason}")
         return {"message": "신고가 접수되었습니다. 검토 후 처리됩니다.", "report_id": report_id}
 
-    # ── 홈화면 연장 (Cloud Scheduler 호출) ────────────────
+    # ── 홈화면 연장 (Cloud Scheduler 호출) ─────────────────
     def extend_trending(self, content_id: str) -> bool:
         """
         매 24시간마다 Cloud Scheduler가 호출
