@@ -5,6 +5,7 @@
 - 신고 처리
 - 콘텐츠 강제 비공개
 - 탈퇴 보류 계정 일괄 실행
+- 일일 통계 롤오버 + 트렌딩 갱신 (Cloud Scheduler)
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.temp_char_service import TempCharService
 from app.services.user_service import UserService
+from app.services.content_service import ContentService
 from app.models.temp_character import TempCharCreateRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -185,3 +187,25 @@ async def execute_pending_withdrawals(
         "processed_uids": processed,
         "error_details": errors,
     }
+
+
+# ── 일일 통계 롤오버 + 트렌딩 갱신 ────────────────────
+
+@router.post("/rotate-daily-stats")
+async def rotate_daily_stats(
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """
+    매일 자정 Cloud Scheduler 호출
+    - plays_today, new_users_today → plays_24h, new_users_24h 로 롤오버
+    - is_trending 콘텐츠 일괄 점검 (활동 기준 충족 시 24h 연장, 미달 시 종료)
+    - featured_until 만료된 콘텐츠 is_featured 해제
+    """
+    db = get_db()
+    svc = ContentService(db)
+    try:
+        result = svc.rotate_daily_stats()
+        return {"message": "Daily stats rotated", **result}
+    except Exception as e:
+        logger.error(f"rotate_daily_stats failed: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")

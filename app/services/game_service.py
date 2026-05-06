@@ -10,7 +10,7 @@ from typing import Optional
 import uuid
 import logging
 
-from google.cloud.firestore import Client
+from google.cloud.firestore import Client, Increment
 
 from app.models.game import (
     GameStartRequest, GameNextRequest, GameChatRequest,
@@ -168,8 +168,8 @@ class GameService:
             choice_text=None,
         )
 
-        # play_count, unique_user_count 증가
-        self._increment_play_stats(uid, content_id)
+        # play_count, unique_user_count 증가 (+ 일일 카운터)
+        self._increment_play_stats(uid, content_id, is_new_session=True)
 
         logger.info(f"New session started: {uid}_{content_id}")
         return {
@@ -275,6 +275,9 @@ class GameService:
                 "layer2_state.choices_history": history[-20:],
                 "updated_at": _now(),
             })
+
+            # 트렌딩 자동 연장용 일일 활동 카운터
+            self._increment_play_stats(uid, req.content_id, is_new_session=False)
 
             self.monitor.log_request(uid, req_type, success=True, content_id=req.content_id)
 
@@ -470,25 +473,44 @@ class GameService:
         except Exception:
             return 0
 
-    def _increment_play_stats(self, uid: str, content_id: str) -> None:
-        """play_count, unique_user_count 증가 (best-effort)"""
+    def _increment_play_stats(
+        self,
+        uid: str,
+        content_id: str,
+        is_new_session: bool = False,
+    ) -> None:
+        """
+        play_count, unique_user_count 누적 증가 (best-effort) + 일일 카운터
+        - plays_today: 매 액션 당 +1 (트렌딩 점수 계산용)
+        - new_users_today: 첫 플레이 유저 +1
+        - 매일 자정 admin 트리거가 today → 24h 로 롤오버
+        """
         try:
             pub_ref = self._content_pub_ref(content_id)
-            pub_data = pub_ref.get().to_dict() or {}
 
-            updates = {"play_count": pub_data.get("play_count", 0) + 1}
-
+            # 첫 플레이 유저 여부 확인 (plays/{content_id}/users/{uid})
             play_ref = (
                 self.db.collection("plays")
                 .document(content_id)
                 .collection("users")
                 .document(uid)
             )
-            if not play_ref.get().exists:
+            is_first_play = not play_ref.get().exists
+            if is_first_play:
                 play_ref.set({"uid": uid, "first_played_at": _now()})
-                updates["unique_user_count"] = pub_data.get("unique_user_count", 0) + 1
 
-            updates["updated_at"] = _now()
+            # Firestore Increment 사용 — 동시성 안전
+            updates = {
+                "plays_today": Increment(1),
+                "updated_at": _now(),
+            }
+
+            if is_new_session:
+                updates["play_count"] = Increment(1)
+            if is_first_play:
+                updates["unique_user_count"] = Increment(1)
+                updates["new_users_today"] = Increment(1)
+
             pub_ref.update(updates)
         except Exception as e:
             logger.warning(f"Play stats update failed: {e}")
