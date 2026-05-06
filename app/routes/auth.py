@@ -19,6 +19,10 @@ class PhoneVerifyRequest(BaseModel):
     phone_number: str
 
 
+class NicknameUpdateRequest(BaseModel):
+    nickname: str
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
 
@@ -35,7 +39,7 @@ async def register(
     """
     Firebase Auth 가입 후 Firestore 프로필 생성
     - X-Forwarded-For (Cloud Run) 또는 client.host로 IP 추출
-    - TrustScoreService로 어뷰징 신뢰 점수 산출
+    - TrustScoreService로 어비징 신뢰 점수 산출
     - 가입은 항상 허용, 보상 자격만 점수에 따라 결정
     """
     # Cloud Run: X-Forwarded-For 헤더에 실제 클라이언트 IP
@@ -83,7 +87,7 @@ async def phone_verify(
     [에러 정책]
     - 이미 인증된 본인 번호(동일 uid 재호출): 409 → 모호한 메시지
     - 타 계정에서 사용 중인 번호: 의도적으로 구분하지 않음
-    - 어뷰징 방지: 실패/성공 모두 동일한 "인증할 수 없는 번호" 메시지
+    - 어비징 방지: 실패/성공 모두 동일한 "인증할 수 없는 번호" 메시지
     """
     svc = get_user_service()
     credit = get_credit_engine()
@@ -92,7 +96,6 @@ async def phone_verify(
         eligible = svc.register_phone(current_user.uid, body.phone_number)
     except ValueError:
         # 이유 노출 없이 모호한 메시지로 통일
-        # "이미 인증된 번호", "타 계정 사용 중" 등 구분 정보 미제공
         raise HTTPException(
             status_code=409,
             detail="인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요.",
@@ -164,6 +167,34 @@ async def exchange_gem_to_coin(
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/nickname")
+async def update_nickname(
+    body: NicknameUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """닉네임 변경 (2~20자, 30일 1회)"""
+    svc = get_user_service()
+    try:
+        return svc.update_nickname(current_user.uid, body.nickname)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+
+@router.post("/adult-verify")
+async def adult_verify(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    성인 인증 완료 처리
+    - 외부 PASS/NICE 인증 SDK 완료 후 앱에서 호출
+    - 현재는 플래그만 업데이트 (실제 외부 검증은 P2 백로그)
+    - 이미 인증된 경우 멱등 처리 (200)
+    """
+    svc = get_user_service()
+    svc.mark_adult_verified(current_user.uid)
+    return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
 
 
 @router.post("/withdraw")

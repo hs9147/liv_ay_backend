@@ -4,8 +4,11 @@
 - 유저 사용량 조회
 - 신고 처리
 - 콘텐츠 강제 비공개
+- 탈퇴 보류 계정 일괄 실행
+- 일일 통계 롤오버 + 트렌딩 갱신 (Cloud Scheduler)
 """
 import logging
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
@@ -18,6 +21,8 @@ from app.core.firebase import get_db
 from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.temp_char_service import TempCharService
+from app.services.user_service import UserService
+from app.services.content_service import ContentService
 from app.models.temp_character import TempCharCreateRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -95,14 +100,14 @@ async def update_report(
     return {"message": f"Report {report_id} → {status}"}
 
 
-# ── 신뢰 점수 / 어뷰징 관리 ──────────────────────────────
+# ── 신뢰 점수 / 어비징 관리 ────────────────────────────
 
 @router.get("/trust/suspicious")
 async def get_suspicious_signups(
     limit: int = 50,
     admin: AuthenticatedUser = Depends(get_admin_user),
 ):
-    """신뢰 점수 낮은 최근 가입 목록 (어드민 검토용)"""
+    """신뢰 점수 낙은 최근 가입 목록 (어드민 검토용)"""
     svc = get_trust_service()
     return {"items": svc.get_suspicious_signups(limit)}
 
@@ -114,7 +119,7 @@ async def restore_eligibility(
 ):
     """
     오탐(False Positive) 수동 복원
-    실제 사람인데 낮은 신뢰 점수로 보상 차단된 경우
+    실제 사람인데 낙은 신뢰 점수로 보상 차단된 경우
     """
     db = get_db()
     svc = get_trust_service()
@@ -131,9 +136,72 @@ async def get_trust_info(
     uid: str,
     admin: AuthenticatedUser = Depends(get_admin_user),
 ):
-    """특정 유저의 신뢰 점수 및 가입 로그 조회"""
+    """특정 유저의 신뢰 점수 예및 가입 로그 조회"""
     db = get_db()
     doc = db.collection("signup_logs").document(uid).get()
     if not doc.exists:
         raise HTTPException(status_code=404, detail="No signup log found")
     return doc.to_dict()
+
+
+# ── 탈퇴 보류 계정 일괄 실행 ───────────────────────────
+
+@router.post("/execute-withdrawals")
+async def execute_pending_withdrawals(
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """
+    탈퇴 보류 24시간 경과 계정 삭제 실행
+    - Cloud Scheduler: 매시간 호출
+    - withdraw_requested_at이 24시간 이상 경과한 계정 일괄 처리
+    """
+    db = get_db()
+    svc = UserService(db)
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    docs = (
+        db.collection("users")
+        .where("withdraw_requested_at", "<=", cutoff)
+        .where("is_withdrawn", "==", False)
+        .get()
+    )
+
+    processed = []
+    errors = []
+    for doc in docs:
+        uid = doc.id
+        try:
+            svc.execute_withdraw(uid)
+            processed.append(uid)
+        except Exception as e:
+            errors.append({"uid": uid, "error": str(e)})
+            logger.error(f"execute_withdraw failed for {uid}: {e}")
+
+    return {
+        "processed": len(processed),
+        "errors": len(errors),
+        "processed_uids": processed,
+        "error_details": errors,
+    }
+
+
+# ── 일일 통계 롤오버 + 트렌딩 갱신 ────────────────────
+
+@router.post("/rotate-daily-stats")
+async def rotate_daily_stats(
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """
+    매일 자정 Cloud Scheduler 호출
+    - plays_today, new_users_today → plays_24h, new_users_24h 로 롤오버
+    - is_trending 콘텐츠 일괄 점검 (활동 기준 충족 시 24h 연장, 미달 시 종료)
+    - featured_until 만료된 콘텐츠 is_featured 해제
+    """
+    db = get_db()
+    svc = ContentService(db)
+    try:
+        result = svc.rotate_daily_stats()
+        return {"message": "Daily stats rotated", **result}
+    except Exception as e:
+        logger.error(f"rotate_daily_stats failed: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")

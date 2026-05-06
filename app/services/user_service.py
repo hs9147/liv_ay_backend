@@ -15,11 +15,6 @@ logger = logging.getLogger(__name__)
 
 
 def _get_request_ip() -> str:
-    """
-    FastAPI request context에서 IP 추출
-    실제 운영: Cloud Run은 X-Forwarded-For 헤더 사용
-    여기서는 서비스 레이어에 IP를 주입받는 구조
-    """
     return "unknown"
 
 WITHDRAW_HOLD_HOURS = 24
@@ -36,7 +31,7 @@ class UserService:
     def _user_ref(self, uid: str):
         return self.db.collection("users").document(uid)
 
-    # ── 첫 계정 판별 ──────────────────────────────────────
+    # ── 첫 계정 판별 ──────────────────────────────────────────
     UNKNOWN_DEVICE = "unknown_device"  # iOS ATT 거부/Android 권한 거부 시 프론트 더미값
 
     def _is_first_account_by_device(self, device_id: str) -> bool:
@@ -94,8 +89,8 @@ class UserService:
     ) -> dict:
         """
         Firebase Auth 가입 후 Firestore 프로필 생성
-        - TrustScoreService로 어뷰징 신뢰 점수 산출
-        - 점수 낮으면 is_reward_eligible=False 강제 (보상 차단)
+        - TrustScoreService로 어비징 신뢰 점수 산출
+        - 점수 낙으면 is_reward_eligible=False 강제 (보상 차단)
         - 가입 자체는 항상 허용
         """
         user_ref = self._user_ref(uid)
@@ -151,7 +146,7 @@ class UserService:
         logger.info(f"User profile created: {uid}")
         return profile
 
-    # ── 프로필 조회 ───────────────────────────────────────
+    # ── 프로필 조회 ─────────────────────────────────────────
     def get_user_profile(self, uid: str) -> dict:
         doc = self._user_ref(uid).get()
         if not doc.exists:
@@ -164,24 +159,37 @@ class UserService:
     def get_user_public(self, uid: str) -> dict:
         """외부 노출용 (민감정보 제외)"""
         data = self.get_user_profile(uid)
+        credits = data.get("credits", {}) or {}
+        sub = data.get("subscription", {}) or {}
+        daily = data.get("daily_status", {}) or {}
+        ad_no_expiry = credits.get("ad_no_expiry")
         return {
             "uid": data["uid"],
             "nickname": data.get("nickname"),
-            "subscription_plan": data.get("subscription", {}).get("plan", "free"),
-            "coin": data.get("credits", {}).get("coin", 0),
-            "gem": data.get("credits", {}).get("gem", 0),
+            "subscription_plan": sub.get("plan", "free"),
+            "subscription_expires_at": sub.get("expires_at").isoformat()
+                if isinstance(sub.get("expires_at"), datetime) else None,
+            "coin": credits.get("coin", 0),
+            "gem": credits.get("gem", 0),
+            "ad_no_expiry": ad_no_expiry.isoformat()
+                if isinstance(ad_no_expiry, datetime) else None,
+            "ad_watch_count": daily.get("ad_watch_count", 0),
             "is_adult_verified": data.get("is_adult_verified", False),
             "is_reward_eligible": data.get("is_reward_eligible", False),
+            "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
+                if isinstance(data.get("withdraw_requested_at"), datetime) else None,
+            "nickname_changed_at": data.get("nickname_changed_at").isoformat()
+                if isinstance(data.get("nickname_changed_at"), datetime) else None,
         }
 
-    # ── 전화번호 정규화 ──────────────────────────────────
+    # ── 전화번호 정규화 ───────────────────────────────────
     @staticmethod
     def normalize_phone(phone: str) -> str:
         """
         전화번호 E.164 정규화
         - "+821012345678" → "+821012345678" (그대로)
         - "01012345678"   → "+821012345678" (한국 번호 자동 변환)
-        - 공백/하이픈 제거
+        - 공백/하이피 제거
         규칙: DB는 항상 E.164(+국가코드) 형식으로 저장
         → 010 vs +8210 중복 가입 방지
         """
@@ -194,7 +202,7 @@ class UserService:
             return "+" + phone
         return phone  # 알 수 없는 포맷은 그대로 저장
 
-    # ── 전화번호 등록 + 보상 자격 확정 ───────────────────
+    # ── 전화번호 등록 + 보상 자격 확정 ─────────────────────
     def register_phone(self, uid: str, phone_number: str) -> bool:
         """
         전화번호 인증 완료 후 저장
@@ -210,13 +218,12 @@ class UserService:
         if data.get("phone_number"):
             raise ValueError("Phone number already registered")
 
-        # 전화번호 저장 전에 판별 (저장 후엔 본인도 카운트되므로)
+        # 전화번호 저장 전에 판별 (저장 후에는 본인도 카운트되므로)
         by_phone = self._is_first_account_by_phone(normalized)
         by_device = self._is_first_account_by_device(data.get("device_id"))
         first_account = by_phone or by_device
 
         # 신뢰 점수도 함께 검사 — 둘 다 통과해야 보상 자격
-        # (가입 시 낮은 신뢰 점수로 이미 false인 경우 유지)
         current_eligible = data.get("is_reward_eligible", False)
         eligible = first_account and current_eligible
 
@@ -234,7 +241,43 @@ class UserService:
         )
         return eligible
 
-    # ── 탈퇴 요청 ─────────────────────────────────────────
+    # ── 니네임 변경 ─────────────────────────────────────────
+    def update_nickname(self, uid: str, new_nickname: str) -> dict:
+        """닉네임 변경 (30일 1회 제한, 2~20자)"""
+        nickname = new_nickname.strip()
+        if len(nickname) < 2 or len(nickname) > 20:
+            raise ValueError("닉네임은 2~20자 이내여야 합니다.")
+
+        user_ref = self._user_ref(uid)
+        data = user_ref.get().to_dict() or {}
+
+        last_changed = data.get("nickname_changed_at")
+        if last_changed and isinstance(last_changed, datetime):
+            if (_now() - last_changed) < timedelta(days=30):
+                days_left = 30 - (_now() - last_changed).days
+                raise ValueError(
+                    f"닉네임은 30일에 1회만 변경 가능합니다. ({days_left}일 후 변경 가능)"
+                )
+
+        user_ref.update({
+            "nickname": nickname,
+            "nickname_changed_at": _now(),
+            "updated_at": _now(),
+        })
+        logger.info(f"Nickname updated: {uid} → {nickname}")
+        return {"message": "닉네임이 변경되었습니다.", "nickname": nickname}
+
+    # ── 성인 인증 ───────────────────────────────────────────
+    def mark_adult_verified(self, uid: str) -> None:
+        """성인 인증 완료 표시"""
+        self._user_ref(uid).update({
+            "is_adult_verified": True,
+            "adult_verified_at": _now(),
+            "updated_at": _now(),
+        })
+        logger.info(f"Adult verified: {uid}")
+
+    # ── 탈퇴 요청 ───────────────────────────────────────────
     def request_withdraw(self, uid: str) -> dict:
         """탈퇴 요청 → 24시간 보류"""
         user_ref = self._user_ref(uid)
