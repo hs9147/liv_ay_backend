@@ -25,12 +25,12 @@ async def list_contents(
     featured: bool = Query(default=False),
     trending: bool = Query(default=False),
     adult: bool = Query(default=False),
+    q: Optional[str] = Query(default=None, description="키워드 검색 (제목/시놉시스 포함 여부)"),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 목록 조회"""
+    """콘텐츠 목록 조회. q 파라미터로 제목·시놉시스 키워드 검색 가능."""
     svc = get_content_service()
 
-    # 성인 콘텐츠 요청 시 인증 확인
     include_adult = False
     if adult:
         db = get_db()
@@ -45,6 +45,7 @@ async def list_contents(
         featured_only=featured,
         trending_only=trending,
         include_adult=include_adult,
+        search_q=q,
     )
 
 
