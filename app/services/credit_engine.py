@@ -36,7 +36,7 @@ REWARD_COINS = {
     TransactionType.VIRAL_CONTENT_REWARD: 200,
 }
 
-MAX_AD_PER_DAY = 5
+MAX_AD_PER_DAY = 3
 
 
 def _now() -> datetime:
@@ -136,7 +136,7 @@ class CreditEngine:
 
         now = _now()
         transaction.update(user_ref, {
-            "credits.gem": new_balance,
+            "gem_balance": new_balance,
             "updated_at": now,
         })
 
@@ -147,7 +147,7 @@ class CreditEngine:
             "type": tx_type.value,
             "currency": CurrencyType.GEM.value,
             "amount": amount,
-            "balance_after": new_balance,
+            "gem_balance": new_balance,
             "content_id": content_id,
             "created_at": now,
         }
@@ -155,15 +155,14 @@ class CreditEngine:
         return tx_data
 
     # ── 내부: 출석 코인 (TOCTOU 방지 — 중복 체크/업데이트 원자 처리) ──
-    @firestore.transactional
     def _apply_daily_coin(
         self,
         transaction: FSTransaction,
         uid: str,
     ) -> dict:
         user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
-
+        snapshot = next(transaction.get(user_ref), None)
+        
         if not snapshot.exists:
             raise ValueError(f"User {uid} not found")
 
@@ -179,7 +178,7 @@ class CreditEngine:
         now = _now()
 
         transaction.update(user_ref, {
-            "credits.coin": new_balance,
+            "coin_balance": new_balance,
             "daily_status.last_daily_coin": now,
             "updated_at": now,
         })
@@ -191,7 +190,7 @@ class CreditEngine:
             "type": TransactionType.DAILY_COIN.value,
             "currency": CurrencyType.COIN.value,
             "amount": amount,
-            "balance_after": new_balance,
+            "coin_balance": new_balance,
             "expires_at": now + COIN_TTL[TransactionType.DAILY_COIN],
             "created_at": now,
         }
@@ -199,14 +198,13 @@ class CreditEngine:
         return tx_data
 
     # ── 내부: 광고 코인 (TOCTOU 방지) ────────────────────
-    @firestore.transactional
     def _apply_ad_coin(
         self,
         transaction: FSTransaction,
         uid: str,
     ) -> dict:
         user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
+        snapshot = next(transaction.get(user_ref), None)
 
         if not snapshot.exists:
             raise ValueError(f"User {uid} not found")
@@ -226,7 +224,7 @@ class CreditEngine:
         now = _now()
 
         transaction.update(user_ref, {
-            "credits.coin": new_balance,
+            "coin_balance": new_balance,
             "daily_status.ad_watch_count": count + 1,
             "daily_status.last_ad_watch_date": today,
             "updated_at": now,
@@ -239,7 +237,7 @@ class CreditEngine:
             "type": TransactionType.AD_WATCH.value,
             "currency": CurrencyType.COIN.value,
             "amount": amount,
-            "balance_after": new_balance,
+            "coin_balance": new_balance,
             "expires_at": now + COIN_TTL[TransactionType.AD_WATCH],
             "created_at": now,
         }
@@ -247,7 +245,6 @@ class CreditEngine:
         return tx_data
 
     # ── 내부: 보석→코인 교환 (단일 트랜잭션) ─────────────
-    @firestore.transactional
     def _apply_gem_to_coin(
         self,
         transaction: FSTransaction,
@@ -256,7 +253,7 @@ class CreditEngine:
     ) -> dict:
         RATE = 50
         user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
+        snapshot = transaction.get(user_ref)
 
         if not snapshot.exists:
             raise ValueError(f"User {uid} not found")
@@ -274,8 +271,8 @@ class CreditEngine:
         new_coin = current_coin + gem_amount * RATE
 
         transaction.update(user_ref, {
-            "credits.gem": new_gem,
-            "credits.coin": new_coin,
+            "gem_balance": new_gem,
+            "coin_balance": new_coin,
             "updated_at": now,
         })
 
@@ -297,7 +294,7 @@ class CreditEngine:
             "type": TransactionType.GEM_TO_COIN.value,
             "currency": CurrencyType.COIN.value,
             "amount": gem_amount * RATE,
-            "balance_after": new_coin,
+            "coin_balance": new_coin,
             "created_at": now,
         }
         transaction.set(coin_tx_ref, coin_tx_data)

@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     vertex_ai_location: str = Field(default="asia-northeast3", env="VERTEX_AI_LOCATION")
 
     # Image Generation
-    image_provider: str = Field(default="replicate", env="IMAGE_PROVIDER")
+    image_provider: str = Field(default="sdwebui", env="IMAGE_PROVIDER")
+    local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
     replicate_model_id: str = Field(

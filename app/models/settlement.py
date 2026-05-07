@@ -97,21 +97,21 @@ PRODUCTS = [
         "product_id": "gem_1_1100",
         "label": "1보석 + 1시간 광고 끄기",
         "price_krw": 1100,
-        "gem": 1,
+        "gem_amount": 1,
         "ad_off_hours": 1,
     },
     {
         "product_id": "gem_6_5500",
         "label": "6보석 + 24시간 광고 끄기",
         "price_krw": 5500,
-        "gem": 6,
+        "gem_amount": 6,
         "ad_off_hours": 24,
     },
     {
         "product_id": "gem_30_22000",
         "label": "30보석 + 7일 광고 끄기",
         "price_krw": 22000,
-        "gem": 30,
+        "gem_amount": 30,
         "ad_off_hours": 168,
     },
     {
@@ -119,7 +119,7 @@ PRODUCTS = [
         "label": "프로 구독 (월 29,000원 / 첫달 22,000원)",
         "price_krw": 29000,
         "first_month_price_krw": 22000,
-        "gem_monthly": 60,
+        "gem_amount": 60,
         "ad_off_hours": 0,
     },
 ]

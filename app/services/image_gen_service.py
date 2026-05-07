@@ -1,6 +1,6 @@
 """
 이미지 생성 서비스
-- 단계별 이미지 제공자 전환: Replicate(개발) → Fal.ai(초기운영) → HuggingFace(운영)
+- 단계별 이미지 제공자 전환: Local Server(개발) → Replicate 또는 Fal.ai(초기운영) → HuggingFace(운영)
 - 1보석 선차감 → 생성 → 실패 시 100% 환불
 - 생성된 이미지 WebP 변환 후 Cloud Storage + CDN 저장
 - 캐릭터 이미지: 배경 투명, contents_private에 캐싱
@@ -10,6 +10,8 @@ import io
 import uuid
 import logging
 import httpx
+import base64
+from pathlib import Path
 from typing import Optional
 
 from google.cloud.firestore import Client
@@ -179,7 +181,9 @@ class ImageGenService:
         w = ANIMAGINE_WIDTH if target == ImageTarget.CHARACTER else BG_WIDTH
         h = ANIMAGINE_HEIGHT if target == ImageTarget.CHARACTER else BG_HEIGHT
 
-        if provider == "replicate":
+        if provider == "sdwebui":
+            return await self._call_sd_webui(positive, negative, w, h)
+        elif provider == "replicate":
             return await self._call_replicate(positive, negative, w, h)
         elif provider == "fal":
             return await self._call_fal(positive, negative, w, h)
@@ -188,11 +192,56 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
+async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
+    """SD WebUI — 로컬 API 호출 및 URL 반환 (Replicate 인터페이스와 통일)"""
+    
+    # 1. 저장 경로 설정 (프로젝트 루트의 'static/generated' 폴더)
+    upload_dir = Path("static/generated")
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    async with httpx.AsyncClient(timeout=60) as client:
+        # 2. SD WebUI 표준 API 페이로드
+        payload = {
+            "prompt": positive,
+            "negative_prompt": negative,
+            "width": int(w),
+            "height": int(h),
+            "steps": 20,
+            "cfg_scale": 7.0,
+            "sampler_name": "DPM++ 2M Karras",  # Replicate와 동일한 스케줄러 설정
+        }
+
+        # 3. API 호출 (endpoint 주의: /sdapi/v1/txt2img)
+        resp = await client.post(
+            f"{settings.local_api_url}/sdapi/v1/txt2img",
+            json=payload
+        )
+        
+        # 400 Bad Request 등 에러 발생 시 상세 로깅
+        if resp.status_code != 200:
+            print(f"SD WebUI Error: {resp.text}")
+        resp.raise_for_status()
+
+        data = resp.json()
+
+        # 4. Base64 이미지 추출 및 파일 저장
+        # SD WebUI는 'images' 키에 base64 문자열 리스트를 반환합니다.
+        image_base64 = data["images"][0]
+        
+        file_name = f"{uuid.uuid4()}.png"
+        file_path = upload_dir / file_name
+        
+        with open(file_path, "wb") as f:
+            f.write(base64.b64decode(image_base64))
+
+        # 5. Replicate와 동일하게 최종 접근 가능한 URL 문자열 반환
+        # settings.base_url은 'http://localhost:8000' 형태여야 함
+        return f"{settings.base_url}/static/generated/{file_name}"
+    
     async def _call_replicate(self, positive: str, negative: str, w: int, h: int) -> str:
-        """Replicate — Animagine XL 3.1 (개발 단계)"""
+        """Replicate — Animagine XL 3.1 (초기 운영 단계 검토)"""
         if not settings.replicate_api_token:
-            logger.warning("REPLICATE_API_TOKEN not set — returning mock image")
-            return "https://via.placeholder.com/832x1216.png?text=Mock+Character"
+            raise ValueError("REPLICATE_API_TOKEN not configured")
 
         import replicate
         client = replicate.Client(api_token=settings.replicate_api_token)
@@ -215,7 +264,7 @@ class ImageGenService:
         return str(output)
 
     async def _call_fal(self, positive: str, negative: str, w: int, h: int) -> str:
-        """Fal.ai — 초기 운영 단계"""
+        """Fal.ai — 초기 운영 단계 검토"""
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
 
