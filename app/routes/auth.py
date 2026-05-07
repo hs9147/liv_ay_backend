@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional
+from datetime import datetime, timezone
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
@@ -23,6 +24,10 @@ class NicknameUpdateRequest(BaseModel):
     nickname: str
 
 
+class FCMTokenRequest(BaseModel):
+    token: str
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
 
@@ -42,7 +47,6 @@ async def register(
     - TrustScoreService로 어비징 신뢰 점수 산출
     - 가입은 항상 허용, 보상 자격만 점수에 따라 결정
     """
-    # Cloud Run: X-Forwarded-For 헤더에 실제 클라이언트 IP
     forwarded = request.headers.get("X-Forwarded-For")
     signup_ip = forwarded.split(",")[0].strip() if forwarded else (
         request.client.host if request.client else None
@@ -95,7 +99,6 @@ async def phone_verify(
     try:
         eligible = svc.register_phone(current_user.uid, body.phone_number)
     except ValueError:
-        # 이유 노출 없이 모호한 메시지로 통일
         raise HTTPException(
             status_code=409,
             detail="인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요.",
@@ -110,7 +113,7 @@ async def phone_verify(
                 "reward_granted": True,
             }
         except ValueError:
-            pass  # 중복 호출 방어 (보상은 이미 지급됨)
+            pass
 
     return {
         "message": "전화번호 인증이 완료되었습니다.",
@@ -195,6 +198,26 @@ async def adult_verify(
     svc = get_user_service()
     svc.mark_adult_verified(current_user.uid)
     return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
+
+
+@router.post("/fcm-token")
+async def register_fcm_token(
+    body: FCMTokenRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    FCM 푸시 알림 토큰 등록/갱신
+    - 로그인 직후 또는 토큰 갱신 시 앱에서 호출
+    - users/{uid}.fcm_token 에 저장
+    """
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    db.collection("users").document(current_user.uid).update({
+        "fcm_token": body.token,
+        "fcm_token_updated_at": now,
+        "updated_at": now,
+    })
+    return {"message": "FCM token registered"}
 
 
 @router.post("/withdraw")
