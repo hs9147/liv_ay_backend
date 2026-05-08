@@ -7,6 +7,8 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.services.user_service import UserService
 from app.services.credit_engine import CreditEngine
+from app.models.transaction import TransactionType, CurrencyType
+
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

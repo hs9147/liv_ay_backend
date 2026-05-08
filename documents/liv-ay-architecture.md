@@ -522,12 +522,12 @@ Stream<List<Map<String, dynamic>>> watchFeaturedContents() {
 ---
 
 #### POST /auth/ad-watch
-> 광고 시청 완료 후 호출. 20코인. 하루 최대 5회. 유효기간 72시간.
+> 광고 시청 완료 후 호출. 20코인. 하루 최대 3회. 유효기간 24시간.
 
 **Response 200**
 ```json
 {
-  "message": "20코인이 지급되었습니다. (유효기간 72시간)",
+  "message": "20코인이 지급되었습니다. (유효기간 24시간)",
   "coin_balance": 170
 }
 ```
@@ -1099,7 +1099,7 @@ Stack(
 | 경로 | 코인 | 유효기간 | API |
 |------|------|---------|-----|
 | 매일 출석 | 50 | 24시간 | POST /auth/daily-coin |
-| 광고 시청 | 20 | 72시간 | POST /auth/ad-watch |
+| 광고 시청 | 20 | 24시간 | POST /auth/ad-watch |
 | 전화번호 인증 | 50 | 영구 | POST /auth/phone-verify |
 | 첫 콘텐츠 게시 | 100 | 영구 | 자동 지급 |
 | 흥행 기대치 90점+ | 200 | 영구 | 자동 지급 |

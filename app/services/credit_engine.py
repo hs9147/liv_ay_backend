@@ -9,7 +9,7 @@ from typing import Optional
 import uuid
 import logging
 
-from google.cloud.firestore import Client, Transaction as FSTransaction
+from google.cloud.firestore import Client, DocumentReference, Transaction as FSTransaction
 from google.cloud import firestore
 
 from app.models.transaction import TransactionType, CurrencyType
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 # ── 코인 유효기간 ────────────────────────────────────────
 COIN_TTL = {
     TransactionType.DAILY_COIN:           timedelta(hours=24),
-    TransactionType.AD_WATCH:             timedelta(hours=72),
+    TransactionType.AD_WATCH:             timedelta(hours=24),
     TransactionType.PHONE_VERIFY_REWARD:  None,  # 영구
     TransactionType.FIRST_CONTENT_REWARD: None,  # 영구
     TransactionType.VIRAL_CONTENT_REWARD: None,  # 영구
@@ -154,96 +154,6 @@ class CreditEngine:
         transaction.set(tx_ref, tx_data)
         return tx_data
 
-    # ── 내부: 출석 코인 (TOCTOU 방지 — 중복 체크/업데이트 원자 처리) ──
-    def _apply_daily_coin(
-        self,
-        transaction: FSTransaction,
-        uid: str,
-    ) -> dict:
-        user_ref = self._user_ref(uid)
-        snapshot = next(transaction.get(user_ref), None)
-        
-        if not snapshot.exists:
-            raise ValueError(f"User {uid} not found")
-
-        data = snapshot.to_dict()
-        last = data.get("daily_status", {}).get("last_daily_coin")
-        if last and isinstance(last, datetime):
-            if (_now() - last) < timedelta(hours=24):
-                raise ValueError("Daily coin already claimed")
-
-        current = data.get("credits", {}).get("coin", 0)
-        amount = REWARD_COINS[TransactionType.DAILY_COIN]
-        new_balance = current + amount
-        now = _now()
-
-        transaction.update(user_ref, {
-            "coin_balance": new_balance,
-            "daily_status.last_daily_coin": now,
-            "updated_at": now,
-        })
-
-        tx_ref = self._tx_ref()
-        tx_data = {
-            "tx_id": tx_ref.id,
-            "uid": uid,
-            "type": TransactionType.DAILY_COIN.value,
-            "currency": CurrencyType.COIN.value,
-            "amount": amount,
-            "coin_balance": new_balance,
-            "expires_at": now + COIN_TTL[TransactionType.DAILY_COIN],
-            "created_at": now,
-        }
-        transaction.set(tx_ref, tx_data)
-        return tx_data
-
-    # ── 내부: 광고 코인 (TOCTOU 방지) ────────────────────
-    def _apply_ad_coin(
-        self,
-        transaction: FSTransaction,
-        uid: str,
-    ) -> dict:
-        user_ref = self._user_ref(uid)
-        snapshot = next(transaction.get(user_ref), None)
-
-        if not snapshot.exists:
-            raise ValueError(f"User {uid} not found")
-
-        data = snapshot.to_dict()
-        daily = data.get("daily_status", {})
-        today = _today_str()
-        last_date = daily.get("last_ad_watch_date", "")
-        count = daily.get("ad_watch_count", 0) if last_date == today else 0
-
-        if count >= MAX_AD_PER_DAY:
-            raise ValueError(f"Max ad watch limit ({MAX_AD_PER_DAY}) reached today")
-
-        current = data.get("credits", {}).get("coin", 0)
-        amount = REWARD_COINS[TransactionType.AD_WATCH]
-        new_balance = current + amount
-        now = _now()
-
-        transaction.update(user_ref, {
-            "coin_balance": new_balance,
-            "daily_status.ad_watch_count": count + 1,
-            "daily_status.last_ad_watch_date": today,
-            "updated_at": now,
-        })
-
-        tx_ref = self._tx_ref()
-        tx_data = {
-            "tx_id": tx_ref.id,
-            "uid": uid,
-            "type": TransactionType.AD_WATCH.value,
-            "currency": CurrencyType.COIN.value,
-            "amount": amount,
-            "coin_balance": new_balance,
-            "expires_at": now + COIN_TTL[TransactionType.AD_WATCH],
-            "created_at": now,
-        }
-        transaction.set(tx_ref, tx_data)
-        return tx_data
-
     # ── 내부: 보석→코인 교환 (단일 트랜잭션) ─────────────
     def _apply_gem_to_coin(
         self,
@@ -305,14 +215,101 @@ class CreditEngine:
     def grant_daily_coin(self, uid: str) -> dict:
         """매일 50코인 (모든 계정, 24시간 1회, 유효기간 24시간)"""
         transaction = self.db.transaction()
-        result = self._apply_daily_coin(transaction, uid)
+        user_ref = self._user_ref(uid)
+        tx_ref = self._tx_ref()
+        now = _now()
+
+        # ── 내부 Closure 패턴 적용: 출석 코인 (TOCTOU 방지 — 중복 체크/업데이트 원자 처리) ──
+        @firestore.transactional
+        def _apply_daily_coin(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            last = data.get("daily_status", {}).get("last_daily_coin")
+            if last and isinstance(last, datetime):
+                if (_now() - last) < timedelta(hours=24):
+                    raise ValueError("Daily coin already claimed")
+
+            current = data.get("credits", {}).get("coin", 0)
+            amount = REWARD_COINS[TransactionType.DAILY_COIN]
+            new_balance = current + amount
+
+            transaction.update(user_ref, {
+                "credits.coin": new_balance,
+                "daily_status.last_daily_coin": now,
+                "updated_at": now,
+            })
+
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.DAILY_COIN.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "expires_at": now + COIN_TTL[TransactionType.DAILY_COIN],
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        result = _apply_daily_coin(transaction)
         logger.info(f"Daily coin granted: {uid}")
         return result
 
     def grant_ad_coin(self, uid: str) -> dict:
-        """광고 시청 20코인 (모든 계정, 하루 5회, 유효기간 72시간)"""
+        """광고 시청 20코인 (모든 계정, 하루 3회, 유효기간 24시간)"""
         transaction = self.db.transaction()
-        result = self._apply_ad_coin(transaction, uid)
+        user_ref = self._user_ref(uid)
+        tx_ref = self._tx_ref()
+        now = _now()
+
+        # ── 내부 Closure 패턴 적용: 광고 코인 (TOCTOU 방지) ────────────────────
+        @firestore.transactional
+        def _apply_ad_coin(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            daily = data.get("daily_status", {})
+            today = _today_str()
+            last_date = daily.get("last_ad_watch_date", "")
+            count = daily.get("ad_watch_count", 0) if last_date == today else 0
+
+            if count >= MAX_AD_PER_DAY:
+                raise ValueError(f"Max ad watch limit ({MAX_AD_PER_DAY}) reached today")
+
+            current = data.get("credits", {}).get("coin", 0)
+            amount = REWARD_COINS[TransactionType.AD_WATCH]
+            new_balance = current + amount
+
+
+            transaction.update(user_ref, {
+                "coin_balance": new_balance,
+                "daily_status.ad_watch_count": count + 1,
+                "daily_status.last_ad_watch_date": today,
+                "updated_at": now,
+            })
+
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.AD_WATCH.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "coin_balance": new_balance,
+                "expires_at": now + COIN_TTL[TransactionType.AD_WATCH],
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        result = self._apply_ad_coin(transaction)
         logger.info(f"Ad coin granted: {uid}")
         return result
 
