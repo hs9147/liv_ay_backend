@@ -309,7 +309,7 @@ class CreditEngine:
             transaction.set(tx_ref, tx_data)
             return tx_data
 
-        result = self._apply_ad_coin(transaction)
+        result = _apply_ad_coin(transaction)
         logger.info(f"Ad coin granted: {uid}")
         return result
 

@@ -24,10 +24,10 @@ COST_KRW = {
 
 # ── 유저별 일일 한도 ──────────────────────────────────────
 USER_DAILY_LIMIT = {
-    RequestType.GAME_NEXT:    100,   # 하루 100회
-    RequestType.IMAGE_GEN:    20,    # 하루 20회
-    RequestType.CONTENT_EVAL: 10,    # 하루 10회
-    RequestType.CHAT:         50,    # 하루 50회
+    RequestType.GAME_NEXT:    1000,   # 하루 100회
+    RequestType.IMAGE_GEN:    1000,    # 하루 20회
+    RequestType.CONTENT_EVAL: 1000,    # 하루 10회
+    RequestType.CHAT:         1000,    # 하루 50회
 }
 
 # ── 서버 전체 일일 예산 캡 ────────────────────────────────

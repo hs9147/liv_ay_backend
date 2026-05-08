@@ -137,44 +137,6 @@ class MonitorService:
         except Exception as e:
             logger.warning(f"Budget update failed: {e}")
 
-    # ── 유저 일일 한도 ────────────────────────────────────
-    @firestore.transactional
-    def _txn_check_user(
-        self,
-        transaction,
-        usage_ref,
-        today: str,
-        uid: str,
-        request_type: RequestType,
-    ) -> None:
-        snap = usage_ref.get(transaction=transaction)
-        field = _COUNT_FIELD[request_type]
-        limit = USER_DAILY_LIMIT[request_type]
-
-        if snap.exists:
-            count = snap.to_dict().get(field, 0)
-        else:
-            count = 0
-
-        if count >= limit:
-            raise ValueError(
-                f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
-            )
-
-        # 카운터 증가
-        if snap.exists:
-            transaction.update(usage_ref, {field: firestore.Increment(1)})
-        else:
-            transaction.set(usage_ref, {
-                "uid": uid,
-                "date": today,
-                "game_next_count": 0,
-                "image_gen_count": 0,
-                "content_eval_count": 0,
-                "chat_count": 0,
-                field: 1,
-            })
-
     def _check_and_increment_user(
         self, uid: str, today: str, request_type: RequestType
     ) -> None:
@@ -185,7 +147,39 @@ class MonitorService:
             .document(uid)
         )
         transaction = self.db.transaction()
-        self._txn_check_user(transaction, usage_ref, today, uid, request_type)
+
+        # ── 유저 일일 한도 ────────────────────────────────────
+        @firestore.transactional
+        def _txn_check_user(transaction) -> None:
+            snap = usage_ref.get(transaction=transaction)
+            field = _COUNT_FIELD[request_type]
+            limit = USER_DAILY_LIMIT[request_type]
+
+            if snap.exists:
+                count = snap.to_dict().get(field, 0)
+            else:
+                count = 0
+
+            if count >= limit:
+                raise ValueError(
+                    f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
+                )
+
+            # 카운터 증가
+            if snap.exists:
+                transaction.update(usage_ref, {field: firestore.Increment(1)})
+            else:
+                transaction.set(usage_ref, {
+                    "uid": uid,
+                    "date": today,
+                    "game_next_count": 0,
+                    "image_gen_count": 0,
+                    "content_eval_count": 0,
+                    "chat_count": 0,
+                    field: 1,
+                })
+
+        _txn_check_user(transaction)
 
     # ── 관리자용 현황 조회 ────────────────────────────────
     def get_server_status(self, today: Optional[str] = None) -> dict:

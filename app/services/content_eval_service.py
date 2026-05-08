@@ -108,7 +108,7 @@ class ContentEvalService:
         def clamp(val: Optional[int], max_val: int = 25) -> int:
             if val is None:
                 return 0
-            return max(0, min(int(val), max_val))
+            return int(val) # max(0, min(int(val), max_val)) # 점수 범위 클램프 (0~25)
 
         return {
             "originality":      clamp(data.get("originality")),

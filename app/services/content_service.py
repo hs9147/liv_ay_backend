@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # ── 상수 ─────────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
-EVAL_COOLDOWN_HOURS = 1
+EVAL_COOLDOWN_HOURS = 0 # 1시간 재평가 쿨다운 (테스트용 0시간)
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
