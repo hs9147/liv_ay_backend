@@ -62,154 +62,6 @@ class CreditEngine:
         if not user_data.get("is_reward_eligible", False):
             raise ValueError("Not eligible: reward is only for first account per device/phone")
 
-    # ── 내부: 코인 증감 ──────────────────────────────────
-    @firestore.transactional
-    def _apply_coin(
-        self,
-        transaction: FSTransaction,
-        uid: str,
-        amount: int,
-        tx_type: TransactionType,
-        content_id: Optional[str] = None,
-        consumer_uid: Optional[str] = None,
-    ) -> dict:
-        user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
-
-        if not snapshot.exists:
-            raise ValueError(f"User {uid} not found")
-
-        data = snapshot.to_dict()
-        current = data.get("credits", {}).get("coin", 0)
-        new_balance = current + amount
-
-        if new_balance < 0:
-            raise ValueError("Insufficient coin balance")
-
-        now = _now()
-        ttl = COIN_TTL.get(tx_type)
-        expires_at = (now + ttl) if ttl else None
-
-        transaction.update(user_ref, {
-            "credits.coin": new_balance,
-            "updated_at": now,
-        })
-
-        tx_ref = self._tx_ref()
-        tx_data = {
-            "tx_id": tx_ref.id,
-            "uid": uid,
-            "type": tx_type.value,
-            "currency": CurrencyType.COIN.value,
-            "amount": amount,
-            "balance_after": new_balance,
-            "content_id": content_id,
-            "consumer_uid": consumer_uid,
-            "expires_at": expires_at,
-            "created_at": now,
-        }
-        transaction.set(tx_ref, tx_data)
-        return tx_data
-
-    # ── 내부: 보석 증감 ──────────────────────────────────
-    @firestore.transactional
-    def _apply_gem(
-        self,
-        transaction: FSTransaction,
-        uid: str,
-        amount: int,
-        tx_type: TransactionType,
-        content_id: Optional[str] = None,
-    ) -> dict:
-        user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
-
-        if not snapshot.exists:
-            raise ValueError(f"User {uid} not found")
-
-        data = snapshot.to_dict()
-        current = data.get("credits", {}).get("gem", 0)
-        new_balance = current + amount
-
-        if new_balance < 0:
-            raise ValueError("Insufficient gem balance")
-
-        now = _now()
-        transaction.update(user_ref, {
-            "gem_balance": new_balance,
-            "updated_at": now,
-        })
-
-        tx_ref = self._tx_ref()
-        tx_data = {
-            "tx_id": tx_ref.id,
-            "uid": uid,
-            "type": tx_type.value,
-            "currency": CurrencyType.GEM.value,
-            "amount": amount,
-            "gem_balance": new_balance,
-            "content_id": content_id,
-            "created_at": now,
-        }
-        transaction.set(tx_ref, tx_data)
-        return tx_data
-
-    # ── 내부: 보석→코인 교환 (단일 트랜잭션) ─────────────
-    def _apply_gem_to_coin(
-        self,
-        transaction: FSTransaction,
-        uid: str,
-        gem_amount: int,
-    ) -> dict:
-        RATE = 50
-        user_ref = self._user_ref(uid)
-        snapshot = transaction.get(user_ref)
-
-        if not snapshot.exists:
-            raise ValueError(f"User {uid} not found")
-
-        data = snapshot.to_dict()
-        credits = data.get("credits", {})
-        current_gem = credits.get("gem", 0)
-        current_coin = credits.get("coin", 0)
-
-        if current_gem < gem_amount:
-            raise ValueError("Insufficient gem balance")
-
-        now = _now()
-        new_gem = current_gem - gem_amount
-        new_coin = current_coin + gem_amount * RATE
-
-        transaction.update(user_ref, {
-            "gem_balance": new_gem,
-            "coin_balance": new_coin,
-            "updated_at": now,
-        })
-
-        gem_tx_ref = self._tx_ref()
-        transaction.set(gem_tx_ref, {
-            "tx_id": gem_tx_ref.id,
-            "uid": uid,
-            "type": TransactionType.GEM_TO_COIN.value,
-            "currency": CurrencyType.GEM.value,
-            "amount": -gem_amount,
-            "balance_after": new_gem,
-            "created_at": now,
-        })
-
-        coin_tx_ref = self._tx_ref()
-        coin_tx_data = {
-            "tx_id": coin_tx_ref.id,
-            "uid": uid,
-            "type": TransactionType.GEM_TO_COIN.value,
-            "currency": CurrencyType.COIN.value,
-            "amount": gem_amount * RATE,
-            "coin_balance": new_coin,
-            "created_at": now,
-        }
-        transaction.set(coin_tx_ref, coin_tx_data)
-        return coin_tx_data
-
     # ── 공개 API: 출석 (모든 계정) ───────────────────────
 
     def grant_daily_coin(self, uid: str) -> dict:
@@ -381,24 +233,145 @@ class CreditEngine:
     def gem_to_coin(self, uid: str, gem_amount: int) -> dict:
         """보석 → 코인 교환 (1보석 = 50코인, 단일 트랜잭션)"""
         transaction = self.db.transaction()
-        return self._apply_gem_to_coin(transaction, uid, gem_amount)
+        user_ref = self._user_ref(uid)
+        snapshot = transaction.get(user_ref)
+        now = _now()
+        gem_tx_ref = self._tx_ref()
+        coin_tx_ref = self._tx_ref()
 
-    def spend_coin(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
-        """코인 지출"""
-        transaction = self.db.transaction()
-        return self._apply_coin(transaction, uid, amount=-amount, tx_type=tx_type, content_id=content_id)
+        # ── 내부: 보석→코인 교환 (단일 트랜잭션) ─────────────
+        def _apply_gem_to_coin(transaction: FSTransaction) -> dict:
+            RATE = 50
 
-    def refund_coin(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
-        """코인 환불"""
-        transaction = self.db.transaction()
-        return self._apply_coin(transaction, uid, amount=amount, tx_type=tx_type, content_id=content_id)
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
 
-    def spend_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
-        """보석 지출"""
-        transaction = self.db.transaction()
-        return self._apply_gem(transaction, uid, amount=-amount, tx_type=tx_type, content_id=content_id)
+            data = snapshot.to_dict()
+            credits = data.get("credits", {})
+            current_gem = credits.get("gem", 0)
+            current_coin = credits.get("coin", 0)
 
-    def refund_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
-        """보석 환불 (이미지 생성 실패 등)"""
+            if current_gem < gem_amount:
+                raise ValueError("Insufficient gem balance")
+
+            new_gem = current_gem - gem_amount
+            new_coin = current_coin + gem_amount * RATE
+
+            transaction.update(user_ref, {
+                "gem_balance": new_gem,
+                "coin_balance": new_coin,
+                "updated_at": now,
+            })
+
+            transaction.set(gem_tx_ref, {
+                "tx_id": gem_tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.GEM_TO_COIN.value,
+                "currency": CurrencyType.GEM.value,
+                "amount": -gem_amount,
+                "balance_after": new_gem,
+                "created_at": now,
+            })
+
+            coin_tx_data = {
+                "tx_id": coin_tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.GEM_TO_COIN.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": gem_amount * RATE,
+                "coin_balance": new_coin,
+                "created_at": now,
+            }
+            transaction.set(coin_tx_ref, coin_tx_data)
+            return coin_tx_data
+
+        return _apply_gem_to_coin(transaction)
+
+    def apply_coin(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
+        """코인 지출 또는 환불"""
         transaction = self.db.transaction()
-        return self._apply_gem(transaction, uid, amount=amount, tx_type=tx_type, content_id=content_id)
+        user_ref = self._user_ref(uid)
+        snapshot = user_ref.get(transaction=transaction)
+        now = _now()
+        ttl = COIN_TTL.get(tx_type)
+        tx_ref = self._tx_ref()
+
+        # ── 내부: 코인 증감 ──────────────────────────────────
+        @firestore.transactional
+        def _apply_coin(transaction: FSTransaction) -> dict:
+
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            current = data.get("credits", {}).get("coin", 0)
+            new_balance = current + amount
+
+            if new_balance < 0:
+                raise ValueError("Insufficient coin balance")
+
+            expires_at = (now + ttl) if ttl else None
+
+            transaction.update(user_ref, {
+                "credits.coin": new_balance,
+                "updated_at": now,
+            })
+
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": tx_type.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "content_id": content_id,
+                "consumer_uid": consumer_uid,
+                "expires_at": expires_at,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply_coin(transaction)
+
+    def apply_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
+        """보석 지출 또는 환불"""
+        transaction = self.db.transaction()
+        user_ref = self._user_ref(uid)
+        snapshot = user_ref.get(transaction=transaction)
+        now = _now()
+        tx_ref = self._tx_ref()
+
+        # ── 내부: 보석 증감 ──────────────────────────────────
+        @firestore.transactional
+        def _apply_gem(transaction: FSTransaction) -> dict:
+
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            current = data.get("credits", {}).get("gem", 0)
+            new_balance = current + amount
+
+            if new_balance < 0:
+                raise ValueError("Insufficient gem balance")
+
+            transaction.update(user_ref, {
+                "gem_balance": new_balance,
+                "updated_at": now,
+            })
+
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": tx_type.value,
+                "currency": CurrencyType.GEM.value,
+                "amount": amount,
+                "gem_balance": new_balance,
+                "content_id": content_id,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply_gem(transaction)

@@ -81,7 +81,7 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=3)
-    force_new: bool = False                    # True면 기존 세션 덮어쓰기
+    force_new: bool = True                    # True면 기존 세션 덮어쓰기
 
 
 class GameNextRequest(BaseModel):

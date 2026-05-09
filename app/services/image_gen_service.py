@@ -86,7 +86,7 @@ class ImageGenService:
 
         # 보석 선차감
         try:
-            tx = self.credit.spend_gem(
+            tx = self.credit.apply_gem(
                 uid=uid,
                 amount=IMAGE_GEM_COST,
                 tx_type=TransactionType.IMAGE_GEN,
@@ -126,9 +126,9 @@ class ImageGenService:
             logger.error(f"Image generation failed: {e}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
             try:
-                self.credit.refund_gem(
+                self.credit.apply_gem(
                     uid=uid,
-                    amount=IMAGE_GEM_COST,
+                    amount=-IMAGE_GEM_COST,
                     tx_type=TransactionType.IMAGE_GEN_REFUND,
                     content_id=content_id,
                 )
@@ -192,51 +192,51 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
-async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
-    """SD WebUI — 로컬 API 호출 및 URL 반환 (Replicate 인터페이스와 통일)"""
-    
-    # 1. 저장 경로 설정 (프로젝트 루트의 'static/generated' 폴더)
-    upload_dir = Path("static/generated")
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    async with httpx.AsyncClient(timeout=60) as client:
-        # 2. SD WebUI 표준 API 페이로드
-        payload = {
-            "prompt": positive,
-            "negative_prompt": negative,
-            "width": int(w),
-            "height": int(h),
-            "steps": 20,
-            "cfg_scale": 7.0,
-            "sampler_name": "DPM++ 2M Karras",  # Replicate와 동일한 스케줄러 설정
-        }
-
-        # 3. API 호출 (endpoint 주의: /sdapi/v1/txt2img)
-        resp = await client.post(
-            f"{settings.local_api_url}/sdapi/v1/txt2img",
-            json=payload
-        )
+    async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
+        """SD WebUI — 로컬 API 호출 및 URL 반환 (Replicate 인터페이스와 통일)"""
         
-        # 400 Bad Request 등 에러 발생 시 상세 로깅
-        if resp.status_code != 200:
-            print(f"SD WebUI Error: {resp.text}")
-        resp.raise_for_status()
+        # 1. 저장 경로 설정 (프로젝트 루트의 'static/generated' 폴더)
+        upload_dir = Path("static/generated")
+        upload_dir.mkdir(parents=True, exist_ok=True)
 
-        data = resp.json()
+        async with httpx.AsyncClient(timeout=60) as client:
+            # 2. SD WebUI 표준 API 페이로드
+            payload = {
+                "prompt": positive,
+                "negative_prompt": negative,
+                "width": int(w),
+                "height": int(h),
+                "steps": 20,
+                "cfg_scale": 7.0,
+                "sampler_name": "DPM++ 2M Karras",  # Replicate와 동일한 스케줄러 설정
+            }
 
-        # 4. Base64 이미지 추출 및 파일 저장
-        # SD WebUI는 'images' 키에 base64 문자열 리스트를 반환합니다.
-        image_base64 = data["images"][0]
-        
-        file_name = f"{uuid.uuid4()}.png"
-        file_path = upload_dir / file_name
-        
-        with open(file_path, "wb") as f:
-            f.write(base64.b64decode(image_base64))
+            # 3. API 호출 (endpoint 주의: /sdapi/v1/txt2img)
+            resp = await client.post(
+                f"{settings.local_api_url}/sdapi/v1/txt2img",
+                json=payload
+            )
+            
+            # 400 Bad Request 등 에러 발생 시 상세 로깅
+            if resp.status_code != 200:
+                print(f"SD WebUI Error: {resp.text}")
+            resp.raise_for_status()
 
-        # 5. Replicate와 동일하게 최종 접근 가능한 URL 문자열 반환
-        # settings.base_url은 'http://localhost:8000' 형태여야 함
-        return f"{settings.base_url}/static/generated/{file_name}"
+            data = resp.json()
+
+            # 4. Base64 이미지 추출 및 파일 저장
+            # SD WebUI는 'images' 키에 base64 문자열 리스트를 반환합니다.
+            image_base64 = data["images"][0]
+            
+            file_name = f"{uuid.uuid4()}.png"
+            file_path = upload_dir / file_name
+            
+            with open(file_path, "wb") as f:
+                f.write(base64.b64decode(image_base64))
+
+            # 5. Replicate와 동일하게 최종 접근 가능한 URL 문자열 반환
+            # settings.base_url은 'http://localhost:8000' 형태여야 함
+            return f"{settings.base_url}/static/generated/{file_name}"
     
     async def _call_replicate(self, positive: str, negative: str, w: int, h: int) -> str:
         """Replicate — Animagine XL 3.1 (초기 운영 단계 검토)"""

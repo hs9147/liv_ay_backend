@@ -32,7 +32,7 @@ def _setup_user_snap(mock_db: MagicMock, snap: MagicMock) -> None:
 
 # ── 코인 지출 ────────────────────────────────────────────────
 
-def test_spend_coin_success(mock_db):
+def test_apply_coin_success(mock_db):
     engine = _make_engine(mock_db)
     snap = make_user_snap(coin=100)
     _setup_user_snap(mock_db, snap)
@@ -47,7 +47,7 @@ def test_spend_coin_success(mock_db):
     mock_tx.set.assert_called_once()
 
 
-def test_spend_coin_insufficient(mock_db):
+def test_apply_coin_insufficient(mock_db):
     engine = _make_engine(mock_db)
     snap = make_user_snap(coin=5)
     _setup_user_snap(mock_db, snap)
@@ -73,7 +73,7 @@ def test_refund_coin(mock_db):
 
 # ── 보석 지출 ────────────────────────────────────────────────
 
-def test_spend_gem_success(mock_db):
+def test_apply_gem_success(mock_db):
     engine = _make_engine(mock_db)
     snap = make_user_snap(gem=5)
     _setup_user_snap(mock_db, snap)
@@ -86,7 +86,7 @@ def test_spend_gem_success(mock_db):
     assert result["currency"] == CurrencyType.GEM.value
 
 
-def test_spend_gem_insufficient(mock_db):
+def test_apply_gem_insufficient(mock_db):
     engine = _make_engine(mock_db)
     snap = make_user_snap(gem=1)
     _setup_user_snap(mock_db, snap)

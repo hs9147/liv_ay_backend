@@ -222,7 +222,7 @@ class GameService:
 
         if user_input:
             try:
-                coin_tx = self.credit.spend_coin(
+                coin_tx = self.credit.apply_coin(
                     uid=uid,
                     amount=CUSTOM_TEXT_COIN_COST,
                     tx_type=TransactionType.CUSTOM_TEXT,
@@ -297,7 +297,7 @@ class GameService:
             # 실패 시 코인 환불
             if coin_tx:
                 try:
-                    self.credit.refund_coin(
+                    self.credit.apply_coin(
                         uid=uid,
                         amount=CUSTOM_TEXT_COIN_COST,
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,

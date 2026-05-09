@@ -81,14 +81,14 @@ def _ai_success_scene() -> dict:
 
 @pytest.mark.asyncio
 async def test_next_scene_custom_text_coin_deducted(mocker, game_service):
-    """직접 입력 선택지(is_custom=True) → spend_coin 호출됨"""
+    """직접 입력 선택지(is_custom=True) → apply_coin 호출됨"""
     choices = [{"id": 0, "text": "직접입력", "is_custom": True}]
     _patch_session(mocker, game_service, _session_data(choices=choices))
     _patch_content(mocker, game_service)
 
     scene_result = _ai_success_scene()
     mocker.patch.object(game_service, "_generate_scene", new=AsyncMock(return_value=scene_result))
-    game_service.credit.spend_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
+    game_service.credit.apply_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
 
     mocker.patch.object(game_service, "_should_show_rating", return_value=False)
     mocker.patch.object(game_service, "_get_coin_balance", return_value=90)
@@ -101,7 +101,7 @@ async def test_next_scene_custom_text_coin_deducted(mocker, game_service):
     )
     result = await game_service.next_scene("uid1", req)
 
-    game_service.credit.spend_coin.assert_called_once_with(
+    game_service.credit.apply_coin.assert_called_once_with(
         uid="uid1",
         amount=CUSTOM_TEXT_COIN_COST,
         tx_type=TransactionType.CUSTOM_TEXT,
@@ -112,12 +112,12 @@ async def test_next_scene_custom_text_coin_deducted(mocker, game_service):
 
 @pytest.mark.asyncio
 async def test_next_scene_insufficient_coin_raises(mocker, game_service):
-    """코인 부족(spend_coin ValueError) → ValueError 재발생, session 상태 미변경"""
+    """코인 부족(apply_coin ValueError) → ValueError 재발생, session 상태 미변경"""
     choices = [{"id": 0, "text": "직접입력", "is_custom": True}]
     session_ref = _patch_session(mocker, game_service, _session_data(choices=choices))
     _patch_content(mocker, game_service)
 
-    game_service.credit.spend_coin.side_effect = ValueError("Insufficient coin balance")
+    game_service.credit.apply_coin.side_effect = ValueError("Insufficient coin balance")
 
     req = GameNextRequest(
         session_id="sess-1",
@@ -134,12 +134,12 @@ async def test_next_scene_insufficient_coin_raises(mocker, game_service):
 
 @pytest.mark.asyncio
 async def test_next_scene_ai_failure_triggers_rollback(mocker, game_service):
-    """AI 실패 → refund_coin 호출 + session status=error"""
+    """AI 실패 → apply_coin 호출 + session status=error"""
     choices = [{"id": 0, "text": "직접입력", "is_custom": True}]
     session_ref = _patch_session(mocker, game_service, _session_data(choices=choices))
     _patch_content(mocker, game_service)
 
-    game_service.credit.spend_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
+    game_service.credit.apply_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
     mocker.patch.object(
         game_service, "_generate_scene",
         new=AsyncMock(side_effect=RuntimeError("Vertex AI error"))
@@ -174,7 +174,7 @@ async def test_next_scene_rollback_failure_logged(mocker, game_service, caplog):
     _patch_session(mocker, game_service, _session_data(choices=choices))
     _patch_content(mocker, game_service)
 
-    game_service.credit.spend_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
+    game_service.credit.apply_coin.return_value = {"tx_id": "tx-1", "balance_after": 90}
     mocker.patch.object(
         game_service, "_generate_scene",
         new=AsyncMock(side_effect=RuntimeError("Vertex AI error"))
@@ -197,7 +197,7 @@ async def test_next_scene_rollback_failure_logged(mocker, game_service, caplog):
 
 @pytest.mark.asyncio
 async def test_next_scene_choice_no_coin_deducted(mocker, game_service):
-    """일반 선택지(is_custom=False) → spend_coin 미호출, coin_spent=0"""
+    """일반 선택지(is_custom=False) → apply_coin 미호출, coin_spent=0"""
     choices = [{"id": 1, "text": "공격한다", "is_custom": False}]
     _patch_session(mocker, game_service, _session_data(choices=choices))
     _patch_content(mocker, game_service)
@@ -215,5 +215,5 @@ async def test_next_scene_choice_no_coin_deducted(mocker, game_service):
     )
     result = await game_service.next_scene("uid1", req)
 
-    game_service.credit.spend_coin.assert_not_called()
+    game_service.credit.apply_coin.assert_not_called()
     assert result["coin_spent"] == 0
