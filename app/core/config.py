@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
     replicate_model_id: str = Field(
-        default="cagliostrolab/animagine-xl-3.1",
+        default=None,
         env="REPLICATE_MODEL_ID"
     )
 

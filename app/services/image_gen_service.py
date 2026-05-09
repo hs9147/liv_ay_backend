@@ -28,6 +28,8 @@ from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
 
+import replicate # Replicate 클라이언트는 이미지 생성 API 호출 시점에만 임포트 (초기 로딩 시간 최적화)
+
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
@@ -88,7 +90,7 @@ class ImageGenService:
         try:
             tx = self.credit.apply_gem(
                 uid=uid,
-                amount=IMAGE_GEM_COST,
+                amount=-IMAGE_GEM_COST,
                 tx_type=TransactionType.IMAGE_GEN,
                 content_id=content_id,
             )
@@ -128,7 +130,7 @@ class ImageGenService:
             try:
                 self.credit.apply_gem(
                     uid=uid,
-                    amount=-IMAGE_GEM_COST,
+                    amount=IMAGE_GEM_COST,
                     tx_type=TransactionType.IMAGE_GEN_REFUND,
                     content_id=content_id,
                 )
@@ -238,30 +240,54 @@ class ImageGenService:
             # settings.base_url은 'http://localhost:8000' 형태여야 함
             return f"{settings.base_url}/static/generated/{file_name}"
     
-    async def _call_replicate(self, positive: str, negative: str, w: int, h: int) -> str:
-        """Replicate — Animagine XL 3.1 (초기 운영 단계 검토)"""
+    async def _call_replicate(
+        self,
+        positive: str,
+        negative: str,
+        w: int,
+        h: int,
+    ) -> str:
+        """Replicate — Animagine XL 3.1"""
+
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
 
-        import replicate
-        client = replicate.Client(api_token=settings.replicate_api_token)
+        try:
+            client = replicate.Client(
+                api_token=settings.replicate_api_token
+            )
 
-        output = client.run(
-            settings.replicate_model_id,
-            input={
-                "prompt": positive,
-                "negative_prompt": negative,
-                "width": w,
-                "height": h,
-                "num_inference_steps": 28,
-                "guidance_scale": 7.0,
-                "scheduler": "DPM++ 2M Karras",
-            },
-        )
-        # Replicate 응답: URL 또는 URL 리스트
-        if isinstance(output, list):
-            return str(output[0])
-        return str(output)
+            output = client.run(
+                settings.replicate_model_id,
+                input={
+                    "prompt": positive,
+                    "negative_prompt": negative,
+                    "width": int(w),
+                    "height": int(h),
+                    "num_inference_steps": 28,
+                    "guidance_scale": 7.0,
+                    "quality_selector": "Standard v3.1"
+                },
+            )
+
+            # Replicate 응답: URL 리스트
+            if isinstance(output, list):
+                if not output:
+                    raise ValueError("Replicate returned empty output")
+
+                return str(output[0])
+
+            # 단일 URL 응답
+            result = str(output)
+
+            if not result.startswith("http"):
+                raise ValueError(f"Invalid Replicate output: {result}")
+
+            return result
+
+        except Exception as e:
+            logger.exception("Replicate generation failed")
+            raise ValueError(f"Replicate error: {str(e)}")
 
     async def _call_fal(self, positive: str, negative: str, w: int, h: int) -> str:
         """Fal.ai — 초기 운영 단계 검토"""

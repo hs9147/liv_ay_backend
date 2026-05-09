@@ -125,17 +125,16 @@ class SettlementService:
         # 수익률 계산 (콘텐츠 점수 순위 기반)
         revenue_rate = self._get_revenue_rate(content_id)
 
-        # 수익 코인 계산: (소비 코인 × 수익률) × (1 - 플랫폼 수수료)
+        # 수익 캐시 계산: (소비 캐시 × 수익률) × (1 - 플랫폼 수수료)
         gross = coin_consumed * (revenue_rate / 100)
         net_coin = int(gross * (1 - PLATFORM_FEE_RATE))
 
         if net_coin <= 0:
             return
 
-        # 크리에이터 코인 지급
+        # 크리에이터 캐시 지급
         try:
-            tx = self.credit._apply_coin(
-                self.db.transaction(),
+            tx = self.credit.apply_coin(
                 uid=author_uid,
                 amount=net_coin,
                 tx_type=TransactionType.CREATOR_REVENUE,

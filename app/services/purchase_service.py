@@ -67,8 +67,7 @@ class PurchaseService:
         # 보석 지급
         gem_amount = product.get("gem", 0)
         if gem_amount > 0:
-            tx = self.credit._apply_gem(
-                self.db.transaction(),
+            tx = self.credit.apply_gem(
                 uid=uid,
                 amount=gem_amount,
                 tx_type=TransactionType.PURCHASE_GEM,
@@ -109,8 +108,7 @@ class PurchaseService:
         })
 
         # 월정액 60보석 지급
-        self.credit._apply_gem(
-            self.db.transaction(),
+        self.credit.apply_gem(
             uid=uid,
             amount=60,
             tx_type=TransactionType.PRO_MONTHLY_GEM,

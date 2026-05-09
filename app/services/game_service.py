@@ -224,7 +224,7 @@ class GameService:
             try:
                 coin_tx = self.credit.apply_coin(
                     uid=uid,
-                    amount=CUSTOM_TEXT_COIN_COST,
+                    amount=-CUSTOM_TEXT_COIN_COST,
                     tx_type=TransactionType.CUSTOM_TEXT,
                     content_id=req.content_id,
                 )
