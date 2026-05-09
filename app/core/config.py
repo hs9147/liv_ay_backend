@@ -18,11 +18,11 @@ class Settings(BaseSettings):
     gcs_bucket_name: str = Field(..., env="GCS_BUCKET_NAME")
 
     # Vertex AI
-    vertex_ai_model: str = Field(default="gemini-1.5-pro", env="VERTEX_AI_MODEL")
-    vertex_ai_location: str = Field(default="asia-northeast3", env="VERTEX_AI_LOCATION")
+    vertex_ai_model: str = Field(default=None, env="VERTEX_AI_MODEL")
+    vertex_ai_location: str = Field(default=None, env="VERTEX_AI_LOCATION")
 
     # Image Generation
-    image_provider: str = Field(default="sdwebui", env="IMAGE_PROVIDER")
+    image_provider: str = Field(default=None, env="IMAGE_PROVIDER")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")

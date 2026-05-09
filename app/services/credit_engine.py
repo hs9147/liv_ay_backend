@@ -177,9 +177,8 @@ class CreditEngine:
         if user_data.get("reward_flags", {}).get("phone_verified"):
             raise ValueError("Phone verify reward already claimed")
 
-        transaction = self.db.transaction()
-        result = self._apply_coin(
-            transaction, uid,
+        result = self.apply_coin(
+            uid,
             amount=REWARD_COINS[TransactionType.PHONE_VERIFY_REWARD],
             tx_type=TransactionType.PHONE_VERIFY_REWARD,
         )
@@ -196,9 +195,8 @@ class CreditEngine:
         if user_data.get("reward_flags", {}).get("first_content_posted"):
             raise ValueError("First content reward already claimed")
 
-        transaction = self.db.transaction()
-        result = self._apply_coin(
-            transaction, uid,
+        result = self.apply_coin(
+            uid,
             amount=REWARD_COINS[TransactionType.FIRST_CONTENT_REWARD],
             tx_type=TransactionType.FIRST_CONTENT_REWARD,
         )
@@ -218,9 +216,8 @@ class CreditEngine:
         if content_data.get("viral_reward_granted"):
             raise ValueError("Viral reward already granted for this content")
 
-        transaction = self.db.transaction()
-        result = self._apply_coin(
-            transaction, uid,
+        result = self.apply_coin(
+            uid,
             amount=REWARD_COINS[TransactionType.VIRAL_CONTENT_REWARD],
             tx_type=TransactionType.VIRAL_CONTENT_REWARD,
             content_id=content_id,
@@ -232,16 +229,17 @@ class CreditEngine:
 
     def gem_to_coin(self, uid: str, gem_amount: int) -> dict:
         """보석 → 코인 교환 (1보석 = 50코인, 단일 트랜잭션)"""
+        RATE = 50
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        snapshot = transaction.get(user_ref)
         now = _now()
         gem_tx_ref = self._tx_ref()
         coin_tx_ref = self._tx_ref()
 
         # ── 내부: 보석→코인 교환 (단일 트랜잭션) ─────────────
+        @firestore.transactional
         def _apply_gem_to_coin(transaction: FSTransaction) -> dict:
-            RATE = 50
+            snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
                 raise ValueError(f"User {uid} not found")
@@ -258,8 +256,8 @@ class CreditEngine:
             new_coin = current_coin + gem_amount * RATE
 
             transaction.update(user_ref, {
-                "gem_balance": new_gem,
-                "coin_balance": new_coin,
+                "credits.gem": new_gem,
+                "credits.coin": new_coin,
                 "updated_at": now,
             })
 
@@ -279,7 +277,7 @@ class CreditEngine:
                 "type": TransactionType.GEM_TO_COIN.value,
                 "currency": CurrencyType.COIN.value,
                 "amount": gem_amount * RATE,
-                "coin_balance": new_coin,
+                "balance_after": new_coin,
                 "created_at": now,
             }
             transaction.set(coin_tx_ref, coin_tx_data)
@@ -291,7 +289,6 @@ class CreditEngine:
         """코인 지출 또는 환불"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
         now = _now()
         ttl = COIN_TTL.get(tx_type)
         tx_ref = self._tx_ref()
@@ -299,6 +296,7 @@ class CreditEngine:
         # ── 내부: 코인 증감 ──────────────────────────────────
         @firestore.transactional
         def _apply_coin(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
                 raise ValueError(f"User {uid} not found")
@@ -334,17 +332,17 @@ class CreditEngine:
 
         return _apply_coin(transaction)
 
-    def apply_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None) -> dict:
+    def apply_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
         """보석 지출 또는 환불"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        snapshot = user_ref.get(transaction=transaction)
         now = _now()
         tx_ref = self._tx_ref()
 
         # ── 내부: 보석 증감 ──────────────────────────────────
         @firestore.transactional
         def _apply_gem(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
                 raise ValueError(f"User {uid} not found")
@@ -357,7 +355,7 @@ class CreditEngine:
                 raise ValueError("Insufficient gem balance")
 
             transaction.update(user_ref, {
-                "gem_balance": new_balance,
+                "credits.gem": new_balance,
                 "updated_at": now,
             })
 
@@ -367,7 +365,7 @@ class CreditEngine:
                 "type": tx_type.value,
                 "currency": CurrencyType.GEM.value,
                 "amount": amount,
-                "gem_balance": new_balance,
+                "balance_after": new_balance,
                 "content_id": content_id,
                 "created_at": now,
             }
