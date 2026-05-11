@@ -24,7 +24,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 총 3개 선택지 제공
 
 [상태 변화 규칙]
-- 선택은 등장인물의 감정(0-100), 관계(0-100), 사건 진행(0~progress_max), 사건 발생여부(bool)에 영향
+- 선택은 등장인물의 감정(희/노/애/락 각 0-100), 관계(캐릭터상호 0-100), 사건 진행(0~progress_max), 사건 발생여부(bool)에 영향
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
@@ -53,8 +53,8 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   "state_changes": {
     "char_states": {
       "캐릭터이름": {
-        "emotion_delta": 5,
-        "relationship_delta": -3,
+        "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
+        "relationship_delta": {"주인공이름": 5, "다른캐릭터이름": -3},
         "purpose": null,
         "values": null,
         "reveal_secret": null
@@ -195,10 +195,19 @@ class ContextBuilder:
         if char_states:
             char_text = "\n[등장인물 현재 상태]"
             for name, s in char_states.items():
-                char_text += (
-                    f"\n  {name}: 감정={s.get('emotion', 50)}/100, "
-                    f"관계={s.get('relationship', 50)}/100"
-                )
+                emotion = s.get("emotion", {})
+                if isinstance(emotion, dict):
+                    emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
+                else:
+                    emo_str = str(emotion)
+
+                rels = s.get("relationships", {})
+                if isinstance(rels, dict) and rels:
+                    rel_str = ", ".join(f"{k}:{v}" for k, v in rels.items())
+                else:
+                    rel_str = str(rels) if rels else "없음"
+
+                char_text += f"\n  {name}: 감정=({emo_str}), 관계=({rel_str})"
                 if s.get("purpose"):
                     char_text += f", 목적={s['purpose']}"
                 if s.get("values"):
@@ -257,10 +266,20 @@ class ContextBuilder:
     ) -> tuple[str, str]:
         """선택지 힌트 생성용 프롬프트 (5코인)"""
         char_states = layer2_state.get("char_states", {})
-        char_summary = ", ".join(
-            f"{name}(감정:{s.get('emotion', 50)}, 관계:{s.get('relationship', 50)})"
-            for name, s in char_states.items()
-        )
+        parts = []
+        for name, s in char_states.items():
+            emotion = s.get("emotion", {})
+            if isinstance(emotion, dict):
+                emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items())
+            else:
+                emo_str = str(emotion)
+            rels = s.get("relationships", {})
+            if isinstance(rels, dict) and rels:
+                rel_str = "/".join(f"{k}:{v}" for k, v in rels.items())
+            else:
+                rel_str = ""
+            parts.append(f"{name}(감정:{emo_str}" + (f", 관계:{rel_str}" if rel_str else "") + ")")
+        char_summary = ", ".join(parts)
 
         system = f"""당신은 비주얼 노벨 게임의 힌트 제공자입니다.
 주어진 선택지를 선택했을 때의 결과를 간접적·암시적으로 한 문장만 제공하세요.
@@ -280,7 +299,7 @@ class ContextBuilder:
         message: str,
         layer2_state: dict,
     ) -> tuple[str, str]:
-        """1:1 캐릭터 채팅용 프롬프트"""
+        """1:1 캐릭터 체팅용 프롬프트"""
         ext = character.get("external", {})
         intr = character.get("internal", {})
 
