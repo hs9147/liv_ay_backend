@@ -10,7 +10,8 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import RatingRequest
 from app.models.game import (
-    GameStartRequest, GameNextRequest, GameChatRequest
+    GameStartRequest, GameNextRequest, GameChatRequest,
+    HintRequest, EndGameRequest,
 )
 from app.models.image import ImageStyle, STYLE_MODEL_MAP, STYLE_PROMPT_MAP
 from app.services.content_service import ContentService
@@ -35,10 +36,9 @@ class SceneMediaRequest(BaseModel):
     style: ImageStyle = ImageStyle.ANIME
 
 
-# ── 헬퍼: 보석 차감 / 환불 ─────────────────────────────
+# ── 헬퍼: 보석 차감 / 환불 ─────────────────────────────────
 
 def _deduct_gems(db, uid: str, cost: int) -> int:
-    """Returns new gem balance. Raises HTTPException(402) if insufficient."""
     user_ref = db.collection("users").document(uid)
     data = user_ref.get().to_dict() or {}
     current = (data.get("credits") or {}).get("gem", 0)
@@ -56,7 +56,7 @@ def _refund_gems(db, uid: str, amount: int) -> None:
     user_ref.update({"credits.gem": current + amount})
 
 
-# ── 이미지/동영상 생성 헬퍼 ───────────────────────────
+# ── 이미지/동영상 생성 헬퍼 ───────────────────────────────
 
 async def _generate_image_for_scene(api_token: str, prompt: str, style: ImageStyle) -> str:
     model = STYLE_MODEL_MAP.get(style, "cagliostrolab/animagine-xl-3.1")
@@ -113,67 +113,45 @@ async def _generate_video_for_scene(api_token: str, prompt: str, bg_url: str) ->
         raise ValueError("Video generation timed out")
 
 
-# ── 세션 목록 ──────────────────────────────────────────────
+# ── 세션 목록 ───────────────────────────────────────────────
 
 @router.get("/sessions")
-async def get_sessions(
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """내 저장된 게임 세션 목록 (최대 3개)"""
-    svc = get_game_service()
-    sessions = svc.get_sessions(current_user.uid)
-    return {"sessions": sessions}
+async def get_sessions(current_user: AuthenticatedUser = Depends(get_current_user)):
+    return {"sessions": get_game_service().get_sessions(current_user.uid)}
 
 
 @router.delete("/sessions/{content_id}")
-async def delete_session(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """세션 삭제 (새 슬롯 확보)"""
-    svc = get_game_service()
+async def delete_session(content_id: str, current_user: AuthenticatedUser = Depends(get_current_user)):
     try:
-        svc.delete_session(current_user.uid, content_id)
+        get_game_service().delete_session(current_user.uid, content_id)
         return {"message": "세션이 삭제되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 게임 시작 ──────────────────────────────────────────────
+# ── 게임 시작 ───────────────────────────────────────────────
 
 @router.post("/start")
 async def start_game(
     body: GameStartRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """
-    게임 세션 시작 또는 이어하기
-    - 슬롯 3개 꽉 찼 경우 409 반환
-    - 클라이언트: DELETE /game/sessions/{content_id} 후 재요청
-    """
-    svc = get_game_service()
     try:
-        return await svc.start_game(current_user.uid, body)
+        return await get_game_service().start_game(current_user.uid, body)
     except ValueError as e:
         status = 409 if "slots full" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
 
 
-# ── 다음 장면 ──────────────────────────────────────────────
+# ── 다음 장면 ───────────────────────────────────────────────
 
 @router.post("/next")
 async def next_scene(
     body: GameNextRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """
-    유저 입력 전달 → AI 장면 생성 → Firestore Write
-    Flutter는 gameSessions Stream으로 자동 수신
-    직접 입력(custom_text) 시 10코인 차감
-    """
-    svc = get_game_service()
     try:
-        return await svc.next_scene(current_user.uid, body)
+        return await get_game_service().next_scene(current_user.uid, body)
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
@@ -181,7 +159,7 @@ async def next_scene(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 1:1 캐릭터 채팅 ─────────────────────────────────────────
+# ── 1:1 캐릭터 채팅 ───────────────────────────────────────────
 
 @router.post("/chat/{character_id}")
 async def chat_with_character(
@@ -189,10 +167,8 @@ async def chat_with_character(
     body: GameChatRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """해금된 캐릭터와 1:1 대화"""
-    svc = get_game_service()
     try:
-        return await svc.chat_with_character(
+        return await get_game_service().chat_with_character(
             current_user.uid, body.content_id, character_id, body
         )
     except PermissionError as e:
@@ -201,17 +177,44 @@ async def chat_with_character(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 별점 평가 ──────────────────────────────────────────────
+# ── 힌트 (5코인) ───────────────────────────────────────────────
+
+@router.post("/hint")
+async def get_hint(
+    body: HintRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """선택지 힌트 요청 (5코인 자동 차감)"""
+    try:
+        return await get_game_service().request_hint(current_user.uid, body)
+    except ValueError as e:
+        status = 402 if "Insufficient" in str(e) else 404
+        raise HTTPException(status_code=status, detail=str(e))
+
+
+# ── 게임 종료 ───────────────────────────────────────────────
+
+@router.post("/end")
+async def end_game(
+    body: EndGameRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """게임 종료 — 원작 일치율 계산 반환"""
+    try:
+        return await get_game_service().end_game(current_user.uid, body)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# ── 별점 평가 ───────────────────────────────────────────────
 
 @router.post("/rate")
 async def rate_content(
     body: RatingRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """별점 평가 (1~5점, 유저-콘텐츠당 1회)"""
-    svc = get_content_service()
     try:
-        return svc.rate_content(current_user.uid, body.content_id, body.score)
+        return get_content_service().rate_content(current_user.uid, body.content_id, body.score)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -223,34 +226,24 @@ async def generate_scene_image(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """현재 장면 이미지 생성 (2보석 차감, 미디어 보관함 저장)"""
     db = get_db()
     settings = get_settings()
-
     snap = db.collection("gameSessions").document(f"{current_user.uid}_{body.content_id}").get()
     situation = ""
     if snap.exists:
         situation = (snap.to_dict() or {}).get("current_scene", {}).get("situation", "")
-
     new_bal = _deduct_gems(db, current_user.uid, _SCENE_IMAGE_GEM_COST)
-
     api_token = getattr(settings, "replicate_api_token", "") or ""
     try:
         image_url = await _generate_image_for_scene(api_token, situation, body.style)
     except Exception:
         _refund_gems(db, current_user.uid, _SCENE_IMAGE_GEM_COST)
         raise HTTPException(status_code=500, detail="이미지 생성에 실패했습니다.")
-
     db.collection("media_library").add({
-        "uid": current_user.uid,
-        "type": "image",
-        "url": image_url,
-        "scene_id": body.scene_id,
-        "content_id": body.content_id,
-        "style": body.style.value,
+        "uid": current_user.uid, "type": "image", "url": image_url,
+        "scene_id": body.scene_id, "content_id": body.content_id, "style": body.style.value,
         "created_at": datetime.datetime.now(datetime.timezone.utc),
     })
-
     return {"image_url": image_url, "gem_spent": _SCENE_IMAGE_GEM_COST, "gem_balance": new_bal}
 
 
@@ -259,33 +252,24 @@ async def generate_scene_video(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """현재 장면 5초 영상 생성 (7보석 차감, 미디어 보관함 저장)"""
     db = get_db()
     settings = get_settings()
-
     snap = db.collection("gameSessions").document(f"{current_user.uid}_{body.content_id}").get()
     situation, bg_url = "", ""
     if snap.exists:
         scene = (snap.to_dict() or {}).get("current_scene", {})
         situation = scene.get("situation", "")
         bg_url = scene.get("background_image_url", "")
-
     new_bal = _deduct_gems(db, current_user.uid, _SCENE_VIDEO_GEM_COST)
-
     api_token = getattr(settings, "replicate_api_token", "") or ""
     try:
         video_url = await _generate_video_for_scene(api_token, situation, bg_url)
     except Exception:
         _refund_gems(db, current_user.uid, _SCENE_VIDEO_GEM_COST)
         raise HTTPException(status_code=500, detail="영상 생성에 실패했습니다.")
-
     db.collection("media_library").add({
-        "uid": current_user.uid,
-        "type": "video",
-        "url": video_url,
-        "scene_id": body.scene_id,
-        "content_id": body.content_id,
+        "uid": current_user.uid, "type": "video", "url": video_url,
+        "scene_id": body.scene_id, "content_id": body.content_id,
         "created_at": datetime.datetime.now(datetime.timezone.utc),
     })
-
     return {"video_url": video_url, "gem_spent": _SCENE_VIDEO_GEM_COST, "gem_balance": new_bal}

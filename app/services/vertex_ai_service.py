@@ -1,20 +1,18 @@
 """
 Vertex AI Gemini 서비스
 - ADC(Application Default Credentials) 인증
-- 게임 장면 생성 / 1:1 캐릭터 채팅
+- 게임 장면 생성 / 1:1 캐릭터 채팅 / 선택지 힌트
 - 개발 환경: Mock 응답 자동 사용
 """
 import asyncio
 import json
 import re
-import uuid
 import logging
 from functools import partial
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ── SDK 초기화 (프로세스당 1회) ───────────────────────────
 _vertexai_initialized = False
 
 
@@ -38,25 +36,22 @@ def _ensure_vertexai_init() -> None:
 
 class VertexAIService:
 
-    async def generate_scene(
-        self,
-        system_prompt: str,
-        user_message: str,
-    ) -> dict:
+    async def generate_scene(self, system_prompt: str, user_message: str) -> dict:
         """게임 장면 생성 — 반환: GameScene 구조의 dict"""
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_scene(raw)
 
-    async def generate_chat_reply(
-        self,
-        system_prompt: str,
-        message: str,
-    ) -> dict:
+    async def generate_chat_reply(self, system_prompt: str, message: str) -> dict:
         """1:1 캐릭터 채팅 응답 생성 — 반환: {reply, mood}"""
         raw = await self._call_gemini(system_prompt, message)
         return self._parse_chat(raw)
 
-    # ── Vertex AI 호출 ────────────────────────────────────
+    async def generate_hint(self, system_prompt: str, user_message: str) -> dict:
+        """선택지 힌트 생성 — 반환: {hint: str}"""
+        raw = await self._call_gemini(system_prompt, user_message)
+        return self._parse_hint(raw)
+
+    # ── Vertex AI 호옶 ────────────────────────────────────────────
 
     async def _call_gemini(self, system_prompt: str, user_message: str) -> str:
         try:
@@ -71,7 +66,6 @@ class VertexAIService:
                 system_instruction=system_prompt,
             )
 
-            # generate_content는 동기 함수 — 이벤트 루프 블로킹 방지
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(
                 None,
@@ -91,7 +85,7 @@ class VertexAIService:
             logger.warning("vertexai not installed — using mock response")
             return json.dumps(self._mock_scene())
 
-    # ── 파싱 ─────────────────────────────────────────────
+    # ── 파싱 ───────────────────────────────────────────────────
 
     def _parse_scene(self, raw: str) -> dict:
         raw = raw.strip()
@@ -103,9 +97,9 @@ class VertexAIService:
 
         if "choices" not in data or not data["choices"]:
             data["choices"] = [
-                {"id": 1, "text": "계속 지켜본다", "is_custom": False},
-                {"id": 2, "text": "말을 건다", "is_custom": False},
-                {"id": 3, "text": "직접 입력", "is_custom": True},
+                {"id": 1, "text": "계속 지켜본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+                {"id": 2, "text": "말을 건다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
+                {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
             ]
         else:
             last = data["choices"][-1]
@@ -114,7 +108,16 @@ class VertexAIService:
                     "id": len(data["choices"]) + 1,
                     "text": "직접 입력",
                     "is_custom": True,
+                    "choice_type": "custom",
                 })
+            # Backfill choice_type if AI omitted it
+            non_customs = [c for c in data["choices"] if not c.get("is_custom")]
+            for i, choice in enumerate(non_customs):
+                if not choice.get("choice_type"):
+                    choice["choice_type"] = "conservative" if i == 0 else "progressive"
+            for choice in data["choices"]:
+                if choice.get("is_custom"):
+                    choice["choice_type"] = "custom"
 
         for i, char in enumerate(data.get("characters_on_scene", [])):
             if "index" not in char:
@@ -130,12 +133,20 @@ class VertexAIService:
         if not match:
             return {"reply": raw[:200], "mood": "neutral"}
         data = json.loads(match.group())
-        return {
-            "reply": data.get("reply", ""),
-            "mood": data.get("mood", "neutral"),
-        }
+        return {"reply": data.get("reply", ""), "mood": data.get("mood", "neutral")}
 
-    # ── Mock (개발용) ─────────────────────────────────────
+    def _parse_hint(self, raw: str) -> dict:
+        raw = raw.strip()
+        match = re.search(r'\{.*\}', raw, re.DOTALL)
+        if not match:
+            return {"hint": raw[:150]}
+        try:
+            data = json.loads(match.group())
+            return {"hint": data.get("hint", raw[:150])}
+        except json.JSONDecodeError:
+            return {"hint": raw[:150]}
+
+    # ── Mock (개발용) ────────────────────────────────────────────
 
     def _mock_scene(self) -> dict:
         return {
@@ -154,12 +165,18 @@ class VertexAIService:
                 }
             ],
             "dialogue": [
-                {"character_id": "char_mock", "text": "어디서 왔다 하였느냐?"}
+                {"character_id": "char_mock", "text": "어디서 왔다 하였느렻?"}
             ],
             "choices": [
-                {"id": 1, "text": "당당하게 눈을 마주친다", "is_custom": False},
-                {"id": 2, "text": "시선을 피하며 대답한다", "is_custom": False},
-                {"id": 3, "text": "직접 입력", "is_custom": True},
+                {"id": 1, "text": "당당하게 눈을 맞주친다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+                {"id": 2, "text": "시선을 피하며 대답한다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
+                {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
             ],
+            "state_changes": {
+                "char_states": {},
+                "event_updates": {},
+                "current_time": "",
+            },
+            "outcome_description": None,
             "ai_understood": None,
         }
