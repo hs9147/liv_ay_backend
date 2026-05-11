@@ -35,27 +35,28 @@ class SceneMediaRequest(BaseModel):
     style: ImageStyle = ImageStyle.ANIME
 
 
-# ── 헬퍼: 보석 차감 / 환불 ─────────────────────────────────
+# ── 헬퍼: 보석 차감 / 환불 ─────────────────────────────
 
 def _deduct_gems(db, uid: str, cost: int) -> int:
     """Returns new gem balance. Raises HTTPException(402) if insufficient."""
     user_ref = db.collection("users").document(uid)
     data = user_ref.get().to_dict() or {}
-    current = data.get("gems", 0)
+    current = (data.get("credits") or {}).get("gem", 0)
     if current < cost:
         raise HTTPException(status_code=402, detail="보석이 부족합니다.")
     new_bal = current - cost
-    user_ref.update({"gems": new_bal})
+    user_ref.update({"credits.gem": new_bal})
     return new_bal
 
 
 def _refund_gems(db, uid: str, amount: int) -> None:
     user_ref = db.collection("users").document(uid)
     data = user_ref.get().to_dict() or {}
-    user_ref.update({"gems": data.get("gems", 0) + amount})
+    current = (data.get("credits") or {}).get("gem", 0)
+    user_ref.update({"credits.gem": current + amount})
 
 
-# ── 이미지/동영상 생성 헬퍼 ───────────────────────────────────
+# ── 이미지/동영상 생성 헬퍼 ───────────────────────────
 
 async def _generate_image_for_scene(api_token: str, prompt: str, style: ImageStyle) -> str:
     model = STYLE_MODEL_MAP.get(style, "cagliostrolab/animagine-xl-3.1")
@@ -138,7 +139,7 @@ async def delete_session(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 게임 시작 ───────────────────────────────────────────────
+# ── 게임 시작 ──────────────────────────────────────────────
 
 @router.post("/start")
 async def start_game(
@@ -147,7 +148,7 @@ async def start_game(
 ):
     """
     게임 세션 시작 또는 이어하기
-    - 슬롯 3개 꽉 찬 경우 409 반환
+    - 슬롯 3개 꽉 찼 경우 409 반환
     - 클라이언트: DELETE /game/sessions/{content_id} 후 재요청
     """
     svc = get_game_service()
@@ -158,7 +159,7 @@ async def start_game(
         raise HTTPException(status_code=status, detail=str(e))
 
 
-# ── 다음 장면 ───────────────────────────────────────────────
+# ── 다음 장면 ──────────────────────────────────────────────
 
 @router.post("/next")
 async def next_scene(
@@ -200,7 +201,7 @@ async def chat_with_character(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 별점 평가 ───────────────────────────────────────────────
+# ── 별점 평가 ──────────────────────────────────────────────
 
 @router.post("/rate")
 async def rate_content(
@@ -215,7 +216,7 @@ async def rate_content(
         raise HTTPException(status_code=409, detail=str(e))
 
 
-# ── 장면 미디어 생성 ─────────────────────────────────────────
+# ── 장면 미디어 생성 ───────────────────────────────────────
 
 @router.post("/scene/generate-image")
 async def generate_scene_image(
@@ -233,7 +234,7 @@ async def generate_scene_image(
 
     new_bal = _deduct_gems(db, current_user.uid, _SCENE_IMAGE_GEM_COST)
 
-    api_token = getattr(settings, "replicate_api_token", "") or getattr(settings, "REPLICATE_API_TOKEN", "")
+    api_token = getattr(settings, "replicate_api_token", "") or ""
     try:
         image_url = await _generate_image_for_scene(api_token, situation, body.style)
     except Exception:
@@ -271,7 +272,7 @@ async def generate_scene_video(
 
     new_bal = _deduct_gems(db, current_user.uid, _SCENE_VIDEO_GEM_COST)
 
-    api_token = getattr(settings, "replicate_api_token", "") or getattr(settings, "REPLICATE_API_TOKEN", "")
+    api_token = getattr(settings, "replicate_api_token", "") or ""
     try:
         video_url = await _generate_video_for_scene(api_token, situation, bg_url)
     except Exception:

@@ -57,8 +57,8 @@ async def delete_media(
 
     user_ref = db.collection("users").document(current_user.uid)
     user_data = user_ref.get().to_dict() or {}
-    current_gems = user_data.get("gems", 0)
-    user_ref.update({"gems": current_gems + refund})
+    current_gems = (user_data.get("credits") or {}).get("gem", 0)
+    user_ref.update({"credits.gem": current_gems + refund})
     doc_ref.delete()
 
     return {
