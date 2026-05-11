@@ -1,6 +1,6 @@
 """
 Story Manager — 마에스트로 지휘자
-- 등장인물 현재 상태 (목적·가치관·감정[희노애락]·관계[캐릭터간]·비밀) 관리
+- 등장인물 현재 상태 (목적·가치관·감정[희노애락 0-100]·관계[캐릭터간 -100~100]·비밀) 관리
 - 세계 상태 (시간·사건 진행 단계·사건 발생여부) 관리
 - 연속 선택 보정 (보수적: 리스크 증가, 진보적: 변화 감소)
 - 게임 종료 시 원작 일치율 계산
@@ -24,9 +24,8 @@ class StoryManager:
     def init_char_states(self, characters: list[dict]) -> dict:
         """
         등장인물 현재 상태 초기화.
-        - 늪적·가치관은 캐릭터 정의에서 로드
-        - 감정: 희/노/애/락 각 50
-        - 관계: 등장하는 다른 모든 캐릭터와 50
+        - 감정: 희/노/애/락 각 50 (0-100)
+        - 관계: 다른 모든 캐릭터와 0 (-100~100, 0=중립)
         """
         names = [
             (char.get("external", {}).get("name") or char.get("character_id", "unknown"))
@@ -41,7 +40,7 @@ class StoryManager:
                 "purpose": intr.get("purpose", ""),
                 "values": intr.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "relationships": {other: 50 for other in names if other != name},
+                "relationships": {other: 0 for other in names if other != name},
                 "revealed_secrets": [],
             }
         return char_states
@@ -105,7 +104,7 @@ class StoryManager:
           "char_states": {
             "캐릭터이름": {
               "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
-              "relationship_delta": {"주인공": 5, "다른캐릭터": -3},
+              "relationship_delta": {"주인공": 10, "다른캐릭터": -5},
               "purpose": str (변경시만),
               "values": str (변경시만),
               "reveal_secret": str (해당시만)
@@ -135,7 +134,7 @@ class StoryManager:
                 }
             state = char_states[name]
 
-            # 감정: 희/노/애/락 각각 delta 적용
+            # 감정: 희/노/애/락 각각 delta 적용 (0-100)
             emotion_delta = changes.get("emotion_delta", {})
             if emotion_delta:
                 emotion = state.get("emotion", {})
@@ -146,14 +145,14 @@ class StoryManager:
                         emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
                 state["emotion"] = emotion
 
-            # 관계: 캐릭터별 delta 적용
+            # 관계: 캐릭터별 delta 적용 (-100~100, 0=중립)
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:
                 rels = state.get("relationships", {})
                 if isinstance(rels, (int, float)):
                     rels = {}
                 for other_name, delta in rel_delta.items():
-                    rels[other_name] = max(0, min(100, rels.get(other_name, 50) + delta))
+                    rels[other_name] = max(-100, min(100, rels.get(other_name, 0) + delta))
                 state["relationships"] = rels
 
             if changes.get("purpose"):
@@ -205,6 +204,7 @@ class StoryManager:
         if char_states:
             scores = []
             for state in char_states.values():
+                # 감정 일관성: 4가지 감정이 군형 잘힌수록 (0-100 범위 중간인 50에 가까울수록) 높은 점수
                 emotion = state.get("emotion", {})
                 if isinstance(emotion, dict) and emotion:
                     emo_score = 100 - sum(abs(v - 50) for v in emotion.values()) / len(emotion)
@@ -213,11 +213,12 @@ class StoryManager:
                 else:
                     emo_score = 50.0
 
+                # 관계 일관성: -100~100 범위에서 0(중립)에 가까울수록 높은 점수
                 rels = state.get("relationships", {})
                 if isinstance(rels, dict) and rels:
-                    rel_score = 100 - sum(abs(v - 50) for v in rels.values()) / len(rels)
+                    rel_score = 100 - sum(abs(v) for v in rels.values()) / len(rels)
                 elif isinstance(rels, (int, float)):
-                    rel_score = 100 - abs(rels - 50)
+                    rel_score = 100 - abs(rels)
                 else:
                     rel_score = 50.0
 

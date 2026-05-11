@@ -24,7 +24,8 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 총 3개 선택지 제공
 
 [상태 변화 규칙]
-- 선택은 등장인물의 감정(희/노/애/락 각 0-100), 관계(캐릭터상호 0-100), 사건 진행(0~progress_max), 사건 발생여부(bool)에 영향
+- 감정: 희/노/애/락 각 0-100 범위
+- 관계: 주인공 포함 모든 캐릭터 간 -100~100 (음수=적대적, 0=중립, 양수=우호적)
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
@@ -54,7 +55,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
     "char_states": {
       "캐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
-        "relationship_delta": {"주인공이름": 5, "다른캐릭터이름": -3},
+        "relationship_delta": {"주인공이름": 10, "다른캐릭터이름": -5},
         "purpose": null,
         "values": null,
         "reveal_secret": null
@@ -143,7 +144,7 @@ class ContextBuilder:
 
         event_section = ""
         if events:
-            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"]            
+            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"]
             for e in events:
                 ev_lines.append(
                     f"- [{e.get('event_id')}] {e.get('name')}: {e.get('description')} "
@@ -203,9 +204,9 @@ class ContextBuilder:
 
                 rels = s.get("relationships", {})
                 if isinstance(rels, dict) and rels:
-                    rel_str = ", ".join(f"{k}:{v}" for k, v in rels.items())
+                    rel_str = ", ".join(f"{k}:{v:+d}" for k, v in rels.items())
                 else:
-                    rel_str = str(rels) if rels else "없음"
+                    rel_str = "없음"
 
                 char_text += f"\n  {name}: 감정=({emo_str}), 관계=({rel_str})"
                 if s.get("purpose"):
@@ -275,7 +276,7 @@ class ContextBuilder:
                 emo_str = str(emotion)
             rels = s.get("relationships", {})
             if isinstance(rels, dict) and rels:
-                rel_str = "/".join(f"{k}:{v}" for k, v in rels.items())
+                rel_str = "/".join(f"{k}:{v:+d}" for k, v in rels.items())
             else:
                 rel_str = ""
             parts.append(f"{name}(감정:{emo_str}" + (f", 관계:{rel_str}" if rel_str else "") + ")")
