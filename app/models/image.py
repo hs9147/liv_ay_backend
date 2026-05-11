@@ -37,6 +37,14 @@ STYLE_NEGATIVE_MAP = {
     ImageStyle.REALISTIC:  "lowres, cartoon, anime, worst quality, blurry",
 }
 
+# ── 화풍별 AI 모델 매핑 (Replicate) ──────────────────────
+STYLE_MODEL_MAP = {
+    ImageStyle.ANIME:      "cagliostrolab/animagine-xl-3.1",
+    ImageStyle.WATERCOLOR: "stabilityai/stable-diffusion-xl-base-1.0",
+    ImageStyle.SKETCH:     "runwayml/stable-diffusion-v1-5",
+    ImageStyle.REALISTIC:  "SG161222/Realistic_Vision_V5.1_noVAE",
+}
+
 
 # ── Request / Response ────────────────────────────────────
 
@@ -63,12 +71,13 @@ class ImageGenerateResponse(BaseModel):
 class StyleInfo(BaseModel):
     id: ImageStyle
     label: str
+    model: str
     preview_url: Optional[str] = None
 
 
 STYLE_LIST = [
-    StyleInfo(id=ImageStyle.ANIME,      label="애니메이션"),
-    StyleInfo(id=ImageStyle.WATERCOLOR, label="수채화"),
-    StyleInfo(id=ImageStyle.SKETCH,     label="스케치"),
-    StyleInfo(id=ImageStyle.REALISTIC,  label="실사"),
+    StyleInfo(id=ImageStyle.ANIME,      label="애니메이션", model=STYLE_MODEL_MAP[ImageStyle.ANIME]),
+    StyleInfo(id=ImageStyle.WATERCOLOR, label="수채화",    model=STYLE_MODEL_MAP[ImageStyle.WATERCOLOR]),
+    StyleInfo(id=ImageStyle.SKETCH,     label="스케치",    model=STYLE_MODEL_MAP[ImageStyle.SKETCH]),
+    StyleInfo(id=ImageStyle.REALISTIC,  label="실사",      model=STYLE_MODEL_MAP[ImageStyle.REALISTIC]),
 ]

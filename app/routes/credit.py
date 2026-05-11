@@ -1,9 +1,18 @@
+import uuid
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
-from app.models.settlement import CashoutRequest, PurchaseRequest
+from app.models.settlement import (
+    CashoutRequest,
+    PurchaseRequest,
+    CashPurchaseRequest,
+    CASH_PURCHASE_PRODUCTS,
+)
+from app.models.transaction import TransactionType
+from app.services.credit_engine import CreditEngine
 from app.services.settlement_service import SettlementService
 from app.services.purchase_service import PurchaseService
 
@@ -49,6 +58,76 @@ async def purchase(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── PRO 캐시 상점 ──────────────────────────────────────────
+
+@router.post("/cash-purchase")
+async def cash_purchase(
+    body: CashPurchaseRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """PRO 크리에이터 전용: 수익 캐시로 보석/코인 구매"""
+    db = get_db()
+
+    user_doc = db.collection("users").document(current_user.uid).get()
+    if not user_doc.exists:
+        raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다.")
+    user_data = user_doc.to_dict() or {}
+    if user_data.get("subscription", {}).get("plan") != "pro":
+        raise HTTPException(status_code=403, detail="PRO 구독자만 이용 가능합니다.")
+
+    product = CASH_PURCHASE_PRODUCTS[body.purchase_type]
+    total_cash = product["cash_cost"] * body.quantity
+
+    svc = SettlementService(db)
+    summary = svc.get_revenue_summary(current_user.uid)
+    if summary["cashable_coin"] < total_cash:
+        raise HTTPException(
+            status_code=402,
+            detail=f"캐시가 부족합니다. 보유: {summary['cashable_coin']}캐시, 필요: {total_cash}캐시",
+        )
+
+    now = datetime.now(timezone.utc)
+    purchase_id = str(uuid.uuid4())
+    db.collection("cashouts").document(purchase_id).set({
+        "cashout_id": purchase_id,
+        "uid": current_user.uid,
+        "coin_amount": total_cash,
+        "krw_amount": 0,
+        "withholding_tax": 0,
+        "net_amount": 0,
+        "status": "paid",
+        "purchase_type": "cash_purchase",
+        "cash_purchase_type": body.purchase_type.value,
+        "cash_purchase_quantity": body.quantity,
+        "bank_code": "",
+        "account_number": "",
+        "account_holder": "",
+        "created_at": now,
+        "paid_at": now,
+    })
+
+    credit = CreditEngine(db)
+    result: dict = {
+        "cash_spent": total_cash,
+        "remaining_cash": summary["cashable_coin"] - total_cash,
+    }
+
+    if product["gem"] > 0:
+        gem_total = product["gem"] * body.quantity
+        tx = credit.refund_gem(current_user.uid, gem_total, TransactionType.CASH_PURCHASE_GEM)
+        result["gem_granted"] = gem_total
+        result["gem_balance"] = tx["balance_after"]
+        result["message"] = f"{total_cash}캐시로 보석 {gem_total}개를 구매했습니다."
+    else:
+        coin_total = product["coin"] * body.quantity
+        tx = credit.refund_coin(current_user.uid, coin_total, TransactionType.CASH_PURCHASE_COIN)
+        result["coin_granted"] = coin_total
+        result["coin_balance"] = tx["balance_after"]
+        result["message"] = f"{total_cash}캐시로 코인 {coin_total}개를 구매했습니다."
+
+    return result
 
 
 # ── 거래 내역 ──────────────────────────────────────────────

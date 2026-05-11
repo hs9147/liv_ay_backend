@@ -91,6 +91,22 @@ class PurchaseRequest(BaseModel):
     store_receipt: str            # 앱스토어 영수증 원문
 
 
+class CashPurchaseType(str, Enum):
+    GEM  = "gem"   # 50캐시 = 1보석
+    COIN = "coin"  # 10캐시 = 10코인
+
+
+CASH_PURCHASE_PRODUCTS: dict[CashPurchaseType, dict] = {
+    CashPurchaseType.GEM:  {"cash_cost": 50, "gem": 1,  "coin": 0},
+    CashPurchaseType.COIN: {"cash_cost": 10, "gem": 0,  "coin": 10},
+}
+
+
+class CashPurchaseRequest(BaseModel):
+    purchase_type: CashPurchaseType
+    quantity: int = Field(default=1, ge=1, le=100)
+
+
 # ── 상품 정의 (코드와 분리) ─────────────────────────────
 PRODUCTS = [
     {
