@@ -5,7 +5,7 @@ import logging
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.routes import auth, content, game, image, credit, admin
+from app.routes import auth, content, game, image, credit, admin, media
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -50,6 +50,7 @@ app.include_router(game.router,    prefix="/api/v1")
 app.include_router(image.router,   prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
 app.include_router(admin.router,   prefix="/api/v1")
+app.include_router(media.router,   prefix="/api/v1")
 
 
 @app.get("/")
