@@ -25,13 +25,13 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위
-- 관계: 주인공 포함 모든 캐릭터 간 -100~100 (음수=적대적, 0=중립, 양수=우호적)
+- 관계: 주인공 포함 모든 쾐릭터 간 호의 0-100, 악의 0-100 (각각 독립, 기본값 호의 50, 악의 0)
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
 
-[단역 캐릭터 규칙]
-- 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
+[단역 쾐릭터 규칙]
+- 원본 쾐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
 - current_state에 gender, role_hint, char_type(A/B/C) 포함
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
@@ -53,9 +53,12 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   ],
   "state_changes": {
     "char_states": {
-      "캐릭터이름": {
+      "쾐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
-        "relationship_delta": {"주인공이름": 10, "다른캐릭터이름": -5},
+        "relationship_delta": {
+          "주인공이름": {"호의": 10, "악의": -5},
+          "다른쾐릭터이름": {"호의": -3, "악의": 8}
+        },
         "purpose": null,
         "values": null,
         "reveal_secret": null
@@ -104,7 +107,7 @@ class ContextBuilder:
         character_relationships: list[dict],
         events: list[dict],
     ) -> str:
-        """Layer 1: 세계관 + 캐릭터 + 인물관계 + 사건"""
+        """Layer 1: 세계관 + 쾐릭터 + 인물관계 + 사건"""
         char_descriptions = []
         for char in characters:
             ext = char.get("external", {})
@@ -113,7 +116,7 @@ class ContextBuilder:
             rel_text = " / ".join(f"{k}:{v}" for k, v in rel.items()) if rel else "없음"
 
             lines = [
-                f"\n[캐릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
+                f"\n[쾐릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
                 f"- 종족: {intr.get('race', 'human')} | 성별: {ext.get('gender')} | 나이: {ext.get('age')}세",
                 f"- 성격: {intr.get('personality', '')}",
                 f"- 말투: {intr.get('speech_style', '')}",
@@ -138,7 +141,7 @@ class ContextBuilder:
             for r in character_relationships:
                 rel_lines.append(
                     f"- {r.get('char_a')} ↔ {r.get('char_b')}: "
-                    f"{r.get('relation_type')} — {r.get('description')}"
+                    f"호의={r.get('favor', 50)}, 악의={r.get('hostility', 0)}"
                 )
             rel_section = "\n".join(rel_lines)
 
@@ -204,7 +207,13 @@ class ContextBuilder:
 
                 rels = s.get("relationships", {})
                 if isinstance(rels, dict) and rels:
-                    rel_str = ", ".join(f"{k}:{v:+d}" for k, v in rels.items())
+                    parts = []
+                    for k, v in rels.items():
+                        if isinstance(v, dict):
+                            parts.append(f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)})")
+                        else:
+                            parts.append(f"{k}:{v:+d}")
+                    rel_str = ", ".join(parts)
                 else:
                     rel_str = "없음"
 
@@ -275,10 +284,14 @@ class ContextBuilder:
             else:
                 emo_str = str(emotion)
             rels = s.get("relationships", {})
+            rel_parts = []
             if isinstance(rels, dict) and rels:
-                rel_str = "/".join(f"{k}:{v:+d}" for k, v in rels.items())
-            else:
-                rel_str = ""
+                for k, v in rels.items():
+                    if isinstance(v, dict):
+                        rel_parts.append(f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)})")
+                    else:
+                        rel_parts.append(f"{k}:{v:+d}")
+            rel_str = "/".join(rel_parts)
             parts.append(f"{name}(감정:{emo_str}" + (f", 관계:{rel_str}" if rel_str else "") + ")")
         char_summary = ", ".join(parts)
 
@@ -300,14 +313,14 @@ class ContextBuilder:
         message: str,
         layer2_state: dict,
     ) -> tuple[str, str]:
-        """1:1 캐릭터 체팅용 프롬프트"""
+        """1:1 쾐릭터 체팅용 프롬프트"""
         ext = character.get("external", {})
         intr = character.get("internal", {})
 
         system = f"""당신은 {ext.get('name')}입니다.
 성격과 말투를 유지하며 유저와 대화하세요.
 
-[캐릭터 설정]
+[쾐릭터 설정]
 - 외모: {intr.get('appearance')}
 - 기분: {intr.get('mood')}
 - 관계: {intr.get('relationships', {})}

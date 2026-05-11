@@ -2,7 +2,7 @@
 게임 서비스
 - 세션 시작/이어하기 (슬롯 3개)
 - 다음 장면 생성 (AI 호출 → Firestore Write → Flutter Stream 수신)
-- 1:1 캐릭터 채팅
+- 1:1 쾐릭터 채팅
 - Story Manager AI 통합 (상태 관리, 연속 보정, 힌트, 종료)
 """
 from datetime import datetime, timezone
@@ -119,10 +119,12 @@ class GameService:
         session_id = str(uuid.uuid4())
         now = _now()
 
-        # Story Manager: 상태 초기화
+        # Story Manager: 상태 초기화 (인물관계 초기값 적용)
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
-        char_states = self.story_manager.init_char_states(characters)
+        char_states = self.story_manager.init_char_states(
+            characters, priv_data.get("character_relationships", [])
+        )
         world_state = self.story_manager.init_world_state(events)
 
         session_doc = {
@@ -293,7 +295,7 @@ class GameService:
             })
             raise
 
-    # ── 1:1 캐릭터 채팅 ────────────────────────────────────────
+    # ── 1:1 쾐릭터 채팅 ──────────────────────────────────────────
     async def chat_with_character(
         self, uid: str, content_id: str, character_id: str, req: GameChatRequest
     ) -> dict:
