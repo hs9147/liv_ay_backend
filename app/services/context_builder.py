@@ -1,73 +1,72 @@
 """
 3-Layer 컨텍스트 빌더
-- Layer 1: 세계관 설정 (Vertex AI Context Cache — 공통, 저렴)
-- Layer 2: 유저 진행 상태 (Firestore → 텍스트 변환)
-- Layer 3: 현재 유저 입력 (클라이언트 → 서버 전달)
+- Layer 1: 세계관 설정 + 등장인물 + 인물관계 + 사건 목록
+- Layer 2: 유저 진행 상태 (위치·이력·현재 상태·연속선택 보정)
+- Layer 3: 현재 유저 입력
 """
 from typing import Optional
 import logging
 
 logger = logging.getLogger(__name__)
 
-# AI 프롬프트 시스템 지시문
-SYSTEM_PROMPT = """당신은 비주얼 노벨 게임의 AI 게임 마스터입니다.
-유저의 행동과 대사에 반응하여 다음 장면을 생성합니다.
+SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
+유저는 항상 주인공이며 절대 다른 인물로 바뀌지 않습니다.
+유저의 입력은 콘텐츠 내 주인공의 말 또는 행동입니다.
 
-[응답 규칙]
-1. 반드시 아래 JSON 형식으로만 응답하세요.
-2. situation: 현재 상황을 3인칭 지문으로 묘사 (50~150자)
-3. characters_on_scene: 등장 캐릭터와 현재 상태
-4. dialogue: 캐릭터 대사 (1~3줄)
-5. choices: 선택지 3개 (마지막은 항상 직접 입력)
-6. ai_understood: AI가 이해한 유저의 행동/대사를 지문 형식으로 요약
-7. 성인 콘텐츠는 is_adult 플래그가 true일 때만 허용
+[원작 해석]
+원작 콘텐츠는 확정된 시계열이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합입니다.
+실제 스토리는 기본설정·등장인물·인물관계·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
+
+[선택지 규칙]
+- 보수적(conservative) 선택지 1개: estimated_change 5~10, estimated_risk 5~10
+- 진보적(progressive) 선택지 1개: estimated_change 15~20, estimated_risk 15~30
+- 마지막은 항상 직접 입력 (is_custom: true, choice_type: "custom")
+- 총 3개 선택지 제공
+
+[상태 변화 규칙]
+- 선택은 등장인물의 감정(0-100), 관계(0-100), 사건 진행(0~progress_max), 사건 발생여부(bool)에 영향
+- event_flags가 true인 사건은 절대 다시 발생시키지 말 것
+- state_changes를 통해 변화 내용을 정확히 반환할 것
+- outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
 
 [단역 캐릭터 규칙]
-- 원본 캐릭터 목록에 없는 인물이 등장할 때는 character_id를 "temp_" 접두사로 시작하세요.
-- 단역의 current_state에 반드시 다음을 포함하세요:
-  - gender: "male" | "female" | "other"
-  - role_hint: 배역을 한국어로 명시 (예: "상인", "병사", "마을사람")
-  - char_type: "A" | "B" | "C" (A: 배경인물, B: 짧은 대사, C: 씬 내 비중 있음)
+- 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
+- current_state에 gender, role_hint, char_type(A/B/C) 포함
 
-[JSON 형식]
+[JSON 응답 형식 — 반드시 이 형식만 사용]
 {
-  "situation": "...",
+  "situation": "현재 상황 묘사 (50~150자)",
   "characters_on_scene": [
     {
       "character_id": "char_001",
       "index": 0,
-      "current_state": {
-        "mood": "...",
-        "outfit": "...",
-        "position": "center",
-        "position_index": 0
-      },
-      "image_url": null
-    },
-    {
-      "character_id": "temp_merchant_01",
-      "index": 1,
-      "current_state": {
-        "mood": "neutral",
-        "outfit": "허름한 옷",
-        "position": "right",
-        "position_index": 1,
-        "gender": "male",
-        "role_hint": "상인",
-        "char_type": "B"
-      },
+      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "position": "center", "position_index": 0},
       "image_url": null
     }
   ],
-  "dialogue": [
-    {"character_id": "...", "text": "..."}
-  ],
+  "dialogue": [{"character_id": "char_001", "text": "대사 내용"}],
   "choices": [
-    {"id": 1, "text": "...", "is_custom": false},
-    {"id": 2, "text": "...", "is_custom": false},
-    {"id": 3, "text": "직접 입력", "is_custom": true}
+    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
+    {"id": 3, "text": "직접 입력", "is_custom": true, "choice_type": "custom"}
   ],
-  "ai_understood": "..."
+  "state_changes": {
+    "char_states": {
+      "캐릭터이름": {
+        "emotion_delta": 5,
+        "relationship_delta": -3,
+        "purpose": null,
+        "values": null,
+        "reveal_secret": null
+      }
+    },
+    "event_updates": {
+      "evt_001": {"progress_delta": 1, "completed": false}
+    },
+    "current_time": "새벽 3시, 항구"
+  },
+  "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
+  "ai_understood": "AI가 이해한 유저 행동 요약"
 }
 """
 
@@ -76,23 +75,23 @@ class ContextBuilder:
 
     def build_game_prompt(
         self,
-        # Layer 1
         context: str,
         characters: list[dict],
         background: dict,
         is_adult: bool,
-        # Layer 2
         layer2_state: dict,
-        # Layer 3
+        character_relationships: list[dict] | None = None,
+        events: list[dict] | None = None,
         user_input: Optional[str] = None,
         choice_text: Optional[str] = None,
     ) -> tuple[str, str]:
-        """
-        시스템 프롬프트와 유저 메시지를 반환
-        Returns: (system_prompt, user_message)
-        """
-        system = self._build_system(context, characters, background, is_adult)
-        user_msg = self._build_user_message(layer2_state, user_input, choice_text)
+        system = self._build_system(
+            context, characters, background, is_adult,
+            character_relationships or [], events or []
+        )
+        user_msg = self._build_user_message(
+            layer2_state, events or [], user_input, choice_text
+        )
         return system, user_msg
 
     def _build_system(
@@ -101,8 +100,10 @@ class ContextBuilder:
         characters: list[dict],
         background: dict,
         is_adult: bool,
+        character_relationships: list[dict],
+        events: list[dict],
     ) -> str:
-        """Layer 1: 세계관 + 캐릭터 설정 (캐싱 대상)"""
+        """Layer 1: 세계관 + 캐릭터 + 인물관계 + 사건"""
         char_descriptions = []
         for char in characters:
             ext = char.get("external", {})
@@ -110,25 +111,47 @@ class ContextBuilder:
             rel = intr.get("relationships", {})
             rel_text = " / ".join(f"{k}:{v}" for k, v in rel.items()) if rel else "없음"
 
-            # hidden은 AI만 인지, 유저에게 절대 노출 금지
-            hidden_text = intr.get('hidden', '')
-            hidden_line = (
-                f"- 비밀 (AI만 인지, 절대 직접 발설 금지): {hidden_text}"
-                if hidden_text else ""
-            )
+            lines = [
+                f"\n[캐릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
+                f"- 종족: {intr.get('race', 'human')} | 성별: {ext.get('gender')} | 나이: {ext.get('age')}세",
+                f"- 성격: {intr.get('personality', '')}",
+                f"- 말투: {intr.get('speech_style', '')}",
+            ]
+            if intr.get("purpose"):
+                lines.append(f"- 목적: {intr['purpose']}")
+            if intr.get("values"):
+                lines.append(f"- 가치관: {intr['values']}")
+            lines.extend([
+                f"- 외모: {intr.get('appearance')} | 체형: {intr.get('body_type')}",
+                f"- 헤어: {intr.get('hair')} | 의상: {intr.get('outfit')}",
+                f"- 기분: {intr.get('mood')} | 몸상태: {intr.get('physical_condition')}",
+                f"- 관계: {rel_text}",
+            ])
+            if intr.get("hidden"):
+                lines.append(f"- 비밀 (AI만 인지, 절대 직접 발설 금지): {intr['hidden']}")
+            char_descriptions.append("\n".join(lines))
 
-            char_descriptions.append(f"""
-[캐릭터: {ext.get('name')} / ID: {char.get('character_id')}]
-- 종족: {intr.get('race', 'human')}
-- 성별: {ext.get('gender')} | 나이: {ext.get('age')}세
-- 성격: {intr.get('personality', '')}
-- 외모: {intr.get('appearance')}
-- 체형: {intr.get('body_type')}
-- 헤어: {intr.get('hair')} | 의상: {intr.get('outfit')}
-- 기분: {intr.get('mood')} | 몸상태: {intr.get('physical_condition')}
-- 관계: {rel_text}
-{hidden_line}
-""")
+        rel_section = ""
+        if character_relationships:
+            rel_lines = ["\n[인물관계]"]
+            for r in character_relationships:
+                rel_lines.append(
+                    f"- {r.get('char_a')} ↔ {r.get('char_b')}: "
+                    f"{r.get('relation_type')} — {r.get('description')}"
+                )
+            rel_section = "\n".join(rel_lines)
+
+        event_section = ""
+        if events:
+            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"]            
+            for e in events:
+                ev_lines.append(
+                    f"- [{e.get('event_id')}] {e.get('name')}: {e.get('description')} "
+                    f"(트리거힌트: {e.get('trigger_hint', '')}, "
+                    f"진행단계: 0~{e.get('progress_max', 3)}, "
+                    f"핵심사건: {'예' if e.get('is_key_event') else '아니오'})"
+                )
+            event_section = "\n".join(ev_lines)
 
         bg = background or {}
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
@@ -143,35 +166,80 @@ class ContextBuilder:
 {bg.get('description', '')}
 
 [등장인물]
-{''.join(char_descriptions)}{adult_note}
+{''.join(char_descriptions)}
+{rel_section}
+{event_section}{adult_note}
 """
 
     def _build_user_message(
         self,
         layer2_state: dict,
+        events: list[dict],
         user_input: Optional[str],
         choice_text: Optional[str],
     ) -> str:
-        """Layer 2 + Layer 3: 유저 상태 + 현재 입력"""
-        # Layer 2: 진행 상태 요약
+        """Layer 2 + Layer 3: 현재 상태 + 유저 입력"""
         location = layer2_state.get("location", "")
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
+        char_states = layer2_state.get("char_states", {})
+        world_state = layer2_state.get("world_state", {})
+        consecutive = layer2_state.get("consecutive", {})
 
-        # 최근 5턴만 컨텍스트로 유지 (토큰 절약)
         recent = history[-5:] if len(history) > 5 else history
         history_text = ""
         for h in recent:
-            history_text += f"\n- [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
+            history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
 
+        char_text = ""
+        if char_states:
+            char_text = "\n[등장인물 현재 상태]"
+            for name, s in char_states.items():
+                char_text += (
+                    f"\n  {name}: 감정={s.get('emotion', 50)}/100, "
+                    f"관계={s.get('relationship', 50)}/100"
+                )
+                if s.get("purpose"):
+                    char_text += f", 목적={s['purpose']}"
+                if s.get("values"):
+                    char_text += f", 가치관={s['values']}"
+                if s.get("revealed_secrets"):
+                    char_text += f", 드러난비밀={s['revealed_secrets']}"
+
+        event_text = ""
+        event_progress = world_state.get("event_progress", {})
+        event_flags = world_state.get("event_flags", {})
+        if events and event_progress:
+            event_text = "\n[사건 진행 현황]"
+            for e in events:
+                eid = e.get("event_id", "")
+                progress = event_progress.get(eid, 0)
+                completed = event_flags.get(eid, False)
+                status = "완료" if completed else f"{progress}/{e.get('progress_max', 3)}"
+                event_text += f"\n  [{eid}] {e.get('name')}: {status}"
+
+        consecutive_text = ""
+        last_type = consecutive.get("last_type")
+        count = consecutive.get("count", 0)
+        if last_type and count > 1:
+            risk_mod = consecutive.get("risk_modifier", 1.0)
+            change_mod = consecutive.get("change_modifier", 1.0)
+            consecutive_text = (
+                f"\n[연속 선택 보정] {last_type} {count}회 연속 "
+                f"→ risk_modifier={risk_mod:.1f}, change_modifier={change_mod:.1f}"
+            )
+
+        current_time = world_state.get("current_time", "")
         state_text = f"""
 [현재 상태]
-- 위치: {location}
+- 위치: {location}{f" | 시간: {current_time}" if current_time else ""}
 - 진행 턴: {turn}
-- 최근 이야기:{history_text if history_text else ' (게임 시작)'}
+- 최근 이야기:{history_text if history_text else " (게임 시작)"}
+{char_text}
+{event_text}
+{consecutive_text}
 """
 
-        # Layer 3: 유저 현재 입력
         if user_input:
             action = f"\n[유저 행동/대사]\n{user_input}"
         elif choice_text:
@@ -179,7 +247,31 @@ class ContextBuilder:
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
-        return state_text + action + "\n\n위 상황에 이어 다음 장면을 생성하세요."
+        return state_text + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
+
+    def build_hint_prompt(
+        self,
+        choice: dict,
+        layer2_state: dict,
+        content_context: str,
+    ) -> tuple[str, str]:
+        """선택지 힌트 생성용 프롬프트 (5코인)"""
+        char_states = layer2_state.get("char_states", {})
+        char_summary = ", ".join(
+            f"{name}(감정:{s.get('emotion', 50)}, 관계:{s.get('relationship', 50)})"
+            for name, s in char_states.items()
+        )
+
+        system = f"""당신은 비주얼 노벨 게임의 힌트 제공자입니다.
+주어진 선택지를 선택했을 때의 결과를 간접적·암시적으로 한 문장만 제공하세요.
+직접적인 결과나 수치를 언급하지 마세요. 시적으로 짧게 암시하세요.
+
+세계관: {content_context[:300]}
+현재 등장인물 상태: {char_summary}
+
+반드시 JSON으로 응답: {{"hint": "암시 한 문장"}}
+"""
+        return system, f'선택지: "{choice.get("text", "")}"'
 
     def build_chat_prompt(
         self,
@@ -205,5 +297,4 @@ class ContextBuilder:
 
 반드시 JSON으로 응답: {{"reply": "대사", "mood": "감정상태"}}
 """
-        user_msg = message
-        return system, user_msg
+        return system, message

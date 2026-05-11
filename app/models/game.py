@@ -5,23 +5,16 @@ from enum import Enum
 
 
 class SceneStatus(str, Enum):
-    READY = "ready"           # AI 처리 완료, 화면 표시 가능
-    PROCESSING = "processing" # AI 처리 중 (Flutter 로딩 스피너)
-    ERROR = "error"           # AI 처리 실패
+    READY = "ready"
+    PROCESSING = "processing"
+    ERROR = "error"
 
 
 class CharacterOnScene(BaseModel):
     """장면에 등장하는 캐릭터 상태"""
     character_id: str
-    index: int                      # Z축 레이어 (낮을수록 뒤)
+    index: int
     current_state: dict = Field(default_factory=dict)
-    # current_state 구조:
-    # {
-    #   "mood": "suspicious",
-    #   "outfit": "검은 직령포",
-    #   "position": "center",      # left/center/right/far_left/far_right
-    #   "position_index": 0,       # 다중 캐릭터 배치용
-    # }
     image_url: Optional[str] = None
 
 
@@ -33,36 +26,59 @@ class DialogueLine(BaseModel):
 class Choice(BaseModel):
     id: int
     text: str
-    is_custom: bool = False         # True면 직접 입력 (10코인)
+    is_custom: bool = False
+    choice_type: Optional[str] = None          # "conservative" | "progressive" | "custom"
+    estimated_change: Optional[int] = None     # 예상 변화량 5-20
+    estimated_risk: Optional[float] = None     # 예상 리스크 % 5-30
 
 
 class GameScene(BaseModel):
     """
-    Firestore gameSessions/{uid}_{contentId}/current_scene 에 저장
+    Firestore gameSessions/{uid}_{contentId}/current_scene
     Flutter는 이 문서를 Stream 구독하여 화면 렌더링
     """
     scene_id: str
     status: SceneStatus = SceneStatus.READY
-
-    situation: str                              # 상황 설명 (지문)
+    situation: str
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
     dialogue: list[DialogueLine] = Field(default_factory=list)
     choices: list[Choice] = Field(default_factory=list)
-    ai_understood: Optional[str] = None        # AI가 이해한 유저 행동/대사
+    ai_understood: Optional[str] = None
     background_image_url: Optional[str] = None
     coin_spent: int = 0
+    outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사
 
 
 class Layer2State(BaseModel):
     """
     유저-콘텐츠별 진행 상태 (Firestore Layer2)
-    AI 컨텍스트에 텍스트로 추가되는 데이터
     """
     location: str = ""
-    unlocked_characters: list[str] = Field(default_factory=list)  # character_id 목록
-    choices_history: list[dict] = Field(default_factory=list)     # 선택 이력
+    unlocked_characters: list[str] = Field(default_factory=list)
+    choices_history: list[dict] = Field(default_factory=list)
     turn_count: int = 0
     session_started_at: Optional[datetime] = None
+
+    # 등장인물 현재 상태
+    # { "캐릭터이름": { "purpose": str, "values": str,
+    #                   "emotion": int(0-100), "relationship": int(0-100),
+    #                   "revealed_secrets": list[str] } }
+    char_states: dict = Field(default_factory=dict)
+
+    # 세계 상태
+    world_state: dict = Field(default_factory=lambda: {
+        "current_time": "",
+        "event_progress": {},   # { event_id: int(0~progress_max) }
+        "event_flags": {},      # { event_id: bool (완료 여부) }
+    })
+
+    # 연속 선택 추적
+    consecutive: dict = Field(default_factory=lambda: {
+        "last_type": None,        # "conservative" | "progressive" | None
+        "count": 0,
+        "risk_modifier": 1.0,    # 보수적 연속: 1.5배 누적 (cap 2.0)
+        "change_modifier": 1.0,  # 진보적 연속: 0.85배 감소 (floor 0.25)
+    })
 
 
 class GameSession(BaseModel):
@@ -70,7 +86,7 @@ class GameSession(BaseModel):
     session_id: str
     uid: str
     content_id: str
-    slot: int                                  # 1~3
+    slot: int
     current_scene: Optional[GameScene] = None
     layer2_state: Layer2State = Field(default_factory=Layer2State)
     updated_at: Optional[datetime] = None
@@ -81,19 +97,30 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=3)
-    force_new: bool = True                    # True면 기존 세션 덮어쓰기
+    force_new: bool = True
 
 
 class GameNextRequest(BaseModel):
     session_id: str
     content_id: str
-    choice_id: Optional[int] = None           # 선택지 ID
-    custom_text: Optional[str] = Field(default=None, max_length=200)  # 직접 입력
+    choice_id: Optional[int] = None
+    custom_text: Optional[str] = Field(default=None, max_length=200)
 
 
 class GameChatRequest(BaseModel):
     content_id: str
     message: str = Field(..., max_length=200)
+
+
+class HintRequest(BaseModel):
+    session_id: str
+    content_id: str
+    choice_id: int
+
+
+class EndGameRequest(BaseModel):
+    session_id: str
+    content_id: str
 
 
 class SessionInfo(BaseModel):
