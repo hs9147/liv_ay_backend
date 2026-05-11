@@ -219,6 +219,8 @@ class ContentService:
             "context": priv_data["context"],
             "characters": characters_out,
             "background": priv_data.get("background"),
+            "character_relationships": priv_data.get("character_relationships", []),
+            "events": priv_data.get("events", []),
             "is_adult": pub_data.get("is_adult", False),
             "avg_rating": pub_data.get("avg_rating", 0.0),
             "rating_count": pub_data.get("rating_count", 0),
