@@ -100,6 +100,8 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(),
+            "character_relationships": [r.model_dump() for r in req.character_relationships],
+            "events": [e.model_dump() for e in req.events],
             "eval_detail": None,
             "revenue_rate": 5,
             "viral_reward_granted": False,

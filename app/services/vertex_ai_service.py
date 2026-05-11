@@ -51,7 +51,7 @@ class VertexAIService:
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_hint(raw)
 
-    # ── Vertex AI 호옶 ────────────────────────────────────────────
+    # ── Vertex AI 호출 ────────────────────────────────────────────
 
     async def _call_gemini(self, system_prompt: str, user_message: str) -> str:
         try:
@@ -74,7 +74,7 @@ class VertexAIService:
                     user_message,
                     generation_config={
                         "temperature": 0.9,
-                        "max_output_tokens": 1024,
+                        "max_output_tokens": 2048,
                         "response_mime_type": "application/json",
                     },
                 ),
@@ -165,10 +165,10 @@ class VertexAIService:
                 }
             ],
             "dialogue": [
-                {"character_id": "char_mock", "text": "어디서 왔다 하였느렻?"}
+                {"character_id": "char_mock", "text": "어디서 왔다 하였느냐?"}
             ],
             "choices": [
-                {"id": 1, "text": "당당하게 눈을 맞주친다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+                {"id": 1, "text": "당당하게 눈을 맞춘다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
                 {"id": 2, "text": "시선을 피하며 대답한다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
                 {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
             ],

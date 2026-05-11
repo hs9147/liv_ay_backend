@@ -61,7 +61,8 @@ class Layer2State(BaseModel):
 
     # 등장인물 현재 상태
     # { "캐릭터이름": { "purpose": str, "values": str,
-    #                   "emotion": int(0-100), "relationship": int(0-100),
+    #                   "emotion": {"희": int, "노": int, "애": int, "락": int},  # 각 0-100
+    #                   "relationships": {"캐릭터명": int},  # 각 -100~100
     #                   "revealed_secrets": list[str] } }
     char_states: dict = Field(default_factory=dict)
 
@@ -76,8 +77,8 @@ class Layer2State(BaseModel):
     consecutive: dict = Field(default_factory=lambda: {
         "last_type": None,        # "conservative" | "progressive" | None
         "count": 0,
-        "risk_modifier": 1.0,    # 보수적 연속: 1.5배 누적 (cap 2.0)
-        "change_modifier": 1.0,  # 진보적 연속: 0.85배 감소 (floor 0.25)
+        "risk_modifier": 1.0,    # 보수적 연속: 1.5배 누적 (cap 3.0 → 리스크 최대 30%)
+        "change_modifier": 1.0,  # 진보적 연속: 0.85배 감소 (floor 0.34 → 변화 최솟값 ≈5)
     })
 
 

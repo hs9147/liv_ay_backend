@@ -235,7 +235,7 @@ class GameService:
                 choice_text=choice_text if not is_custom else None,
             )
 
-            # Story Manager: 상태 변화 적용
+            # Story Manager: 상태 변화 적용 (_generate_scene에서 state_changes가 분리되어 반환됨)
             state_changes = scene.pop("state_changes", {})
             if state_changes:
                 self.story_manager.apply_state_changes(layer2, state_changes)
@@ -343,7 +343,7 @@ class GameService:
             self.credit.apply_coin(
                 uid=uid,
                 amount=-HINT_COIN_COST,
-                tx_type=TransactionType.CUSTOM_TEXT,
+                tx_type=TransactionType.HINT,
                 content_id=req.content_id,
             )
         except ValueError:
@@ -362,7 +362,7 @@ class GameService:
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
-                tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                tx_type=TransactionType.HINT_REFUND,
                 content_id=req.content_id,
             )
             raise
@@ -437,6 +437,9 @@ class GameService:
             session_temp_cache=temp_cache,
         )
 
+        # state_changes를 Firestore 저장 전에 분리 (클라이언트 스트림 노출 방지)
+        state_changes = scene_data.pop("state_changes", {})
+
         saved_cache = layer2_state.get("temp_char_cache", {})
         if temp_cache != saved_cache:
             self._session_ref(uid, content_id).update({
@@ -444,9 +447,12 @@ class GameService:
             })
 
         self._session_ref(uid, content_id).update({
-            "current_scene": scene_data,
+            "current_scene": scene_data,  # state_changes 제외하고 저장
             "updated_at": _now(),
         })
+
+        # 반환값에는 state_changes 포함 (next_scene에서 상태 반영에 사용)
+        scene_data["state_changes"] = state_changes
         return scene_data
 
     def _should_show_rating(self, uid: str, content_id: str, turn: int) -> bool:
