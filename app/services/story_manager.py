@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 RISK_MODIFIER_CAP = 3.0       # 보수적 연속: 최대 3배 → 10% 기준 최대 30% 도달
 RISK_MODIFIER_FACTOR = 1.5
-CHANGE_MODIFIER_FLOOR = 0.34  # 진보적 연속: 15 × 0.34 ≈ 5.1 (최솏값 5 충족)
+CHANGE_MODIFIER_FLOOR = 0.34  # 진보적 연속: 15 × 0.34 ≈ 5.1 (최솟값 5 충족)
 CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
@@ -79,8 +79,8 @@ class StoryManager:
         """
         선택 타입에 따라 연속 보정 업데이트.
         - 보수적 연속: risk_modifier *= 1.5 (cap 3.0 → 리스크 최대 30%)
-        - 진보적 연속: change_modifier *= 0.85 (floor 0.34 → 변화 최솏값 ≈ 5)
-        - 타입 바뀐거나 custom: 모두 1.0으로 리셋
+        - 진보적 연속: change_modifier *= 0.85 (floor 0.34 → 변화 최솟값 ≈ 5)
+        - 타입 바뀌거나 custom: 모두 1.0으로 리셋
         """
         consecutive = layer2.get("consecutive", {
             "last_type": None, "count": 0,
@@ -122,10 +122,10 @@ class StoryManager:
         state_changes 형식:
         {
           "char_states": {
-            "쾐릭터이름": {
+            "캐릭터이름": {
               "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
               "relationship_delta": {
-                "쾐릭터명": {"호의": 10, "악의": -5}
+                "캐릭터명": {"호의": 10, "악의": -5}
               },
               "purpose": str (변경시만),
               "values": str (변경시만),
@@ -221,7 +221,7 @@ class StoryManager:
     def calculate_match_rate(self, layer2: dict, content_private: dict) -> dict:
         """
         게임 종료 시 원작과의 일치율 계산 (재미 요소, 참고용).
-        = 핵심 사건 진행률(70%) + 쾐릭터 활성도(30%)
+        = 핵심 사건 진행률(70%) + 캐릭터 활성도(30%)
         """
         events = content_private.get("events", [])
         key_events = [e for e in events if e.get("is_key_event", False)]
@@ -237,7 +237,7 @@ class StoryManager:
         if char_states:
             scores = []
             for state in char_states.values():
-                # 감정 활성도: 중립(50)에서 벵어날수록 스토리에 감정이 충분히 반영된 것
+                # 감정 활성도: 중립(50)에서 벗어날수록 스토리에 감정이 충분히 반영된 것
                 emotion = state.get("emotion", {})
                 if isinstance(emotion, dict) and emotion:
                     avg_deviation = sum(abs(v - 50) for v in emotion.values()) / len(emotion)
@@ -247,7 +247,7 @@ class StoryManager:
                 else:
                     emo_score = 50.0
 
-                # 관계 활성도: 호의가 중립(50)에서 벵어나거나 악의가 오를수록 관계 전개
+                # 관계 활성도: 호의가 중립(50)에서 벗어나거나 악의가 오를수록 관계 전개
                 rels = state.get("relationships", {})
                 if isinstance(rels, dict) and rels:
                     rel_scores = []
@@ -269,7 +269,7 @@ class StoryManager:
         else:
             character_consistency = 50.0
 
-        # 핵심 사건 진행률 70% + 쾐릭터 활성도 30%
+        # 핵심 사건 진행률 70% + 캐릭터 활성도 30%
         match_rate = round(key_event_similarity * 0.7 + character_consistency * 0.3, 1)
 
         return {
@@ -283,7 +283,7 @@ class StoryManager:
         if rate >= 90:
             return "원작을 거의 완벽하게 재현했습니다! 놀라운 이야기 감각이에요."
         elif rate >= 70:
-            return "원작과 꼽 비슷하게 흔러갔네요! 이야기 감각이 뚰어나요."
+            return "원작과 꽤 비슷하게 흘러갔네요! 이야기 감각이 뛰어나요."
         elif rate >= 50:
             return "원작과 절반 정도 일치했어요. 당신만의 이야기가 만들어졌군요."
         else:

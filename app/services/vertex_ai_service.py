@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 _vertexai_initialized = False
 
+# 선택지 타입별 값 범위 (스펙 1.3 기준)
+_CHOICE_RANGES = {
+    "conservative": {"estimated_change": (5, 10), "estimated_risk": (5, 10)},
+    "progressive":  {"estimated_change": (15, 20), "estimated_risk": (15, 30)},
+}
+
 
 def _ensure_vertexai_init() -> None:
     global _vertexai_initialized
@@ -118,6 +124,18 @@ class VertexAIService:
             for choice in data["choices"]:
                 if choice.get("is_custom"):
                     choice["choice_type"] = "custom"
+
+            # Clamp estimated_change / estimated_risk to spec ranges (스펙 1.3)
+            for choice in data["choices"]:
+                ranges = _CHOICE_RANGES.get(choice.get("choice_type"))
+                if not ranges:
+                    continue
+                for field, (lo, hi) in ranges.items():
+                    if field in choice:
+                        try:
+                            choice[field] = max(lo, min(hi, int(choice[field])))
+                        except (TypeError, ValueError):
+                            choice[field] = lo
 
         for i, char in enumerate(data.get("characters_on_scene", [])):
             if "index" not in char:
