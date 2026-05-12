@@ -34,7 +34,8 @@
 | 진보적 (progressive)  | 15–20 | 15–30% |
 | 직접 입력 (custom)   | — (10코인 차감) | — |
 
-**항상 3개** 제공 (보수 1 + 진보 1 + 직접입력 1)
+**항상 3개** 제공 (보수 1 + 진보 1 + 직접입력 1)  
+서버 사이드에서 `_parse_scene` 실행 후 자동 클램핑으로 범위 보장.
 
 ### 1.4 연속 선택 보정
 
@@ -119,7 +120,7 @@
 콘텐츠 생성/수정 시 **백그라운드 비동기**로 RAG 인덱싱 수행.  
 게임 장면 생성 시 현재 상황을 쿼리로 사용해 관련 청크를 검색, 컨텍스트 토큰을 절약.
 
-**임베딩 모델:** `text-multilingual-embedding-002` (한국어 지원 멀티링궐)
+**임베딩 모델:** `text-multilingual-embedding-002` (한국어 지원 멀티링괐)
 
 **청크 구조:**
 
@@ -237,7 +238,7 @@ class GameScene:
     situation: str               # 장면 상황 묘사
     characters_on_scene: list    # 등장 캐릭터 + 위치/감정/이미지
     dialogue: list[DialogueLine] # 복수 캐릭터 대사 전체
-    choices: list[Choice]        # 3개 선택지
+    choices: list[Choice]        # 3개 선택지 (서버에서 범위 클램핑 완료)
     outcome_description: str     # 이전 행동 간접 결과 묘사
     ai_understood: str           # AI의 유저 행동 해석 요약
     # state_changes는 여기 포함되지 않음 (보안)
@@ -346,7 +347,20 @@ SIM_THRESHOLD = 0.68     # 코사인 유사도 최소 임계값
 
 **완료 사건 처리:** `completed_event_ids`에 포함된 event_id는 유사도 계산 대상에서 제외
 
-### 4.4 GameService 핵심 플로우
+### 4.4 VertexAIService — 선택지 클램핑
+
+`_parse_scene()`이 AI 응답을 파싱한 후, 선택지 타입별 수치 범위를 강제 클램핑:
+
+```python
+_CHOICE_RANGES = {
+    "conservative": {"estimated_change": (5, 10), "estimated_risk": (5, 10)},
+    "progressive":  {"estimated_change": (15, 20), "estimated_risk": (15, 30)},
+}
+```
+
+AI가 범위 밖 값을 반환하더라도 서버에서 보정되므로, 스펙 1.3의 변화/리스크 범위가 클라이언트에 항상 보장됨.
+
+### 4.5 GameService 핵심 플로우
 
 ```
 start_game()
@@ -362,6 +376,7 @@ next_scene()
   │    ├── rag_service.retrieve_relevant()  # 현재 상황 쿼리로 청크 검색
   │    ├── context_builder.build_game_prompt(rag_chunks=...)
   │    ├── ai_service.generate_scene()       # Gemini 호출
+  │    ├── _parse_scene() → 선택지 범위 클램핑
   │    ├── state_changes = scene_data.pop() # ← 보안: 스트림 분리
   │    └── Firestore.update(current_scene)  # state_changes 제외
   ├── story_manager.apply_state_changes()
@@ -387,7 +402,7 @@ completed_event_ids = {
 }
 ```
 
-### 4.5 ContentService
+### 4.6 ContentService
 
 | 메서드 | 핵심 동작 |
 |--------|----------|
@@ -441,7 +456,7 @@ completed_event_ids = {
     - situation (상황 묘사)
     - outcomeDescription (이전 행동 간접 결과, amber 색상)
     - dialogue (복수 캐릭터 대사 전체 렌더링)
-    - choices (보수/진보/직접입력 3개)
+    - choices (보수/진보/직접입력 3개, 서버에서 범위 클램핑 완료)
     - 직접입력 TextField
   Layer 4: AI 로딩 오버레이 (processing 상태)
   좌상단: 이미지(2💎) / 영상(7💎) 생성 버튼
@@ -522,7 +537,7 @@ completed_event_ids = {
 |------|--------|------|
 | `app/models/transaction.py` | P1 | `HINT`, `HINT_REFUND` TransactionType 추가 (기존에 누락) |
 | `app/models/game.py` | P2 | Layer2State 주석 수정 (emotion/relationships 타입 명확화) |
-| `app/services/story_manager.py` | P1 | `RISK_MODIFIER_CAP` 2.0→3.0, `CHANGE_MODIFIER_FLOOR` 0.25→0.34; 일치율 가중치 변경(이벤트 70%+캐릭터 30%); 일치율 역설 수정(중립 = 낮은 점수); 오타 수정 |
+| `app/services/story_manager.py` | P1 | `RISK_MODIFIER_CAP` 2.0→3.0, `CHANGE_MODIFIER_FLOOR` 0.25→0.34; 일치율 가중치 변경(이벤트 70%+캐릭터 30%); 일치율 역설 수정(중립 = 낙은 점수); 오타 수정 |
 | `app/services/vertex_ai_service.py` | P1 | `max_output_tokens` 1024→2048 (JSON 잘림 방지) |
 | `app/services/game_service.py` | **P0** | `state_changes` Firestore 저장 전 분리 (reveal_secret 스트림 노출 차단); 힌트 TransactionType CUSTOM_TEXT→HINT 수정 |
 | `app/services/content_service.py` | **P0** | `create_content`: character_relationships/events priv_data에 저장 (누락으로 모든 게임에 관계/사건 없던 버그) |
@@ -567,7 +582,14 @@ completed_event_ids = {
 | 파일 | 내용 |
 |------|------|
 | `app/services/game_service.py` | `RagService` 임포트 및 인스턴스화; `_generate_scene()`에서 RAG 쿼리 후 `rag_chunks` 전달 |
-| `app/routes/content.py` | `create_content` / `update_content` 엔드포인트에 `BackgroundTasks` 추가; context/events 변경 시 RAG 재인덱싱 |
+| `app/routes/content.py` | `create_content` / `update_content` 엔드포인트엔 `BackgroundTasks` 추가; context/events 변경 시 RAG 재인덱싱 |
+
+#### commit `c024c86` — 선택지 값 클램핑 + story_manager 오타 수정
+
+| 파일 | 내용 |
+|------|------|
+| `app/services/vertex_ai_service.py` | `_CHOICE_RANGES` 상수 추가; `_parse_scene()`에서 conservative/progressive 타입별 estimated_change/estimated_risk 클램핑 적용 |
+| `app/services/story_manager.py` | 아로 관련 도구메시지 오타 수정: "흐러갔네요", "뛰어나요", "벗어날수록" 등; 독스트링 "캐릭터이름"/"캐릭터명" 타입 수정 |
 
 ### 8.2 Frontend (hs9147/liv_ay_frontend)
 
@@ -604,7 +626,6 @@ completed_event_ids = {
 
 | 항목 | 현황 | 개선 방향 |
 |------|------|----------|
-| AI 연속 보정 강제 | 프롬프트 텍스트로 전달 (AI 준수 여부 보장 없음) | 선택지 생성 후 값 범위 검증 레이어 추가 |
 | RAG 벡터 저장소 | 임베딩 벡터를 Firestore 문서에 저장 (대규모 비효율) | 콘텐츠 수백 개 이상 시 Vertex AI Vector Search로 전환 고려 |
 
 ### 9.2 게임 상태
