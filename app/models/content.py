@@ -198,12 +198,29 @@ class ContentCreateRequest(BaseModel):
     events: list[Event] = Field(default_factory=list)
 
 
+class ContentStructureExtractRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=45)
+    synopsis: Optional[str] = Field(default=None, max_length=200)
+    context: str = Field(..., min_length=100, max_length=90000)
+    max_characters: int = Field(default=5, ge=1, le=5)
+    max_events: int = Field(default=8, ge=1, le=12)
+
+
+class ContentStructureExtractResponse(BaseModel):
+    characters: list[CharacterCreateRequest] = Field(default_factory=list)
+    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class ContentUpdateRequest(BaseModel):
     """퍼블리시 전에만 수정 가능"""
     title: Optional[str] = None
     synopsis: Optional[str] = None
     context: Optional[str] = None
     is_adult: Optional[bool] = None
+    characters: Optional[list[CharacterCreateRequest]] = None
+    background: Optional[BackgroundCreateRequest] = None
     character_relationships: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
 
@@ -233,6 +250,8 @@ class ContentDetail(BaseModel):
     context: str
     characters: list[Character]
     background: Optional[Background]
+    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)
     is_adult: bool
     avg_rating: float
     rating_count: int

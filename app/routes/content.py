@@ -4,7 +4,8 @@ from typing import Optional
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import (
-    ContentCreateRequest, ContentUpdateRequest,
+    ContentCreateRequest, ContentStructureExtractRequest,
+    ContentStructureExtractResponse, ContentDetail, ContentUpdateRequest,
     RatingRequest, ReportRequest,
 )
 from app.services.content_service import ContentService
@@ -14,6 +15,51 @@ router = APIRouter(prefix="/content", tags=["content"])
 
 def get_content_service() -> ContentService:
     return ContentService(get_db())
+
+
+# ── Context 구조 추출 ─────────────────────────────────────
+
+@router.post("/extract-structure", response_model=ContentStructureExtractResponse)
+async def extract_content_structure(
+    body: ContentStructureExtractRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Context에서 캐릭터·인물관계·사건을 AI로 추출."""
+    db = get_db()
+
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    monitor = MonitorService(db)
+    try:
+        monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+    from app.services.content_structure_extract_service import (
+        ContentStructureExtractionError,
+        ContentStructureExtractService,
+    )
+    extract_svc = ContentStructureExtractService()
+
+    success = False
+    try:
+        result = await extract_svc.extract(
+            context=body.context,
+            title=body.title,
+            synopsis=body.synopsis,
+            max_characters=body.max_characters,
+            max_events=body.max_events,
+        )
+        success = True
+        return result
+    except ContentStructureExtractionError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    finally:
+        monitor.log_request(
+            current_user.uid,
+            RequestType.CONTENT_EXTRACT,
+            success=success,
+        )
 
 
 # ── 목록 ──────────────────────────────────────────────
@@ -51,7 +97,7 @@ async def list_contents(
 
 # ── 상세 ──────────────────────────────────────────────
 
-@router.get("/{content_id}")
+@router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
     content_id: str,
     current_user: AuthenticatedUser = Depends(get_current_user),
@@ -113,7 +159,7 @@ async def update_content(
     try:
         svc.update_content(current_user.uid, content_id, body)
 
-        if body.context is not None or body.events is not None:
+        if body.context is not None or body.characters is not None or body.events is not None:
             db = get_db()
             from app.services.rag_service import RagService
             rag = RagService(db)

@@ -35,25 +35,24 @@ class SettlementService:
         self.db = db
         self.credit = CreditEngine(db)
 
-    # ── 수익 분배 (게임 플레이 시 자동 호출) ───────────────
+    # ── 수익 분배 (보석 소모 시 자동 호출) ───────────────
     def distribute_revenue(
         self,
         content_id: str,
         consumer_uid: str,
-        coin_consumed: int,
-        coin_type: str,         # "paid" | "free"
+        cash_consumed: int,
         consumer_ip: Optional[str] = None,
         consumer_device_id: Optional[str] = None,
-        consumer_phone: Optional[str] = None,
     ) -> None:
         """
         크리에이터 수익 분배
-        - 무료 코인 소비는 정산 대상 제외
-        - 동일 IP / 기기 / 전화번호는 정산 제외
-        - 자기 콘텐츠 소비는 정산 제외
+        - 소모한 보석의 구입가격(수수료 제외)의 일정 비율
+        - 보석 금액 평균가격으로 정산 (무료 보석은 0원, 유료 보석은 구매 시 가격으로 계산)
+        - 자기 콘텐츠 소비도 정산 포함
+        - 동일 IP / 기기 / 전화번호는 무관
         - 프로 크리에이터만 수익 적립
         """
-        if coin_consumed <= 0:
+        if cash_consumed <= 0:
             return
 
         # 콘텐츠 작가 확인
@@ -64,9 +63,9 @@ class SettlementService:
         priv_data = priv_doc.to_dict()
         author_uid = priv_data.get("author_uid")
 
-        if not author_uid or author_uid == consumer_uid:
-            # 자기 콘텐츠 소비 제외
-            return
+        # if not author_uid or author_uid == consumer_uid:
+        #     # 자기 콘텐츠 소비 제외
+        #     return
 
         # 작가가 프로 크리에이터인지 확인
         author_doc = self.db.collection("users").document(author_uid).get()
@@ -74,69 +73,26 @@ class SettlementService:
             return
         author_data = author_doc.to_dict()
 
-        plan = author_data.get("subscription", {}).get("plan", "free")
-        if plan != "pro":
-            # 프로 등급만 수익 정산
-            return
-
-        # 무료 코인 제외
-        if coin_type == "free":
-            self._log_revenue(
-                content_id=content_id,
-                author_uid=author_uid,
-                consumer_uid=consumer_uid,
-                consumer_ip=consumer_ip,
-                consumer_device_id=consumer_device_id,
-                coin_consumed=coin_consumed,
-                coin_type=coin_type,
-                revenue_rate=0,
-                revenue_coin=0,
-                is_excluded=True,
-                exclude_reason="free_coin",
-            )
-            return
-
-        # 정산 제외 검사
-        exclude_reason = self._check_exclusion(
-            author_data=author_data,
-            consumer_uid=consumer_uid,
-            consumer_ip=consumer_ip,
-            consumer_device_id=consumer_device_id,
-            consumer_phone=consumer_phone,
-        )
-
-        if exclude_reason:
-            self._log_revenue(
-                content_id=content_id,
-                author_uid=author_uid,
-                consumer_uid=consumer_uid,
-                consumer_ip=consumer_ip,
-                consumer_device_id=consumer_device_id,
-                coin_consumed=coin_consumed,
-                coin_type=coin_type,
-                revenue_rate=0,
-                revenue_coin=0,
-                is_excluded=True,
-                exclude_reason=exclude_reason,
-            )
-            logger.info(f"Revenue excluded: {exclude_reason}, content={content_id}")
+        grade = author_data.get("creator_grade", {}).get("grade", "player")
+        if grade != "pro_creator":
+            # PRO 크리에이터만 수익 정산
             return
 
         # 수익률 계산 (콘텐츠 점수 순위 기반)
         revenue_rate = self._get_revenue_rate(content_id)
 
         # 수익 캐시 계산: (소비 캐시 × 수익률) × (1 - 플랫폼 수수료)
-        gross = coin_consumed * (revenue_rate / 100)
-        net_coin = int(gross * (1 - PLATFORM_FEE_RATE))
+        gross = cash_consumed * (revenue_rate / 100)
+        net_cash = int(gross * (1 - PLATFORM_FEE_RATE))
 
-        if net_coin <= 0:
+        if net_cash <= 0:
             return
 
         # 크리에이터 캐시 지급
         try:
-            tx = self.credit.apply_coin(
+            tx = self.credit.apply_cash(
                 uid=author_uid,
-                amount=net_coin,
+                amount=net_cash,
                 tx_type=TransactionType.CREATOR_REVENUE,
                 content_id=content_id,
                 consumer_uid=consumer_uid,
@@ -152,20 +108,19 @@ class SettlementService:
             consumer_uid=consumer_uid,
             consumer_ip=consumer_ip,
             consumer_device_id=consumer_device_id,
-            coin_consumed=coin_consumed,
-            coin_type=coin_type,
+            cash_consumed=cash_consumed,
             revenue_rate=revenue_rate,
-            revenue_coin=net_coin,
+            revenue_cash=net_cash,
             is_excluded=False,
         )
 
         # contents_private 누적 통계 업데이트
         self.db.collection("contents_private").document(content_id).update({
-            "total_coin_consumed": priv_data.get("total_coin_consumed", 0) + coin_consumed,
-            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + net_coin,
+            "total_cash_consumed": priv_data.get("total_cash_consumed", 0) + cash_consumed,
+            "total_revenue_cash":  priv_data.get("total_revenue_cash", 0) + net_cash,
         })
 
-        logger.info(f"Revenue distributed: {net_coin} coins to {author_uid} from {content_id}")
+        logger.info(f"Revenue distributed: {net_cash} cash to {author_uid} from {content_id}")
 
     # ── 정산 제외 검사 ─────────────────────────────────────
     def _check_exclusion(
@@ -286,9 +241,9 @@ class SettlementService:
             raise ValueError("User not found")
 
         user_data = user_doc.to_dict()
-        plan = user_data.get("subscription", {}).get("plan", "free")
-        if plan != "pro":
-            raise PermissionError("Pro subscription required")
+        plan = user_data.get("creator_grade", {}).get("grade", "player")
+        if plan != "pro_creator":
+            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
         # 수익 기록 집계
         records = (
@@ -378,8 +333,8 @@ class SettlementService:
             raise ValueError("User not found")
 
         user_data = user_doc.to_dict()
-        if user_data.get("subscription", {}).get("plan") != "pro":
-            raise PermissionError("Pro subscription required")
+        if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
+            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
         summary = self.get_revenue_summary(uid)
         if summary["cashable_coin"] < req.coin_amount:

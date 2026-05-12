@@ -125,6 +125,10 @@ class UserService:
                 "expires_at": None,
                 "next_gem_grant": None,
             },
+            "creator_grade": {
+                "grade": "player",  # 기본 등급
+                "updated_at": None
+            },
             "reward_flags": {
                 "phone_verified": False,
                 "first_content_posted": False,
@@ -161,6 +165,7 @@ class UserService:
         data = self.get_user_profile(uid)
         credits = data.get("credits", {}) or {}
         sub = data.get("subscription", {}) or {}
+        grade = data.get("creator_grade", {}) or {}
         daily = data.get("daily_status", {}) or {}
         ad_no_expiry = credits.get("ad_no_expiry")
         return {
@@ -169,6 +174,7 @@ class UserService:
             "subscription_plan": sub.get("plan", "free"),
             "subscription_expires_at": sub.get("expires_at").isoformat()
                 if isinstance(sub.get("expires_at"), datetime) else None,
+            "creator_grade": grade.get("grade", "player"),
             "coin": credits.get("coin", 0),
             "gem": credits.get("gem", 0),
             "ad_no_expiry": ad_no_expiry.isoformat()

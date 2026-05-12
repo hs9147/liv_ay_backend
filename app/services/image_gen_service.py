@@ -91,6 +91,7 @@ class ImageGenService:
             tx = self.credit.apply_gem(
                 uid=uid,
                 amount=-IMAGE_GEM_COST,
+                rate=0,
                 tx_type=TransactionType.IMAGE_GEN,
                 content_id=content_id,
             )
@@ -131,6 +132,7 @@ class ImageGenService:
                 self.credit.apply_gem(
                     uid=uid,
                     amount=IMAGE_GEM_COST,
+                    rate=0,
                     tx_type=TransactionType.IMAGE_GEN_REFUND,
                     content_id=content_id,
                 )

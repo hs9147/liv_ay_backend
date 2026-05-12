@@ -34,6 +34,7 @@ _COUNT_FIELD = {
     RequestType.GAME_NEXT:    "game_next_count",
     RequestType.IMAGE_GEN:    "image_gen_count",
     RequestType.CONTENT_EVAL: "content_eval_count",
+    RequestType.CONTENT_EXTRACT: "content_extract_count",
     RequestType.CHAT:         "chat_count",
 }
 
@@ -175,6 +176,7 @@ class MonitorService:
                     "game_next_count": 0,
                     "image_gen_count": 0,
                     "content_eval_count": 0,
+                    "content_extract_count": 0,
                     "chat_count": 0,
                     field: 1,
                 })
@@ -216,5 +218,6 @@ class MonitorService:
             "game_next":    {"used": data.get("game_next_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.GAME_NEXT]},
             "image_gen":    {"used": data.get("image_gen_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.IMAGE_GEN]},
             "content_eval": {"used": data.get("content_eval_count", 0), "limit": USER_DAILY_LIMIT[RequestType.CONTENT_EVAL]},
+            "content_extract": {"used": data.get("content_extract_count", 0), "limit": USER_DAILY_LIMIT[RequestType.CONTENT_EXTRACT]},
             "chat":         {"used": data.get("chat_count", 0),         "limit": USER_DAILY_LIMIT[RequestType.CHAT]},
         }
