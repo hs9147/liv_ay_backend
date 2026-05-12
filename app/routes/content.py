@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
@@ -75,11 +75,24 @@ async def get_content(
 @router.post("", status_code=201)
 async def create_content(
     body: ContentCreateRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 생성"""
+    """콘텐츠 생성 + RAG 인덱싱 (백그라운드)"""
     svc = get_content_service()
     content_id = svc.create_content(current_user.uid, body)
+
+    db = get_db()
+    from app.services.rag_service import RagService
+    rag = RagService(db)
+
+    async def _index():
+        priv = db.collection("contents_private").document(content_id).get()
+        if priv.exists:
+            await rag.index_content(content_id, priv.to_dict())
+
+    background_tasks.add_task(_index)
+
     return {
         "content_id": content_id,
         "message": "콘텐츠가 생성되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
@@ -92,12 +105,26 @@ async def create_content(
 async def update_content(
     content_id: str,
     body: ContentUpdateRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 수정 (퍼블리시 전에만)"""
+    """콘텐츠 수정 (퍼블리시 전에만). context/events 변경 시 RAG 재인덱싱."""
     svc = get_content_service()
     try:
         svc.update_content(current_user.uid, content_id, body)
+
+        if body.context is not None or body.events is not None:
+            db = get_db()
+            from app.services.rag_service import RagService
+            rag = RagService(db)
+
+            async def _reindex():
+                priv = db.collection("contents_private").document(content_id).get()
+                if priv.exists:
+                    await rag.index_content(content_id, priv.to_dict())
+
+            background_tasks.add_task(_reindex)
+
         return {"message": "수정되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

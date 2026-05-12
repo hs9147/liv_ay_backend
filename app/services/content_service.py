@@ -100,6 +100,8 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(),
+            "character_relationships": [r.model_dump() for r in req.character_relationships],
+            "events": [e.model_dump() for e in req.events],
             "eval_detail": None,
             "revenue_rate": 5,
             "viral_reward_granted": False,
@@ -217,6 +219,8 @@ class ContentService:
             "context": priv_data["context"],
             "characters": characters_out,
             "background": priv_data.get("background"),
+            "character_relationships": priv_data.get("character_relationships", []),
+            "events": priv_data.get("events", []),
             "is_adult": pub_data.get("is_adult", False),
             "avg_rating": pub_data.get("avg_rating", 0.0),
             "rating_count": pub_data.get("rating_count", 0),
@@ -255,6 +259,10 @@ class ContentService:
             pub_updates["is_adult"] = req.is_adult
         if req.context is not None:
             priv_updates["context"] = req.context
+        if req.character_relationships is not None:
+            priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
+        if req.events is not None:
+            priv_updates["events"] = [e.model_dump() for e in req.events]
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)

@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 _vertexai_initialized = False
 
+# 선택지 타입별 값 범위 (스펙 1.3 기준)
+_CHOICE_RANGES = {
+    "conservative": {"estimated_change": (5, 10), "estimated_risk": (5, 10)},
+    "progressive":  {"estimated_change": (15, 20), "estimated_risk": (15, 30)},
+}
+
 
 def _ensure_vertexai_init() -> None:
     global _vertexai_initialized
@@ -51,7 +57,7 @@ class VertexAIService:
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_hint(raw)
 
-    # ── Vertex AI 호옶 ────────────────────────────────────────────
+    # ── Vertex AI 호출 ────────────────────────────────────────────
 
     async def _call_gemini(self, system_prompt: str, user_message: str) -> str:
         try:
@@ -74,7 +80,7 @@ class VertexAIService:
                     user_message,
                     generation_config={
                         "temperature": 0.9,
-                        "max_output_tokens": 1024,
+                        "max_output_tokens": 2048,
                         "response_mime_type": "application/json",
                     },
                 ),
@@ -118,6 +124,18 @@ class VertexAIService:
             for choice in data["choices"]:
                 if choice.get("is_custom"):
                     choice["choice_type"] = "custom"
+
+            # Clamp estimated_change / estimated_risk to spec ranges (스펙 1.3)
+            for choice in data["choices"]:
+                ranges = _CHOICE_RANGES.get(choice.get("choice_type"))
+                if not ranges:
+                    continue
+                for field, (lo, hi) in ranges.items():
+                    if field in choice:
+                        try:
+                            choice[field] = max(lo, min(hi, int(choice[field])))
+                        except (TypeError, ValueError):
+                            choice[field] = lo
 
         for i, char in enumerate(data.get("characters_on_scene", [])):
             if "index" not in char:
@@ -165,10 +183,10 @@ class VertexAIService:
                 }
             ],
             "dialogue": [
-                {"character_id": "char_mock", "text": "어디서 왔다 하였느렻?"}
+                {"character_id": "char_mock", "text": "어디서 왔다 하였느냐?"}
             ],
             "choices": [
-                {"id": 1, "text": "당당하게 눈을 맞주친다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+                {"id": 1, "text": "당당하게 눈을 맞춘다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
                 {"id": 2, "text": "시선을 피하며 대답한다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
                 {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
             ],

@@ -2,8 +2,9 @@
 게임 서비스
 - 세션 시작/이어하기 (슬롯 3개)
 - 다음 장면 생성 (AI 호출 → Firestore Write → Flutter Stream 수신)
-- 1:1 캐릭터 채팅
+- 1:1 쿨릭터 체팅
 - Story Manager AI 통합 (상태 관리, 연속 보정, 힌트, 종료)
+- RAG: 게임 턴마다 현재 상황 키로 관련 콘텍스트 청크 검색
 """
 from datetime import datetime, timezone
 from typing import Optional
@@ -24,6 +25,7 @@ from app.services.story_manager import StoryManager
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
+from app.services.rag_service import RagService
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ class GameService:
         self.credit = CreditEngine(db)
         self.monitor = MonitorService(db)
         self.temp_char = TempCharService(db)
+        self.rag_service = RagService(db)
 
     def _session_ref(self, uid: str, content_id: str):
         return self.db.collection("gameSessions").document(
@@ -119,10 +122,12 @@ class GameService:
         session_id = str(uuid.uuid4())
         now = _now()
 
-        # Story Manager: 상태 초기화
+        # Story Manager: 상태 초기화 (인물관계 초기값 적용)
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
-        char_states = self.story_manager.init_char_states(characters)
+        char_states = self.story_manager.init_char_states(
+            characters, priv_data.get("character_relationships", [])
+        )
         world_state = self.story_manager.init_world_state(events)
 
         session_doc = {
@@ -235,12 +240,10 @@ class GameService:
                 choice_text=choice_text if not is_custom else None,
             )
 
-            # Story Manager: 상태 변화 적용
             state_changes = scene.pop("state_changes", {})
             if state_changes:
                 self.story_manager.apply_state_changes(layer2, state_changes)
 
-            # 연속 선택 업데이트
             effective_type = "custom" if req.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, effective_type)
 
@@ -293,7 +296,7 @@ class GameService:
             })
             raise
 
-    # ── 1:1 캐릭터 채팅 ────────────────────────────────────────
+    # ── 1:1 쿨릭터 체팅 ────────────────────────────────────────────
     async def chat_with_character(
         self, uid: str, content_id: str, character_id: str, req: GameChatRequest
     ) -> dict:
@@ -343,7 +346,7 @@ class GameService:
             self.credit.apply_coin(
                 uid=uid,
                 amount=-HINT_COIN_COST,
-                tx_type=TransactionType.CUSTOM_TEXT,
+                tx_type=TransactionType.HINT,
                 content_id=req.content_id,
             )
         except ValueError:
@@ -362,7 +365,7 @@ class GameService:
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
-                tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                tx_type=TransactionType.HINT_REFUND,
                 content_id=req.content_id,
             )
             raise
@@ -373,7 +376,7 @@ class GameService:
             "coin_balance": self._get_coin_balance(uid),
         }
 
-    # ── 게임 종료 ─────────────────────────────────────────────
+    # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
         session_ref = self._session_ref(uid, req.content_id)
         session_data = session_ref.get().to_dict() or {}
@@ -412,6 +415,28 @@ class GameService:
         user_input: Optional[str],
         choice_text: Optional[str],
     ) -> dict:
+        # RAG: 현재 상황 키로 관련 콘텍스트 청크 검색
+        query_parts = list(filter(None, [
+            user_input,
+            choice_text,
+            layer2_state.get("location", ""),
+            (layer2_state.get("choices_history") or [{}])[-1].get("situation", ""),
+        ]))
+        query_text = " ".join(query_parts) or "게임 시작"
+
+        completed_event_ids = {
+            eid for eid, done
+            in layer2_state.get("world_state", {}).get("event_flags", {}).items()
+            if done
+        }
+
+        rag_chunks = await self.rag_service.retrieve_relevant(
+            content_id=content_id,
+            query_text=query_text,
+            completed_event_ids=completed_event_ids,
+        )
+        # rag_chunks=None 이면 context_builder가 전체 콘텍스트 모드 사용
+
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
@@ -422,6 +447,7 @@ class GameService:
             events=priv_data.get("events", []),
             user_input=user_input,
             choice_text=choice_text,
+            rag_chunks=rag_chunks,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
@@ -437,6 +463,9 @@ class GameService:
             session_temp_cache=temp_cache,
         )
 
+        # state_changes를 Firestore 저장 전에 분리 (클라이언트 스트림 노출 방지)
+        state_changes = scene_data.pop("state_changes", {})
+
         saved_cache = layer2_state.get("temp_char_cache", {})
         if temp_cache != saved_cache:
             self._session_ref(uid, content_id).update({
@@ -447,6 +476,8 @@ class GameService:
             "current_scene": scene_data,
             "updated_at": _now(),
         })
+
+        scene_data["state_changes"] = state_changes
         return scene_data
 
     def _should_show_rating(self, uid: str, content_id: str, turn: int) -> bool:

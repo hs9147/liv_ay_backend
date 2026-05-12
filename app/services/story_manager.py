@@ -1,6 +1,6 @@
 """
 Story Manager — 마에스트로 지휘자
-- 등장인물 현재 상태 (목적·가치관·감정[희노애락 0-100]·관계[캐릭터간 -100~100]·비밀) 관리
+- 등장인물 현재 상태 (목적·가치관·감정[희노애락 0-100]·관계[호의/악의 0-100]·비밀) 관리
 - 세계 상태 (시간·사건 진행 단계·사건 발생여부) 관리
 - 연속 선택 보정 (보수적: 리스크 증가, 진보적: 변화 감소)
 - 게임 종료 시 원작 일치율 계산
@@ -9,9 +9,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-RISK_MODIFIER_CAP = 2.0
+RISK_MODIFIER_CAP = 3.0       # 보수적 연속: 최대 3배 → 10% 기준 최대 30% 도달
 RISK_MODIFIER_FACTOR = 1.5
-CHANGE_MODIFIER_FLOOR = 0.25
+CHANGE_MODIFIER_FLOOR = 0.34  # 진보적 연속: 15 × 0.34 ≈ 5.1 (최솟값 5 충족)
 CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
@@ -19,13 +19,17 @@ EMOTION_KEYS = ("희", "노", "애", "락")
 
 class StoryManager:
 
-    # ── 초기화 ────────────────────────────────────
+    # ── 초기화 ──────────────────────────────────
 
-    def init_char_states(self, characters: list[dict]) -> dict:
+    def init_char_states(
+        self,
+        characters: list[dict],
+        character_relationships: list[dict] | None = None,
+    ) -> dict:
         """
         등장인물 현재 상태 초기화.
         - 감정: 희/노/애/락 각 50 (0-100)
-        - 관계: 다른 모든 캐릭터와 0 (-100~100, 0=중립)
+        - 관계: 호의 50, 악의 0 (기본값), character_relationships로 세부 설정
         """
         names = [
             (char.get("external", {}).get("name") or char.get("character_id", "unknown"))
@@ -40,9 +44,25 @@ class StoryManager:
                 "purpose": intr.get("purpose", ""),
                 "values": intr.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "relationships": {other: 0 for other in names if other != name},
+                "relationships": {
+                    other: {"호의": 50, "악의": 0}
+                    for other in names if other != name
+                },
                 "revealed_secrets": [],
             }
+
+        # character_relationships 초기값 적용
+        if character_relationships:
+            for rel in character_relationships:
+                char_a = rel.get("char_a", "")
+                char_b = rel.get("char_b", "")
+                favor = rel.get("favor", 50)
+                hostility = rel.get("hostility", 0)
+                if char_a in char_states and char_b in char_states[char_a]["relationships"]:
+                    char_states[char_a]["relationships"][char_b] = {"호의": favor, "악의": hostility}
+                if char_b in char_states and char_a in char_states[char_b]["relationships"]:
+                    char_states[char_b]["relationships"][char_a] = {"호의": favor, "악의": hostility}
+
         return char_states
 
     def init_world_state(self, events: list[dict]) -> dict:
@@ -58,8 +78,8 @@ class StoryManager:
     def update_consecutive(self, layer2: dict, choice_type: str | None) -> dict:
         """
         선택 타입에 따라 연속 보정 업데이트.
-        - 보수적 연속: risk_modifier *= 1.5 (cap 2.0)
-        - 진보적 연속: change_modifier *= 0.85 (floor 0.25)
+        - 보수적 연속: risk_modifier *= 1.5 (cap 3.0 → 리스크 최대 30%)
+        - 진보적 연속: change_modifier *= 0.85 (floor 0.34 → 변화 최솟값 ≈ 5)
         - 타입 바뀌거나 custom: 모두 1.0으로 리셋
         """
         consecutive = layer2.get("consecutive", {
@@ -104,7 +124,9 @@ class StoryManager:
           "char_states": {
             "캐릭터이름": {
               "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
-              "relationship_delta": {"주인공": 10, "다른캐릭터": -5},
+              "relationship_delta": {
+                "캐릭터명": {"호의": 10, "악의": -5}
+              },
               "purpose": str (변경시만),
               "values": str (변경시만),
               "reveal_secret": str (해당시만)
@@ -145,14 +167,25 @@ class StoryManager:
                         emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
                 state["emotion"] = emotion
 
-            # 관계: 캐릭터별 delta 적용 (-100~100, 0=중립)
+            # 관계: 호의/악의 delta 적용 (각 0-100)
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:
                 rels = state.get("relationships", {})
                 if isinstance(rels, (int, float)):
                     rels = {}
                 for other_name, delta in rel_delta.items():
-                    rels[other_name] = max(-100, min(100, rels.get(other_name, 0) + delta))
+                    current = rels.get(other_name, {"호의": 50, "악의": 0})
+                    if isinstance(current, (int, float)):
+                        current = {"호의": max(0, min(100, 50 + int(current))), "악의": 0}
+                    if isinstance(delta, dict):
+                        if "호의" in delta:
+                            current["호의"] = max(0, min(100, current.get("호의", 50) + delta["호의"]))
+                        if "악의" in delta:
+                            current["악의"] = max(0, min(100, current.get("악의", 0) + delta["악의"]))
+                    else:
+                        # 정수 delta는 호의에 적용 (이전 버전 호환)
+                        current["호의"] = max(0, min(100, current.get("호의", 50) + int(delta)))
+                    rels[other_name] = current
                 state["relationships"] = rels
 
             if changes.get("purpose"):
@@ -183,12 +216,12 @@ class StoryManager:
         layer2["char_states"] = char_states
         layer2["world_state"] = world_state
 
-    # ── 원작 일치율 계산 ──────────────────────────
+    # ── 원작 일치율 계산 ───────────────────────────
 
     def calculate_match_rate(self, layer2: dict, content_private: dict) -> dict:
         """
         게임 종료 시 원작과의 일치율 계산 (재미 요소, 참고용).
-        = (핵심 사건 전개 유사도 + 캐릭터 일관성) / 2
+        = 핵심 사건 진행률(70%) + 캐릭터 활성도(30%)
         """
         events = content_private.get("events", [])
         key_events = [e for e in events if e.get("is_key_event", False)]
@@ -204,21 +237,30 @@ class StoryManager:
         if char_states:
             scores = []
             for state in char_states.values():
-                # 감정 일관성: 4가지 감정이 군형 잘힌수록 (0-100 범위 중간인 50에 가까울수록) 높은 점수
+                # 감정 활성도: 중립(50)에서 벗어날수록 스토리에 감정이 충분히 반영된 것
                 emotion = state.get("emotion", {})
                 if isinstance(emotion, dict) and emotion:
-                    emo_score = 100 - sum(abs(v - 50) for v in emotion.values()) / len(emotion)
+                    avg_deviation = sum(abs(v - 50) for v in emotion.values()) / len(emotion)
+                    emo_score = min(100.0, avg_deviation * 2)
                 elif isinstance(emotion, int):
-                    emo_score = 100 - abs(emotion - 50)
+                    emo_score = min(100.0, abs(emotion - 50) * 2)
                 else:
                     emo_score = 50.0
 
-                # 관계 일관성: -100~100 범위에서 0(중립)에 가까울수록 높은 점수
+                # 관계 활성도: 호의가 중립(50)에서 벗어나거나 악의가 오를수록 관계 전개
                 rels = state.get("relationships", {})
                 if isinstance(rels, dict) and rels:
-                    rel_score = 100 - sum(abs(v) for v in rels.values()) / len(rels)
+                    rel_scores = []
+                    for v in rels.values():
+                        if isinstance(v, dict):
+                            favor_dev = abs(v.get("호의", 50) - 50)
+                            hostility_val = v.get("악의", 0)
+                            rel_scores.append(min(100.0, favor_dev + hostility_val))
+                        elif isinstance(v, (int, float)):
+                            rel_scores.append(min(100.0, abs(v)))
+                    rel_score = min(100.0, sum(rel_scores) / len(rel_scores)) if rel_scores else 50.0
                 elif isinstance(rels, (int, float)):
-                    rel_score = 100 - abs(rels)
+                    rel_score = min(100.0, abs(rels))
                 else:
                     rel_score = 50.0
 
@@ -227,7 +269,8 @@ class StoryManager:
         else:
             character_consistency = 50.0
 
-        match_rate = round((key_event_similarity + character_consistency) / 2, 1)
+        # 핵심 사건 진행률 70% + 캐릭터 활성도 30%
+        match_rate = round(key_event_similarity * 0.7 + character_consistency * 0.3, 1)
 
         return {
             "match_rate": match_rate,
@@ -238,9 +281,9 @@ class StoryManager:
 
     def _match_rate_message(self, rate: float) -> str:
         if rate >= 90:
-            return "원작을 거의 완벽하게 재현했습니다! 놀라운 통찰력이에요."
+            return "원작을 거의 완벽하게 재현했습니다! 놀라운 이야기 감각이에요."
         elif rate >= 70:
-            return "원작과 꼽 비슷하게 흘러갔네요! 이야기 감각이 뚰어나요."
+            return "원작과 꽤 비슷하게 흘러갔네요! 이야기 감각이 뛰어나요."
         elif rate >= 50:
             return "원작과 절반 정도 일치했어요. 당신만의 이야기가 만들어졌군요."
         else:
