@@ -1,8 +1,14 @@
 """
-3-Layer 컨텍스트 빌더
+3-Layer 콘텍스트 빌더
 - Layer 1: 세계관 설정 + 등장인물 + 인물관계 + 사건 목록
 - Layer 2: 유저 진행 상태 (위치·이력·현재 상태·연속선택 보정)
 - Layer 3: 현재 유저 입력
+
+rag_chunks가 제공되면 RAG 모드로 실행:
+  - 세계관 텍스트: world 타입 청크만 사용
+  - 사건: 검색된 event 청크만 사용 (미검색시 전체 폴백)
+  - 캐릭터: 항상 전체 포함 (3~10명 수준에서 필터링 비효율)
+rag_chunks=None이면 전체 콘텍스트 모드 (이전 동작 유지).
 """
 from typing import Optional
 import logging
@@ -21,17 +27,17 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 보수적(conservative) 선택지 1개: estimated_change 5~10, estimated_risk 5~10
 - 진보적(progressive) 선택지 1개: estimated_change 15~20, estimated_risk 15~30
 - 마지막은 항상 직접 입력 (is_custom: true, choice_type: "custom")
-- 총 3개 선택지 제공
+- 열 3개 선택지 제공
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위
-- 관계: 주인공 포함 모든 쾐릭터 간 호의 0-100, 악의 0-100 (각각 독립, 기본값 호의 50, 악의 0)
+- 관계: 주인공 포함 모든 쿨릭터 간 호의 0-100, 악의 0-100 (각각 독립, 기본값 호의 50, 악의 0)
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
 
-[단역 쾐릭터 규칙]
-- 원본 쾐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
+[단역 쿨릭터 규칙]
+- 원본 쿨릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
 - current_state에 gender, role_hint, char_type(A/B/C) 포함
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
@@ -53,11 +59,11 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   ],
   "state_changes": {
     "char_states": {
-      "쾐릭터이름": {
+      "쿨릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
         "relationship_delta": {
           "주인공이름": {"호의": 10, "악의": -5},
-          "다른쾐릭터이름": {"호의": -3, "악의": 8}
+          "다른쿨릭터이름": {"호의": -3, "악의": 8}
         },
         "purpose": null,
         "values": null,
@@ -88,10 +94,12 @@ class ContextBuilder:
         events: list[dict] | None = None,
         user_input: Optional[str] = None,
         choice_text: Optional[str] = None,
+        rag_chunks: list[dict] | None = None,
     ) -> tuple[str, str]:
         system = self._build_system(
             context, characters, background, is_adult,
-            character_relationships or [], events or []
+            character_relationships or [], events or [],
+            rag_chunks=rag_chunks,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], user_input, choice_text
@@ -106,8 +114,26 @@ class ContextBuilder:
         is_adult: bool,
         character_relationships: list[dict],
         events: list[dict],
+        rag_chunks: list[dict] | None = None,
     ) -> str:
-        """Layer 1: 세계관 + 쾐릭터 + 인물관계 + 사건"""
+        """Layer 1: 세계관 + 쿨릭터 + 인물관계 + 사건"""
+
+        # RAG 모드 vs. 전체 콘텍스트 모드
+        if rag_chunks is not None:
+            world_text = "\n".join(
+                c["text"] for c in rag_chunks if c.get("type") == "world"
+            )
+            retrieved_event_ids = {
+                c["event_id"] for c in rag_chunks if c.get("type") == "event"
+            }
+            events_to_use = (
+                [e for e in events if e.get("event_id") in retrieved_event_ids]
+                or events  # 검색 결과 없으면 전체 폴백
+            )
+        else:
+            world_text = context
+            events_to_use = events
+
         char_descriptions = []
         for char in characters:
             ext = char.get("external", {})
@@ -116,7 +142,7 @@ class ContextBuilder:
             rel_text = " / ".join(f"{k}:{v}" for k, v in rel.items()) if rel else "없음"
 
             lines = [
-                f"\n[쾐릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
+                f"\n[쿨릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
                 f"- 종족: {intr.get('race', 'human')} | 성별: {ext.get('gender')} | 나이: {ext.get('age')}세",
                 f"- 성격: {intr.get('personality', '')}",
                 f"- 말투: {intr.get('speech_style', '')}",
@@ -128,7 +154,7 @@ class ContextBuilder:
             lines.extend([
                 f"- 외모: {intr.get('appearance')} | 체형: {intr.get('body_type')}",
                 f"- 헤어: {intr.get('hair')} | 의상: {intr.get('outfit')}",
-                f"- 기분: {intr.get('mood')} | 몸상태: {intr.get('physical_condition')}",
+                f"- 기분: {intr.get('mood')} | 멸상태: {intr.get('physical_condition')}",
                 f"- 관계: {rel_text}",
             ])
             if intr.get("hidden"):
@@ -146,9 +172,9 @@ class ContextBuilder:
             rel_section = "\n".join(rel_lines)
 
         event_section = ""
-        if events:
-            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"]
-            for e in events:
+        if events_to_use:
+            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"] if not rag_chunks else ["\n[사건 (관련 사건만 표시)]"]  
+            for e in events_to_use:
                 ev_lines.append(
                     f"- [{e.get('event_id')}] {e.get('name')}: {e.get('description')} "
                     f"(트리거힌트: {e.get('trigger_hint', '')}, "
@@ -163,7 +189,7 @@ class ContextBuilder:
         return f"""{SYSTEM_PROMPT}
 
 [세계관 설정]
-{context}
+{world_text}
 
 [배경]
 시대: {bg.get('era')} | 시간대: {bg.get('time_of_day')} | 특이점: {bg.get('special')}
@@ -313,14 +339,14 @@ class ContextBuilder:
         message: str,
         layer2_state: dict,
     ) -> tuple[str, str]:
-        """1:1 쾐릭터 체팅용 프롬프트"""
+        """1:1 쿨릭터 체팅용 프롬프트"""
         ext = character.get("external", {})
         intr = character.get("internal", {})
 
         system = f"""당신은 {ext.get('name')}입니다.
 성격과 말투를 유지하며 유저와 대화하세요.
 
-[쾐릭터 설정]
+[쿨릭터 설정]
 - 외모: {intr.get('appearance')}
 - 기분: {intr.get('mood')}
 - 관계: {intr.get('relationships', {})}
