@@ -259,6 +259,10 @@ class ContentService:
             pub_updates["is_adult"] = req.is_adult
         if req.context is not None:
             priv_updates["context"] = req.context
+        if req.character_relationships is not None:
+            priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
+        if req.events is not None:
+            priv_updates["events"] = [e.model_dump() for e in req.events]
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)

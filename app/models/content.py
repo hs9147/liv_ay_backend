@@ -41,7 +41,7 @@ class Gender(str, Enum):
     OTHER = "other"
 
 
-# ── 쾐릭터 ───────────────────────────────────────────
+# ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterExternal(BaseModel):
     """공개 정보"""
@@ -74,7 +74,7 @@ class CharacterInternal(BaseModel):
     physical_condition: str = "healthy"
 
     # ── 관계 및 이미지 ────────────────────────────────
-    relationships: dict = Field(default_factory=dict)  # {쾐릭터명: 관계설명}
+    relationships: dict = Field(default_factory=dict)  # {캐릭터명: 관계설명}
     base_image_url: Optional[str] = None
 
 
@@ -203,6 +203,8 @@ class ContentUpdateRequest(BaseModel):
     synopsis: Optional[str] = None
     context: Optional[str] = None
     is_adult: Optional[bool] = None
+    character_relationships: Optional[list[CharacterRelationship]] = None
+    events: Optional[list[Event]] = None
 
 
 class ContentSummary(BaseModel):

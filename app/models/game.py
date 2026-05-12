@@ -62,7 +62,7 @@ class Layer2State(BaseModel):
     # 등장인물 현재 상태
     # { "캐릭터이름": { "purpose": str, "values": str,
     #                   "emotion": {"희": int, "노": int, "애": int, "락": int},  # 각 0-100
-    #                   "relationships": {"캐릭터명": int},  # 각 -100~100
+    #                   "relationships": {"캐릭터명": {"호의": int, "악의": int}},  # 각 0-100
     #                   "revealed_secrets": list[str] } }
     char_states: dict = Field(default_factory=dict)
 
