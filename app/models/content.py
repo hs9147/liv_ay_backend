@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 
 
-# ── Enum ────────────────────────────────────────────
+# ── Enum ──────────────────────────────────────────────
 
 class Era(str, Enum):
     ANCIENT = "ancient"
@@ -54,13 +54,14 @@ class CharacterExternal(BaseModel):
 
 class CharacterInternal(BaseModel):
     """
-    AI 컨텍스트용 — contents_private에만 저장
+    AI 콘텍스트용 — contents_private에만 저장
     유저에게 절대 노출되지 않음
     """
     # ── 고정 속성 ───────────────────────────────────
     race: str = "human"
     personality: str = ""
     hidden: str = ""             # 비밀 (AI만 인지)
+    forbidden: str = ""          # 절대금지 행동/발언 (AI 엄수)
     appearance: str = ""
     body_type: str = ""
     speech_style: str = ""       # 말투
@@ -85,7 +86,7 @@ class Character(BaseModel):
     is_protagonist: bool = False
 
 
-# ── 인물관계 ────────────────────────────────────────────
+# ── 인물관계 ──────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
     char_a: str
@@ -94,7 +95,7 @@ class CharacterRelationship(BaseModel):
     hostility: int = Field(default=0, ge=0, le=100)   # 악의 (0-100)
 
 
-# ── 사건 ──────────────────────────────────────────────
+# ── 사건 ────────────────────────────────────────────────────
 
 class Event(BaseModel):
     event_id: str
@@ -105,7 +106,7 @@ class Event(BaseModel):
     is_key_event: bool = False  # 원작 일치율 계산 포함 여부
 
 
-# ── 배경 ──────────────────────────────────────────────
+# ── 배경 ─────────────────────────────────────────────────────
 
 class Background(BaseModel):
     era: Era
@@ -115,7 +116,7 @@ class Background(BaseModel):
     image_url: Optional[str] = None
 
 
-# ── 흥행 기대치 평가 ────────────────────────────────────
+# ── 흥행 기대치 평가 ──────────────────────────────────────────
 
 class EvalScore(BaseModel):
     """AI 평가 결과 — contents_private에 저장"""
@@ -128,7 +129,7 @@ class EvalScore(BaseModel):
     next_eval_allowed_at: Optional[datetime] = None
 
 
-# ── Firestore 문서 스키마 ───────────────────────────────────
+# ── Firestore 문서 스키마 ────────────────────────────────────────────
 
 class ContentPublic(BaseModel):
     content_id: str
@@ -171,7 +172,7 @@ class ContentPrivate(BaseModel):
     updated_at: Optional[datetime] = None
 
 
-# ── Request / Response ────────────────────────────────────
+# ── Request / Response ────────────────────────────────────────────────
 
 class CharacterCreateRequest(BaseModel):
     external: CharacterExternal

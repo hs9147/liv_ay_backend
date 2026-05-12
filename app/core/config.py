@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     vertex_ai_model: str = Field(default=None, env="VERTEX_AI_MODEL")
     vertex_ai_location: str = Field(default=None, env="VERTEX_AI_LOCATION")
 
+    # PostgreSQL (Cloud SQL — pgvector)
+    database_url: str | None = Field(default=None, env="DATABASE_URL")
+
     # Image Generation
     image_provider: str = Field(default=None, env="IMAGE_PROVIDER")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
