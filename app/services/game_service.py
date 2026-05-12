@@ -2,8 +2,9 @@
 게임 서비스
 - 세션 시작/이어하기 (슬롯 3개)
 - 다음 장면 생성 (AI 호출 → Firestore Write → Flutter Stream 수신)
-- 1:1 쾐릭터 채팅
+- 1:1 쿨릭터 체팅
 - Story Manager AI 통합 (상태 관리, 연속 보정, 힌트, 종료)
+- RAG: 게임 턴마다 현재 상황 키로 관련 콘텍스트 청크 검색
 """
 from datetime import datetime, timezone
 from typing import Optional
@@ -24,6 +25,7 @@ from app.services.story_manager import StoryManager
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
+from app.services.rag_service import RagService
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ class GameService:
         self.credit = CreditEngine(db)
         self.monitor = MonitorService(db)
         self.temp_char = TempCharService(db)
+        self.rag_service = RagService(db)
 
     def _session_ref(self, uid: str, content_id: str):
         return self.db.collection("gameSessions").document(
@@ -237,12 +240,10 @@ class GameService:
                 choice_text=choice_text if not is_custom else None,
             )
 
-            # Story Manager: 상태 변화 적용 (_generate_scene에서 state_changes가 분리되어 반환됨)
             state_changes = scene.pop("state_changes", {})
             if state_changes:
                 self.story_manager.apply_state_changes(layer2, state_changes)
 
-            # 연속 선택 업데이트
             effective_type = "custom" if req.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, effective_type)
 
@@ -295,7 +296,7 @@ class GameService:
             })
             raise
 
-    # ── 1:1 쾐릭터 채팅 ──────────────────────────────────────────
+    # ── 1:1 쿨릭터 체팅 ────────────────────────────────────────────
     async def chat_with_character(
         self, uid: str, content_id: str, character_id: str, req: GameChatRequest
     ) -> dict:
@@ -375,7 +376,7 @@ class GameService:
             "coin_balance": self._get_coin_balance(uid),
         }
 
-    # ── 게임 종료 ─────────────────────────────────────────────
+    # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
         session_ref = self._session_ref(uid, req.content_id)
         session_data = session_ref.get().to_dict() or {}
@@ -414,6 +415,28 @@ class GameService:
         user_input: Optional[str],
         choice_text: Optional[str],
     ) -> dict:
+        # RAG: 현재 상황 키로 관련 콘텍스트 청크 검색
+        query_parts = list(filter(None, [
+            user_input,
+            choice_text,
+            layer2_state.get("location", ""),
+            (layer2_state.get("choices_history") or [{}])[-1].get("situation", ""),
+        ]))
+        query_text = " ".join(query_parts) or "게임 시작"
+
+        completed_event_ids = {
+            eid for eid, done
+            in layer2_state.get("world_state", {}).get("event_flags", {}).items()
+            if done
+        }
+
+        rag_chunks = await self.rag_service.retrieve_relevant(
+            content_id=content_id,
+            query_text=query_text,
+            completed_event_ids=completed_event_ids,
+        )
+        # rag_chunks=None 이면 context_builder가 전체 콘텍스트 모드 사용
+
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
@@ -424,6 +447,7 @@ class GameService:
             events=priv_data.get("events", []),
             user_input=user_input,
             choice_text=choice_text,
+            rag_chunks=rag_chunks,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
@@ -449,11 +473,10 @@ class GameService:
             })
 
         self._session_ref(uid, content_id).update({
-            "current_scene": scene_data,  # state_changes 제외하고 저장
+            "current_scene": scene_data,
             "updated_at": _now(),
         })
 
-        # 반환값에는 state_changes 포함 (next_scene에서 상태 반영에 사용)
         scene_data["state_changes"] = state_changes
         return scene_data
 
