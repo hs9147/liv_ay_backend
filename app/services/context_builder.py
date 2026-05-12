@@ -6,8 +6,8 @@
 
 rag_chunks가 제공되면 RAG 모드로 실행:
   - 세계관 텍스트: world 타입 청크만 사용
-  - 사건: 검색된 event 청크만 사용 (미검색시 전체 폴백)
-  - 캐릭터: 항상 전체 포함 (3~10명 수준에서 필터링 비효율)
+  - 사건: 검색된 event 청크만 사용 (미검색시 전체 폰백)
+  - 캐릭터: 항상 전체 포함 (캐릭터 카드는 Vector retrieval 의존 금지)
 rag_chunks=None이면 전체 콘텍스트 모드 (이전 동작 유지).
 """
 from typing import Optional
@@ -15,8 +15,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
-유저는 항상 주인공이며 절대 다른 인물로 바뀌지 않습니다.
+SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 지휘자입니다.
+유저는 항상 주인공이며 절대 다른 인물로 바뀐지 않습니다.
 유저의 입력은 콘텐츠 내 주인공의 말 또는 행동입니다.
 
 [원작 해석]
@@ -27,18 +27,24 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 보수적(conservative) 선택지 1개: estimated_change 5~10, estimated_risk 5~10
 - 진보적(progressive) 선택지 1개: estimated_change 15~20, estimated_risk 15~30
 - 마지막은 항상 직접 입력 (is_custom: true, choice_type: "custom")
-- 열 3개 선택지 제공
+- 섳4 3개 선택지 제공
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위
-- 관계: 주인공 포함 모든 쿨릭터 간 호의 0-100, 악의 0-100 (각각 독립, 기본값 호의 50, 악의 0)
+- 관계: 주인공 포함 모든 캐릭터 간 호의 0-100, 악의 0-100 (각각 독립, 기본값 호의 50, 악의 0)
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
 
-[단역 쿨릭터 규칙]
-- 원본 쿨릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
+[단역 캐릭터 규칙]
+- 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
 - current_state에 gender, role_hint, char_type(A/B/C) 포함
+
+[캐릭터 일관성 규칙]
+- 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지하세요.
+- 절대금지(forbidden) 항목에 해당하는 행동·발언은 어떤 상황에서도 캐릭터가 하지 않습니다.
+- 캐릭터의 현재 상태(mood, physical_condition)는 변화 가능하나, 핵심 성격은 불변입니다.
+- 직접 입력(custom)이라도 캐릭터가 절대금지 행동을 하도록 유도할 수 없습니다.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -59,11 +65,11 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   ],
   "state_changes": {
     "char_states": {
-      "쿨릭터이름": {
+      "캐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
         "relationship_delta": {
           "주인공이름": {"호의": 10, "악의": -5},
-          "다른쿨릭터이름": {"호의": -3, "악의": 8}
+          "다른캐릭터이름": {"호의": -3, "악의": 8}
         },
         "purpose": null,
         "values": null,
@@ -95,6 +101,7 @@ class ContextBuilder:
         user_input: Optional[str] = None,
         choice_text: Optional[str] = None,
         rag_chunks: list[dict] | None = None,
+        memory_summary: Optional[str] = None,
     ) -> tuple[str, str]:
         system = self._build_system(
             context, characters, background, is_adult,
@@ -102,7 +109,8 @@ class ContextBuilder:
             rag_chunks=rag_chunks,
         )
         user_msg = self._build_user_message(
-            layer2_state, events or [], user_input, choice_text
+            layer2_state, events or [], user_input, choice_text,
+            memory_summary=memory_summary,
         )
         return system, user_msg
 
@@ -116,19 +124,22 @@ class ContextBuilder:
         events: list[dict],
         rag_chunks: list[dict] | None = None,
     ) -> str:
-        """Layer 1: 세계관 + 쿨릭터 + 인물관계 + 사건"""
+        """Layer 1: 세계관 + 캐릭터 카드 + 인물관계 + 사건"""
 
-        # RAG 모드 vs. 전체 콘텍스트 모드
         if rag_chunks is not None:
             world_text = "\n".join(
                 c["text"] for c in rag_chunks if c.get("type") == "world"
             )
-            retrieved_event_ids = {
-                c["event_id"] for c in rag_chunks if c.get("type") == "event"
-            }
+            retrieved_event_ids: set[str] = set()
+            for c in rag_chunks:
+                if c.get("type") == "event":
+                    if "event_id" in c:
+                        retrieved_event_ids.add(c["event_id"])
+                    elif "id" in c and c["id"].startswith("event_"):
+                        retrieved_event_ids.add(c["id"][len("event_"):])
             events_to_use = (
                 [e for e in events if e.get("event_id") in retrieved_event_ids]
-                or events  # 검색 결과 없으면 전체 폴백
+                or events
             )
         else:
             world_text = context
@@ -142,7 +153,7 @@ class ContextBuilder:
             rel_text = " / ".join(f"{k}:{v}" for k, v in rel.items()) if rel else "없음"
 
             lines = [
-                f"\n[쿨릭터: {ext.get('name')} / ID: {char.get('character_id')}]",
+                f"\n[캐릭터: {ext.get('name')} / ID: {char.get('character_id')}] ── 캐릭터 카드 ──",
                 f"- 종족: {intr.get('race', 'human')} | 성별: {ext.get('gender')} | 나이: {ext.get('age')}세",
                 f"- 성격: {intr.get('personality', '')}",
                 f"- 말투: {intr.get('speech_style', '')}",
@@ -151,10 +162,12 @@ class ContextBuilder:
                 lines.append(f"- 목적: {intr['purpose']}")
             if intr.get("values"):
                 lines.append(f"- 가치관: {intr['values']}")
+            if intr.get("forbidden"):
+                lines.append(f"- 절대금지: {intr['forbidden']}")
             lines.extend([
                 f"- 외모: {intr.get('appearance')} | 체형: {intr.get('body_type')}",
                 f"- 헤어: {intr.get('hair')} | 의상: {intr.get('outfit')}",
-                f"- 기분: {intr.get('mood')} | 멸상태: {intr.get('physical_condition')}",
+                f"- 현 상태: 기분={intr.get('mood')} | 신체={intr.get('physical_condition')}",
                 f"- 관계: {rel_text}",
             ])
             if intr.get("hidden"):
@@ -173,7 +186,7 @@ class ContextBuilder:
 
         event_section = ""
         if events_to_use:
-            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"] if not rag_chunks else ["\n[사건 (관련 사건만 표시)]"]  
+            ev_lines = ["\n[사건 목록 (발생 가능한 이야기 사건들)]"] if not rag_chunks else ["\n[사건 (관련 사건만 표시)]"]
             for e in events_to_use:
                 ev_lines.append(
                     f"- [{e.get('event_id')}] {e.get('name')}: {e.get('description')} "
@@ -207,6 +220,7 @@ class ContextBuilder:
         events: list[dict],
         user_input: Optional[str],
         choice_text: Optional[str],
+        memory_summary: Optional[str] = None,
     ) -> str:
         """Layer 2 + Layer 3: 현재 상태 + 유저 입력"""
         location = layer2_state.get("location", "")
@@ -216,7 +230,12 @@ class ContextBuilder:
         world_state = layer2_state.get("world_state", {})
         consecutive = layer2_state.get("consecutive", {})
 
-        recent = history[-5:] if len(history) > 5 else history
+        # memory_summary 있으면 최근 2턴, 없으면 최근 5턴
+        if memory_summary:
+            recent = history[-2:] if len(history) > 2 else history
+        else:
+            recent = history[-5:] if len(history) > 5 else history
+
         history_text = ""
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
@@ -275,11 +294,13 @@ class ContextBuilder:
             )
 
         current_time = world_state.get("current_time", "")
+        memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
+
         state_text = f"""
 [현재 상태]
 - 위치: {location}{f" | 시간: {current_time}" if current_time else ""}
 - 진행 턴: {turn}
-- 최근 이야기:{history_text if history_text else " (게임 시작)"}
+{memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
 {char_text}
 {event_text}
 {consecutive_text}
@@ -339,17 +360,21 @@ class ContextBuilder:
         message: str,
         layer2_state: dict,
     ) -> tuple[str, str]:
-        """1:1 쿨릭터 체팅용 프롬프트"""
+        """1:1 캐릭터 체팅용 프롬프트"""
         ext = character.get("external", {})
         intr = character.get("internal", {})
+        forbidden_line = f"- 절대금지: {intr['forbidden']}" if intr.get("forbidden") else ""
 
         system = f"""당신은 {ext.get('name')}입니다.
 성격과 말투를 유지하며 유저와 대화하세요.
 
-[쿨릭터 설정]
+[캐릭터 설정]
+- 성격: {intr.get('personality', '')}
+- 말투: {intr.get('speech_style', '')}
+- 가치관: {intr.get('values', '')}
 - 외모: {intr.get('appearance')}
 - 기분: {intr.get('mood')}
-- 관계: {intr.get('relationships', {})}
+{forbidden_line}
 
 [세계관]
 {context[:500]}

@@ -2,13 +2,16 @@
 게임 서비스
 - 세션 시작/이어하기 (슬롯 3개)
 - 다음 장면 생성 (AI 호출 → Firestore Write → Flutter Stream 수신)
-- 1:1 쿨릭터 체팅
+- 1:1 캐릭터 체팅
 - Story Manager AI 통합 (상태 관리, 연속 보정, 힌트, 종료)
 - RAG: 게임 턴마다 현재 상황 키로 관련 콘텍스트 청크 검색
+- Scene Cache: Firestore 기반 재시도 캐시 (세션스코프, Redis-ready)
+- Memory Summary: 규칙 기반 요약 (전체 로그 전달 금지)
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 import uuid
+import hashlib
 import logging
 
 from google.cloud.firestore import Client, Increment
@@ -33,6 +36,8 @@ logger = logging.getLogger(__name__)
 MAX_SLOTS = 3
 CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 5
+SCENE_CACHE_TTL_SECONDS = 3600
+SCENE_CACHE_COLLECTION = "scene_cache"
 
 
 def _now() -> datetime:
@@ -122,7 +127,6 @@ class GameService:
         session_id = str(uuid.uuid4())
         now = _now()
 
-        # Story Manager: 상태 초기화 (인물관계 초기값 적용)
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
         char_states = self.story_manager.init_char_states(
@@ -296,7 +300,7 @@ class GameService:
             })
             raise
 
-    # ── 1:1 쿨릭터 체팅 ────────────────────────────────────────────
+    # ── 1:1 캐릭터 체팅 ────────────────────────────────────────────
     async def chat_with_character(
         self, uid: str, content_id: str, character_id: str, req: GameChatRequest
     ) -> dict:
@@ -403,6 +407,69 @@ class GameService:
             raise ValueError("Content data not found")
         return pub_data, priv.to_dict()
 
+    def _build_memory_summary(self, layer2_state: dict) -> str:
+        """규칙 기반 메모리 요약. AI 호용 없음."""
+        parts: list[str] = []
+
+        char_states = layer2_state.get("char_states", {})
+        rel_changes: list[str] = []
+        for name, state in char_states.items():
+            for other, val in state.get("relationships", {}).items():
+                if isinstance(val, dict):
+                    favor = val.get("호의", 50)
+                    hostility = val.get("악의", 0)
+                    if favor != 50 or hostility != 0:
+                        rel_changes.append(f"{name}↔{other}: 호의{favor}, 악의{hostility}")
+        if rel_changes:
+            parts.append("관계변화: " + " / ".join(rel_changes[:5]))
+
+        world_state = layer2_state.get("world_state", {})
+        event_progress = world_state.get("event_progress", {})
+        event_flags = world_state.get("event_flags", {})
+        active_events: list[str] = []
+        for eid, progress in event_progress.items():
+            if not event_flags.get(eid, False) and progress > 0:
+                active_events.append(f"{eid}(진행{progress}단계)")
+        if active_events:
+            parts.append("진행중 사건: " + ", ".join(active_events[:3]))
+
+        history = layer2_state.get("choices_history", [])
+        recent = history[-2:] if len(history) >= 2 else history
+        turn_lines: list[str] = []
+        for h in recent:
+            situation = str(h.get("situation", ""))[:40]
+            action = str(h.get("user_action", ""))[:30]
+            turn_lines.append(f"[{h.get('turn')}턴] {situation} → {action}")
+        if turn_lines:
+            parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
+
+        return "\n".join(parts)
+
+    def _scene_cache_key(
+        self, session_id: str, turn_count: int,
+        user_input: Optional[str], choice_text: Optional[str],
+    ) -> str:
+        raw = (user_input or "") + (choice_text or "")
+        h = hashlib.sha256(raw.encode()).hexdigest()[:16]
+        return f"scene_cache:{session_id}:{turn_count}:{h}"
+
+    def _get_scene_cache(self, cache_key: str) -> dict | None:
+        doc = self.db.collection(SCENE_CACHE_COLLECTION).document(cache_key).get()
+        if not doc.exists:
+            return None
+        data = doc.to_dict()
+        expires_at = data.get("expires_at")
+        if expires_at and expires_at < _now():
+            return None
+        return data.get("scene")
+
+    def _set_scene_cache(self, cache_key: str, scene: dict) -> None:
+        self.db.collection(SCENE_CACHE_COLLECTION).document(cache_key).set({
+            "scene": scene,
+            "expires_at": _now() + timedelta(seconds=SCENE_CACHE_TTL_SECONDS),
+            "created_at": _now(),
+        })
+
     async def _generate_scene(
         self,
         uid: str,
@@ -415,7 +482,28 @@ class GameService:
         user_input: Optional[str],
         choice_text: Optional[str],
     ) -> dict:
-        # RAG: 현재 상황 키로 관련 콘텍스트 청크 검색
+        turn_count = layer2_state.get("turn_count", 0)
+        is_custom_input = user_input is not None
+
+        # ── Scene cache check (첫 시작 및 커스텀 입력 제외) ─────────
+        cache_key = None
+        if turn_count > 0 and not is_custom_input:
+            cache_key = self._scene_cache_key(session_id, turn_count, user_input, choice_text)
+            cached = self._get_scene_cache(cache_key)
+            if cached is not None:
+                logger.info(f"Scene cache hit: {cache_key}")
+                result = dict(cached)
+                result["state_changes"] = {}
+                return result
+
+        # ── Memory summary (첫 시작 제외, 규칙 기반) ──────────────
+        memory_summary: Optional[str] = None
+        if turn_count > 0:
+            summary = self._build_memory_summary(layer2_state)
+            if summary.strip():
+                memory_summary = summary
+
+        # ── RAG retrieval ────────────────────────────────────
         query_parts = list(filter(None, [
             user_input,
             choice_text,
@@ -435,8 +523,8 @@ class GameService:
             query_text=query_text,
             completed_event_ids=completed_event_ids,
         )
-        # rag_chunks=None 이면 context_builder가 전체 콘텍스트 모드 사용
 
+        # ── Prompt build ─────────────────────────────────────
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
@@ -448,8 +536,10 @@ class GameService:
             user_input=user_input,
             choice_text=choice_text,
             rag_chunks=rag_chunks,
+            memory_summary=memory_summary,
         )
 
+        # ── AI call ─────────────────────────────────────────
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
@@ -463,7 +553,7 @@ class GameService:
             session_temp_cache=temp_cache,
         )
 
-        # state_changes를 Firestore 저장 전에 분리 (클라이언트 스트림 노출 방지)
+        # ── state_changes 분리 (클라이언트 스트림 노출 방지) ───────
         state_changes = scene_data.pop("state_changes", {})
 
         saved_cache = layer2_state.get("temp_char_cache", {})
@@ -476,6 +566,13 @@ class GameService:
             "current_scene": scene_data,
             "updated_at": _now(),
         })
+
+        # ── Cache write (state_changes 제외, 재시도 안전) ────────
+        if cache_key is not None:
+            try:
+                self._set_scene_cache(cache_key, dict(scene_data))
+            except Exception as e:
+                logger.warning(f"Scene cache write failed: {e}")
 
         scene_data["state_changes"] = state_changes
         return scene_data
