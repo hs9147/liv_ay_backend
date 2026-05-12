@@ -18,8 +18,8 @@
 ### 1.2 진행 플로우 (6단계)
 
 ```
-1. 전체 콘텐츠 → RAG 저장
-2. 첫 장면 + RAG → 초기 상태 설정
+1. 전체 콘텐츠 → RAG 인덱싱 (백그라운드 비동기)
+2. 첫 장면 + RAG 검색 → 초기 상태 설정
 3. 장면 묘사 / 캐릭터 묘사 / 대화 / 선택지 생성
 4. 유저 응답 → 상태 변화 적용 + 간접 결과 묘사
 5. 이전 장면/캐릭터/대화/유저 응답 → 컨텍스트에 추가
@@ -94,12 +94,14 @@
 │  │            │  │            │  │ (코인/보석 원장)    │ │
 │  │ StoryMgr   │  │ EvalService│  └────────────────────┘ │
 │  │ ContextBld │  │            │                         │
-│  └─────┬──────┘  └─────┬──────┘  ┌────────────────────┐ │
-│        │               │         │ MonitorService      │ │
-│        ▼               ▼         │ (Rate Limiting)     │ │
-│  ┌────────────────────────────┐  └────────────────────┘ │
+│  │ RagService │  │            │  ┌────────────────────┐ │
+│  └─────┬──────┘  └─────┬──────┘  │ MonitorService      │ │
+│        │               │         │ (Rate Limiting)     │ │
+│        ▼               ▼         └────────────────────┘ │
+│  ┌────────────────────────────┐                         │
 │  │     VertexAIService        │                         │
-│  │  (Gemini gemini-1.5-flash) │                         │
+│  │  Gemini gemini-1.5-flash   │                         │
+│  │  text-multilingual-emb-002 │                         │
 │  │  max_output_tokens: 2048   │                         │
 │  └────────────────────────────┘                         │
 └───────────────────┬─────────────────────────────────────┘
@@ -108,15 +110,33 @@
 │                  Firestore                              │
 │  contents_public   contents_private   gameSessions      │
 │  users             transactions       ratings           │
-│  reports           plays                                │
+│  reports           plays              rag_chunks        │
 └─────────────────────────────────────────────────────────┘
 ```
 
-### 2.1 RAG vs 풀 컨텍스트
+### 2.1 RAG 파이프라인 (구현 완료)
 
-현재 구현은 모든 콘텐츠(캐릭터/관계/사건)를 **매 AI 호출 시 전체 포함**하는 풀 컨텍스트 방식.
-요구사항의 RAG 파이프라인은 향후 Vertex AI Search 또는 Firestore Vector Search로 전환 예정.
-소규모 콘텐츠에서는 풀 컨텍스트가 더 안정적인 결과를 제공함.
+콘텐츠 생성/수정 시 **백그라운드 비동기**로 RAG 인덱싱 수행.  
+게임 장면 생성 시 현재 상황을 쿼리로 사용해 관련 청크를 검색, 컨텍스트 토큰을 절약.
+
+**임베딩 모델:** `text-multilingual-embedding-002` (한국어 지원 멀티링궐)
+
+**청크 구조:**
+
+| 청크 타입 | 저장 내용 | 검색 포함 여부 |
+|-----------|-----------|---------------|
+| `world_intro` | 세계관 첫 800자 | 항상 포함 |
+| `world_detail_N` | 세계관 이후 800자 단위 분할 | 코사인 유사도 검색 |
+| `char_{id}` | 캐릭터 외형/성격/내면/비밀 | 코사인 유사도 검색 |
+| `event_{id}` | 사건 설명/트리거 힌트 | 코사인 유사도 검색; 완료 사건 제외 |
+
+**검색 파라미터:** `TOP_K=6`, `SIM_THRESHOLD=0.68`, 코사인 유사도 in-memory 계산
+
+**폴백:** RAG 실패 시 `None` 반환 → `context_builder`가 풀 컨텍스트 모드 유지
+
+**트리거:**
+- `POST /content` → 생성 후 BackgroundTasks로 인덱싱
+- `PATCH /content/{id}` → `context` 또는 `events` 변경 시 재인덱싱
 
 ---
 
@@ -140,6 +160,19 @@ contents_private/{contentId}
   background: { era, time_of_day, special, description }
   eval_detail: { total, originality, immersion, character_appeal,
                  interactivity, evaluated_at, next_eval_allowed_at }
+
+rag_chunks/{contentId}
+  chunks: [
+    {
+      chunk_id: str,           # "world_intro" | "world_detail_N" | "char_{id}" | "event_{id}"
+      type: str,               # "world" | "character" | "event"
+      text: str,               # 임베딩된 원문 텍스트
+      embedding: list[float],  # text-multilingual-embedding-002 벡터
+      event_id: str | None,    # type=="event"일 때만 사용
+      char_id: str | None,     # type=="character"일 때만 사용
+    }
+  ]
+  indexed_at: datetime
 
 gameSessions/{uid}_{contentId}
   session_id, uid, content_id, slot
@@ -175,11 +208,12 @@ class CharacterRelationship(BaseModel):
 ```
 Layer 1 (System Prompt)
 ├── SYSTEM_PROMPT (역할/규칙/JSON 형식)
-├── 세계관 설정 (context)
+├── 세계관 설정 (RAG 모드: 검색된 world 청크 / 풀 컨텍스트 모드: context 전체)
 ├── 배경 (era, time_of_day, special)
-├── 등장인물 (character_id, external, internal, secrets)
+├── 등장인물 (character_id, external, internal, secrets) — 항상 전체 포함
 ├── 인물관계 (char_a ↔ char_b: 호의=N, 악의=N)
-└── 사건 목록 (trigger_hint, progress_max, is_key_event)
+└── 사건 목록 (RAG 모드: 검색된 관련 사건만 / 풀 컨텍스트 모드: 전체)
+    └── 완료 사건(event_flags==True)은 RAG 후보에서 항상 제외
 
 Layer 2 (User Message — 현재 상태)
 ├── 위치, 시간, 진행 턴
@@ -280,11 +314,39 @@ consecutive = {
 
 | 메서드 | 역할 |
 |--------|------|
-| `build_game_prompt(...)` | Layer1+2+3 → (system, user_msg) 튜플 반환 |
+| `build_game_prompt(rag_chunks=None, ...)` | Layer1+2+3 → (system, user_msg) 튜플 반환; rag_chunks가 None이면 풀 컨텍스트 |
 | `build_hint_prompt(choice, layer2, context)` | 힌트 생성용 프롬프트 |
 | `build_chat_prompt(character, context, message, layer2)` | 1:1 캐릭터 채팅 프롬프트 |
 
-### 4.3 GameService 핵심 플로우
+**RAG 모드 동작:**
+- `world_text` = `world` 타입 청크 텍스트 결합
+- `events_to_use` = `event` 타입 청크에 포함된 event_id만 필터링 (없으면 전체 폴백)
+- 캐릭터는 RAG 여부와 무관하게 항상 전체 포함
+- 사건 섹션 헤더: RAG 모드 `[사건 (관련 사건만 표시)]`, 풀 모드 `[사건 목록 (발생 가능한 이야기 사건들)]`
+
+### 4.3 RagService
+
+```python
+EMBEDDING_MODEL = "text-multilingual-embedding-002"
+WORLD_CHUNK_SIZE = 800   # 세계관 분할 단위 (chars)
+TOP_K = 6                # 검색 반환 최대 청크 수
+SIM_THRESHOLD = 0.68     # 코사인 유사도 최소 임계값
+```
+
+| 메서드 | 역할 |
+|--------|------|
+| `index_content(content_id, priv_data)` | 청크 생성 → 임베딩 → `rag_chunks/{content_id}` 저장 |
+| `retrieve_relevant(content_id, query_text, top_k, completed_event_ids)` | 쿼리 임베딩 → 코사인 유사도 계산 → 상위 K개 반환; 실패 시 `None` |
+
+**청크 생성 규칙:**
+- `world_intro`: 세계관 첫 `WORLD_CHUNK_SIZE`자 → 항상 검색 결과에 포함
+- `world_detail_N`: 이후 800자 단위 분할
+- `char_{id}`: `외형: ... 성격: ... 내면: ... 비밀: ...` 형식
+- `event_{id}`: `사건: {name}\n설명: {description}\n트리거: {trigger_hint}` 형식
+
+**완료 사건 처리:** `completed_event_ids`에 포함된 event_id는 유사도 계산 대상에서 제외
+
+### 4.4 GameService 핵심 플로우
 
 ```
 start_game()
@@ -297,7 +359,8 @@ start_game()
 next_scene()
   ├── 코인 차감 (custom_text: 10코인)
   ├── _generate_scene()
-  │    ├── context_builder.build_game_prompt()
+  │    ├── rag_service.retrieve_relevant()  # 현재 상황 쿼리로 청크 검색
+  │    ├── context_builder.build_game_prompt(rag_chunks=...)
   │    ├── ai_service.generate_scene()       # Gemini 호출
   │    ├── state_changes = scene_data.pop() # ← 보안: 스트림 분리
   │    └── Firestore.update(current_scene)  # state_changes 제외
@@ -311,11 +374,25 @@ request_hint()
   └── 실패 시 HINT_REFUND 환불
 ```
 
-### 4.4 ContentService
+**RAG 쿼리 구성 (`_generate_scene`):**
+```python
+query_parts = [user_input, choice_text, layer2_state.get("location", ""),
+               (layer2_state.get("choices_history") or [{}])[-1].get("situation", "")]
+query_text = " ".join(filter(None, query_parts)) or "게임 시작"
+
+completed_event_ids = {
+    eid for eid, done
+    in layer2_state.get("world_state", {}).get("event_flags", {}).items()
+    if done
+}
+```
+
+### 4.5 ContentService
 
 | 메서드 | 핵심 동작 |
 |--------|----------|
 | `create_content()` | contents_public + contents_private 동시 생성; character_relationships/events priv에 저장 |
+| `update_content()` | title/synopsis/context/is_adult/character_relationships/events 선택적 수정 |
 | `get_content_detail()` | characters + character_relationships + events 포함 반환 |
 | `evaluate_content()` | Vertex AI로 독창성/몰입도/캐릭터매력/상호작용성 채점 (60+: 등록, 90+: 기대작) |
 | `publish_content()` | eval_score ≥ 60 조건 검증 후 수동 퍼블리시 |
@@ -343,8 +420,8 @@ request_hint()
 |--------|------|------|
 | GET | `/content/list` | 공개 콘텐츠 목록 (검색/필터) |
 | GET | `/content/{id}` | 상세 조회 (characters + relationships + events 포함) |
-| POST | `/content` | 콘텐츠 생성 |
-| PATCH | `/content/{id}` | 수정 (퍼블리시 전) |
+| POST | `/content` | 콘텐츠 생성 (RAG 인덱싱 백그라운드 트리거) |
+| PATCH | `/content/{id}` | 수정 (퍼블리시 전); context/events 변경 시 RAG 재인덱싱 |
 | DELETE | `/content/{id}` | 삭제 (soft-delete) |
 | POST | `/content/{id}/evaluate` | AI 흥행 기대치 평가 |
 | POST | `/content/{id}/publish` | 수동 퍼블리시 |
@@ -376,6 +453,11 @@ request_hint()
 - `current_scene.status`가 `processing` → 로딩 오버레이 표시
 - Optimistic UI: API 응답 즉시 임시 렌더링, Firestore 반영 시 동기화
 - `WidgetsBindingObserver`: 앱 라이프사이클에 따라 스트림 pause/resume
+
+**캐릭터 이름 로드:**
+- `initState`에서 `getContentDetail()` 호출 → `_charIdToName: Map<String, String>` 빌드
+- 1:1 채팅 피커에서 character_id 대신 이름 표시
+- `CharacterChatScreen` AppBar에 `characterName` 파라미터로 전달
 
 **캐릭터 감정 → 시각 효과:**
 
@@ -460,6 +542,33 @@ request_hint()
 | `app/services/context_builder.py` | SYSTEM_PROMPT 관계 형식 업데이트; 인물관계 섹션 `호의=N, 악의=N` 포맷; Layer2 상태 표시 업데이트 |
 | `app/services/game_service.py` | `init_char_states`에 `character_relationships` 전달 |
 
+#### commit `7da0c37` — ContentUpdateRequest 확장 + Layer2State 주석 수정
+
+| 파일 | 내용 |
+|------|------|
+| `app/models/game.py` | `Layer2State` relationships 타입 주석을 `{"호의": int, "악의": int}` 구조로 수정 |
+| `app/models/content.py` | `ContentUpdateRequest`에 `character_relationships`, `events` Optional 필드 추가 |
+| `app/services/content_service.py` | `update_content()`: character_relationships/events 변경 지원 |
+
+#### commit `070da22` — RAG 서비스 신규 생성
+
+| 파일 | 내용 |
+|------|------|
+| `app/services/rag_service.py` | `_cosine()`, `_embed()`, `_build_chunks()`, `RagService` 클래스 (메서드: `index_content`, `retrieve_relevant`) |
+
+#### commit `873bca2` — ContextBuilder RAG 지원 추가
+
+| 파일 | 내용 |
+|------|------|
+| `app/services/context_builder.py` | `build_game_prompt(rag_chunks=None)` 파라미터 추가; RAG 모드 world/event 필터링; 사건 섹션 헤더 분기 |
+
+#### commit `6f21ace` — GameService RAG 연동 + content.py BackgroundTasks
+
+| 파일 | 내용 |
+|------|------|
+| `app/services/game_service.py` | `RagService` 임포트 및 인스턴스화; `_generate_scene()`에서 RAG 쿼리 후 `rag_chunks` 전달 |
+| `app/routes/content.py` | `create_content` / `update_content` 엔드포인트에 `BackgroundTasks` 추가; context/events 변경 시 RAG 재인덱싱 |
+
 ### 8.2 Frontend (hs9147/liv_ay_frontend)
 
 #### commit `fc4e744` — 게임플레이 대화 렌더링 수정
@@ -480,6 +589,13 @@ request_hint()
 |------|------|
 | `lib/screens/ugc_creation_screen.dart` | `_RelationshipInput`: `relationType`/`description` → `favor:int`/`hostility:int`; `_buildRelationshipCard`: 텍스트 필드→이중 슬라이더(호의=보라/악의=빨강); `_buildRelationshipsPayload`/`_loadExistingContent` 신규 구조 반영 |
 
+#### commit `c02ef96` — 캐릭터 채팅 이름 표시 수정
+
+| 파일 | 내용 |
+|------|------|
+| `lib/screens/character_chat_screen.dart` | `characterName` Optional 파라미터 추가; AppBar title을 `characterName ?? characterId`로 표시 |
+| `lib/screens/gameplay_screen.dart` | `_charIdToName` 맵 추가; `_loadCharacterNames()`: `getContentDetail()` → character_id→name 맵 빌드; 채팅 피커에 이름 표시; `CharacterChatScreen` 생성 시 `characterName` 전달 |
+
 ---
 
 ## 9. 알려진 제약 및 향후 과제
@@ -488,23 +604,14 @@ request_hint()
 
 | 항목 | 현황 | 개선 방향 |
 |------|------|----------|
-| RAG 파이프라인 | 풀 컨텍스트 (모든 콘텐츠 매 호출 포함) | Vertex AI Search 또는 Firestore Vector Search로 전환 |
 | AI 연속 보정 강제 | 프롬프트 텍스트로 전달 (AI 준수 여부 보장 없음) | 선택지 생성 후 값 범위 검증 레이어 추가 |
-| 편집 모드 character_relationships/events 저장 | `update_content` API가 두 필드 수정 미지원 | `ContentUpdateRequest`에 필드 추가 + PATCH 엔드포인트 확장 |
+| RAG 벡터 저장소 | 임베딩 벡터를 Firestore 문서에 저장 (대규모 비효율) | 콘텐츠 수백 개 이상 시 Vertex AI Vector Search로 전환 고려 |
 
 ### 9.2 게임 상태
 
 | 항목 | 현황 |
 |------|------|
-| `GameStartRequest.force_new` | 기본값 `True` (항상 새 게임). 이어하기 시 `force_new=false` 전달 필요 — home_screen.dart 확인 권장 |
-| `game.py` Layer2State 주석 | relationships 타입이 `int` (-100~100)로 기재됨 → 실제 구현은 `{"호의":int,"악의":int}` 구조로 변경됨 (주석 불일치 잔존) |
-
-### 9.3 프론트엔드 미구현
-
-| 항목 | 설명 |
-|------|------|
-| 콘텐츠 편집 중 관계/사건 수정 저장 | `_draftContentId` 있을 때 관계/사건 변경분을 PATCH로 전송하지 않음 |
-| 1:1 채팅 캐릭터 이름 표시 | `unlocked_characters`가 character_id 배열이라 화면에 ID가 그대로 노출됨 |
+| `GameStartRequest.force_new` | 기본값 `True` (항상 새 게임). 이어하기 시 `force_new=false` 전달 필요 — `home_screen.dart` `_resumeGame`에서 `forceNew: false` 정상 전달 확인됨 |
 
 ---
 
