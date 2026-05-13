@@ -2,7 +2,6 @@
 Vertex AI Gemini 서비스
 - ADC(Application Default Credentials) 인증
 - 게임 장면 생성 / 1:1 캐릭터 채팅 / 선택지 힌트
-- 개발 환경: Mock 응답 자동 사용
 """
 import asyncio
 import json
@@ -105,25 +104,9 @@ class VertexAIService:
             data["choices"] = [
                 {"id": 1, "text": "계속 지켜본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
                 {"id": 2, "text": "말을 건다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
-                {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
+                {"id": 3, "text": "이동 한다", "is_custom": False, "choice_type": "move"},
             ]
         else:
-            last = data["choices"][-1]
-            if not last.get("is_custom"):
-                data["choices"].append({
-                    "id": len(data["choices"]) + 1,
-                    "text": "직접 입력",
-                    "is_custom": True,
-                    "choice_type": "custom",
-                })
-            # Backfill choice_type if AI omitted it
-            non_customs = [c for c in data["choices"] if not c.get("is_custom")]
-            for i, choice in enumerate(non_customs):
-                if not choice.get("choice_type"):
-                    choice["choice_type"] = "conservative" if i == 0 else "progressive"
-            for choice in data["choices"]:
-                if choice.get("is_custom"):
-                    choice["choice_type"] = "custom"
 
             # Clamp estimated_change / estimated_risk to spec ranges (스펙 1.3)
             for choice in data["choices"]:
@@ -163,38 +146,3 @@ class VertexAIService:
             return {"hint": data.get("hint", raw[:150])}
         except json.JSONDecodeError:
             return {"hint": raw[:150]}
-
-    # ── Mock (개발용) ────────────────────────────────────────────
-
-    def _mock_scene(self) -> dict:
-        return {
-            "situation": "상대방이 당신을 날카롭게 바라보며 한 걸음 다가선다.",
-            "characters_on_scene": [
-                {
-                    "character_id": "char_mock",
-                    "index": 0,
-                    "current_state": {
-                        "mood": "suspicious",
-                        "outfit": "기본 의상",
-                        "position": "center",
-                        "position_index": 0,
-                    },
-                    "image_url": None,
-                }
-            ],
-            "dialogue": [
-                {"character_id": "char_mock", "text": "어디서 왔다 하였느냐?"}
-            ],
-            "choices": [
-                {"id": 1, "text": "당당하게 눈을 맞춘다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
-                {"id": 2, "text": "시선을 피하며 대답한다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 20},
-                {"id": 3, "text": "직접 입력", "is_custom": True, "choice_type": "custom"},
-            ],
-            "state_changes": {
-                "char_states": {},
-                "event_updates": {},
-                "current_time": "",
-            },
-            "outcome_description": None,
-            "ai_understood": None,
-        }

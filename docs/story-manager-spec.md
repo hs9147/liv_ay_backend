@@ -237,7 +237,7 @@ class GameScene:
     status: SceneStatus          # ready | processing | error
     situation: str               # 장면 상황 묘사
     characters_on_scene: list    # 등장 캐릭터 + 위치/감정/이미지
-    dialogue: list[DialogueLine] # 복수 캐릭터 대사 전체
+    dialogue: str                # 복수 캐릭터 대사 전체
     choices: list[Choice]        # 3개 선택지 (서버에서 범위 클램핑 완료)
     outcome_description: str     # 이전 행동 간접 결과 묘사
     ai_understood: str           # AI의 유저 행동 해석 요약
@@ -264,6 +264,7 @@ char_states = {
 
 world_state = {
   "current_time": str,
+  "current_place": str,
   "event_progress": {"evt_id": int(0~progress_max)},
   "event_flags":   {"evt_id": bool}   # True = 완료, 재발생 불가
 }
@@ -391,7 +392,7 @@ request_hint()
 
 **RAG 쿼리 구성 (`_generate_scene`):**
 ```python
-query_parts = [user_input, choice_text, layer2_state.get("location", ""),
+query_parts = [choice_text, layer2_state.get("location", ""),
                (layer2_state.get("choices_history") or [{}])[-1].get("situation", "")]
 query_text = " ".join(filter(None, query_parts)) or "게임 시작"
 
@@ -597,7 +598,7 @@ completed_event_ids = {
 
 | 파일 | 내용 |
 |------|------|
-| `lib/screens/gameplay_screen.dart` | `dialogue.first`→ `dialogue.map(...)` (복수 캐릭터 대사 전체 렌더링); `choices != null` → `choices.isNotEmpty` |
+| `lib/screens/gameplay_screen.dart` | `dialogue.first`→ `dialogue` (복수 캐릭터 대사 전체); `choices != null` → `choices.isNotEmpty` |
 
 #### commit `39a1b47` — UGC 편집 모드 수정 + 오타 수정
 
@@ -654,9 +655,7 @@ completed_event_ids = {
       "image_url": null
     }
   ],
-  "dialogue": [
-    {"character_id": "char_001", "text": "대사 내용"}
-  ],
+  "dialogue": "캐릭터이름: 캐릭터들간의 대화",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false,
      "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
@@ -680,7 +679,8 @@ completed_event_ids = {
     "event_updates": {
       "evt_001": {"progress_delta": 1, "completed": false}
     },
-    "current_time": "새벽 3시, 항구"
+    "current_time": "새벽 3시",
+    "current_place": "도시 근교 항구"
   },
   "outcome_description": "이전 행동 결과 간접 묘사 (첫 장면이면 null)",
   "ai_understood": "AI가 이해한 유저 행동 요약"

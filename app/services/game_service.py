@@ -34,8 +34,9 @@ from app.models.monitor import RequestType
 logger = logging.getLogger(__name__)
 
 MAX_SLOTS = 3
+TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
-HINT_COIN_COST = 5
+HINT_COIN_COST = 1
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 
@@ -141,7 +142,6 @@ class GameService:
             "slot": req.slot,
             "current_scene": {"status": SceneStatus.PROCESSING.value},
             "layer2_state": {
-                "location": "",
                 "unlocked_characters": [],
                 "choices_history": [],
                 "turn_count": 0,
@@ -166,7 +166,7 @@ class GameService:
             priv_data=priv_data,
             layer2_state=session_doc["layer2_state"],
             temp_cache=session_doc["layer2_state"]["temp_char_cache"],
-            user_input=None,
+            is_custom=True,
             choice_text=None,
         )
 
@@ -192,9 +192,22 @@ class GameService:
         layer2 = session_data.get("layer2_state", {})
 
         choice_text = None
-        is_custom = False
+        is_custom = True
         selected_choice_type = None
+        coin_tx = None
+
         if req.choice_id is not None:
+            try:
+                coin_tx = self.credit.apply_coin(
+                    uid=uid,
+                    amount=-TEXT_COIN_COST,
+                    tx_type=TransactionType.TEXT,
+                    content_id=req.content_id,
+                )
+                coin_spent = TEXT_COIN_COST
+            except ValueError:
+                raise ValueError("Insufficient coin balance")
+
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
                 if c.get("id") == req.choice_id:
@@ -203,11 +216,9 @@ class GameService:
                     selected_choice_type = c.get("choice_type")
                     break
 
-        user_input = req.custom_text if is_custom else None
-        coin_spent = 0
-        coin_tx = None
+        choice_text = req.custom_text if is_custom else None
 
-        if user_input:
+        if is_custom:
             try:
                 coin_tx = self.credit.apply_coin(
                     uid=uid,
@@ -240,8 +251,8 @@ class GameService:
                 priv_data=priv_data,
                 layer2_state=layer2,
                 temp_cache=temp_cache,
-                user_input=user_input,
-                choice_text=choice_text if not is_custom else None,
+                is_custom=is_custom,
+                choice_text=choice_text,
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -256,7 +267,7 @@ class GameService:
             history.append({
                 "turn": turn,
                 "situation": scene.get("situation", ""),
-                "user_action": user_input or choice_text or "",
+                "user_action": choice_text or "",
                 "ai_understood": scene.get("ai_understood", ""),
             })
 
@@ -447,9 +458,9 @@ class GameService:
 
     def _scene_cache_key(
         self, session_id: str, turn_count: int,
-        user_input: Optional[str], choice_text: Optional[str],
+        choice_text: Optional[str],
     ) -> str:
-        raw = (user_input or "") + (choice_text or "")
+        raw = (choice_text or "")
         h = hashlib.sha256(raw.encode()).hexdigest()[:16]
         return f"scene_cache:{session_id}:{turn_count}:{h}"
 
@@ -479,16 +490,15 @@ class GameService:
         priv_data: dict,
         layer2_state: dict,
         temp_cache: dict,
-        user_input: Optional[str],
+        is_custom: bool,
         choice_text: Optional[str],
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
-        is_custom_input = user_input is not None
 
         # ── Scene cache check (첫 시작 및 커스텀 입력 제외) ─────────
         cache_key = None
-        if turn_count > 0 and not is_custom_input:
-            cache_key = self._scene_cache_key(session_id, turn_count, user_input, choice_text)
+        if turn_count > 0 and not is_custom:
+            cache_key = self._scene_cache_key(session_id, turn_count, choice_text)
             cached = self._get_scene_cache(cache_key)
             if cached is not None:
                 logger.info(f"Scene cache hit: {cache_key}")
@@ -505,7 +515,6 @@ class GameService:
 
         # ── RAG retrieval ────────────────────────────────────
         query_parts = list(filter(None, [
-            user_input,
             choice_text,
             layer2_state.get("location", ""),
             (layer2_state.get("choices_history") or [{}])[-1].get("situation", ""),
@@ -533,7 +542,6 @@ class GameService:
             layer2_state=layer2_state,
             character_relationships=priv_data.get("character_relationships", []),
             events=priv_data.get("events", []),
-            user_input=user_input,
             choice_text=choice_text,
             rag_chunks=rag_chunks,
             memory_summary=memory_summary,

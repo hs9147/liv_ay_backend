@@ -16,11 +16,13 @@ from app.models.game import (
 from app.models.image import ImageStyle, STYLE_MODEL_MAP, STYLE_PROMPT_MAP
 from app.services.content_service import ContentService
 from app.services.game_service import GameService
+from app.services.image_gen_service import ImageGenService
+
 
 router = APIRouter(prefix="/game", tags=["game"])
 
-_SCENE_IMAGE_GEM_COST = 2
-_SCENE_VIDEO_GEM_COST = 7
+_SCENE_IMAGE_GEM_COST = 1
+_SCENE_VIDEO_GEM_COST = 10
 
 
 def get_game_service() -> GameService:

@@ -24,10 +24,10 @@ SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 
 실제 스토리는 기본설정·등장인물·인물관계·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
 
 [선택지 규칙]
-- 보수적(conservative) 선택지 1개: estimated_change 5~10, estimated_risk 5~10
-- 진보적(progressive) 선택지 1개: estimated_change 15~20, estimated_risk 15~30
-- 마지막은 항상 직접 입력 (is_custom: true, choice_type: "custom")
-- 섳4 3개 선택지 제공
+- 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
+- 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 15~30
+- 이동 선택지 1개: choice_type: "move"
+- choice_type마다 1개의 선택지만 제공, 이동은 가능한 경우만 제공
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위
@@ -35,6 +35,7 @@ SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 
 - event_flags가 true인 사건은 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사 (직접 결과 언급 금지)
+- current_place와 current_time은 상황에 맞게 적절히 변화시킬 것 (예: 낮→밤, 집→학교)
 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
@@ -48,7 +49,7 @@ SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
-  "situation": "현재 상황 묘사 (50~150자)",
+  "situation": "현재 상황 묘사",
   "characters_on_scene": [
     {
       "character_id": "char_001",
@@ -57,11 +58,11 @@ SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 
       "image_url": null
     }
   ],
-  "dialogue": [{"character_id": "char_001", "text": "대사 내용"}],
+  "dialogue": "캐릭터이름: 캐릭터들 간의 대화와 주인공의 행동 묘사",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
-    {"id": 3, "text": "직접 입력", "is_custom": true, "choice_type": "custom"}
+    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move"}
   ],
   "state_changes": {
     "char_states": {
@@ -79,7 +80,8 @@ SYSTEM_PROMPT = """당신은 스토리텐링 오케스트라의 마에스트로 
     "event_updates": {
       "evt_001": {"progress_delta": 1, "completed": false}
     },
-    "current_time": "새벽 3시, 항구"
+    "current_time": "어느날 새벽 3시",
+    "current_place": "고향집과 가까운 항구"
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
   "ai_understood": "AI가 이해한 유저 행동 요약"
@@ -98,7 +100,6 @@ class ContextBuilder:
         layer2_state: dict,
         character_relationships: list[dict] | None = None,
         events: list[dict] | None = None,
-        user_input: Optional[str] = None,
         choice_text: Optional[str] = None,
         rag_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
@@ -109,7 +110,7 @@ class ContextBuilder:
             rag_chunks=rag_chunks,
         )
         user_msg = self._build_user_message(
-            layer2_state, events or [], user_input, choice_text,
+            layer2_state, events or [], choice_text,
             memory_summary=memory_summary,
         )
         return system, user_msg
@@ -218,12 +219,10 @@ class ContextBuilder:
         self,
         layer2_state: dict,
         events: list[dict],
-        user_input: Optional[str],
         choice_text: Optional[str],
         memory_summary: Optional[str] = None,
     ) -> str:
         """Layer 2 + Layer 3: 현재 상태 + 유저 입력"""
-        location = layer2_state.get("location", "")
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
         char_states = layer2_state.get("char_states", {})
@@ -294,11 +293,12 @@ class ContextBuilder:
             )
 
         current_time = world_state.get("current_time", "")
+        current_place = world_state.get("current_place", "")
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
 [현재 상태]
-- 위치: {location}{f" | 시간: {current_time}" if current_time else ""}
+- 시간: {current_time} | 위치: {current_place}
 - 진행 턴: {turn}
 {memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
 {char_text}
@@ -306,9 +306,7 @@ class ContextBuilder:
 {consecutive_text}
 """
 
-        if user_input:
-            action = f"\n[유저 행동/대사]\n{user_input}"
-        elif choice_text:
+        if choice_text:
             action = f"\n[유저 선택]\n{choice_text}"
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"

@@ -23,7 +23,7 @@ SYSTEM_PROMPT = """
 규칙:
 - Context에 명시되거나 강하게 암시된 정보만 사용하고, 부족한 값은 빈 문자열이나 안전한 기본값으로 둡니다.
 - characters는 최대 요청 개수만 반환합니다. 주인공이 있으면 is_protagonist=true로 표시합니다.
-- gender는 male, female, other 중 하나만 사용합니다.
+- gender는 male, female, unknown 중 하나만 사용합니다.
 - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
 - favor/hostility는 0~100 정수입니다. 중립은 favor=50, hostility=0입니다.
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
@@ -46,7 +46,7 @@ USER_PROMPT_TEMPLATE = """
     {{
       "external": {{
         "name": "인물 이름",
-        "gender": "male|female|other",
+        "gender": "male|female|unknown",
         "age": 0,
         "height": null,
         "weight": null

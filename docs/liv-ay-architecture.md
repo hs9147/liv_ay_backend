@@ -348,7 +348,7 @@ Firestore
 │   │   ├── scene_id: string
 │   │   ├── situation: string
 │   │   ├── characters_on_scene: array
-│   │   ├── dialogue: array
+│   │   ├── dialogue: string
 │   │   ├── choices: array
 │   │   ├── background_image_url: string
 │   │   └── status: "ready" | "processing"   (로딩 스피너 제어용)

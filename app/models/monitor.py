@@ -26,7 +26,7 @@ COST_KRW = {
 
 # ── 유저별 일일 한도 ──────────────────────────────────────
 USER_DAILY_LIMIT = {
-    RequestType.GAME_NEXT:    100,   # 하루 100회
+    RequestType.GAME_NEXT:    1000,   # 하루 100회, 테스트 1000회
     RequestType.IMAGE_GEN:    200,    # 하루 20회
     RequestType.CONTENT_EVAL: 10,    # 하루 10회
     RequestType.CONTENT_EXTRACT: 30,  # 하루 30회

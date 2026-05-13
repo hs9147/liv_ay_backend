@@ -69,6 +69,7 @@ class StoryManager:
         """사건 목록을 기반으로 월드 상태 초기화"""
         return {
             "current_time": "",
+            "current_place": "",
             "event_progress": {e["event_id"]: 0 for e in events},
             "event_flags": {e["event_id"]: False for e in events},
         }
@@ -135,7 +136,8 @@ class StoryManager:
           "event_updates": {
             "evt_001": {"progress_delta": int, "completed": bool}
           },
-          "current_time": str
+          "current_time": str,
+          "current_place": str
         }
         """
         if not state_changes:
@@ -143,7 +145,7 @@ class StoryManager:
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
-            "current_time": "", "event_progress": {}, "event_flags": {},
+            "current_time": "", "current_place": "", "event_progress": {}, "event_flags": {},
         })
 
         for name, changes in state_changes.get("char_states", {}).items():
@@ -210,7 +212,8 @@ class StoryManager:
 
         if state_changes.get("current_time"):
             world_state["current_time"] = state_changes["current_time"]
-
+        if state_changes.get("current_place"):
+            world_state["current_place"] = state_changes["current_place"]
         world_state["event_progress"] = event_progress
         world_state["event_flags"] = event_flags
         layer2["char_states"] = char_states

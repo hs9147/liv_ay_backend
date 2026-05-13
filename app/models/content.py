@@ -201,7 +201,7 @@ class ContentCreateRequest(BaseModel):
 class ContentStructureExtractRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=45)
     synopsis: Optional[str] = Field(default=None, max_length=200)
-    context: str = Field(..., min_length=100, max_length=90000)
+    context: str = Field(..., min_length=100, max_length=10000)
     max_characters: int = Field(default=5, ge=1, le=5)
     max_events: int = Field(default=8, ge=1, le=12)
 

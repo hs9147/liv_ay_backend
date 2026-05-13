@@ -122,7 +122,7 @@ gameSessions/{uid}_{contentId}          ← Flutter Stream 구독 (본인만)
   │   ├── scene_id: string
   │   ├── situation: string
   │   ├── characters_on_scene: array
-  │   ├── dialogue: array
+  │   ├── dialogue: string
   │   ├── choices: array
   │   ├── ai_understood: string | null
   │   └── background_image_url: string | null
@@ -372,7 +372,7 @@ Response: {
     },
     "image_url": "string | null"
   }],
-  "dialogue": [{ "character_id": "string", "text": "string" }],
+  "dialogue": "string",
   "choices": [
     { "id": 1, "text": "string", "is_custom": false },
     { "id": 2, "text": "string", "is_custom": false },
