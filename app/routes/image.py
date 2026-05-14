@@ -21,8 +21,8 @@ async def get_styles():
     return {"styles": [s.model_dump() for s in STYLE_LIST]}
 
 
-@router.post("/generate", response_model=ImageGenerateResponse)
-async def generate_image(
+@router.post("/generate/character", response_model=ImageGenerateResponse)
+async def generate_character(
     body: ImageGenerateRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
@@ -35,7 +35,7 @@ async def generate_image(
     """
     svc = get_image_service()
     try:
-        result = await svc.generate(
+        result = await svc._generate_character(
             uid=current_user.uid,
             content_id=body.content_id,
             target=body.target,
