@@ -8,6 +8,7 @@ class RequestType(str, Enum):
     GAME_NEXT    = "game_next"     # AI 대화 생성
     IMAGE_GEN    = "image_gen"     # 이미지 생성
     CONTENT_EVAL = "content_eval"  # 흥행 기대치 평가
+    CONTENT_EXTRACT = "content_extract"  # 창작 구조 추출
     CHAT         = "chat"          # 1:1 캐릭터 채팅
 
 
@@ -19,14 +20,16 @@ COST_KRW = {
     RequestType.GAME_NEXT:    7.0,
     RequestType.IMAGE_GEN:    3.3,
     RequestType.CONTENT_EVAL: 5.0,
+    RequestType.CONTENT_EXTRACT: 5.0,
     RequestType.CHAT:         4.0,
 }
 
 # ── 유저별 일일 한도 ──────────────────────────────────────
 USER_DAILY_LIMIT = {
-    RequestType.GAME_NEXT:    100,   # 하루 100회
+    RequestType.GAME_NEXT:    1000,   # 하루 100회, 테스트 1000회
     RequestType.IMAGE_GEN:    200,    # 하루 20회
     RequestType.CONTENT_EVAL: 10,    # 하루 10회
+    RequestType.CONTENT_EXTRACT: 30,  # 하루 30회
     RequestType.CHAT:         500,    # 하루 50회
 }
 
@@ -52,6 +55,7 @@ class DailyUsage(BaseModel):
     game_next_count: int = 0
     image_gen_count: int = 0
     content_eval_count: int = 0
+    content_extract_count: int = 0
     chat_count: int = 0
 
 

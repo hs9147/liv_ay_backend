@@ -1,0 +1,330 @@
+"""
+창작 Context 구조 추출 서비스
+- 긴 설정문에서 캐릭터 / 인물관계 / 사건을 ContentCreateRequest 호환 구조로 추출
+"""
+import asyncio
+import json
+import logging
+import re
+from functools import partial
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+class ContentStructureExtractionError(RuntimeError):
+    """Raised when Vertex AI returns no usable structure."""
+
+
+SYSTEM_PROMPT = """
+당신은 비주얼 노벨 창작 보조 편집자입니다.
+사용자가 작성한 Context를 읽고 게임 제작 폼에 들어갈 구조화 데이터를 추출하세요.
+
+규칙:
+- Context에 명시되거나 강하게 암시된 정보만 사용하고, 부족한 값은 빈 문자열이나 안전한 기본값으로 둡니다.
+- characters는 최대 요청 개수만 반환합니다. 주인공이 있으면 is_protagonist=true로 표시합니다.
+- gender는 male, female, unknown 중 하나만 사용합니다.
+- 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
+- favor/hostility는 0~100 정수입니다. 중립은 favor=50, hostility=0입니다.
+- events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
+- progress_max는 1~10 정수입니다. 핵심 사건은 is_key_event=true로 표시합니다.
+- 반드시 JSON만 반환하세요.
+"""
+
+
+USER_PROMPT_TEMPLATE = """
+[작품 정보]
+제목: {title}
+시놉시스: {synopsis}
+
+[Context]
+{context}
+
+[출력 JSON]
+{{
+  "characters": [
+    {{
+      "external": {{
+        "name": "인물 이름",
+        "gender": "male|female|unknown",
+        "age": 0,
+        "height": null,
+        "weight": null
+      }},
+      "internal": {{
+        "race": "human",
+        "personality": "성격",
+        "hidden": "비밀",
+        "forbidden": "절대금지 행동/발언",
+        "appearance": "외형",
+        "body_type": "",
+        "speech_style": "말투",
+        "purpose": "목적",
+        "values": "가치관",
+        "hair": "",
+        "outfit": "",
+        "mood": "neutral",
+        "physical_condition": "healthy",
+        "relationships": {{}},
+        "base_image_url": null
+      }},
+      "is_protagonist": false
+    }}
+  ],
+  "character_relationships": [
+    {{"char_a": "인물A", "char_b": "인물B", "favor": 50, "hostility": 0}}
+  ],
+  "events": [
+    {{
+      "event_id": "evt_001",
+      "name": "사건명",
+      "description": "사건 설명",
+      "trigger_hint": "발생 트리거",
+      "progress_max": 3,
+      "is_key_event": true
+    }}
+  ],
+  "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
+}}
+
+max_characters={max_characters}
+max_events={max_events}
+"""
+
+
+class ContentStructureExtractService:
+    async def extract(
+        self,
+        context: str,
+        title: str | None = None,
+        synopsis: str | None = None,
+        max_characters: int = 5,
+        max_events: int = 8,
+    ) -> dict:
+        prompt = USER_PROMPT_TEMPLATE.format(
+            title=title or "",
+            synopsis=synopsis or "",
+            context=context[:8000],
+            max_characters=max_characters,
+            max_events=max_events,
+        )
+
+        raw = await self._call_vertex_ai(prompt)
+        data = self._parse_json(raw)
+
+        return self._normalize(data, max_characters=max_characters, max_events=max_events)
+
+    async def _call_vertex_ai(self, prompt: str) -> str:
+        try:
+            import vertexai
+            from vertexai.generative_models import GenerativeModel
+            from app.core.config import get_settings
+
+            settings = get_settings()
+            vertexai.init(
+                project=settings.gcp_project_id,
+                location=settings.vertex_ai_location,
+            )
+            model = GenerativeModel(
+                model_name=settings.vertex_ai_model,
+                system_instruction=SYSTEM_PROMPT,
+            )
+
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None,
+                partial(
+                    model.generate_content,
+                    prompt,
+                    generation_config={
+                        "temperature": 0.35,
+                        "max_output_tokens": 4096,
+                        "response_mime_type": "application/json",
+                    },
+                ),
+            )
+            return response.text
+        except ImportError:
+            logger.warning("vertexai not installed, using mock structure extraction")
+            return json.dumps(self._mock_extract(prompt), ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"Vertex AI structure extraction call failed: {e}")
+            raise ContentStructureExtractionError("AI 구조 추출 호출에 실패했습니다.") from e
+
+    def _parse_json(self, raw: str) -> dict:
+        raw = raw.strip()
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not match:
+            raise ContentStructureExtractionError(f"No JSON found in response: {raw[:200]}")
+        try:
+            data = json.loads(match.group())
+        except json.JSONDecodeError as e:
+            raise ContentStructureExtractionError("AI 구조 추출 응답 JSON 파싱에 실패했습니다.") from e
+        if not isinstance(data, dict):
+            raise ContentStructureExtractionError("AI 구조 추출 응답이 객체 형식이 아닙니다.")
+        return data
+
+    def _normalize(self, data: dict, max_characters: int, max_events: int) -> dict:
+        characters = []
+        seen_names: set[str] = set()
+        raw_characters = self._as_list(data.get("characters"))
+        for item in raw_characters[:max_characters]:
+            item = self._as_dict(item)
+            ext = self._as_dict(item.get("external"))
+            intr = self._as_dict(item.get("internal"))
+            name = str(ext.get("name") or "").strip()
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+
+            age = self._optional_int(ext.get("age"))
+            characters.append({
+                "external": {
+                    "name": name[:40],
+                    "gender": self._gender(ext.get("gender")),
+                    "age": age if age and age > 0 else None,
+                    "height": self._optional_int(ext.get("height")),
+                    "weight": self._optional_int(ext.get("weight")),
+                },
+                "internal": {
+                    "race": str(intr.get("race") or "human")[:40],
+                    "personality": str(intr.get("personality") or "")[:500],
+                    "hidden": str(intr.get("hidden") or "")[:500],
+                    "forbidden": str(intr.get("forbidden") or "")[:500],
+                    "appearance": str(intr.get("appearance") or "")[:500],
+                    "body_type": str(intr.get("body_type") or "")[:120],
+                    "speech_style": str(intr.get("speech_style") or "")[:200],
+                    "purpose": str(intr.get("purpose") or "")[:300],
+                    "values": str(intr.get("values") or "")[:300],
+                    "hair": str(intr.get("hair") or "")[:120],
+                    "outfit": str(intr.get("outfit") or "")[:200],
+                    "mood": str(intr.get("mood") or "neutral")[:80],
+                    "physical_condition": str(intr.get("physical_condition") or "healthy")[:80],
+                    "relationships": self._as_dict(intr.get("relationships")),
+                    "base_image_url": None,
+                },
+                "is_protagonist": bool(item.get("is_protagonist")),
+            })
+
+        valid_names = {c["external"]["name"] for c in characters}
+        relationships = []
+        seen_pairs: set[tuple[str, str]] = set()
+        raw_relationships = self._as_list(data.get("character_relationships"))
+        for item in raw_relationships:
+            rel = self._as_dict(item)
+            char_a = str(rel.get("char_a") or "").strip()
+            char_b = str(rel.get("char_b") or "").strip()
+            if char_a not in valid_names or char_b not in valid_names or char_a == char_b:
+                continue
+            pair = tuple(sorted([char_a, char_b]))
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            relationships.append({
+                "char_a": char_a,
+                "char_b": char_b,
+                "favor": self._clamp_int(rel.get("favor"), 0, 100, 50),
+                "hostility": self._clamp_int(rel.get("hostility"), 0, 100, 0),
+            })
+
+        events = []
+        raw_events = self._as_list(data.get("events"))
+        for i, item in enumerate(raw_events[:max_events], start=1):
+            event = self._as_dict(item)
+            name = str(event.get("name") or "").strip()
+            description = str(event.get("description") or "").strip()
+            if not name or not description:
+                continue
+            event_id = str(event.get("event_id") or f"evt_{i:03d}").strip()
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", event_id):
+                event_id = f"evt_{i:03d}"
+            events.append({
+                "event_id": event_id,
+                "name": name[:80],
+                "description": description[:700],
+                "trigger_hint": str(event.get("trigger_hint") or "")[:300],
+                "progress_max": self._clamp_int(event.get("progress_max"), 1, 10, 3),
+                "is_key_event": bool(event.get("is_key_event")),
+            })
+
+        raw_warnings = self._as_list(data.get("warnings"))
+        warnings = [
+            str(w)[:200] for w in raw_warnings
+            if isinstance(w, (str, int, float)) and str(w).strip()
+        ][:5]
+
+        if not characters:
+            warnings.append("캐릭터를 추출하지 못했습니다. Context에 인물 이름과 역할을 조금 더 명확히 적어 주세요.")
+        if not events:
+            warnings.append("사건을 추출하지 못했습니다. 발생 가능한 사건이나 갈등을 조금 더 명확히 적어 주세요.")
+
+        return {
+            "characters": characters,
+            "character_relationships": relationships,
+            "events": events,
+            "warnings": warnings,
+        }
+
+    def _mock_extract(self, context: str) -> dict:
+        sample = context.strip().splitlines()[0][:80] if context.strip() else "Context 기반 사건"
+        return {
+            "characters": [
+                {
+                    "external": {"name": "주인공", "gender": "other", "age": None, "height": None, "weight": None},
+                    "internal": {
+                        "race": "human",
+                        "personality": "",
+                        "hidden": "",
+                        "forbidden": "",
+                        "appearance": "",
+                        "body_type": "",
+                        "speech_style": "",
+                        "purpose": "",
+                        "values": "",
+                        "hair": "",
+                        "outfit": "",
+                        "mood": "neutral",
+                        "physical_condition": "healthy",
+                        "relationships": {},
+                        "base_image_url": None,
+                    },
+                    "is_protagonist": True,
+                }
+            ],
+            "character_relationships": [],
+            "events": [
+                {
+                    "event_id": "evt_001",
+                    "name": "도입 사건",
+                    "description": sample,
+                    "trigger_hint": "게임 시작 직후",
+                    "progress_max": 3,
+                    "is_key_event": True,
+                }
+            ],
+            "warnings": ["개발 Mock 응답입니다. Vertex AI 설정 후 실제 추출 결과가 반환됩니다."],
+        }
+
+    def _as_dict(self, value: Any) -> dict:
+        return value if isinstance(value, dict) else {}
+
+    def _as_list(self, value: Any) -> list:
+        return value if isinstance(value, list) else []
+
+    def _gender(self, value: Any) -> str:
+        gender = str(value or "other").lower()
+        return gender if gender in {"male", "female", "other"} else "other"
+
+    def _optional_int(self, value: Any) -> int | None:
+        try:
+            if value is None or value == "":
+                return None
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _clamp_int(self, value: Any, lo: int, hi: int, default: int) -> int:
+        try:
+            return max(lo, min(hi, int(value)))
+        except (TypeError, ValueError):
+            return default

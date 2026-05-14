@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 IMAGE_GEM_COST = 1
+VIDEO_GEM_COST = 10
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216   # 캐릭터 세로형
 BG_WIDTH = 1216
@@ -49,7 +50,7 @@ class ImageGenService:
         self.monitor = MonitorService(db)
 
     # ── 메인 엔트리 ───────────────────────────────────────
-    async def generate(
+    async def _generate_character(
         self,
         uid: str,
         content_id: str,
@@ -59,14 +60,13 @@ class ImageGenService:
         prompt_override: Optional[str] = None,
     ) -> dict:
         """
-        이미지 생성 메인 흐름
-        1. 캐시 확인 (동일 캐릭터+화풍 이미 생성된 경우 재사용)
-        2. 보석 선차감
-        3. 프롬프트 생성
-        4. 이미지 생성 API 호출
-        5. WebP 변환 + Cloud Storage 저장
-        6. CDN URL 반환
-        7. 실패 시 100% 보석 환불
+        캐릭터 이미지 생성 메인 흐름
+        1. 보석 선차감
+        2. 프롬프트 생성
+        3. 이미지 생성 API 호출
+        4. WebP 변환 + Cloud Storage 저장
+        5. URL 반환
+        6. 실패 시 100% 보석 환불
         """
         # 캐시 확인
         cache_url = await self._check_cache(content_id, target, character_id, style)
@@ -91,6 +91,7 @@ class ImageGenService:
             tx = self.credit.apply_gem(
                 uid=uid,
                 amount=-IMAGE_GEM_COST,
+                rate=0,
                 tx_type=TransactionType.IMAGE_GEN,
                 content_id=content_id,
             )
@@ -131,6 +132,7 @@ class ImageGenService:
                 self.credit.apply_gem(
                     uid=uid,
                     amount=IMAGE_GEM_COST,
+                    rate=0,
                     tx_type=TransactionType.IMAGE_GEN_REFUND,
                     content_id=content_id,
                 )
@@ -138,6 +140,44 @@ class ImageGenService:
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Image generation failed. Gem has been refunded.")
+        
+    async def _generate_image(
+        self,
+        uid: str,
+        content_id: str,
+        target: ImageTarget,
+        style: ImageStyle,
+        character_id: Optional[str] = None,
+        prompt_override: Optional[str] = None,
+    ) -> dict:
+        """
+        장면 이미지 생성 메인 흐름
+        1. 보석 선차감
+        2. 프롬프트 생성
+        3. 이미지 생성 API 호출
+        4. WebP 변환 + Firebase Storage 저장
+        5. Firebase Storage URL 반환
+        6. 실패 시 100% 보석 환불
+        """
+
+    async def _generate_video(
+        self,
+        uid: str,
+        content_id: str,
+        target: ImageTarget,
+        style: ImageStyle,
+        character_id: Optional[str] = None,
+        prompt_override: Optional[str] = None,
+    ) -> dict:
+        """
+        장면 동영상 생성 메인 흐름
+        1. 보석 선차감
+        2. 프롬프트 생성
+        3. 동영상 생성 API 호출
+        4. WebP 변환 + Firebase Storage 저장
+        5. Firebase Storage URL 반환
+        6. 실패 시 100% 보석 환불
+        """
 
     # ── 프롬프트 빌드 ─────────────────────────────────────
     async def _build_prompt(
@@ -341,7 +381,7 @@ class ImageGenService:
         character_id: Optional[str],
         style: ImageStyle,
     ) -> str:
-        """이미지 다운로드 → WebP 변환 → Cloud Storage 업로드 → CDN URL 반환"""
+        """이미지 다운로드 → WebP 변환 → Firebase Storage 업로드 → Firebase Storage URL 반환"""
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(raw_url)
@@ -378,7 +418,7 @@ class ImageGenService:
     async def _upload_bytes_to_storage(
         self, data: bytes, fmt: str, path: Optional[str] = None
     ) -> str:
-        """Cloud Storage 업로드 → CDN URL 반환"""
+        """Firebase Storage 업로드"""
         if path is None:
             path = f"generated/{uuid.uuid4().hex}.{fmt}"
 
@@ -388,62 +428,13 @@ class ImageGenService:
             blob.upload_from_string(data, content_type=f"image/{fmt}")
             blob.make_public()
 
-            # Firebase Hosting CDN URL
+            # Firebase Hosting URL
             cdn_base = f"https://storage.googleapis.com/{settings.gcs_bucket_name}"
             return f"{cdn_base}/{path}"
 
         except Exception as e:
             logger.error(f"GCS upload failed: {e}")
             raise
-
-    # ── 캐시 관리 ─────────────────────────────────────────
-    async def _check_cache(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-    ) -> Optional[str]:
-        """Firestore 이미지 캐시 확인"""
-        try:
-            cache_id = self._cache_id(content_id, target, character_id, style)
-            doc = self.db.collection("image_cache").document(cache_id).get()
-            if doc.exists:
-                return doc.to_dict().get("url")
-        except Exception:
-            pass
-        return None
-
-    async def _save_cache(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-        url: str,
-    ) -> None:
-        """Firestore 이미지 캐시 저장"""
-        try:
-            cache_id = self._cache_id(content_id, target, character_id, style)
-            self.db.collection("image_cache").document(cache_id).set({
-                "url": url,
-                "content_id": content_id,
-                "target": target.value,
-                "character_id": character_id,
-                "style": style.value,
-            })
-        except Exception as e:
-            logger.warning(f"Cache save failed: {e}")
-
-    def _cache_id(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-    ) -> str:
-        char_part = character_id or "bg"
-        return f"{content_id}_{char_part}_{style.value}"
 
     def _get_gem_balance(self, uid: str) -> int:
         try:

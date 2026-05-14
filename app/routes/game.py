@@ -16,12 +16,10 @@ from app.models.game import (
 from app.models.image import ImageStyle, STYLE_MODEL_MAP, STYLE_PROMPT_MAP
 from app.services.content_service import ContentService
 from app.services.game_service import GameService
+from app.services.image_gen_service import ImageGenService
+
 
 router = APIRouter(prefix="/game", tags=["game"])
-
-_SCENE_IMAGE_GEM_COST = 2
-_SCENE_VIDEO_GEM_COST = 7
-
 
 def get_game_service() -> GameService:
     return GameService(get_db())
@@ -29,88 +27,13 @@ def get_game_service() -> GameService:
 def get_content_service() -> ContentService:
     return ContentService(get_db())
 
+def get_image_service() -> ImageGenService:
+    return ImageGenService(get_db())
 
 class SceneMediaRequest(BaseModel):
     content_id: str
     scene_id: str
     style: ImageStyle = ImageStyle.ANIME
-
-
-# ── 헬퍼: 보석 차감 / 환불 ─────────────────────────────────
-
-def _deduct_gems(db, uid: str, cost: int) -> int:
-    user_ref = db.collection("users").document(uid)
-    data = user_ref.get().to_dict() or {}
-    current = (data.get("credits") or {}).get("gem", 0)
-    if current < cost:
-        raise HTTPException(status_code=402, detail="보석이 부족합니다.")
-    new_bal = current - cost
-    user_ref.update({"credits.gem": new_bal})
-    return new_bal
-
-
-def _refund_gems(db, uid: str, amount: int) -> None:
-    user_ref = db.collection("users").document(uid)
-    data = user_ref.get().to_dict() or {}
-    current = (data.get("credits") or {}).get("gem", 0)
-    user_ref.update({"credits.gem": current + amount})
-
-
-# ── 이미지/동영상 생성 헬퍼 ───────────────────────────────
-
-async def _generate_image_for_scene(api_token: str, prompt: str, style: ImageStyle) -> str:
-    model = STYLE_MODEL_MAP.get(style, "cagliostrolab/animagine-xl-3.1")
-    style_prefix = STYLE_PROMPT_MAP.get(style, "masterpiece, best quality")
-    full_prompt = f"{style_prefix}, visual novel scene background, {prompt}"
-    headers = {"Authorization": f"Token {api_token}", "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=180) as client:
-        r = await client.post(
-            f"https://api.replicate.com/v1/models/{model}/predictions",
-            headers=headers,
-            json={"input": {"prompt": full_prompt, "num_inference_steps": 25, "width": 768, "height": 512}},
-        )
-        r.raise_for_status()
-        pred = r.json()
-        pred_id = pred["id"]
-        for _ in range(40):
-            await asyncio.sleep(3)
-            resp = await client.get(f"https://api.replicate.com/v1/predictions/{pred_id}", headers=headers)
-            pred = resp.json()
-            if pred["status"] == "succeeded":
-                out = pred["output"]
-                return out if isinstance(out, str) else out[0]
-            if pred["status"] == "failed":
-                raise ValueError("Image generation failed")
-        raise ValueError("Image generation timed out")
-
-
-async def _generate_video_for_scene(api_token: str, prompt: str, bg_url: str) -> str:
-    headers = {"Authorization": f"Token {api_token}", "Content-Type": "application/json"}
-    if bg_url:
-        payload = {
-            "version": "stability-ai/stable-video-diffusion:3f0457e4619daac51203dedb472816fd4af51f3149fa7a9e0b5ffcf1b8172438",
-            "input": {"input_image": bg_url, "motion_bucket_id": 127, "fps": 8, "decoding_t": 14},
-        }
-    else:
-        payload = {
-            "version": "anotherjesse/zeroscope-v2-xl:9f747673945c62801b13b84701c783929c0ee784e4748ec062204894dda1a351",
-            "input": {"prompt": f"visual novel animation, {prompt}", "num_frames": 40, "fps": 8},
-        }
-    async with httpx.AsyncClient(timeout=300) as client:
-        r = await client.post("https://api.replicate.com/v1/predictions", headers=headers, json=payload)
-        r.raise_for_status()
-        pred = r.json()
-        pred_id = pred["id"]
-        for _ in range(60):
-            await asyncio.sleep(5)
-            resp = await client.get(f"https://api.replicate.com/v1/predictions/{pred_id}", headers=headers)
-            pred = resp.json()
-            if pred["status"] == "succeeded":
-                out = pred["output"]
-                return out if isinstance(out, str) else out[0]
-            if pred["status"] == "failed":
-                raise ValueError("Video generation failed")
-        raise ValueError("Video generation timed out")
 
 
 # ── 세션 목록 ───────────────────────────────────────────────
@@ -221,55 +144,45 @@ async def rate_content(
 
 # ── 장면 미디어 생성 ───────────────────────────────────────
 
-@router.post("/scene/generate-image")
+@router.post("/generate/image")
 async def generate_scene_image(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    db = get_db()
-    settings = get_settings()
-    snap = db.collection("gameSessions").document(f"{current_user.uid}_{body.content_id}").get()
-    situation = ""
-    if snap.exists:
-        situation = (snap.to_dict() or {}).get("current_scene", {}).get("situation", "")
-    new_bal = _deduct_gems(db, current_user.uid, _SCENE_IMAGE_GEM_COST)
-    api_token = getattr(settings, "replicate_api_token", "") or ""
+
+    svc = get_image_service()
     try:
-        image_url = await _generate_image_for_scene(api_token, situation, body.style)
-    except Exception:
-        _refund_gems(db, current_user.uid, _SCENE_IMAGE_GEM_COST)
-        raise HTTPException(status_code=500, detail="이미지 생성에 실패했습니다.")
-    db.collection("media_library").add({
-        "uid": current_user.uid, "type": "image", "url": image_url,
-        "scene_id": body.scene_id, "content_id": body.content_id, "style": body.style.value,
-        "created_at": datetime.datetime.now(datetime.timezone.utc),
-    })
-    return {"image_url": image_url, "gem_spent": _SCENE_IMAGE_GEM_COST, "gem_balance": new_bal}
+        result = await svc._generate_image(
+            uid=current_user.uid,
+            content_id=body.content_id,
+            target=body.target,
+            style=body.style,
+            character_id=body.character_id,
+            prompt_override=body.prompt_override,
+        )
+        return result
+    
+    except ValueError as e:
+        status = 402 if "Insufficient" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
 
-
-@router.post("/scene/generate-video")
+@router.post("/generate/video")
 async def generate_scene_video(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    db = get_db()
-    settings = get_settings()
-    snap = db.collection("gameSessions").document(f"{current_user.uid}_{body.content_id}").get()
-    situation, bg_url = "", ""
-    if snap.exists:
-        scene = (snap.to_dict() or {}).get("current_scene", {})
-        situation = scene.get("situation", "")
-        bg_url = scene.get("background_image_url", "")
-    new_bal = _deduct_gems(db, current_user.uid, _SCENE_VIDEO_GEM_COST)
-    api_token = getattr(settings, "replicate_api_token", "") or ""
+    svc = get_image_service()
     try:
-        video_url = await _generate_video_for_scene(api_token, situation, bg_url)
-    except Exception:
-        _refund_gems(db, current_user.uid, _SCENE_VIDEO_GEM_COST)
-        raise HTTPException(status_code=500, detail="영상 생성에 실패했습니다.")
-    db.collection("media_library").add({
-        "uid": current_user.uid, "type": "video", "url": video_url,
-        "scene_id": body.scene_id, "content_id": body.content_id,
-        "created_at": datetime.datetime.now(datetime.timezone.utc),
-    })
-    return {"video_url": video_url, "gem_spent": _SCENE_VIDEO_GEM_COST, "gem_balance": new_bal}
+        result = await svc._generate_video(
+            uid=current_user.uid,
+            content_id=body.content_id,
+            target=body.target,
+            style=body.style,
+            character_id=body.character_id,
+            prompt_override=body.prompt_override,
+        )
+        return result
+    
+    except ValueError as e:
+        status = 402 if "Insufficient" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))

@@ -53,22 +53,57 @@ class ContentService:
     def _priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
+    def _build_characters_private(
+        self,
+        characters: list,
+        existing_characters: Optional[list[dict]] = None,
+    ) -> tuple[list[dict], list[str], list[dict], list[dict]]:
+        existing_by_name = {}
+        for char in existing_characters or []:
+            ext = char.get("external") or {}
+            name = ext.get("name")
+            if name:
+                existing_by_name[name] = char
+
+        characters_with_ids = []
+        char_ids = []
+        characters_external = []
+        characters_internal = []
+
+        for char_req in characters:
+            external = char_req.external.model_dump(mode="json")
+            internal = char_req.internal.model_dump(mode="json")
+            name = external.get("name")
+            existing = existing_by_name.pop(name, None) if name else None
+
+            char_id = (existing or {}).get("character_id") or _new_char_id()
+            existing_internal = (existing or {}).get("internal") or {}
+            if not internal.get("base_image_url") and existing_internal.get("base_image_url"):
+                internal["base_image_url"] = existing_internal["base_image_url"]
+
+            char_ids.append(char_id)
+            characters_external.append(external)
+            characters_internal.append(internal)
+            characters_with_ids.append({
+                "character_id": char_id,
+                "external": external,
+                "internal": internal,
+                "is_protagonist": char_req.is_protagonist,
+            })
+
+        return characters_with_ids, char_ids, characters_external, characters_internal
+
     # ── 생성 ─────────────────────────────────────────────
     def create_content(self, author_uid: str, req: ContentCreateRequest) -> str:
         content_id = _new_content_id()
         now = _now()
 
-        characters_with_ids = []
-        char_ids = []
-        for char_req in req.characters:
-            char_id = _new_char_id()
-            char_ids.append(char_id)
-            characters_with_ids.append({
-                "character_id": char_id,
-                "external": char_req.external.model_dump(),
-                "internal": char_req.internal.model_dump(),
-                "is_protagonist": char_req.is_protagonist,
-            })
+        (
+            characters_with_ids,
+            char_ids,
+            characters_external,
+            characters_internal,
+        ) = self._build_characters_private(req.characters)
 
         pub_data = {
             "content_id": content_id,
@@ -98,8 +133,10 @@ class ContentService:
             "author_uid": author_uid,
             "context": req.context,
             "characters": characters_with_ids,
+            "characters_external": characters_external,
+            "characters_internal": characters_internal,
             "character_ids": char_ids,
-            "background": req.background.model_dump(),
+            "background": req.background.model_dump(mode="json"),
             "character_relationships": [r.model_dump() for r in req.character_relationships],
             "events": [e.model_dump() for e in req.events],
             "eval_detail": None,
@@ -259,6 +296,23 @@ class ContentService:
             pub_updates["is_adult"] = req.is_adult
         if req.context is not None:
             priv_updates["context"] = req.context
+        if req.characters is not None:
+            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            (
+                characters_with_ids,
+                char_ids,
+                characters_external,
+                characters_internal,
+            ) = self._build_characters_private(
+                req.characters,
+                existing_characters=priv_data.get("characters", []),
+            )
+            priv_updates["characters"] = characters_with_ids
+            priv_updates["characters_external"] = characters_external
+            priv_updates["characters_internal"] = characters_internal
+            priv_updates["character_ids"] = char_ids
+        if req.background is not None:
+            priv_updates["background"] = req.background.model_dump(mode="json")
         if req.character_relationships is not None:
             priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
         if req.events is not None:

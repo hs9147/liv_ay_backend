@@ -8,13 +8,16 @@ class SubscriptionPlan(str, Enum):
     FREE = "free"
     PRO = "pro"
 
+class CreatorGrade(str, Enum):
+    PLAYER = "player"
+    CREATOR = "creator"
+    PRO_CREATOR = "pro_creator"
 
 class CreditWallet(BaseModel):
     """크레딧 지갑 - Firestore users/{uid}/credits"""
     coin: int = 0                    # 일반 코인 (유효기간 있음)
     gem: int = 0                     # 보석 (영구)
     ad_no_expiry: Optional[datetime] = None  # 광고 끄기 만료 시각
-
 
 class Subscription(BaseModel):
     """구독 정보"""
@@ -23,6 +26,10 @@ class Subscription(BaseModel):
     expires_at: Optional[datetime] = None
     next_gem_grant: Optional[datetime] = None  # 다음 보석 충전일
 
+class CreatorGrade(BaseModel):
+    """Creator 등급"""
+    grade: CreatorGrade = CreatorGrade.PLAYER
+    updated_at: Optional[datetime] = None
 
 class RewardFlags(BaseModel):
     """보상 수령 여부 플래그"""
@@ -48,6 +55,7 @@ class UserProfile(BaseModel):
 
     credits: CreditWallet = Field(default_factory=CreditWallet)
     subscription: Subscription = Field(default_factory=Subscription)
+    creator_grade: CreatorGrade = Field(default_factory=CreatorGrade)
     reward_flags: RewardFlags = Field(default_factory=RewardFlags)
     daily_status: DailyStatus = Field(default_factory=DailyStatus)
 
@@ -73,6 +81,7 @@ class UserPublic(BaseModel):
     uid: str
     nickname: Optional[str]
     subscription_plan: SubscriptionPlan
+    creator_grade: CreatorGrade
     coin: int
     gem: int
     is_adult_verified: bool

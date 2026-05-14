@@ -326,6 +326,7 @@ def get_user_public(self, uid: str) -> dict:
         "uid": data["uid"],
         "nickname": data.get("nickname"),
         "subscription_plan": data.get("subscription", {}).get("plan", "free"),
+        "creator_grade": data.get("creator_grade", {}).get("grade", "player"),
         "coin": data.get("credits", {}).get("coin", 0),
         "gem": data.get("credits", {}).get("gem", 0),
         "is_adult_verified": data.get("is_adult_verified", False),

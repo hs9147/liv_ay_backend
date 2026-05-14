@@ -65,11 +65,15 @@ class PurchaseService:
         result = {"product_id": product_id, "message": ""}
 
         # 보석 지급
+        price = product.get("price_krw", 0)
         gem_amount = product.get("gem", 0)
+        gem_rate = price / gem_amount if price > 0 and product.get("gem", 0) > 0 else 0
+
         if gem_amount > 0:
             tx = self.credit.apply_gem(
                 uid=uid,
                 amount=gem_amount,
+                rate=gem_rate,
                 tx_type=TransactionType.PURCHASE_GEM,
             )
             result["gem_balance"] = tx["balance_after"]
@@ -87,7 +91,7 @@ class PurchaseService:
             result.update(self._process_pro_subscription(uid, user_data, now))
 
         # 결제 기록
-        self._record_purchase(uid, product_id, order_id, product.get("price_krw", 0), now)
+        self._record_purchase(uid, product_id, order_id, price, now)
 
         logger.info(f"Purchase processed: uid={uid}, product={product_id}, order={order_id}")
         return result
@@ -111,6 +115,7 @@ class PurchaseService:
         self.credit.apply_gem(
             uid=uid,
             amount=60,
+            rate=price_krw / 60,
             tx_type=TransactionType.PRO_MONTHLY_GEM,
         )
 

@@ -5,6 +5,7 @@ import logging
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
+from app.core.database import init_db, close_db
 from app.routes import auth, content, game, image, credit, admin, media
 
 logging.basicConfig(
@@ -21,7 +22,9 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting Liv-ay backend [{settings.app_env}]")
     init_firebase()
     logger.info("Firebase initialized")
+    await init_db()
     yield
+    await close_db()
     logger.info("Shutting down Liv-ay backend")
 
 
@@ -38,6 +41,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins_list,
+    allow_origin_regex=None if settings.is_production else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     # allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],

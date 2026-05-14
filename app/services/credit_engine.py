@@ -332,7 +332,7 @@ class CreditEngine:
 
         return _apply_coin(transaction)
 
-    def apply_gem(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
+    def apply_gem(self, uid: str, amount: int, rate: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
         """보석 지출 또는 환불"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
@@ -351,11 +351,16 @@ class CreditEngine:
             current = data.get("credits", {}).get("gem", 0)
             new_balance = current + amount
 
+            gem_rate = data.get("credits", {}).get("gem_rate", 0)
+            if new_balance > 0 and rate > 0 and tx_type == TransactionType.PURCHASE_GEM:
+                gem_rate = (current * gem_rate + amount * rate) / new_balance
+
             if new_balance < 0:
                 raise ValueError("Insufficient gem balance")
 
             transaction.update(user_ref, {
                 "credits.gem": new_balance,
+                "credits.gem_rate": gem_rate,
                 "updated_at": now,
             })
 
@@ -365,6 +370,7 @@ class CreditEngine:
                 "type": tx_type.value,
                 "currency": CurrencyType.GEM.value,
                 "amount": amount,
+                "rate_after": gem_rate,
                 "balance_after": new_balance,
                 "content_id": content_id,
                 "created_at": now,

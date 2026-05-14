@@ -74,8 +74,8 @@ async def cash_purchase(
     if not user_doc.exists:
         raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다.")
     user_data = user_doc.to_dict() or {}
-    if user_data.get("subscription", {}).get("plan") != "pro":
-        raise HTTPException(status_code=403, detail="PRO 구독자만 이용 가능합니다.")
+    if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
+        raise HTTPException(status_code=403, detail="PRO 크리에이터만 이용 가능합니다.")
 
     product = CASH_PURCHASE_PRODUCTS[body.purchase_type]
     total_cash = product["cash_cost"] * body.quantity

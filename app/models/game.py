@@ -18,11 +18,6 @@ class CharacterOnScene(BaseModel):
     image_url: Optional[str] = None
 
 
-class DialogueLine(BaseModel):
-    character_id: str
-    text: str
-
-
 class Choice(BaseModel):
     id: int
     text: str
@@ -41,7 +36,7 @@ class GameScene(BaseModel):
     status: SceneStatus = SceneStatus.READY
     situation: str
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
-    dialogue: list[DialogueLine] = Field(default_factory=list)
+    dialogue: str
     choices: list[Choice] = Field(default_factory=list)
     ai_understood: Optional[str] = None
     background_image_url: Optional[str] = None
@@ -69,6 +64,7 @@ class Layer2State(BaseModel):
     # 세계 상태
     world_state: dict = Field(default_factory=lambda: {
         "current_time": "",
+        "current_place": "",
         "event_progress": {},   # { event_id: int(0~progress_max) }
         "event_flags": {},      # { event_id: bool (완료 여부) }
     })
