@@ -43,21 +43,14 @@ class Gender(str, Enum):
 
 # ── 캐릭터 ───────────────────────────────────────────
 
-class CharacterExternal(BaseModel):
-    """공개 정보"""
+class CharacterStatic(BaseModel):
+    """ 캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
     name: str
     gender: Gender
     age: Optional[int] = None
     height: Optional[int] = None
     weight: Optional[int] = None
-
-
-class CharacterInternal(BaseModel):
-    """
-    AI 콘텍스트용 — contents_private에만 저장
-    유저에게 절대 노출되지 않음
-    """
-    # ── 고정 속성 ───────────────────────────────────
+    base_image_url: Optional[str] = None
     race: str = "human"
     personality: str = ""
     hidden: str = ""             # 비밀 (AI만 인지)
@@ -65,6 +58,10 @@ class CharacterInternal(BaseModel):
     appearance: str = ""
     body_type: str = ""
     speech_style: str = ""       # 말투
+
+class CharacterVariable(BaseModel):
+    """ 캐릭터 변경정보: 위치(지역, 장소), 외관(의상, 헤어), 감정(희, 노, 애, 락) 0-100, 정신(스트레스-평온, 광기-이성, 무기력-의지) 0-100, 신체(체력, 피로, 부상) 상태"""
+    # ── 고정 속성 ───────────────────────────────────
     purpose: str = ""            # 목적 (현재 상태 초기값)
     values: str = ""             # 가치관 (현재 상태 초기값)
 
@@ -74,15 +71,16 @@ class CharacterInternal(BaseModel):
     mood: str = "neutral"
     physical_condition: str = "healthy"
 
-    # ── 관계 및 이미지 ────────────────────────────────
-    relationships: dict = Field(default_factory=dict)  # {캐릭터명: 관계설명}
-    base_image_url: Optional[str] = None
+class CharacterAction(BaseModel):
+    """ - 캐릭터 행동정보: 배경, 목적, 계획, 할일, 가치관, 금지, 욕망, 트라우마"""
 
 
 class Character(BaseModel):
     character_id: str
-    external: CharacterExternal
-    internal: CharacterInternal
+    static: CharacterStatic
+    variable: CharacterVariable
+    action : CharacterAction
+    relationships: dict = Field(default_factory=dict)  # {캐릭터명: 관계설명}
     is_protagonist: bool = False
 
 
@@ -93,6 +91,8 @@ class CharacterRelationship(BaseModel):
     char_b: str
     favor: int = Field(default=50, ge=0, le=100)      # 호의 (0-100)
     hostility: int = Field(default=0, ge=0, le=100)   # 악의 (0-100)
+    credity: int = Field(default=0, ge=0, le=100)     # 신뢰 (0-100)
+    fear: int = Field(default=0, ge=0, le=100)        # 두려움 (0-100)
 
 
 # ── 사건 ────────────────────────────────────────────────────
@@ -101,9 +101,11 @@ class Event(BaseModel):
     event_id: str
     name: str
     description: str
-    trigger_hint: str = ""      # 발생 트리거 힌트 (AI에게 전달)
+    trigger: state              # 사건 발생 조건, 콘텐츠 RAG의 Key
     progress_max: int = 3       # 진행 단계 수 (0 ~ progress_max)
-    is_key_event: bool = False  # 원작 일치율 계산 포함 여부
+    flag: bool = False          # 사건 발생 여부 (게임 진행 중 변경)
+    result: str = ""            # 사건 결과 (게임 진행 중 변경)
+    simularity: float = 0.0     # 원작 일치율
 
 
 # ── 배경 ─────────────────────────────────────────────────────

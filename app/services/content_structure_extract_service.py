@@ -98,13 +98,19 @@ class ContentStructureExtractService:
         context: str,
         title: str | None = None,
         synopsis: str | None = None,
-        max_characters: int = 5,
-        max_events: int = 8,
+        max_characters: int = 3,
+        max_events: int = 9,
     ) -> dict:
+        
+        # 프로 크리에이터는 max_characters=10, max_events=100
+        if isProCreator():
+            max_characters = 10
+            max_events = 100
+
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
-            context=context[:8000],
+            context=context[:100000], # 최대 100,000자
             max_characters=max_characters,
             max_events=max_events,
         )

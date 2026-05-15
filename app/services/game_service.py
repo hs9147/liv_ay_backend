@@ -34,6 +34,7 @@ from app.models.monitor import RequestType
 logger = logging.getLogger(__name__)
 
 MAX_SLOTS = 3
+PRO_MAX_SLOTS = 10
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
