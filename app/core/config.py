@@ -24,14 +24,33 @@ class Settings(BaseSettings):
     # PostgreSQL (Cloud SQL — pgvector)
     database_url: str | None = Field(default=None, env="DATABASE_URL")
 
-    # Image Generation
+    # Image Generation — provider routing
     image_provider: str = Field(default=None, env="IMAGE_PROVIDER")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
+    base_url: str = Field(default="http://localhost:8000", env="BASE_URL")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
-    replicate_model_id: str = Field(
-        default=None,
-        env="REPLICATE_MODEL_ID"
+    huggingface_endpoint: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT")
+    replicate_model_id: str = Field(default=None, env="REPLICATE_MODEL_ID")
+
+    # Image Generation — style-specific models (Replicate)
+    image_model_anime: str | None = Field(
+        default="cagliostrolab/animagine-xl-3.1", env="IMAGE_MODEL_ANIME"
+    )
+    image_model_watercolor: str | None = Field(
+        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WATERCOLOR"
+    )
+    image_model_sketch: str | None = Field(
+        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SKETCH"
+    )
+    image_model_realistic: str | None = Field(
+        default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
+    )
+
+    # Video Generation
+    video_provider: str | None = Field(default=None, env="VIDEO_PROVIDER")
+    video_model: str | None = Field(
+        default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL"
     )
 
     # App

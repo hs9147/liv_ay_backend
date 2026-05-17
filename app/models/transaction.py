@@ -19,13 +19,17 @@ class TransactionType(str, Enum):
     CASH_PURCHASE_COIN = "cash_purchase_coin"  # 캐시로 코인 구매
 
     # 지출
-    IMAGE_GEN = "image_gen"                    # 이미지 생성 1보석
+    IMAGE_GEN = "image_gen"                    # 캐릭터 이미지 생성 1보석
     TEXT = "text"                              # 텍스트 입력 2코인
     HINT = "hint"                              # 선택지 힌트 2코인
     CUSTOM_TEXT = "custom_text"                # 임의 텍스트 입력 10코인
-    IMAGE_GEN_REFUND = "image_gen_refund"      # 이미지 생성 실패 환불
+    IMAGE_GEN_REFUND = "image_gen_refund"      # 캐릭터 이미지 생성 실패 환불
     CUSTOM_TEXT_REFUND = "custom_text_refund"  # 장면 생성 실패 시 코인 환불
     HINT_REFUND = "hint_refund"                # 힌트 생성 실패 시 코인 환불
+    SCENE_IMAGE_GEN = "scene_image_gen"        # 장면 이미지 생성 2보석
+    SCENE_IMAGE_GEN_REFUND = "scene_image_gen_refund"  # 장면 이미지 생성 실패 환불
+    SCENE_VIDEO_GEN = "scene_video_gen"        # 장면 동영상 생성 10보석
+    SCENE_VIDEO_GEN_REFUND = "scene_video_gen_refund"  # 장면 동영상 생성 실패 환불
 
 
 class CurrencyType(str, Enum):

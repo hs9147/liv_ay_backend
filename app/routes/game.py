@@ -1,11 +1,6 @@
-import asyncio
-import datetime
-
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.core.config import get_settings
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import RatingRequest
@@ -13,7 +8,7 @@ from app.models.game import (
     GameStartRequest, GameNextRequest, GameChatRequest,
     HintRequest, EndGameRequest,
 )
-from app.models.image import ImageStyle, STYLE_MODEL_MAP, STYLE_PROMPT_MAP
+from app.models.image import ImageStyle
 from app.services.content_service import ContentService
 from app.services.game_service import GameService
 from app.services.image_gen_service import ImageGenService
@@ -149,40 +144,36 @@ async def generate_scene_image(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-
+    """장면 이미지 생성 (2보석)"""
     svc = get_image_service()
     try:
         result = await svc._generate_image(
             uid=current_user.uid,
             content_id=body.content_id,
-            target=body.target,
+            scene_id=body.scene_id,
             style=body.style,
-            character_id=body.character_id,
-            prompt_override=body.prompt_override,
         )
         return result
-    
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
+
 
 @router.post("/generate/video")
 async def generate_scene_video(
     body: SceneMediaRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
+    """장면 동영상 생성 (10보석)"""
     svc = get_image_service()
     try:
         result = await svc._generate_video(
             uid=current_user.uid,
             content_id=body.content_id,
-            target=body.target,
+            scene_id=body.scene_id,
             style=body.style,
-            character_id=body.character_id,
-            prompt_override=body.prompt_override,
         )
         return result
-    
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
