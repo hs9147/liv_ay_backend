@@ -38,7 +38,7 @@ class SpecialSetting(str, Enum):
 class Gender(str, Enum):
     MALE = "male"
     FEMALE = "female"
-    OTHER = "other"
+    UNKNOWN = "unknown"
 
 
 # ── 캐릭터 ───────────────────────────────────────────

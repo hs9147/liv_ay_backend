@@ -46,7 +46,7 @@ class StoryManager:
                 "values": behavioral.get("values") or dynamic.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "relationships": {
-                    other: {"호의": 50, "악의": 0}
+                    other: {"호의": 0, "악의": 0}
                     for other in names if other != name
                 },
                 "revealed_secrets": [],
@@ -177,7 +177,7 @@ class StoryManager:
                 if isinstance(rels, (int, float)):
                     rels = {}
                 for other_name, delta in rel_delta.items():
-                    current = rels.get(other_name, {"호의": 50, "악의": 0})
+                    current = rels.get(other_name, {"호의": 0, "악의": 0})
                     if isinstance(current, (int, float)):
                         current = {"호의": max(0, min(100, 50 + int(current))), "악의": 0}
                     if isinstance(delta, dict):
@@ -185,9 +185,9 @@ class StoryManager:
                             current["호의"] = max(0, min(100, current.get("호의", 50) + delta["호의"]))
                         if "악의" in delta:
                             current["악의"] = max(0, min(100, current.get("악의", 0) + delta["악의"]))
-                    else:
-                        # 정수 delta는 호의에 적용 (이전 버전 호환)
-                        current["호의"] = max(0, min(100, current.get("호의", 50) + int(delta)))
+                    # else:
+                    #     # 정수 delta는 호의에 적용 (이전 버전 호환)
+                    #     current["호의"] = max(0, min(100, current.get("호의", 50) + int(delta)))
                     rels[other_name] = current
                 state["relationships"] = rels
 

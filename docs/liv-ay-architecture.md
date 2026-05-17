@@ -1219,7 +1219,7 @@ service cloud.firestore {
 `magic` / `fantasy` / `apocalypse` / `real_history` / `none`
 
 ### Gender
-`male` / `female` / `other`
+`male` / `female` / `unknown`
 
 ### ImageStyle (화풍)
 `anime` / `watercolor` / `sketch` / `realistic`
