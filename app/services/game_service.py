@@ -119,6 +119,7 @@ class GameService:
                 "slot": session_data["slot"],
                 "is_new": False,
                 "first_scene": session_data.get("current_scene"),
+                "unlocked_characters": session_data.get("layer2_state", {}).get("unlocked_characters", []),
             }
 
         if not existing.exists:
@@ -178,6 +179,7 @@ class GameService:
             "slot": req.slot,
             "is_new": True,
             "first_scene": first_scene,
+            "unlocked_characters": session_doc["layer2_state"].get("unlocked_characters", []),
         }
 
     # ── 다음 장면 ────────────────────────────────────────────
@@ -293,6 +295,7 @@ class GameService:
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
+                "unlocked_characters": layer2.get("unlocked_characters", []),
             }
 
         except Exception as e:
