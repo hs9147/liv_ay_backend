@@ -63,10 +63,13 @@ class Layer2State(BaseModel):
 
     # 세계 상태
     world_state: dict = Field(default_factory=lambda: {
-        "current_time": "",
+        "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
         "current_place": "",
-        "event_progress": {},   # { event_id: int(0~progress_max) }
-        "event_flags": {},      # { event_id: bool (완료 여부) }
+        # { event_id: { "stage": 0-6, "stage_summaries": [], "result_summary": "", "similarity": 0.0 } }
+        "events": {},
+        "active_event_ids": [],     # stage 1-5
+        "finished_event_ids": [],   # stage 6
+        "possible_event_ids": [],   # 다음으로 발생 가능한 사건 (stage 0)
     })
 
     # 연속 선택 추적
@@ -93,7 +96,7 @@ class GameSession(BaseModel):
 
 class GameStartRequest(BaseModel):
     content_id: str
-    slot: int = Field(default=1, ge=1, le=3)
+    slot: int = Field(default=1, ge=1, le=10)
     force_new: bool = True
 
 

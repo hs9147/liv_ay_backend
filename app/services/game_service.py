@@ -34,7 +34,15 @@ from app.models.monitor import RequestType
 logger = logging.getLogger(__name__)
 
 MAX_SLOTS = 3
-PRO_MAX_SLOTS = 10
+
+
+def _get_save_slot_limit(user_data: dict) -> int:
+    plan = user_data.get("subscription_plan", "free")
+    grade = user_data.get("creator_grade", {})
+    grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
+    if plan == "pro" or grade_name == "pro_creator":
+        return 10
+    return MAX_SLOTS
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
@@ -114,18 +122,25 @@ class GameService:
 
         if existing.exists and not req.force_new:
             session_data = existing.to_dict()
+            layer2_resume = session_data.get("layer2_state", {})
             return {
                 "session_id": session_data["session_id"],
                 "slot": session_data["slot"],
                 "is_new": False,
                 "first_scene": session_data.get("current_scene"),
-                "unlocked_characters": session_data.get("layer2_state", {}).get("unlocked_characters", []),
+                "unlocked_characters": layer2_resume.get("unlocked_characters", []),
+                "debug": {
+                    "world_state": layer2_resume.get("world_state", {}),
+                    "char_states": layer2_resume.get("char_states", {}),
+                },
             }
 
         if not existing.exists:
+            user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+            slot_limit = _get_save_slot_limit(user_data)
             current_sessions = self.get_sessions(uid)
-            if len(current_sessions) >= MAX_SLOTS:
-                raise ValueError(f"Session slots full ({MAX_SLOTS}).")
+            if len(current_sessions) >= slot_limit:
+                raise ValueError(f"Session slots full ({slot_limit}).")
 
         session_id = str(uuid.uuid4())
         now = _now()
@@ -174,12 +189,17 @@ class GameService:
 
         self._increment_play_stats(uid, content_id, is_new_session=True)
 
+        layer2_after = session_doc["layer2_state"]
         return {
             "session_id": session_id,
             "slot": req.slot,
             "is_new": True,
             "first_scene": first_scene,
-            "unlocked_characters": session_doc["layer2_state"].get("unlocked_characters", []),
+            "unlocked_characters": layer2_after.get("unlocked_characters", []),
+            "debug": {
+                "world_state": layer2_after.get("world_state", {}),
+                "char_states": layer2_after.get("char_states", {}),
+            },
         }
 
     # ── 다음 장면 ────────────────────────────────────────────
@@ -259,8 +279,20 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
+            stage_advances: list = []
             if state_changes:
-                self.story_manager.apply_state_changes(layer2, state_changes)
+                stage_advances = self.story_manager.apply_state_changes(layer2, state_changes)
+
+            # 사건 단계 전환마다 AI 요약 동기 생성
+            if stage_advances:
+                events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
+                history_so_far = layer2.get("choices_history", [])
+                for event_id, prev_stage, curr_stage in stage_advances:
+                    event_name = events_info.get(event_id, {}).get("name", event_id)
+                    summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+                    if summary:
+                        ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
+                        ev_state.setdefault("stage_summaries", []).append(summary)
 
             effective_type = "custom" if req.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, effective_type)
@@ -289,6 +321,7 @@ class GameService:
             should_show_rating = self._should_show_rating(uid, req.content_id, turn)
             coin_balance = self._get_coin_balance(uid)
 
+            debug_world = layer2.get("world_state", {})
             return {
                 **scene,
                 "coin_spent": coin_spent,
@@ -296,6 +329,10 @@ class GameService:
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "unlocked_characters": layer2.get("unlocked_characters", []),
+                "debug": {
+                    "world_state": debug_world,
+                    "char_states": layer2.get("char_states", {}),
+                },
             }
 
         except Exception as e:
@@ -423,7 +460,7 @@ class GameService:
         return pub_data, priv.to_dict()
 
     def _build_memory_summary(self, layer2_state: dict) -> str:
-        """규칙 기반 메모리 요약. AI 호용 없음."""
+        """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
         char_states = layer2_state.get("char_states", {})
@@ -439,14 +476,29 @@ class GameService:
             parts.append("관계변화: " + " / ".join(rel_changes[:5]))
 
         world_state = layer2_state.get("world_state", {})
-        event_progress = world_state.get("event_progress", {})
-        event_flags = world_state.get("event_flags", {})
-        active_events: list[str] = []
-        for eid, progress in event_progress.items():
-            if not event_flags.get(eid, False) and progress > 0:
-                active_events.append(f"{eid}(진행{progress}단계)")
-        if active_events:
-            parts.append("진행중 사건: " + ", ".join(active_events[:3]))
+
+        # 새 구조 (v1.6)
+        events_state = world_state.get("events", {})
+        active_ids = world_state.get("active_event_ids", [])
+        if active_ids and events_state:
+            active_strs = []
+            for eid in active_ids[:3]:
+                stage = events_state.get(eid, {}).get("stage", 0)
+                from app.services.story_manager import STAGE_NAMES
+                stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+                active_strs.append(f"{eid}({stage_name})")
+            if active_strs:
+                parts.append("진행중 사건: " + ", ".join(active_strs))
+        else:
+            # 구버전 호환
+            event_progress = world_state.get("event_progress", {})
+            event_flags = world_state.get("event_flags", {})
+            active_events: list[str] = []
+            for eid, progress in event_progress.items():
+                if not event_flags.get(eid, False) and progress > 0:
+                    active_events.append(f"{eid}(진행{progress}단계)")
+            if active_events:
+                parts.append("진행중 사건: " + ", ".join(active_events[:3]))
 
         history = layer2_state.get("choices_history", [])
         recent = history[-2:] if len(history) >= 2 else history
@@ -459,6 +511,40 @@ class GameService:
             parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
         return "\n".join(parts)
+
+    async def _generate_stage_summary(
+        self,
+        event_name: str,
+        prev_stage: int,
+        curr_stage: int,
+        history: list[dict],
+    ) -> str:
+        """사건 단계 전환 시 AI가 동기적으로 생성하는 단계 요약 (최대 500자)."""
+        from app.services.story_manager import STAGE_NAMES
+        import json, re
+        prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
+        curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+        history_text = "\n".join(
+            f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            for h in history[-5:]
+        )
+        prompt = f"""비주얼 노벨 게임의 장면 요약자입니다.
+사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.
+아래 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.
+
+최근 진행:
+{history_text}
+
+반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)"}}"""
+        try:
+            raw = await self.ai_service.generate_summary(prompt)
+            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            if match:
+                data = json.loads(match.group())
+                return str(data.get("summary", ""))[:500]
+        except Exception as e:
+            logger.warning(f"Stage summary generation failed for {event_name}: {e}")
+        return ""
 
     def _scene_cache_key(
         self, session_id: str, turn_count: int,
@@ -525,10 +611,10 @@ class GameService:
         ]))
         query_text = " ".join(query_parts) or "게임 시작"
 
-        completed_event_ids = {
-            eid for eid, done
-            in layer2_state.get("world_state", {}).get("event_flags", {}).items()
-            if done
+        world_state_for_rag = layer2_state.get("world_state", {})
+        # v1.6: finished_event_ids list; backward compat: event_flags dict
+        completed_event_ids = set(world_state_for_rag.get("finished_event_ids", [])) or {
+            eid for eid, done in world_state_for_rag.get("event_flags", {}).items() if done
         }
 
         rag_chunks = await self.rag_service.retrieve_relevant(

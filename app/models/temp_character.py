@@ -19,7 +19,7 @@ class TempCharType(str, Enum):
 class TempCharGender(str, Enum):
     MALE   = "male"
     FEMALE = "female"
-    OTHER  = "other"
+    UNKNOWN  = "unknown"
 
 
 # ── 배역 유의어 시드 데이터 ───────────────────────────────

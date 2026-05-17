@@ -38,13 +38,13 @@ class SpecialSetting(str, Enum):
 class Gender(str, Enum):
     MALE = "male"
     FEMALE = "female"
-    OTHER = "other"
+    UNKNOWN = "unknown"
 
 
 # ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
-    """ 캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
+    """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
     name: str
     gender: Gender
     age: Optional[int] = None
@@ -53,34 +53,52 @@ class CharacterStatic(BaseModel):
     base_image_url: Optional[str] = None
     race: str = "human"
     personality: str = ""
-    hidden: str = ""             # 비밀 (AI만 인지)
-    forbidden: str = ""          # 절대금지 행동/발언 (AI 엄수)
+    hidden: str = ""
+    forbidden: str = ""
     appearance: str = ""
+    face: str = ""
     body_type: str = ""
-    speech_style: str = ""       # 말투
+    skin_tone: str = ""
+    atmosphere: str = ""
+    speech_style: str = ""
 
-class CharacterVariable(BaseModel):
-    """ 캐릭터 변경정보: 위치(지역, 장소), 외관(의상, 헤어), 감정(희, 노, 애, 락) 0-100, 정신(스트레스-평온, 광기-이성, 무기력-의지) 0-100, 신체(체력, 피로, 부상) 상태"""
-    # ── 고정 속성 ───────────────────────────────────
-    purpose: str = ""            # 목적 (현재 상태 초기값)
-    values: str = ""             # 가치관 (현재 상태 초기값)
 
-    # ── 변경 가능 속성 ───────────────────────────────
-    hair: str = ""
+class CharacterBehavioral(BaseModel):
+    """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
+    background: str = ""
+    goals: str = ""
+    plans: str = ""
+    tasks: str = ""
+    values: str = ""
+    restrictions: str = ""
+    desires: str = ""
+    trauma: str = ""
+
+
+class CharacterDynamic(BaseModel):
+    """캐릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
+    region: str = ""
+    place: str = ""
     outfit: str = ""
-    mood: str = "neutral"
-    physical_condition: str = "healthy"
-
-class CharacterAction(BaseModel):
-    """ - 캐릭터 행동정보: 배경, 목적, 계획, 할일, 가치관, 금지, 욕망, 트라우마"""
+    hair: str = ""
+    joy: int = Field(default=50, ge=0, le=100)
+    anger: int = Field(default=0, ge=0, le=100)
+    sadness: int = Field(default=0, ge=0, le=100)
+    pleasure: int = Field(default=50, ge=0, le=100)
+    stress: int = Field(default=0, ge=0, le=100)
+    madness: int = Field(default=0, ge=0, le=100)
+    lethargy: int = Field(default=0, ge=0, le=100)
+    stamina: int = Field(default=100, ge=0, le=100)
+    fatigue: int = Field(default=0, ge=0, le=100)
+    injury: int = Field(default=0, ge=0, le=100)
 
 
 class Character(BaseModel):
     character_id: str
     static: CharacterStatic
-    variable: CharacterVariable
-    action : CharacterAction
-    relationships: dict = Field(default_factory=dict)  # {캐릭터명: 관계설명}
+    behavioral: CharacterBehavioral
+    dynamic: CharacterDynamic
+    relationships: dict = Field(default_factory=dict)
     is_protagonist: bool = False
 
 
@@ -89,10 +107,10 @@ class Character(BaseModel):
 class CharacterRelationship(BaseModel):
     char_a: str
     char_b: str
-    favor: int = Field(default=50, ge=0, le=100)      # 호의 (0-100)
-    hostility: int = Field(default=0, ge=0, le=100)   # 악의 (0-100)
-    credity: int = Field(default=0, ge=0, le=100)     # 신뢰 (0-100)
-    fear: int = Field(default=0, ge=0, le=100)        # 두려움 (0-100)
+    affection: int = Field(default=50, ge=0, le=100)   # 호의 (0-100)
+    hostility: int = Field(default=0, ge=0, le=100)    # 악의 (0-100)
+    trust: int = Field(default=0, ge=0, le=100)        # 신뢰 (0-100)
+    fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
 
 
 # ── 사건 ────────────────────────────────────────────────────
@@ -101,11 +119,9 @@ class Event(BaseModel):
     event_id: str
     name: str
     description: str
-    trigger: state              # 사건 발생 조건, 콘텐츠 RAG의 Key
-    progress_max: int = 3       # 진행 단계 수 (0 ~ progress_max)
-    flag: bool = False          # 사건 발생 여부 (게임 진행 중 변경)
-    result: str = ""            # 사건 결과 (게임 진행 중 변경)
-    simularity: float = 0.0     # 원작 일치율
+    trigger_hint: str = ""
+    priority: int = Field(default=1, ge=0, le=3)   # 0=선택, 1=보통, 2=중요, 3=핵심
+    required_characters: list[str] = Field(default_factory=list)
 
 
 # ── 배경 ─────────────────────────────────────────────────────
@@ -159,8 +175,7 @@ class ContentPrivate(BaseModel):
     content_id: str
     author_uid: str
     context: str
-    characters_external: list[CharacterExternal] = Field(default_factory=list)
-    characters_internal: list[CharacterInternal] = Field(default_factory=list)
+    characters: list[Character] = Field(default_factory=list)
     character_ids: list[str] = Field(default_factory=list)
     background: Optional[Background] = None
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
@@ -177,8 +192,10 @@ class ContentPrivate(BaseModel):
 # ── Request / Response ────────────────────────────────────────────────
 
 class CharacterCreateRequest(BaseModel):
-    external: CharacterExternal
-    internal: CharacterInternal
+    static: CharacterStatic
+    behavioral: CharacterBehavioral = Field(default_factory=CharacterBehavioral)
+    dynamic: CharacterDynamic = Field(default_factory=CharacterDynamic)
+    relationships: dict = Field(default_factory=dict)
     is_protagonist: bool = False
 
 
@@ -203,9 +220,9 @@ class ContentCreateRequest(BaseModel):
 class ContentStructureExtractRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=45)
     synopsis: Optional[str] = Field(default=None, max_length=200)
-    context: str = Field(..., min_length=100, max_length=10000)
-    max_characters: int = Field(default=5, ge=1, le=5)
-    max_events: int = Field(default=8, ge=1, le=12)
+    context: str = Field(..., min_length=100, max_length=100_000)
+    max_characters: int = Field(default=3, ge=1, le=10)
+    max_events: int = Field(default=9, ge=1, le=100)
 
 
 class ContentStructureExtractResponse(BaseModel):

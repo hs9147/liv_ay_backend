@@ -25,9 +25,10 @@ SYSTEM_PROMPT = """
 - characters는 최대 요청 개수만 반환합니다. 주인공이 있으면 is_protagonist=true로 표시합니다.
 - gender는 male, female, unknown 중 하나만 사용합니다.
 - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
-- favor/hostility는 0~100 정수입니다. 중립은 favor=50, hostility=0입니다.
+- affection/hostility/trust/fear는 0~100 정수입니다. 중립은 affection=50, 나머지=0입니다.
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
-- progress_max는 1~10 정수입니다. 핵심 사건은 is_key_event=true로 표시합니다.
+- priority는 0(선택)~3(핵심) 정수입니다. 핵심 사건은 priority=3, 중요 사건은 priority=2로 표시합니다.
+- required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - 반드시 JSON만 반환하세요.
 """
 
@@ -44,35 +45,49 @@ USER_PROMPT_TEMPLATE = """
 {{
   "characters": [
     {{
-      "external": {{
+      "static": {{
         "name": "인물 이름",
         "gender": "male|female|unknown",
-        "age": 0,
+        "age": null,
         "height": null,
-        "weight": null
-      }},
-      "internal": {{
+        "weight": null,
         "race": "human",
         "personality": "성격",
-        "hidden": "비밀",
+        "hidden": "비밀 (AI만 인지)",
         "forbidden": "절대금지 행동/발언",
-        "appearance": "외형",
-        "body_type": "",
+        "appearance": "전체 외형",
+        "face": "얼굴",
+        "body_type": "체형",
+        "skin_tone": "피부톤",
+        "atmosphere": "전반적 분위기",
         "speech_style": "말투",
-        "purpose": "목적",
-        "values": "가치관",
-        "hair": "",
-        "outfit": "",
-        "mood": "neutral",
-        "physical_condition": "healthy",
-        "relationships": {{}},
         "base_image_url": null
       }},
+      "behavioral": {{
+        "background": "배경",
+        "goals": "목표/목적",
+        "plans": "계획",
+        "tasks": "할일",
+        "values": "가치관",
+        "restrictions": "제한/금기",
+        "desires": "욕망",
+        "trauma": "트라우마"
+      }},
+      "dynamic": {{
+        "region": "",
+        "place": "",
+        "outfit": "의상",
+        "hair": "헤어",
+        "joy": 50, "anger": 0, "sadness": 0, "pleasure": 50,
+        "stress": 0, "madness": 0, "lethargy": 0,
+        "stamina": 100, "fatigue": 0, "injury": 0
+      }},
+      "relationships": {{}},
       "is_protagonist": false
     }}
   ],
   "character_relationships": [
-    {{"char_a": "인물A", "char_b": "인물B", "favor": 50, "hostility": 0}}
+    {{"char_a": "인물A", "char_b": "인물B", "affection": 50, "hostility": 0, "trust": 0, "fear": 0}}
   ],
   "events": [
     {{
@@ -80,8 +95,8 @@ USER_PROMPT_TEMPLATE = """
       "name": "사건명",
       "description": "사건 설명",
       "trigger_hint": "발생 트리거",
-      "progress_max": 3,
-      "is_key_event": true
+      "priority": 1,
+      "required_characters": ["캐릭터이름"]
     }}
   ],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
@@ -101,12 +116,6 @@ class ContentStructureExtractService:
         max_characters: int = 3,
         max_events: int = 9,
     ) -> dict:
-        
-        # 프로 크리에이터는 max_characters=10, max_events=100
-        if isProCreator():
-            max_characters = 10
-            max_events = 100
-
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
@@ -176,43 +185,65 @@ class ContentStructureExtractService:
         raw_characters = self._as_list(data.get("characters"))
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
-            ext = self._as_dict(item.get("external"))
-            intr = self._as_dict(item.get("internal"))
-            name = str(ext.get("name") or "").strip()
+            static = self._as_dict(item.get("static") or item.get("external"))
+            behavioral = self._as_dict(item.get("behavioral") or item.get("internal"))
+            dynamic = self._as_dict(item.get("dynamic") or item.get("internal"))
+            name = str(static.get("name") or "").strip()
             if not name or name in seen_names:
                 continue
             seen_names.add(name)
 
-            age = self._optional_int(ext.get("age"))
+            age = self._optional_int(static.get("age"))
             characters.append({
-                "external": {
+                "static": {
                     "name": name[:40],
-                    "gender": self._gender(ext.get("gender")),
+                    "gender": self._gender(static.get("gender")),
                     "age": age if age and age > 0 else None,
-                    "height": self._optional_int(ext.get("height")),
-                    "weight": self._optional_int(ext.get("weight")),
-                },
-                "internal": {
-                    "race": str(intr.get("race") or "human")[:40],
-                    "personality": str(intr.get("personality") or "")[:500],
-                    "hidden": str(intr.get("hidden") or "")[:500],
-                    "forbidden": str(intr.get("forbidden") or "")[:500],
-                    "appearance": str(intr.get("appearance") or "")[:500],
-                    "body_type": str(intr.get("body_type") or "")[:120],
-                    "speech_style": str(intr.get("speech_style") or "")[:200],
-                    "purpose": str(intr.get("purpose") or "")[:300],
-                    "values": str(intr.get("values") or "")[:300],
-                    "hair": str(intr.get("hair") or "")[:120],
-                    "outfit": str(intr.get("outfit") or "")[:200],
-                    "mood": str(intr.get("mood") or "neutral")[:80],
-                    "physical_condition": str(intr.get("physical_condition") or "healthy")[:80],
-                    "relationships": self._as_dict(intr.get("relationships")),
+                    "height": self._optional_int(static.get("height")),
+                    "weight": self._optional_int(static.get("weight")),
+                    "race": str(static.get("race") or "human")[:40],
+                    "personality": str(static.get("personality") or "")[:500],
+                    "hidden": str(static.get("hidden") or "")[:500],
+                    "forbidden": str(static.get("forbidden") or "")[:500],
+                    "appearance": str(static.get("appearance") or "")[:500],
+                    "face": str(static.get("face") or "")[:300],
+                    "body_type": str(static.get("body_type") or "")[:120],
+                    "skin_tone": str(static.get("skin_tone") or "")[:120],
+                    "atmosphere": str(static.get("atmosphere") or "")[:300],
+                    "speech_style": str(static.get("speech_style") or "")[:200],
                     "base_image_url": None,
                 },
+                "behavioral": {
+                    "background": str(behavioral.get("background") or "")[:500],
+                    "goals": str(behavioral.get("goals") or behavioral.get("purpose") or "")[:300],
+                    "plans": str(behavioral.get("plans") or "")[:300],
+                    "tasks": str(behavioral.get("tasks") or "")[:300],
+                    "values": str(behavioral.get("values") or "")[:300],
+                    "restrictions": str(behavioral.get("restrictions") or behavioral.get("forbidden") or "")[:300],
+                    "desires": str(behavioral.get("desires") or "")[:300],
+                    "trauma": str(behavioral.get("trauma") or "")[:300],
+                },
+                "dynamic": {
+                    "region": str(dynamic.get("region") or "")[:120],
+                    "place": str(dynamic.get("place") or "")[:120],
+                    "outfit": str(dynamic.get("outfit") or "")[:200],
+                    "hair": str(dynamic.get("hair") or "")[:120],
+                    "joy": self._clamp_int(dynamic.get("joy"), 0, 100, 50),
+                    "anger": self._clamp_int(dynamic.get("anger"), 0, 100, 0),
+                    "sadness": self._clamp_int(dynamic.get("sadness"), 0, 100, 0),
+                    "pleasure": self._clamp_int(dynamic.get("pleasure"), 0, 100, 50),
+                    "stress": self._clamp_int(dynamic.get("stress"), 0, 100, 0),
+                    "madness": self._clamp_int(dynamic.get("madness"), 0, 100, 0),
+                    "lethargy": self._clamp_int(dynamic.get("lethargy"), 0, 100, 0),
+                    "stamina": self._clamp_int(dynamic.get("stamina"), 0, 100, 100),
+                    "fatigue": self._clamp_int(dynamic.get("fatigue"), 0, 100, 0),
+                    "injury": self._clamp_int(dynamic.get("injury"), 0, 100, 0),
+                },
+                "relationships": self._as_dict(item.get("relationships")),
                 "is_protagonist": bool(item.get("is_protagonist")),
             })
 
-        valid_names = {c["external"]["name"] for c in characters}
+        valid_names = {c["static"]["name"] for c in characters}
         relationships = []
         seen_pairs: set[tuple[str, str]] = set()
         raw_relationships = self._as_list(data.get("character_relationships"))
@@ -229,8 +260,10 @@ class ContentStructureExtractService:
             relationships.append({
                 "char_a": char_a,
                 "char_b": char_b,
-                "favor": self._clamp_int(rel.get("favor"), 0, 100, 50),
+                "affection": self._clamp_int(rel.get("affection", rel.get("favor")), 0, 100, 50),
                 "hostility": self._clamp_int(rel.get("hostility"), 0, 100, 0),
+                "trust": self._clamp_int(rel.get("trust", rel.get("credity")), 0, 100, 0),
+                "fear": self._clamp_int(rel.get("fear"), 0, 100, 0),
             })
 
         events = []
@@ -244,13 +277,19 @@ class ContentStructureExtractService:
             event_id = str(event.get("event_id") or f"evt_{i:03d}").strip()
             if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", event_id):
                 event_id = f"evt_{i:03d}"
+            # backward compat: is_key_event → priority 2
+            raw_priority = event.get("priority")
+            if raw_priority is None and event.get("is_key_event"):
+                raw_priority = 2
             events.append({
                 "event_id": event_id,
                 "name": name[:80],
                 "description": description[:700],
                 "trigger_hint": str(event.get("trigger_hint") or "")[:300],
-                "progress_max": self._clamp_int(event.get("progress_max"), 1, 10, 3),
-                "is_key_event": bool(event.get("is_key_event")),
+                "priority": self._clamp_int(raw_priority, 0, 3, 1),
+                "required_characters": [
+                    str(c)[:40] for c in self._as_list(event.get("required_characters"))
+                ][:10],
             })
 
         raw_warnings = self._as_list(data.get("warnings"))
@@ -276,24 +315,25 @@ class ContentStructureExtractService:
         return {
             "characters": [
                 {
-                    "external": {"name": "주인공", "gender": "other", "age": None, "height": None, "weight": None},
-                    "internal": {
-                        "race": "human",
-                        "personality": "",
-                        "hidden": "",
-                        "forbidden": "",
-                        "appearance": "",
-                        "body_type": "",
-                        "speech_style": "",
-                        "purpose": "",
-                        "values": "",
-                        "hair": "",
-                        "outfit": "",
-                        "mood": "neutral",
-                        "physical_condition": "healthy",
-                        "relationships": {},
+                    "static": {
+                        "name": "주인공", "gender": "unknown", "age": None,
+                        "height": None, "weight": None, "race": "human",
+                        "personality": "", "hidden": "", "forbidden": "",
+                        "appearance": "", "face": "", "body_type": "",
+                        "skin_tone": "", "atmosphere": "", "speech_style": "",
                         "base_image_url": None,
                     },
+                    "behavioral": {
+                        "background": "", "goals": "", "plans": "", "tasks": "",
+                        "values": "", "restrictions": "", "desires": "", "trauma": "",
+                    },
+                    "dynamic": {
+                        "region": "", "place": "", "outfit": "", "hair": "",
+                        "joy": 50, "anger": 0, "sadness": 0, "pleasure": 50,
+                        "stress": 0, "madness": 0, "lethargy": 0,
+                        "stamina": 100, "fatigue": 0, "injury": 0,
+                    },
+                    "relationships": {},
                     "is_protagonist": True,
                 }
             ],
@@ -304,8 +344,8 @@ class ContentStructureExtractService:
                     "name": "도입 사건",
                     "description": sample,
                     "trigger_hint": "게임 시작 직후",
-                    "progress_max": 3,
-                    "is_key_event": True,
+                    "priority": 3,
+                    "required_characters": [],
                 }
             ],
             "warnings": ["개발 Mock 응답입니다. Vertex AI 설정 후 실제 추출 결과가 반환됩니다."],
@@ -318,8 +358,8 @@ class ContentStructureExtractService:
         return value if isinstance(value, list) else []
 
     def _gender(self, value: Any) -> str:
-        gender = str(value or "other").lower()
-        return gender if gender in {"male", "female", "other"} else "other"
+        gender = str(value or "unknown").lower()
+        return gender if gender in {"male", "female", "unknown"} else "unknown"
 
     def _optional_int(self, value: Any) -> int | None:
         try:
