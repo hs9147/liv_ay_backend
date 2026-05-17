@@ -361,8 +361,12 @@ class ImageGenService:
             )
             if not char:
                 raise ValueError("Character not found")
+            static = char.get("static") or char.get("external", {})
+            behavioral = char.get("behavioral") or {}
+            dynamic = char.get("dynamic") or char.get("internal", {})
+            combined = {**static, **behavioral, **dynamic}
             return self.prompt_builder.build_character_prompt(
-                char.get("internal", {}), char.get("external", {}), style
+                combined, static, style
             )
         else:
             bg = priv_data.get("background", {})

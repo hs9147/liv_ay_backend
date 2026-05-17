@@ -148,40 +148,61 @@ class ContextBuilder:
 
         char_descriptions = []
         for char in characters:
-            ext = char.get("external", {})
-            intr = char.get("internal", {})
-            rel = intr.get("relationships", {})
+            static = char.get("static") or char.get("external", {})
+            behavioral = char.get("behavioral") or {}
+            dynamic = char.get("dynamic") or char.get("internal", {})
+            rel = char.get("relationships") or dynamic.get("relationships", {})
             rel_text = " / ".join(f"{k}:{v}" for k, v in rel.items()) if rel else "없음"
 
+            goals = behavioral.get("goals") or behavioral.get("purpose") or dynamic.get("purpose", "")
+            values = behavioral.get("values") or dynamic.get("values", "")
+            forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
+            hidden = static.get("hidden") or dynamic.get("hidden", "")
+            appearance = static.get("appearance") or dynamic.get("appearance", "")
+            body_type = static.get("body_type") or dynamic.get("body_type", "")
+            hair = dynamic.get("hair") or dynamic.get("hair", "")
+            outfit = dynamic.get("outfit", "")
+
+            joy = dynamic.get("joy", 50)
+            anger = dynamic.get("anger", 0)
+            sadness = dynamic.get("sadness", 0)
+            pleasure = dynamic.get("pleasure", 50)
+            stamina = dynamic.get("stamina", 100)
+            fatigue = dynamic.get("fatigue", 0)
+            injury = dynamic.get("injury", 0)
+            mood_str = dynamic.get("mood") or f"희={joy}/노={anger}/애={sadness}/락={pleasure}"
+            phys_str = dynamic.get("physical_condition") or f"체력={stamina}/피로={fatigue}/부상={injury}"
+
             lines = [
-                f"\n[캐릭터: {ext.get('name')} / ID: {char.get('character_id')}] ── 캐릭터 카드 ──",
-                f"- 종족: {intr.get('race', 'human')} | 성별: {ext.get('gender')} | 나이: {ext.get('age')}세",
-                f"- 성격: {intr.get('personality', '')}",
-                f"- 말투: {intr.get('speech_style', '')}",
+                f"\n[캐릭터: {static.get('name')} / ID: {char.get('character_id')}] ── 캐릭터 카드 ──",
+                f"- 종족: {static.get('race', 'human')} | 성별: {static.get('gender')} | 나이: {static.get('age')}세",
+                f"- 성격: {static.get('personality', '')}",
+                f"- 말투: {static.get('speech_style', '')}",
             ]
-            if intr.get("purpose"):
-                lines.append(f"- 목적: {intr['purpose']}")
-            if intr.get("values"):
-                lines.append(f"- 가치관: {intr['values']}")
-            if intr.get("forbidden"):
-                lines.append(f"- 절대금지: {intr['forbidden']}")
+            if goals:
+                lines.append(f"- 목적: {goals}")
+            if values:
+                lines.append(f"- 가치관: {values}")
+            if forbidden:
+                lines.append(f"- 절대금지: {forbidden}")
             lines.extend([
-                f"- 외모: {intr.get('appearance')} | 체형: {intr.get('body_type')}",
-                f"- 헤어: {intr.get('hair')} | 의상: {intr.get('outfit')}",
-                f"- 현 상태: 기분={intr.get('mood')} | 신체={intr.get('physical_condition')}",
+                f"- 외모: {appearance} | 체형: {body_type}",
+                f"- 헤어: {hair} | 의상: {outfit}",
+                f"- 현 상태: 기분={mood_str} | 신체={phys_str}",
                 f"- 관계: {rel_text}",
             ])
-            if intr.get("hidden"):
-                lines.append(f"- 비밀 (AI만 인지, 절대 직접 발설 금지): {intr['hidden']}")
+            if hidden:
+                lines.append(f"- 비밀 (AI만 인지, 절대 직접 발설 금지): {hidden}")
             char_descriptions.append("\n".join(lines))
 
         rel_section = ""
         if character_relationships:
             rel_lines = ["\n[인물관계]"]
             for r in character_relationships:
+                affection = r.get("affection", r.get("favor", 50))
                 rel_lines.append(
                     f"- {r.get('char_a')} ↔ {r.get('char_b')}: "
-                    f"호의={r.get('favor', 50)}, 악의={r.get('hostility', 0)}"
+                    f"호의={affection}, 악의={r.get('hostility', 0)}"
                 )
             rel_section = "\n".join(rel_lines)
 
@@ -359,19 +380,26 @@ class ContextBuilder:
         layer2_state: dict,
     ) -> tuple[str, str]:
         """1:1 캐릭터 체팅용 프롬프트"""
-        ext = character.get("external", {})
-        intr = character.get("internal", {})
-        forbidden_line = f"- 절대금지: {intr['forbidden']}" if intr.get("forbidden") else ""
+        static = character.get("static") or character.get("external", {})
+        behavioral = character.get("behavioral") or {}
+        dynamic = character.get("dynamic") or character.get("internal", {})
+        forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
+        forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""
+        values = behavioral.get("values") or dynamic.get("values", "")
+        appearance = static.get("appearance") or dynamic.get("appearance", "")
+        joy = dynamic.get("joy", 50)
+        anger = dynamic.get("anger", 0)
+        mood_str = dynamic.get("mood") or f"희={joy}/노={anger}"
 
-        system = f"""당신은 {ext.get('name')}입니다.
+        system = f"""당신은 {static.get('name')}입니다.
 성격과 말투를 유지하며 유저와 대화하세요.
 
 [캐릭터 설정]
-- 성격: {intr.get('personality', '')}
-- 말투: {intr.get('speech_style', '')}
-- 가치관: {intr.get('values', '')}
-- 외모: {intr.get('appearance')}
-- 기분: {intr.get('mood')}
+- 성격: {static.get('personality', '')}
+- 말투: {static.get('speech_style', '')}
+- 가치관: {values}
+- 외모: {appearance}
+- 기분: {mood_str}
 {forbidden_line}
 
 [세계관]

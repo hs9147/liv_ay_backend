@@ -8,7 +8,7 @@ from app.models.content import (
     ContentStructureExtractResponse, ContentDetail, ContentUpdateRequest,
     RatingRequest, ReportRequest,
 )
-from app.services.content_service import ContentService
+from app.services.content_service import ContentService, _get_tier_limits
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -35,6 +35,12 @@ async def extract_content_structure(
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
 
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    limits = _get_tier_limits(user_data)
+    max_chars = min(body.max_characters, limits["max_characters"])
+    max_events_allowed = min(body.max_events, limits["max_events"])
+
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
         ContentStructureExtractService,
@@ -47,8 +53,8 @@ async def extract_content_structure(
             context=body.context,
             title=body.title,
             synopsis=body.synopsis,
-            max_characters=body.max_characters,
-            max_events=body.max_events,
+            max_characters=max_chars,
+            max_events=max_events_allowed,
         )
         success = True
         return result
@@ -126,7 +132,12 @@ async def create_content(
 ):
     """콘텐츠 생성 + RAG 인덱싱 (백그라운드)"""
     svc = get_content_service()
-    content_id = svc.create_content(current_user.uid, body)
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    try:
+        content_id = svc.create_content(current_user.uid, body, user_data=user_data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     db = get_db()
     from app.services.rag_service import RagService

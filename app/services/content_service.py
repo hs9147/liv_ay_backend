@@ -20,6 +20,22 @@ from app.models.content import (
 
 logger = logging.getLogger(__name__)
 
+
+def _get_tier_limits(user_data: dict) -> dict:
+    plan = user_data.get("subscription_plan", "free")
+    grade = user_data.get("creator_grade", {})
+    grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
+    is_pro = plan == "pro"
+    is_pro_creator = grade_name == "pro_creator"
+    return {
+        "writing_slots": 10 if is_pro_creator else 3,
+        "save_slots": 10 if (is_pro or is_pro_creator) else 3,
+        "context_max_length": 100_000 if is_pro_creator else 9_000,
+        "max_characters": 10 if is_pro_creator else 3,
+        "max_events": 100 if is_pro_creator else 9,
+    }
+
+
 # ── 상수 ─────────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
@@ -57,53 +73,65 @@ class ContentService:
         self,
         characters: list,
         existing_characters: Optional[list[dict]] = None,
-    ) -> tuple[list[dict], list[str], list[dict], list[dict]]:
+    ) -> tuple[list[dict], list[str]]:
         existing_by_name = {}
         for char in existing_characters or []:
-            ext = char.get("external") or {}
-            name = ext.get("name")
+            static = char.get("static") or char.get("external") or {}
+            name = static.get("name")
             if name:
                 existing_by_name[name] = char
 
         characters_with_ids = []
         char_ids = []
-        characters_external = []
-        characters_internal = []
 
         for char_req in characters:
-            external = char_req.external.model_dump(mode="json")
-            internal = char_req.internal.model_dump(mode="json")
-            name = external.get("name")
+            static_data = char_req.static.model_dump(mode="json")
+            behavioral_data = char_req.behavioral.model_dump(mode="json")
+            dynamic_data = char_req.dynamic.model_dump(mode="json")
+            name = static_data.get("name")
             existing = existing_by_name.pop(name, None) if name else None
 
             char_id = (existing or {}).get("character_id") or _new_char_id()
-            existing_internal = (existing or {}).get("internal") or {}
-            if not internal.get("base_image_url") and existing_internal.get("base_image_url"):
-                internal["base_image_url"] = existing_internal["base_image_url"]
+            existing_static = (existing or {}).get("static") or (existing or {}).get("external") or {}
+            if not static_data.get("base_image_url") and existing_static.get("base_image_url"):
+                static_data["base_image_url"] = existing_static["base_image_url"]
 
             char_ids.append(char_id)
-            characters_external.append(external)
-            characters_internal.append(internal)
             characters_with_ids.append({
                 "character_id": char_id,
-                "external": external,
-                "internal": internal,
+                "static": static_data,
+                "behavioral": behavioral_data,
+                "dynamic": dynamic_data,
+                "relationships": char_req.relationships,
                 "is_protagonist": char_req.is_protagonist,
             })
 
-        return characters_with_ids, char_ids, characters_external, characters_internal
+        return characters_with_ids, char_ids
 
     # ── 생성 ─────────────────────────────────────────────
-    def create_content(self, author_uid: str, req: ContentCreateRequest) -> str:
+    def create_content(self, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None) -> str:
+        limits = _get_tier_limits(user_data or {})
+
+        existing_docs = (
+            self.db.collection("contents_public")
+            .where("author_uid", "==", author_uid)
+            .where("is_hidden", "==", False)
+            .get()
+        )
+        if len(existing_docs) >= limits["writing_slots"]:
+            raise ValueError(f"Writing slot limit reached ({limits['writing_slots']}). Delete an existing work first.")
+
+        if len(req.context) > limits["context_max_length"]:
+            raise ValueError(f"Context too long (max {limits['context_max_length']} chars).")
+        if len(req.characters) > limits["max_characters"]:
+            raise ValueError(f"Too many characters (max {limits['max_characters']}).")
+        if len(req.events) > limits["max_events"]:
+            raise ValueError(f"Too many events (max {limits['max_events']}).")
+
         content_id = _new_content_id()
         now = _now()
 
-        (
-            characters_with_ids,
-            char_ids,
-            characters_external,
-            characters_internal,
-        ) = self._build_characters_private(req.characters)
+        characters_with_ids, char_ids = self._build_characters_private(req.characters)
 
         pub_data = {
             "content_id": content_id,
@@ -133,8 +161,6 @@ class ContentService:
             "author_uid": author_uid,
             "context": req.context,
             "characters": characters_with_ids,
-            "characters_external": characters_external,
-            "characters_internal": characters_internal,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
             "character_relationships": [r.model_dump() for r in req.character_relationships],
@@ -243,8 +269,10 @@ class ContentService:
         for char in priv_data.get("characters", []):
             characters_out.append({
                 "character_id": char["character_id"],
-                "external": char["external"],
-                "internal": char["internal"],
+                "static": char.get("static") or char.get("external", {}),
+                "behavioral": char.get("behavioral") or {},
+                "dynamic": char.get("dynamic") or char.get("internal", {}),
+                "relationships": char.get("relationships", {}),
                 "is_protagonist": char.get("is_protagonist", False),
             })
 
@@ -298,18 +326,11 @@ class ContentService:
             priv_updates["context"] = req.context
         if req.characters is not None:
             priv_data = self._priv_ref(content_id).get().to_dict() or {}
-            (
-                characters_with_ids,
-                char_ids,
-                characters_external,
-                characters_internal,
-            ) = self._build_characters_private(
+            characters_with_ids, char_ids = self._build_characters_private(
                 req.characters,
                 existing_characters=priv_data.get("characters", []),
             )
             priv_updates["characters"] = characters_with_ids
-            priv_updates["characters_external"] = characters_external
-            priv_updates["characters_internal"] = characters_internal
             priv_updates["character_ids"] = char_ids
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")

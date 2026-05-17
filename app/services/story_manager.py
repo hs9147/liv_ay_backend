@@ -32,17 +32,18 @@ class StoryManager:
         - 관계: 호의 50, 악의 0 (기본값), character_relationships로 세부 설정
         """
         names = [
-            (char.get("external", {}).get("name") or char.get("character_id", "unknown"))
+            ((char.get("static") or char.get("external", {})).get("name") or char.get("character_id", "unknown"))
             for char in characters
         ]
         char_states: dict = {}
         for char in characters:
-            ext = char.get("external", {})
-            intr = char.get("internal", {})
-            name = ext.get("name") or char.get("character_id", "unknown")
+            static = char.get("static") or char.get("external", {})
+            behavioral = char.get("behavioral") or {}
+            dynamic = char.get("dynamic") or char.get("internal", {})
+            name = static.get("name") or char.get("character_id", "unknown")
             char_states[name] = {
-                "purpose": intr.get("purpose", ""),
-                "values": intr.get("values", ""),
+                "purpose": behavioral.get("goals") or behavioral.get("purpose") or dynamic.get("purpose", ""),
+                "values": behavioral.get("values") or dynamic.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "relationships": {
                     other: {"호의": 50, "악의": 0}
@@ -56,12 +57,12 @@ class StoryManager:
             for rel in character_relationships:
                 char_a = rel.get("char_a", "")
                 char_b = rel.get("char_b", "")
-                favor = rel.get("favor", 50)
+                affection = rel.get("affection", rel.get("favor", 50))
                 hostility = rel.get("hostility", 0)
                 if char_a in char_states and char_b in char_states[char_a]["relationships"]:
-                    char_states[char_a]["relationships"][char_b] = {"호의": favor, "악의": hostility}
+                    char_states[char_a]["relationships"][char_b] = {"호의": affection, "악의": hostility}
                 if char_b in char_states and char_a in char_states[char_b]["relationships"]:
-                    char_states[char_b]["relationships"][char_a] = {"호의": favor, "악의": hostility}
+                    char_states[char_b]["relationships"][char_a] = {"호의": affection, "악의": hostility}
 
         return char_states
 

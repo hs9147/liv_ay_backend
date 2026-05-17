@@ -34,7 +34,15 @@ from app.models.monitor import RequestType
 logger = logging.getLogger(__name__)
 
 MAX_SLOTS = 3
-PRO_MAX_SLOTS = 10
+
+
+def _get_save_slot_limit(user_data: dict) -> int:
+    plan = user_data.get("subscription_plan", "free")
+    grade = user_data.get("creator_grade", {})
+    grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
+    if plan == "pro" or grade_name == "pro_creator":
+        return 10
+    return MAX_SLOTS
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
@@ -123,9 +131,11 @@ class GameService:
             }
 
         if not existing.exists:
+            user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+            slot_limit = _get_save_slot_limit(user_data)
             current_sessions = self.get_sessions(uid)
-            if len(current_sessions) >= MAX_SLOTS:
-                raise ValueError(f"Session slots full ({MAX_SLOTS}).")
+            if len(current_sessions) >= slot_limit:
+                raise ValueError(f"Session slots full ({slot_limit}).")
 
         session_id = str(uuid.uuid4())
         now = _now()

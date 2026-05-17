@@ -66,11 +66,14 @@ class ContentEvalService:
         """평가용 콘텐츠 요약 텍스트 생성"""
         char_lines = []
         for char in characters:
-            ext = char.get("external", {})
-            intr = char.get("internal", {})
+            static = char.get("static") or char.get("external", {})
+            dynamic = char.get("dynamic") or char.get("internal", {})
+            appearance = static.get("appearance") or dynamic.get("appearance", "")
+            joy = dynamic.get("joy", 50)
+            mood = dynamic.get("mood") or f"희={joy}"
             char_lines.append(
-                f"- {ext.get('name', '?')} ({ext.get('gender', '?')}, {ext.get('age', '?')}세): "
-                f"{intr.get('appearance', '')} / {intr.get('mood', '')}"
+                f"- {static.get('name', '?')} ({static.get('gender', '?')}, {static.get('age', '?')}세): "
+                f"{appearance} / {mood}"
             )
 
         return f"""세계관:\n{context[:2000]}\n\n등장인물:\n""" + "\n".join(char_lines)
