@@ -1,26 +1,30 @@
 """
-이미지 생성 서비스
-- 단계별 이미지 제공자 전환: Local Server(개발) → Replicate 또는 Fal.ai(초기운영) → HuggingFace(운영)
-- 1보석 선차감 → 생성 → 실패 시 100% 환불
-- 생성된 이미지 WebP 변환 후 Cloud Storage + CDN 저장
-- 캐릭터 이미지: 배경 투명, contents_private에 캐싱
-- 배경 이미지: 시스템 공통 캐싱
+이미지/동영상 생성 서비스
+- 캐릭터 이미지:  1보석 (creator dashboard)
+- 장면 이미지:    2보석 (gameplay)
+- 장면 동영상:   10보석 (gameplay)
+- 스타일별 AI 모델 환경변수 라우팅
+- 생성된 미디어 및 원본 장면 컨텍스트 Firebase Storage 저장
+- Firestore media_library 메타데이터 저장 (24시간 만료)
+- 실패 시 100% 보석 환불
 """
 import io
+import json
 import uuid
 import logging
 import httpx
 import base64
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
 
 from google.cloud.firestore import Client
-from google.cloud import storage as gcs
 
 from app.core.config import get_settings
+from app.core.firebase import get_bucket
 from app.models.image import (
     ImageStyle, ImageTarget,
-    STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
+    STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
 )
 from app.models.transaction import TransactionType
 from app.services.prompt_builder import PromptBuilder
@@ -28,18 +32,23 @@ from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
 
-import replicate # Replicate 클라이언트는 이미지 생성 API 호출 시점에만 임포트 (초기 로딩 시간 최적화)
+import replicate
 
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
 IMAGE_GEM_COST = 1
-VIDEO_GEM_COST = 10
+SCENE_IMAGE_GEM_COST = 2
+SCENE_VIDEO_GEM_COST = 10
 ANIMAGINE_WIDTH = 832
-ANIMAGINE_HEIGHT = 1216   # 캐릭터 세로형
+ANIMAGINE_HEIGHT = 1216
 BG_WIDTH = 1216
-BG_HEIGHT = 832            # 배경 가로형
+BG_HEIGHT = 832
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class ImageGenService:
@@ -49,7 +58,7 @@ class ImageGenService:
         self.prompt_builder = PromptBuilder()
         self.monitor = MonitorService(db)
 
-    # ── 메인 엔트리 ───────────────────────────────────────
+    # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
     async def _generate_character(
         self,
         uid: str,
@@ -59,16 +68,6 @@ class ImageGenService:
         character_id: Optional[str] = None,
         prompt_override: Optional[str] = None,
     ) -> dict:
-        """
-        캐릭터 이미지 생성 메인 흐름
-        1. 보석 선차감
-        2. 프롬프트 생성
-        3. 이미지 생성 API 호출
-        4. WebP 변환 + Cloud Storage 저장
-        5. URL 반환
-        6. 실패 시 100% 보석 환불
-        """
-        # 캐시 확인
         cache_url = await self._check_cache(content_id, target, character_id, style)
         if cache_url:
             gem_balance = self._get_gem_balance(uid)
@@ -80,13 +79,11 @@ class ImageGenService:
                 "is_cached": True,
             }
 
-        # 모니터링: 예산 캡 + 유저 일일 한도 검사
         try:
             self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
         except ValueError as e:
             raise ValueError(str(e))
 
-        # 보석 선차감
         try:
             tx = self.credit.apply_gem(
                 uid=uid,
@@ -100,21 +97,14 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            # 프롬프트 빌드
             positive, negative = await self._build_prompt(
                 content_id, target, character_id, style, prompt_override
             )
-
-            # 이미지 생성
-            raw_url = await self._call_provider(positive, negative, target)
-
-            # WebP 변환 + 스토리지 저장
+            raw_url = await self._call_provider(positive, negative, target, style)
             cdn_url = await self._save_to_storage(raw_url, content_id, target, character_id, style)
-
-            # 캐시 저장
             await self._save_cache(content_id, target, character_id, style, cdn_url)
 
-            logger.info(f"Image generated: {cdn_url}")
+            logger.info(f"Character image generated: {cdn_url}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {
                 "image_url": cdn_url,
@@ -125,8 +115,7 @@ class ImageGenService:
             }
 
         except Exception as e:
-            # 생성 실패 → 100% 보석 환불
-            logger.error(f"Image generation failed: {e}")
+            logger.error(f"Character image generation failed: {e}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
             try:
                 self.credit.apply_gem(
@@ -136,50 +125,215 @@ class ImageGenService:
                     tx_type=TransactionType.IMAGE_GEN_REFUND,
                     content_id=content_id,
                 )
-                logger.info(f"Gem refunded for failed generation: {uid}")
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Image generation failed. Gem has been refunded.")
-        
+
+    # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
     async def _generate_image(
         self,
         uid: str,
         content_id: str,
-        target: ImageTarget,
+        scene_id: str,
         style: ImageStyle,
-        character_id: Optional[str] = None,
-        prompt_override: Optional[str] = None,
     ) -> dict:
-        """
-        장면 이미지 생성 메인 흐름
-        1. 보석 선차감
-        2. 프롬프트 생성
-        3. 이미지 생성 API 호출
-        4. WebP 변환 + Firebase Storage 저장
-        5. Firebase Storage URL 반환
-        6. 실패 시 100% 보석 환불
-        """
+        scene_data = self._fetch_scene(uid, content_id)
 
+        context_path = f"media/context/{content_id}/{scene_id}.json"
+        context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
+        await self._upload_bytes_to_storage(
+            context_bytes, "json", context_path, content_type="application/json"
+        )
+
+        try:
+            tx = self.credit.apply_gem(
+                uid=uid,
+                amount=-SCENE_IMAGE_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.SCENE_IMAGE_GEN,
+                content_id=content_id,
+            )
+            gem_balance = tx["balance_after"]
+        except ValueError:
+            raise ValueError("Insufficient gem balance")
+
+        storage_path = f"media/images/{uid}/{content_id}/{scene_id}_{style}.webp"
+
+        try:
+            positive, negative = self._build_scene_prompt(scene_data, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style)
+            cdn_url = await self._save_to_storage_with_path(raw_url, storage_path)
+
+            media_id = await self._save_media_metadata(
+                uid=uid,
+                media_type="image",
+                url=cdn_url,
+                scene_id=scene_id,
+                content_id=content_id,
+                storage_path=storage_path,
+                context_path=context_path,
+            )
+
+            logger.info(f"Scene image generated: {cdn_url}")
+            return {
+                "image_url": cdn_url,
+                "gem_spent": SCENE_IMAGE_GEM_COST,
+                "gem_balance": gem_balance,
+                "style": style,
+                "media_id": media_id,
+            }
+
+        except Exception as e:
+            logger.error(f"Scene image generation failed: {e}")
+            try:
+                self.credit.apply_gem(
+                    uid=uid,
+                    amount=SCENE_IMAGE_GEM_COST,
+                    rate=0,
+                    tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
+                    content_id=content_id,
+                )
+            except Exception as re:
+                logger.error(f"Gem refund failed: {re}")
+            raise ValueError("Scene image generation failed. Gem has been refunded.")
+
+    # ── 장면 동영상 생성 (gameplay, 10보석) ───────────────
     async def _generate_video(
         self,
         uid: str,
         content_id: str,
-        target: ImageTarget,
+        scene_id: str,
         style: ImageStyle,
-        character_id: Optional[str] = None,
-        prompt_override: Optional[str] = None,
     ) -> dict:
-        """
-        장면 동영상 생성 메인 흐름
-        1. 보석 선차감
-        2. 프롬프트 생성
-        3. 동영상 생성 API 호출
-        4. WebP 변환 + Firebase Storage 저장
-        5. Firebase Storage URL 반환
-        6. 실패 시 100% 보석 환불
-        """
+        scene_data = self._fetch_scene(uid, content_id)
 
-    # ── 프롬프트 빌드 ─────────────────────────────────────
+        context_path = f"media/context/{content_id}/{scene_id}_video.json"
+        context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
+        await self._upload_bytes_to_storage(
+            context_bytes, "json", context_path, content_type="application/json"
+        )
+
+        try:
+            tx = self.credit.apply_gem(
+                uid=uid,
+                amount=-SCENE_VIDEO_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.SCENE_VIDEO_GEN,
+                content_id=content_id,
+            )
+            gem_balance = tx["balance_after"]
+        except ValueError:
+            raise ValueError("Insufficient gem balance")
+
+        storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style}.mp4"
+
+        try:
+            positive, negative = self._build_scene_prompt(scene_data, style)
+            video_url = await self._call_video_provider(positive, negative)
+
+            async with httpx.AsyncClient(timeout=120) as client:
+                resp = await client.get(video_url)
+                resp.raise_for_status()
+                video_bytes = resp.content
+
+            cdn_url = await self._upload_bytes_to_storage(
+                video_bytes, "mp4", storage_path, content_type="video/mp4"
+            )
+
+            media_id = await self._save_media_metadata(
+                uid=uid,
+                media_type="video",
+                url=cdn_url,
+                scene_id=scene_id,
+                content_id=content_id,
+                storage_path=storage_path,
+                context_path=context_path,
+            )
+
+            logger.info(f"Scene video generated: {cdn_url}")
+            return {
+                "video_url": cdn_url,
+                "gem_spent": SCENE_VIDEO_GEM_COST,
+                "gem_balance": gem_balance,
+                "style": style,
+                "media_id": media_id,
+            }
+
+        except Exception as e:
+            logger.error(f"Scene video generation failed: {e}")
+            try:
+                self.credit.apply_gem(
+                    uid=uid,
+                    amount=SCENE_VIDEO_GEM_COST,
+                    rate=0,
+                    tx_type=TransactionType.SCENE_VIDEO_GEN_REFUND,
+                    content_id=content_id,
+                )
+            except Exception as re:
+                logger.error(f"Gem refund failed: {re}")
+            raise ValueError("Scene video generation failed. Gem has been refunded.")
+
+    # ── 장면 컨텍스트 조회 ────────────────────────────────
+    def _fetch_scene(self, uid: str, content_id: str) -> dict:
+        doc_id = f"{uid}_{content_id}"
+        doc = self.db.collection("gameSessions").document(doc_id).get()
+        if not doc.exists:
+            raise ValueError("Game session not found")
+        return (doc.to_dict() or {}).get("current_scene") or {}
+
+    # ── 장면 프롬프트 빌드 ────────────────────────────────
+    def _build_scene_prompt(self, scene_data: dict, style: ImageStyle) -> tuple[str, str]:
+        style_tag = STYLE_PROMPT_MAP.get(style, "")
+        negative = STYLE_NEGATIVE_MAP.get(style, "")
+
+        parts = [style_tag]
+        situation = scene_data.get("situation", "")
+        if situation:
+            parts.append(situation[:200])
+
+        chars = (
+            scene_data.get("charactersOnScene")
+            or scene_data.get("characters_on_scene")
+            or []
+        )
+        char_names = [
+            c.get("characterId") or c.get("character_id", "")
+            for c in chars if isinstance(c, dict)
+        ]
+        char_names = [n for n in char_names if n]
+        if char_names:
+            parts.append(", ".join(char_names))
+
+        positive = ", ".join(p for p in parts if p)
+        return positive, negative
+
+    # ── 미디어 메타데이터 Firestore 저장 ─────────────────
+    async def _save_media_metadata(
+        self,
+        uid: str,
+        media_type: str,
+        url: str,
+        scene_id: str,
+        content_id: str,
+        storage_path: str,
+        context_path: str,
+    ) -> str:
+        media_id = uuid.uuid4().hex
+        now = _now()
+        self.db.collection("media_library").document(media_id).set({
+            "uid": uid,
+            "type": media_type,
+            "url": url,
+            "scene_id": scene_id,
+            "content_id": content_id,
+            "storage_path": storage_path,
+            "context_path": context_path,
+            "created_at": now,
+            "expires_at": now + timedelta(hours=24),
+        })
+        return media_id
+
+    # ── 프롬프트 빌드 (캐릭터) ───────────────────────────
     async def _build_prompt(
         self,
         content_id: str,
@@ -214,11 +368,20 @@ class ImageGenService:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
 
-    # ── 제공자 호출 (환경별 자동 전환) ─────────────────────
+    # ── 스타일별 모델 선택 ───────────────────────────────
+    def _get_model_for_style(self, style: ImageStyle) -> str:
+        mapping = {
+            ImageStyle.ANIME:      settings.image_model_anime,
+            ImageStyle.WATERCOLOR: settings.image_model_watercolor,
+            ImageStyle.SKETCH:     settings.image_model_sketch,
+            ImageStyle.REALISTIC:  settings.image_model_realistic,
+        }
+        return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
+
+    # ── 이미지 제공자 라우팅 ─────────────────────────────
     async def _call_provider(
-        self, positive: str, negative: str, target: ImageTarget
+        self, positive: str, negative: str, target: ImageTarget, style: ImageStyle = ImageStyle.ANIME
     ) -> str:
-        """설정된 IMAGE_PROVIDER에 따라 자동 라우팅"""
         provider = settings.image_provider
         w = ANIMAGINE_WIDTH if target == ImageTarget.CHARACTER else BG_WIDTH
         h = ANIMAGINE_HEIGHT if target == ImageTarget.CHARACTER else BG_HEIGHT
@@ -226,7 +389,7 @@ class ImageGenService:
         if provider == "sdwebui":
             return await self._call_sd_webui(positive, negative, w, h)
         elif provider == "replicate":
-            return await self._call_replicate(positive, negative, w, h)
+            return await self._call_replicate(positive, negative, w, h, style)
         elif provider == "fal":
             return await self._call_fal(positive, negative, w, h)
         elif provider == "huggingface":
@@ -234,15 +397,69 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
+    # ── 동영상 제공자 라우팅 ─────────────────────────────
+    async def _call_video_provider(self, positive: str, negative: str) -> str:
+        provider = settings.video_provider
+        if not provider:
+            raise ValueError("VIDEO_PROVIDER not configured")
+        if provider == "replicate":
+            return await self._call_replicate_video(positive, negative)
+        elif provider == "fal":
+            return await self._call_fal_video(positive, negative)
+        else:
+            raise ValueError(f"Unknown video provider: {provider}")
+
+    async def _call_replicate_video(self, positive: str, negative: str) -> str:
+        if not settings.replicate_api_token:
+            raise ValueError("REPLICATE_API_TOKEN not configured")
+        model = settings.video_model or "anotherjesse/zeroscope-v2-xl"
+        try:
+            client = replicate.Client(api_token=settings.replicate_api_token)
+            output = client.run(
+                model,
+                input={
+                    "prompt": positive,
+                    "negative_prompt": negative,
+                    "width": BG_WIDTH,
+                    "height": BG_HEIGHT,
+                    "num_frames": 24,
+                    "num_inference_steps": 40,
+                },
+            )
+            if isinstance(output, list):
+                if not output:
+                    raise ValueError("Replicate video returned empty output")
+                return str(output[0])
+            result = str(output)
+            if not result.startswith("http"):
+                raise ValueError(f"Invalid Replicate video output: {result}")
+            return result
+        except Exception as e:
+            logger.exception("Replicate video generation failed")
+            raise ValueError(f"Replicate video error: {str(e)}")
+
+    async def _call_fal_video(self, positive: str, negative: str) -> str:
+        if not settings.fal_api_key:
+            raise ValueError("FAL_API_KEY not configured")
+        async with httpx.AsyncClient(timeout=180) as client:
+            resp = await client.post(
+                "https://fal.run/fal-ai/fast-svd",
+                headers={"Authorization": f"Key {settings.fal_api_key}"},
+                json={
+                    "prompt": positive,
+                    "negative_prompt": negative,
+                    "width": BG_WIDTH,
+                    "height": BG_HEIGHT,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return data["video"]["url"]
+
     async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
-        """SD WebUI — 로컬 API 호출 및 URL 반환 (Replicate 인터페이스와 통일)"""
-        
-        # 1. 저장 경로 설정 (프로젝트 루트의 'static/generated' 폴더)
         upload_dir = Path("static/generated")
         upload_dir.mkdir(parents=True, exist_ok=True)
-
         async with httpx.AsyncClient(timeout=60) as client:
-            # 2. SD WebUI 표준 API 페이로드
             payload = {
                 "prompt": positive,
                 "negative_prompt": negative,
@@ -250,55 +467,38 @@ class ImageGenService:
                 "height": int(h),
                 "steps": 20,
                 "cfg_scale": 7.0,
-                "sampler_name": "DPM++ 2M Karras",  # Replicate와 동일한 스케줄러 설정
+                "sampler_name": "DPM++ 2M Karras",
             }
-
-            # 3. API 호출 (endpoint 주의: /sdapi/v1/txt2img)
             resp = await client.post(
                 f"{settings.local_api_url}/sdapi/v1/txt2img",
-                json=payload
+                json=payload,
             )
-            
-            # 400 Bad Request 등 에러 발생 시 상세 로깅
             if resp.status_code != 200:
-                print(f"SD WebUI Error: {resp.text}")
+                logger.error(f"SD WebUI Error: {resp.text}")
             resp.raise_for_status()
-
             data = resp.json()
-
-            # 4. Base64 이미지 추출 및 파일 저장
-            # SD WebUI는 'images' 키에 base64 문자열 리스트를 반환합니다.
             image_base64 = data["images"][0]
-            
             file_name = f"{uuid.uuid4()}.png"
             file_path = upload_dir / file_name
-            
             with open(file_path, "wb") as f:
                 f.write(base64.b64decode(image_base64))
-
-            # 5. Replicate와 동일하게 최종 접근 가능한 URL 문자열 반환
-            # settings.base_url은 'http://localhost:8000' 형태여야 함
             return f"{settings.base_url}/static/generated/{file_name}"
-    
+
     async def _call_replicate(
         self,
         positive: str,
         negative: str,
         w: int,
         h: int,
+        style: ImageStyle = ImageStyle.ANIME,
     ) -> str:
-        """Replicate — Animagine XL 3.1"""
-
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-
+        model_id = self._get_model_for_style(style)
         try:
-            client = replicate.Client(
-                api_token=settings.replicate_api_token
-            )
-
+            client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
-                settings.replicate_model_id,
+                model_id,
                 input={
                     "prompt": positive,
                     "negative_prompt": negative,
@@ -306,34 +506,24 @@ class ImageGenService:
                     "height": int(h),
                     "num_inference_steps": 28,
                     "guidance_scale": 7.0,
-                    "quality_selector": "Standard v3.1"
+                    "quality_selector": "Standard v3.1",
                 },
             )
-
-            # Replicate 응답: URL 리스트
             if isinstance(output, list):
                 if not output:
                     raise ValueError("Replicate returned empty output")
-
                 return str(output[0])
-
-            # 단일 URL 응답
             result = str(output)
-
             if not result.startswith("http"):
                 raise ValueError(f"Invalid Replicate output: {result}")
-
             return result
-
         except Exception as e:
             logger.exception("Replicate generation failed")
             raise ValueError(f"Replicate error: {str(e)}")
 
     async def _call_fal(self, positive: str, negative: str, w: int, h: int) -> str:
-        """Fal.ai — 초기 운영 단계 검토"""
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
-
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 "https://fal.run/fal-ai/fast-animagine",
@@ -350,14 +540,11 @@ class ImageGenService:
             return data["images"][0]["url"]
 
     async def _call_huggingface(self, positive: str, negative: str, w: int, h: int) -> str:
-        """HuggingFace — 본격 운영 단계 (자체 호스팅)"""
-        hf_endpoint = getattr(settings, "huggingface_endpoint", None)
-        if not hf_endpoint:
+        if not settings.huggingface_endpoint:
             raise ValueError("HUGGINGFACE_ENDPOINT not configured")
-
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(
-                hf_endpoint,
+                settings.huggingface_endpoint,
                 json={
                     "inputs": positive,
                     "parameters": {
@@ -369,7 +556,6 @@ class ImageGenService:
                 },
             )
             resp.raise_for_status()
-            # HuggingFace inference endpoint는 이미지 바이너리 반환
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
     # ── Storage 저장 ──────────────────────────────────────
@@ -381,30 +567,26 @@ class ImageGenService:
         character_id: Optional[str],
         style: ImageStyle,
     ) -> str:
-        """이미지 다운로드 → WebP 변환 → Firebase Storage 업로드 → Firebase Storage URL 반환"""
+        if target == ImageTarget.CHARACTER:
+            path = f"generated/chars/{content_id}/{character_id}_{style}.webp"
+        else:
+            path = f"generated/bg/{content_id}_{style}.webp"
+        return await self._save_to_storage_with_path(raw_url, path)
+
+    async def _save_to_storage_with_path(self, raw_url: str, path: str) -> str:
+        """URL에서 이미지 다운로드 → WebP 변환 → Firebase Storage 업로드"""
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(raw_url)
                 resp.raise_for_status()
                 image_bytes = resp.content
-
-            # WebP 변환
             webp_bytes = self._convert_to_webp(image_bytes)
-
-            # 저장 경로 결정
-            if target == ImageTarget.CHARACTER:
-                path = f"generated/chars/{content_id}/{character_id}_{style}.webp"
-            else:
-                path = f"generated/bg/{content_id}_{style}.webp"
-
             return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
-
         except Exception as e:
             logger.warning(f"Storage save failed, returning raw URL: {e}")
-            return raw_url  # fallback: 원본 URL 반환
+            return raw_url
 
     def _convert_to_webp(self, image_bytes: bytes) -> bytes:
-        """PIL로 WebP 변환 (없으면 원본 반환)"""
         try:
             from PIL import Image
             img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
@@ -416,25 +598,59 @@ class ImageGenService:
             return image_bytes
 
     async def _upload_bytes_to_storage(
-        self, data: bytes, fmt: str, path: Optional[str] = None
+        self,
+        data: bytes,
+        fmt: str,
+        path: Optional[str] = None,
+        content_type: Optional[str] = None,
     ) -> str:
-        """Firebase Storage 업로드"""
         if path is None:
             path = f"generated/{uuid.uuid4().hex}.{fmt}"
-
+        if content_type is None:
+            content_type = f"image/{fmt}"
         try:
-            bucket = gcs.Client().bucket(settings.gcs_bucket_name)
+            bucket = get_bucket()
             blob = bucket.blob(path)
-            blob.upload_from_string(data, content_type=f"image/{fmt}")
+            blob.upload_from_string(data, content_type=content_type)
             blob.make_public()
-
-            # Firebase Hosting URL
-            cdn_base = f"https://storage.googleapis.com/{settings.gcs_bucket_name}"
-            return f"{cdn_base}/{path}"
-
+            return f"https://storage.googleapis.com/{settings.gcs_bucket_name}/{path}"
         except Exception as e:
             logger.error(f"GCS upload failed: {e}")
             raise
+
+    # ── 캐시 ─────────────────────────────────────────────
+    async def _check_cache(
+        self,
+        content_id: str,
+        target: ImageTarget,
+        character_id: Optional[str],
+        style: ImageStyle,
+    ) -> Optional[str]:
+        try:
+            doc = self.db.collection("contents_private").document(content_id).get()
+            if not doc.exists:
+                return None
+            cache = (doc.to_dict() or {}).get("image_cache", {})
+            key = f"{target}_{character_id}_{style}" if character_id else f"{target}_{style}"
+            return cache.get(key)
+        except Exception:
+            return None
+
+    async def _save_cache(
+        self,
+        content_id: str,
+        target: ImageTarget,
+        character_id: Optional[str],
+        style: ImageStyle,
+        url: str,
+    ) -> None:
+        try:
+            key = f"{target}_{character_id}_{style}" if character_id else f"{target}_{style}"
+            self.db.collection("contents_private").document(content_id).set(
+                {f"image_cache.{key}": url}, merge=True
+            )
+        except Exception as e:
+            logger.warning(f"Cache save failed: {e}")
 
     def _get_gem_balance(self, uid: str) -> int:
         try:
