@@ -21,8 +21,13 @@ class Settings(BaseSettings):
     vertex_ai_model: str = Field(default=None, env="VERTEX_AI_MODEL")
     vertex_ai_location: str = Field(default=None, env="VERTEX_AI_LOCATION")
 
-    # PostgreSQL (Cloud SQL — pgvector)
-    database_url: str | None = Field(default=None, env="DATABASE_URL")
+    # Supabase (RAG vector store)
+    supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
+    supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")
+
+    # Upstash Redis (optional scene cache)
+    upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")
+    upstash_redis_token: str | None = Field(default=None, env="UPSTASH_REDIS_TOKEN")
 
     # Image Generation — provider routing
     image_provider: str = Field(default=None, env="IMAGE_PROVIDER")

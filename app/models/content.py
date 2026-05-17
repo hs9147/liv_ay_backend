@@ -119,11 +119,9 @@ class Event(BaseModel):
     event_id: str
     name: str
     description: str
-    trigger_hint: str = ""      # 사건 발생 조건 힌트
-    progress_max: int = 3       # 진행 단계 수 (0 ~ progress_max)
-    flag: bool = False          # 사건 발생 여부 (게임 진행 중 변경)
-    result: str = ""            # 사건 결과 (게임 진행 중 변경)
-    simularity: float = 0.0     # 원작 일치율
+    trigger_hint: str = ""
+    priority: int = Field(default=1, ge=0, le=3)   # 0=선택, 1=보통, 2=중요, 3=핵심
+    required_characters: list[str] = Field(default_factory=list)
 
 
 # ── 배경 ─────────────────────────────────────────────────────

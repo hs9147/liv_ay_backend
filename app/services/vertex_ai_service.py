@@ -56,6 +56,11 @@ class VertexAIService:
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_hint(raw)
 
+    async def generate_summary(self, prompt: str) -> str:
+        """단계 요약 등 자유형식 텍스트 생성 — 반환: 원문 (500자 이내 권장)"""
+        raw = await self._call_gemini("", prompt)
+        return raw.strip()[:600]
+
     # ── Vertex AI 호출 ────────────────────────────────────────────
 
     async def _call_gemini(self, system_prompt: str, user_message: str) -> str:

@@ -27,7 +27,8 @@ SYSTEM_PROMPT = """
 - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
 - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 affection=50, 나머지=0입니다.
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
-- progress_max는 1~10 정수입니다. 핵심 사건은 is_key_event=true로 표시합니다.
+- priority는 0(선택)~3(핵심) 정수입니다. 핵심 사건은 priority=3, 중요 사건은 priority=2로 표시합니다.
+- required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - 반드시 JSON만 반환하세요.
 """
 
@@ -94,8 +95,8 @@ USER_PROMPT_TEMPLATE = """
       "name": "사건명",
       "description": "사건 설명",
       "trigger_hint": "발생 트리거",
-      "progress_max": 3,
-      "is_key_event": true
+      "priority": 1,
+      "required_characters": ["캐릭터이름"]
     }}
   ],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
@@ -276,13 +277,19 @@ class ContentStructureExtractService:
             event_id = str(event.get("event_id") or f"evt_{i:03d}").strip()
             if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", event_id):
                 event_id = f"evt_{i:03d}"
+            # backward compat: is_key_event → priority 2
+            raw_priority = event.get("priority")
+            if raw_priority is None and event.get("is_key_event"):
+                raw_priority = 2
             events.append({
                 "event_id": event_id,
                 "name": name[:80],
                 "description": description[:700],
                 "trigger_hint": str(event.get("trigger_hint") or "")[:300],
-                "progress_max": self._clamp_int(event.get("progress_max"), 1, 10, 3),
-                "is_key_event": bool(event.get("is_key_event")),
+                "priority": self._clamp_int(raw_priority, 0, 3, 1),
+                "required_characters": [
+                    str(c)[:40] for c in self._as_list(event.get("required_characters"))
+                ][:10],
             })
 
         raw_warnings = self._as_list(data.get("warnings"))
@@ -337,8 +344,8 @@ class ContentStructureExtractService:
                     "name": "도입 사건",
                     "description": sample,
                     "trigger_hint": "게임 시작 직후",
-                    "progress_max": 3,
-                    "is_key_event": True,
+                    "priority": 3,
+                    "required_characters": [],
                 }
             ],
             "warnings": ["개발 Mock 응답입니다. Vertex AI 설정 후 실제 추출 결과가 반환됩니다."],
