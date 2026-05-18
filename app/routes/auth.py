@@ -143,12 +143,12 @@ async def claim_daily_coin(
 async def claim_ad_coin(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """광고 시청 20코인 (모든 계정, 하루 5회, 유효기간 72시간)"""
+    """광고 시청 20코인 (모든 계정, 하루 3회, 유효기간 24시간)"""
     credit = get_credit_engine()
     try:
         result = credit.grant_ad_coin(current_user.uid)
         return {
-            "message": "20코인이 지급되었습니다. (유효기간 72시간)",
+            "message": "20코인이 지급되었습니다. (유효기간 24시간)",
             "coin_balance": result["balance_after"],
         }
     except ValueError as e:
