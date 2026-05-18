@@ -182,6 +182,7 @@ class UserService:
             "ad_watch_count": daily.get("ad_watch_count", 0),
             "is_adult_verified": data.get("is_adult_verified", False),
             "is_reward_eligible": data.get("is_reward_eligible", False),
+            "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
                 if isinstance(data.get("withdraw_requested_at"), datetime) else None,
             "nickname_changed_at": data.get("nickname_changed_at").isoformat()
