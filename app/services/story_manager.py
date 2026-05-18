@@ -16,7 +16,7 @@ CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
 
-STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
+STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
 
 class StoryManager:
