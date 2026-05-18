@@ -140,9 +140,8 @@ class CreditEngine:
             amount = REWARD_COINS[TransactionType.AD_WATCH]
             new_balance = current + amount
 
-
             transaction.update(user_ref, {
-                "coin_balance": new_balance,
+                "credits.coin": new_balance,
                 "daily_status.ad_watch_count": count + 1,
                 "daily_status.last_ad_watch_date": today,
                 "updated_at": now,
@@ -154,7 +153,7 @@ class CreditEngine:
                 "type": TransactionType.AD_WATCH.value,
                 "currency": CurrencyType.COIN.value,
                 "amount": amount,
-                "coin_balance": new_balance,
+                "balance_after": new_balance,
                 "expires_at": now + COIN_TTL[TransactionType.AD_WATCH],
                 "created_at": now,
             }

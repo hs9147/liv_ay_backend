@@ -26,8 +26,8 @@ class Subscription(BaseModel):
     expires_at: Optional[datetime] = None
     next_gem_grant: Optional[datetime] = None  # 다음 보석 충전일
 
-class CreatorGrade(BaseModel):
-    """Creator 등급"""
+class CreatorGradeInfo(BaseModel):
+    """Creator 등급 정보"""
     grade: CreatorGrade = CreatorGrade.PLAYER
     updated_at: Optional[datetime] = None
 
@@ -55,7 +55,7 @@ class UserProfile(BaseModel):
 
     credits: CreditWallet = Field(default_factory=CreditWallet)
     subscription: Subscription = Field(default_factory=Subscription)
-    creator_grade: CreatorGrade = Field(default_factory=CreatorGrade)
+    creator_grade: CreatorGradeInfo = Field(default_factory=CreatorGradeInfo)
     reward_flags: RewardFlags = Field(default_factory=RewardFlags)
     daily_status: DailyStatus = Field(default_factory=DailyStatus)
 
@@ -81,7 +81,7 @@ class UserPublic(BaseModel):
     uid: str
     nickname: Optional[str]
     subscription_plan: SubscriptionPlan
-    creator_grade: CreatorGrade
+    creator_grade: CreatorGradeInfo
     coin: int
     gem: int
     is_adult_verified: bool

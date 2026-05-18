@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from app.core.firebase import get_db
-from app.core.auth import get_current_user, AuthenticatedUser
+from app.core.dependencies import get_current_user, AuthenticatedUser
 
 router = APIRouter(prefix="/audio", tags=["audio"])
 

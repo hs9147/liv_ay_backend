@@ -43,7 +43,7 @@ async def purchase(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    인앱 결제 완료 후 영수증 검증 및 크레딧 지급
+    인앱 결제 완료 후 영수증 검증 상 크레딧 지급
     - 보석 지급
     - 광고 끄기 시간 설정 (결제 시각 기준, 중첩 불가)
     - 프로 구독 처리
@@ -116,13 +116,13 @@ async def cash_purchase(
 
     if product["gem"] > 0:
         gem_total = product["gem"] * body.quantity
-        tx = credit.refund_gem(current_user.uid, gem_total, TransactionType.CASH_PURCHASE_GEM)
+        tx = credit.apply_gem(uid=current_user.uid, amount=gem_total, rate=0, tx_type=TransactionType.CASH_PURCHASE_GEM)
         result["gem_granted"] = gem_total
         result["gem_balance"] = tx["balance_after"]
         result["message"] = f"{total_cash}캐시로 보석 {gem_total}개를 구매했습니다."
     else:
         coin_total = product["coin"] * body.quantity
-        tx = credit.refund_coin(current_user.uid, coin_total, TransactionType.CASH_PURCHASE_COIN)
+        tx = credit.apply_coin(uid=current_user.uid, amount=coin_total, tx_type=TransactionType.CASH_PURCHASE_COIN)
         result["coin_granted"] = coin_total
         result["coin_balance"] = tx["balance_after"]
         result["message"] = f"{total_cash}캐시로 코인 {coin_total}개를 구매했습니다."
@@ -144,7 +144,7 @@ async def get_transactions(
     return svc.get_transactions(current_user.uid, page, size, currency)
 
 
-# ── 크리에이터 수익 ────────────────────────────────────────
+# ── 크리에이터 수익 ──────────────────────────────────────────
 
 @router.get("/revenue")
 async def get_revenue(
@@ -165,7 +165,7 @@ async def get_revenue(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 현금화 신청 ────────────────────────────────────────────
+# ── 현금화 신청 ──────────────────────────────────────────
 
 @router.post("/cashout")
 async def request_cashout(
