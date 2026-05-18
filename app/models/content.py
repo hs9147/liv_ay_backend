@@ -58,6 +58,34 @@ class Gender(str, Enum):
     UNKNOWN = "unknown"
 
 
+# ── 오디오 ───────────────────────────────────────────
+
+class VoiceTone(str, Enum):
+    energetic = "energetic"   # 활발
+    cold      = "cold"        # 냉정
+    frail     = "frail"       # 병약
+
+
+class VoiceProfile(BaseModel):
+    tone:  VoiceTone = VoiceTone.energetic
+    pitch: float = Field(default=1.0, ge=0.5, le=2.0)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+class AudioTrack(BaseModel):
+    url:             str
+    catalog_item_id: Optional[str] = None
+
+
+class AudioSettings(BaseModel):
+    theme_bgm:     Optional[AudioTrack] = None
+    situation_bgm: dict[str, AudioTrack] = Field(default_factory=dict)  # opening|develop|crisis|ending
+    event_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # event_id → track
+    character_bgm: dict[str, dict[str, AudioTrack]] = Field(default_factory=dict)  # char_id → emotion → track
+    place_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # place → track
+    sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
+
+
 # ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
@@ -78,6 +106,7 @@ class CharacterStatic(BaseModel):
     skin_tone: str = ""
     atmosphere: str = ""
     speech_style: str = ""
+    voice_profile: Optional["VoiceProfile"] = None
 
 
 class CharacterBehavioral(BaseModel):
@@ -202,6 +231,7 @@ class ContentPrivate(BaseModel):
     viral_reward_granted: bool = False
     total_coin_consumed: int = 0
     total_revenue_coin: int = 0
+    audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

@@ -328,6 +328,15 @@ class GameService:
             should_show_rating = self._should_show_rating(uid, req.content_id, turn)
             coin_balance = self._get_coin_balance(uid)
 
+            audio_settings = priv_data.get("audio_settings", {})
+            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
+            sfx_hints = self._compute_sfx_hints(
+                layer2.get("unlocked_characters", []),
+                stage_advances,
+                req.custom_text,
+            )
+            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+
             debug_world = layer2.get("world_state", {})
             return {
                 **scene,
@@ -336,9 +345,15 @@ class GameService:
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "unlocked_characters": layer2.get("unlocked_characters", []),
+                "bgm_hint": bgm_hint,
+                "sfx_hints": sfx_hints,
+                "tts_configs": tts_configs,
                 "debug": {
                     "world_state": debug_world,
                     "char_states": layer2.get("char_states", {}),
+                    "bgm_hint": bgm_hint,
+                    "sfx_hints": sfx_hints,
+                    "tts_configs": tts_configs,
                 },
             }
 
@@ -579,6 +594,92 @@ class GameService:
         except Exception as e:
             logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
         return 0.0
+
+    def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
+        """BGM 우선순위: 활성 사건 > 캐릭터 감정 > 장소 > 상황 > 메인 테마."""
+        if not audio_settings:
+            return None
+        world = layer2.get("world_state", {})
+
+        # 1. 활성 사건별 BGM
+        event_bgm = audio_settings.get("event_bgm", {})
+        for eid in world.get("active_event_ids", []):
+            if eid in event_bgm:
+                return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
+
+        # 2. 장면 위 캐릭터 감정 BGM
+        char_bgm = audio_settings.get("character_bgm", {})
+        for char in scene.get("characters_on_scene", []):
+            cid = char.get("character_id", "")
+            mood = (char.get("current_state") or {}).get("mood", "neutral")
+            if cid in char_bgm and mood in char_bgm[cid]:
+                return {"track_type": "character", "url": char_bgm[cid][mood]["url"], "action": "play"}
+
+        # 3. 장소별 BGM
+        place = world.get("current_place", "")
+        place_bgm = audio_settings.get("place_bgm", {})
+        if place and place in place_bgm:
+            return {"track_type": "place", "url": place_bgm[place]["url"], "action": "play"}
+
+        # 4. 상황별 BGM (활성 사건 최고 단계 기준)
+        situation_bgm = audio_settings.get("situation_bgm", {})
+        if situation_bgm:
+            events_state = world.get("events", {})
+            max_stage = max(
+                (ev.get("stage", 0) for ev in events_state.values()), default=0
+            )
+            key = "crisis" if max_stage >= 3 else ("develop" if max_stage >= 1 else "opening")
+            if key in situation_bgm:
+                return {"track_type": "situation", "url": situation_bgm[key]["url"], "action": "play"}
+
+        # 5. 메인 테마
+        theme = audio_settings.get("theme_bgm")
+        if theme:
+            return {"track_type": "theme", "url": theme["url"], "action": "play"}
+
+        return None
+
+    def _compute_sfx_hints(
+        self,
+        unlocked_characters: list,
+        stage_advances: list,
+        custom_text: str | None,
+    ) -> list[str]:
+        hints = []
+        if unlocked_characters:
+            hints.append("appear")
+        for _, _, curr_stage in stage_advances:
+            if curr_stage == 6:
+                hints.append("success")
+            elif curr_stage >= 3:
+                hints.append("tension")
+        if not hints:
+            hints.append("select" if not custom_text else "click")
+        return hints
+
+    def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
+        """장면 위 캐릭터의 TTS 스텁 설정 반환."""
+        char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
+        char_states = layer2.get("char_states", {})
+        configs = []
+        for char_on_scene in scene.get("characters_on_scene", []):
+            cid = char_on_scene.get("character_id", "")
+            char = char_map.get(cid, {})
+            static = char.get("static") if isinstance(char, dict) else getattr(char, "static", None)
+            voice = None
+            if isinstance(static, dict):
+                voice = static.get("voice_profile")
+            elif static:
+                vp = getattr(static, "voice_profile", None)
+                if vp:
+                    voice = vp.model_dump() if hasattr(vp, "model_dump") else dict(vp)
+            configs.append({
+                "character_id": cid,
+                "text": scene.get("dialogue", ""),
+                "voice_profile": voice,
+                "emotion": (char_on_scene.get("current_state") or {}).get("mood", "neutral"),
+            })
+        return configs
 
     def _scene_cache_key(
         self, session_id: str, turn_count: int,

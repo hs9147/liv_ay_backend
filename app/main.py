@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.database import init_db, close_db
 from app.routes import auth, content, game, image, credit, admin, media
+from app.routes import audio as audio_router, shop as shop_router
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -55,7 +56,9 @@ app.include_router(game.router,    prefix="/api/v1")
 app.include_router(image.router,   prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
 app.include_router(admin.router,   prefix="/api/v1")
-app.include_router(media.router,   prefix="/api/v1")
+app.include_router(media.router,       prefix="/api/v1")
+app.include_router(audio_router.router, prefix="/api/v1")
+app.include_router(shop_router.router,  prefix="/api/v1")
 
 
 @app.get("/")

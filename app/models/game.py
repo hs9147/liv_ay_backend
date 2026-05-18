@@ -27,6 +27,12 @@ class Choice(BaseModel):
     estimated_risk: Optional[float] = None     # 예상 리스크 % 5-30
 
 
+class BgmHint(BaseModel):
+    track_type: str    # event | character | place | situation | theme
+    url: str
+    action: str = "play"   # play | stop
+
+
 class GameScene(BaseModel):
     """
     Firestore gameSessions/{uid}_{contentId}/current_scene
@@ -42,6 +48,9 @@ class GameScene(BaseModel):
     background_image_url: Optional[str] = None
     coin_spent: int = 0
     outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사
+    bgm_hint: Optional[BgmHint] = None
+    sfx_hints: list[str] = Field(default_factory=list)
+    tts_configs: list[dict] = Field(default_factory=list)
 
 
 class Layer2State(BaseModel):
