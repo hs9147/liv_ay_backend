@@ -596,7 +596,7 @@ class GameService:
         return 0.0
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
-        """BGM 우선순위: 활성 사건 > 캐릭터 감정 > 장소 > 상황 > 메인 테마."""
+        """BGM 우선순위: 활성 사건 > 캐릭터 감정 > 상황 > 메인 테마."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
@@ -615,13 +615,7 @@ class GameService:
             if cid in char_bgm and mood in char_bgm[cid]:
                 return {"track_type": "character", "url": char_bgm[cid][mood]["url"], "action": "play"}
 
-        # 3. 장소별 BGM
-        place = world.get("current_place", "")
-        place_bgm = audio_settings.get("place_bgm", {})
-        if place and place in place_bgm:
-            return {"track_type": "place", "url": place_bgm[place]["url"], "action": "play"}
-
-        # 4. 상황별 BGM (활성 사건 최고 단계 기준)
+        # 3. 상황별 BGM (활성 사건 최고 단계 기준)
         situation_bgm = audio_settings.get("situation_bgm", {})
         if situation_bgm:
             events_state = world.get("events", {})
@@ -632,7 +626,7 @@ class GameService:
             if key in situation_bgm:
                 return {"track_type": "situation", "url": situation_bgm[key]["url"], "action": "play"}
 
-        # 5. 메인 테마
+        # 4. 메인 테마
         theme = audio_settings.get("theme_bgm")
         if theme:
             return {"track_type": "theme", "url": theme["url"], "action": "play"}

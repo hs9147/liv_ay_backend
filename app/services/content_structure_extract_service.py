@@ -29,7 +29,8 @@ SYSTEM_PROMPT = """
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
 - priority는 0(선택)~3(핵심) 정수입니다. 핵심 사건은 priority=3, 중요 사건은 priority=2로 표시합니다.
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
-- voice_tone은 각 캐릭터의 성격/말투를 바탕으로 energetic(활발), cold(냉정), frail(병약) 중 하나를 선택합니다.
+- voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
+- voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/노인 중 하나를 선택합니다.
 - mood_keywords는 작품 장르·분위기를 나타내는 한국어 키워드 3개 이내입니다 (예: 로맨스, 학교, 판타지, 어둠, 스릴러).
 - 반드시 JSON만 반환하세요.
 """
@@ -102,7 +103,10 @@ USER_PROMPT_TEMPLATE = """
     }}
   ],
   "character_voice_tones": {{
-    "캐릭터이름": "energetic|cold|frail"
+    "캐릭터이름": "활발|냉정|다정|병약|차분|거침|고상|신비"
+  }},
+  "character_voice_age_groups": {{
+    "캐릭터이름": "소년|청년|성인|노인"
   }},
   "mood_keywords": ["로맨스", "학교"],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
@@ -328,13 +332,19 @@ class ContentStructureExtractService:
         mood_keywords: list[str] = [
             str(k)[:30] for k in self._as_list(raw_data.get("mood_keywords"))
         ][:3]
-        char_voice_tones: dict[str, str] = {}
+        valid_tones = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
+        valid_ages = {"소년", "청년", "성인", "노인"}
         raw_tones = self._as_dict(raw_data.get("character_voice_tones"))
-        valid_tones = {"energetic", "cold", "frail"}
+        raw_ages = self._as_dict(raw_data.get("character_voice_age_groups"))
+        char_voice_tones: dict[str, dict[str, str]] = {}
         for char in characters:
             name = char.get("static", {}).get("name", "")
-            tone = str(raw_tones.get(name, "energetic")).lower()
-            char_voice_tones[name] = tone if tone in valid_tones else "energetic"
+            tone = str(raw_tones.get(name, "활발"))
+            age = str(raw_ages.get(name, "성인"))
+            char_voice_tones[name] = {
+                "tone": tone if tone in valid_tones else "활발",
+                "age_group": age if age in valid_ages else "성인",
+            }
 
         def _match(category: str) -> str | None:
             """mood_keywords를 이용해 상점 아이템 이름/설명에서 최적 매칭."""
@@ -355,7 +365,7 @@ class ContentStructureExtractService:
             "theme_bgm_item_id": _match("bgm_set"),
             "sfx_set_item_id": _match("sfx_set"),
             "ui_set_item_id": _match("ui_set"),
-            "character_voices": char_voice_tones,
+            "character_voices": char_voice_tones,  # {name: {tone, age_group}}
             "mood_keywords": mood_keywords,
         }
 

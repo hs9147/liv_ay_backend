@@ -61,15 +61,36 @@ class Gender(str, Enum):
 # ── 오디오 ───────────────────────────────────────────
 
 class VoiceTone(str, Enum):
-    energetic = "energetic"   # 활발
-    cold      = "cold"        # 냉정
-    frail     = "frail"       # 병약
+    활발 = "활발"
+    냉정 = "냉정"
+    다정 = "다정"
+    병약 = "병약"
+    차분 = "차분"
+    거침 = "거침"
+    고상 = "고상"
+    신비 = "신비"
+
+
+class AgeGroup(str, Enum):
+    소년 = "소년"
+    청년 = "청년"
+    성인 = "성인"
+    노인 = "노인"
+
+
+class EmotionVoice(BaseModel):
+    """감정별 음성 변주 (희/노/애/락)."""
+    pitch_offset: float = Field(default=0.0, ge=-3.0, le=3.0)
+    speed:        float = Field(default=1.0,  ge=0.85, le=1.15)
 
 
 class VoiceProfile(BaseModel):
-    tone:  VoiceTone = VoiceTone.energetic
-    pitch: float = Field(default=1.0, ge=0.5, le=2.0)
-    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    tone:             VoiceTone   = VoiceTone.활발
+    age_group:        AgeGroup    = AgeGroup.성인
+    pitch:            float       = Field(default=0.0, ge=-3.0, le=3.0)
+    speed:            float       = Field(default=1.0, ge=0.85, le=1.15)
+    emotion_variants: dict[str, EmotionVoice] = Field(default_factory=dict)
+    # keys: 희 | 노 | 애 | 락
 
 
 class AudioTrack(BaseModel):
@@ -82,7 +103,6 @@ class AudioSettings(BaseModel):
     situation_bgm: dict[str, AudioTrack] = Field(default_factory=dict)  # opening|develop|crisis|ending
     event_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # event_id → track
     character_bgm: dict[str, dict[str, AudioTrack]] = Field(default_factory=dict)  # char_id → emotion → track
-    place_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # place → track
     sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
 
 
