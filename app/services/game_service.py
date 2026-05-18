@@ -218,19 +218,9 @@ class GameService:
         is_custom = True
         selected_choice_type = None
         coin_tx = None
+        coin_spent = 0
 
         if req.choice_id is not None:
-            try:
-                coin_tx = self.credit.apply_coin(
-                    uid=uid,
-                    amount=-TEXT_COIN_COST,
-                    tx_type=TransactionType.TEXT,
-                    content_id=req.content_id,
-                )
-                coin_spent = TEXT_COIN_COST
-            except ValueError:
-                raise ValueError("Insufficient coin balance")
-
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
                 if c.get("id") == req.choice_id:
@@ -239,17 +229,24 @@ class GameService:
                     selected_choice_type = c.get("choice_type")
                     break
 
-        choice_text = req.custom_text if is_custom else None
+        choice_text = req.custom_text if is_custom else choice_text
 
         if is_custom:
             try:
                 coin_tx = self.credit.apply_coin(
-                    uid=uid,
-                    amount=-CUSTOM_TEXT_COIN_COST,
-                    tx_type=TransactionType.CUSTOM_TEXT,
-                    content_id=req.content_id,
+                    uid=uid, amount=-CUSTOM_TEXT_COIN_COST,
+                    tx_type=TransactionType.CUSTOM_TEXT, content_id=req.content_id,
                 )
                 coin_spent = CUSTOM_TEXT_COIN_COST
+            except ValueError:
+                raise ValueError("Insufficient coin balance")
+        elif req.choice_id is not None:
+            try:
+                coin_tx = self.credit.apply_coin(
+                    uid=uid, amount=-TEXT_COIN_COST,
+                    tx_type=TransactionType.TEXT, content_id=req.content_id,
+                )
+                coin_spent = TEXT_COIN_COST
             except ValueError:
                 raise ValueError("Insufficient coin balance")
 
@@ -340,7 +337,7 @@ class GameService:
             if coin_tx:
                 try:
                     self.credit.apply_coin(
-                        uid=uid, amount=CUSTOM_TEXT_COIN_COST,
+                        uid=uid, amount=coin_spent,
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,
                         content_id=req.content_id,
                     )
