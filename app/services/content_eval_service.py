@@ -1,7 +1,7 @@
 """
 콘텐츠 흥행 기대치 평가 서비스
 - Vertex AI Gemini로 4개 항목 채점 (각 25점, 총 100점)
-- 독창성 / 몰입도 / 캐릭터 매력 / 상호작용성
+- 독창성 / 먺입도 / 캐릭터 매력 / 상호작용성
 """
 import json
 import logging
@@ -19,7 +19,7 @@ EVAL_PROMPT_TEMPLATE = """
 
 [채점 기준]
 1. 독창성(25점): 흔한 클리셰를 벗어난 참신한 설정인가?
-2. 몰입도(25점): 도입부가 독자의 궁금증을 유발하는가?
+2. 먺입도(25점): 도입부가 독자의 궁금증을 유발하는가?
 3. 캐릭터 매력(25점): 등장인물의 외모/성격 설정이 입체적인가?
 4. 상호작용성(25점): 유저의 선택이나 입력이 개입할 여지가 충분한가?
 
@@ -111,7 +111,7 @@ class ContentEvalService:
         def clamp(val: Optional[int], max_val: int = 25) -> int:
             if val is None:
                 return 0
-            return int(val) # max(0, min(int(val), max_val)) # 점수 범위 클램프 (0~25)
+            return max(0, min(int(val), max_val))
 
         return {
             "originality":      clamp(data.get("originality")),
