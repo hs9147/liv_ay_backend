@@ -35,7 +35,7 @@ class SettlementService:
         self.db = db
         self.credit = CreditEngine(db)
 
-    # ── 수익 분배 (보석 소모 시 자동 호출) ───────────────
+    # ── 수익 분배 (보석 소모 시 자동 호출) ────────────────
     def distribute_revenue(
         self,
         content_id: str,
@@ -88,9 +88,9 @@ class SettlementService:
         if net_cash <= 0:
             return
 
-        # 크리에이터 캐시 지급
+        # 크리에이터 코인 지급
         try:
-            tx = self.credit.apply_cash(
+            tx = self.credit.apply_coin(
                 uid=author_uid,
                 amount=net_cash,
                 tx_type=TransactionType.CREATOR_REVENUE,
@@ -108,9 +108,10 @@ class SettlementService:
             consumer_uid=consumer_uid,
             consumer_ip=consumer_ip,
             consumer_device_id=consumer_device_id,
-            cash_consumed=cash_consumed,
+            coin_consumed=cash_consumed,
+            coin_type="paid",
             revenue_rate=revenue_rate,
-            revenue_cash=net_cash,
+            revenue_coin=net_cash,
             is_excluded=False,
         )
 
@@ -168,13 +169,13 @@ class SettlementService:
         return None
 
     def _same_ip_subnet(self, ip1: str, ip2: str) -> bool:
-        """같은 /24 서브넷 여부 (/24 = 앞 3 옥텟 비교)"""
+        """같은 /24 서브넷 여부 (/24 = 앞 3 옥테트 비교)"""
         try:
             return ".".join(ip1.split(".")[:3]) == ".".join(ip2.split(".")[:3])
         except Exception:
             return False
 
-    # ── 수익률 계산 ───────────────────────────────────────
+    # ── 수익률 계산 ─────────────────────────────────────────
     def _get_revenue_rate(self, content_id: str) -> int:
         """
         콘텐츠 점수 순위 기반 수익률 반환
@@ -233,7 +234,7 @@ class SettlementService:
             + plays_24h * 0.1
         )
 
-    # ── 수익 조회 ─────────────────────────────────────────
+    # ── 수익 조회 ───────────────────────────────────────────
     def get_revenue_summary(self, uid: str) -> dict:
         """크리에이터 수익 요약"""
         user_doc = self.db.collection("users").document(uid).get()
@@ -320,7 +321,7 @@ class SettlementService:
             return 3
         return None
 
-    # ── 현금화 처리 ───────────────────────────────────────
+    # ── 현금화 처리 ──────────────────────────────────────────
     def request_cashout(self, uid: str, req) -> dict:
         """
         현금화 신청
@@ -382,7 +383,7 @@ class SettlementService:
             "message": f"현금화 신청이 완료되었습니다. 실수령액: {net:,}원 (원천징수 {tax:,}원 포함)",
         }
 
-    # ── 거래 내역 조회 ────────────────────────────────────
+    # ── 거래 내역 조회 ────────────────────────────────────────
     def get_transactions(self, uid: str, page: int = 1, size: int = 20, currency: str = None) -> dict:
         query = (
             self.db.collection("transactions")
@@ -399,7 +400,7 @@ class SettlementService:
         items = [d.to_dict() for d in docs[start:start + size]]
         return {"items": items, "total": total, "page": page, "size": size}
 
-    # ── 로그 헬퍼 ─────────────────────────────────────────
+    # ── 로그 헬퍼 ─────────────────────────────────────────────
     def _log_revenue(self, **kwargs) -> None:
         """수익 기록 저장"""
         try:

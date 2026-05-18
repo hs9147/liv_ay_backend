@@ -1,9 +1,9 @@
 """
 인앱 결제 서비스
 - Google Play / App Store 영수증 검증
-- 보석 지급 + 광고 끄기 시간 설정
+- 보석 지급 + 광고 끊기 시간 설정
 - 프로 구독 처리
-- 광고 끄기: 결제 시각 기준 + 시간 (중첩 불가)
+- 광고 끊기: 결제 시각 기준 + 시간 (중첩 불가)
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -42,7 +42,7 @@ class PurchaseService:
         1. 영수증 검증
         2. 중복 결제 방지
         3. 보석 지급
-        4. 광고 끄기 시간 설정 (결제 시각 기준, 중첩 불가)
+        4. 광고 끊기 시간 설정 (결제 시각 기준, 중첩 불가)
         5. 프로 구독 처리
         """
         product = PRODUCT_MAP.get(product_id)
@@ -66,8 +66,8 @@ class PurchaseService:
 
         # 보석 지급
         price = product.get("price_krw", 0)
-        gem_amount = product.get("gem", 0)
-        gem_rate = price / gem_amount if price > 0 and product.get("gem", 0) > 0 else 0
+        gem_amount = product.get("gem_amount", 0)
+        gem_rate = price / gem_amount if price > 0 and product.get("gem_amount", 0) > 0 else 0
 
         if gem_amount > 0:
             tx = self.credit.apply_gem(
@@ -79,7 +79,7 @@ class PurchaseService:
             result["gem_balance"] = tx["balance_after"]
             result["message"] = f"{gem_amount}보석이 지급되었습니다."
 
-        # 광고 끄기 설정 (결제 시각 기준 + 시간, 중첩 불가)
+        # 광고 끊기 설정 (결제 시각 기준 + 시간, 중첩 불가)
         ad_off_hours = product.get("ad_off_hours", 0)
         if ad_off_hours > 0:
             ad_no_expiry = now + timedelta(hours=ad_off_hours)
