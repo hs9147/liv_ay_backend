@@ -48,7 +48,7 @@ async def get_current_user(
         db = get_db()
         user_doc = db.collection("users").document(uid).get()
         if user_doc.exists:
-            is_admin = user_doc.to_dict().get("isAdmin", False)
+            is_admin = user_doc.to_dict().get("is_admin", False)
 
     return AuthenticatedUser(uid=uid, email=email, is_admin=is_admin)
 

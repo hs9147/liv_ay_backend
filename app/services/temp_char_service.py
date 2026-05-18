@@ -175,7 +175,7 @@ class TempCharService:
         data["pool_id"] = pool_id
         data["is_active"] = True
         self.db.collection("temp_character_pool").document(pool_id).set(data)
-        self._pool_loaded = False  # 캐시 무효화
+        TempCharService._class_pool_loaded = False  # 캐시 무효화
         logger.info(f"Temp char added: {pool_id}")
         return pool_id
 
@@ -184,7 +184,7 @@ class TempCharService:
         self.db.collection("temp_character_pool").document(pool_id).update({
             "is_active": False
         })
-        self._pool_loaded = False
+        TempCharService._class_pool_loaded = False
 
     def list_pool(
         self,

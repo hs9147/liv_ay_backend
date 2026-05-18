@@ -117,6 +117,26 @@ async def list_contents(
     )
 
 
+# ── 내 콘텐츠 목록 ─────────────────────────────────────────
+# NOTE: must be registered before /{content_id} or FastAPI routes
+# /me/list to the parameterized handler with content_id="me"
+
+@router.get("/me/list")
+async def my_contents(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """내가 만든 콘텐츠 목록 (미공개 포함)"""
+    db = get_db()
+    docs = (
+        db.collection("contents_public")
+        .where("author_uid", "==", current_user.uid)
+        .order_by("created_at", direction="DESCENDING")
+        .get()
+    )
+    items = [doc.to_dict() for doc in docs]
+    return {"items": items, "total": len(items)}
+
+
 # ── 상세 ──────────────────────────────────────────────
 
 @router.get("/{content_id}", response_model=ContentDetail)
@@ -284,24 +304,6 @@ async def report_content(
     """저작권 침해 / 부적절 콘텐츠 신고"""
     svc = get_content_service()
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
-
-
-# ── 내 콘텐츠 목록 ─────────────────────────────────────────
-
-@router.get("/me/list")
-async def my_contents(
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """내가 만든 콘텐츠 목록 (미공개 포함)"""
-    db = get_db()
-    docs = (
-        db.collection("contents_public")
-        .where("author_uid", "==", current_user.uid)
-        .order_by("created_at", direction="DESCENDING")
-        .get()
-    )
-    items = [doc.to_dict() for doc in docs]
-    return {"items": items, "total": len(items)}
 
 
 from app.models.image import ImageStyle
