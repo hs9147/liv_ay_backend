@@ -28,7 +28,17 @@ async def get_audio_catalog(
                    .collection("owned_catalog_items").stream()
     owned_ids = {doc.id for doc in owned_refs}
 
+    # 카탈로그 아이템 → 상점 아이템 역매핑 (구매 팝업용)
+    shop_docs = db.collection("shop_items").where("is_available", "==", True).stream()
+    catalog_to_shop: dict[str, str] = {}
+    for sdoc in shop_docs:
+        sdata = sdoc.to_dict() or {}
+        for cid in sdata.get("catalog_items", []):
+            catalog_to_shop[cid] = sdata.get("item_id", sdoc.id)
+
     for item in items:
-        item["owned"] = item.get("item_id") in owned_ids
+        item_id = item.get("item_id") or item.get("catalog_item_id", "")
+        item["owned"] = item_id in owned_ids
+        item["shop_item_id"] = catalog_to_shop.get(item_id)
 
     return {"items": items}
