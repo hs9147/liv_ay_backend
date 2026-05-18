@@ -45,7 +45,7 @@ def _get_save_slot_limit(user_data: dict) -> int:
     return MAX_SLOTS
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
-HINT_COIN_COST = 2
+HINT_COIN_COST = 1
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 
@@ -390,7 +390,7 @@ class GameService:
             "character_mood": result.get("mood", "neutral"),
         }
 
-    # ── 힌트 (2코인) ────────────────────────────────────────────
+    # ── 힌트 (1코인) ────────────────────────────────────────────
     async def request_hint(self, uid: str, req: HintRequest) -> dict:
         session_ref = self._session_ref(uid, req.content_id)
         session_data = session_ref.get().to_dict() or {}
