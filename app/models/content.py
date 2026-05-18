@@ -78,19 +78,11 @@ class AgeGroup(str, Enum):
     노인 = "노인"
 
 
-class EmotionVoice(BaseModel):
-    """감정별 음성 변주 (희/노/애/락)."""
-    pitch_offset: float = Field(default=0.0, ge=-3.0, le=3.0)
-    speed:        float = Field(default=1.0,  ge=0.85, le=1.15)
-
-
 class VoiceProfile(BaseModel):
-    tone:             VoiceTone   = VoiceTone.활발
-    age_group:        AgeGroup    = AgeGroup.성인
-    pitch:            float       = Field(default=0.0, ge=-3.0, le=3.0)
-    speed:            float       = Field(default=1.0, ge=0.85, le=1.15)
-    emotion_variants: dict[str, EmotionVoice] = Field(default_factory=dict)
-    # keys: 희 | 노 | 애 | 락
+    tone:      VoiceTone = VoiceTone.활발
+    age_group: AgeGroup  = AgeGroup.성인
+    pitch:     float     = Field(default=0.0, ge=-3.0, le=3.0)
+    speed:     float     = Field(default=1.0, ge=0.85, le=1.15)
 
 
 class AudioTrack(BaseModel):
@@ -100,9 +92,8 @@ class AudioTrack(BaseModel):
 
 class AudioSettings(BaseModel):
     theme_bgm:     Optional[AudioTrack] = None
-    situation_bgm: dict[str, AudioTrack] = Field(default_factory=dict)  # opening|develop|crisis|ending
     event_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # event_id → track
-    character_bgm: dict[str, dict[str, AudioTrack]] = Field(default_factory=dict)  # char_id → emotion → track
+    character_bgm: dict[str, dict[str, AudioTrack]] = Field(default_factory=dict)  # char_id → 희|노|애|락 → track
     sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
 
 

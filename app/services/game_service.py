@@ -596,7 +596,7 @@ class GameService:
         return 0.0
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
-        """BGM 우선순위: 활성 사건 > 캐릭터 감정 > 상황 > 메인 테마."""
+        """BGM 우선순위: 활성 사건 > 캐릭터 감정(희/노/애/락) > 메인 테마."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
@@ -607,26 +607,22 @@ class GameService:
             if eid in event_bgm:
                 return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
 
-        # 2. 장면 위 캐릭터 감정 BGM
+        # 2. 장면 위 캐릭터 감정 BGM (희/노/애/락)
         char_bgm = audio_settings.get("character_bgm", {})
+        _mood_map = {
+            "happy": "희", "joy": "희", "excited": "희",
+            "angry": "노", "rage": "노", "hostile": "노",
+            "sad": "애", "sorrow": "애", "grief": "애",
+            "neutral": "락", "calm": "락", "content": "락",
+        }
         for char in scene.get("characters_on_scene", []):
             cid = char.get("character_id", "")
             mood = (char.get("current_state") or {}).get("mood", "neutral")
-            if cid in char_bgm and mood in char_bgm[cid]:
-                return {"track_type": "character", "url": char_bgm[cid][mood]["url"], "action": "play"}
+            emotion_key = _mood_map.get(mood, mood)  # 이미 희/노/애/락이면 그대로
+            if cid in char_bgm and emotion_key in char_bgm[cid]:
+                return {"track_type": "character", "url": char_bgm[cid][emotion_key]["url"], "action": "play"}
 
-        # 3. 상황별 BGM (활성 사건 최고 단계 기준)
-        situation_bgm = audio_settings.get("situation_bgm", {})
-        if situation_bgm:
-            events_state = world.get("events", {})
-            max_stage = max(
-                (ev.get("stage", 0) for ev in events_state.values()), default=0
-            )
-            key = "crisis" if max_stage >= 3 else ("develop" if max_stage >= 1 else "opening")
-            if key in situation_bgm:
-                return {"track_type": "situation", "url": situation_bgm[key]["url"], "action": "play"}
-
-        # 4. 메인 테마
+        # 3. 메인 테마
         theme = audio_settings.get("theme_bgm")
         if theme:
             return {"track_type": "theme", "url": theme["url"], "action": "play"}
