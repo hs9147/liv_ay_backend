@@ -16,7 +16,7 @@ CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
 
-STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
+STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
 
 class StoryManager:
@@ -261,64 +261,22 @@ class StoryManager:
     def calculate_match_rate(self, layer2: dict, content_private: dict) -> dict:
         """
         게임 종료 시 원작과의 일치율 계산.
-        = 핵심 사건 진행률(70%) + 캐릭터 활성도(30%)
-        핵심 사건: priority >= 2 (중요/핵심), stage >= 5 (결말/종료) 시 달성
+        = 사건별 AI 평가 similarity 합산 / 전체 사건 수
         """
-        events = content_private.get("events", [])
-        key_events = [e for e in events if e.get("priority", e.get("is_key_event") and 2 or 1) >= 2]
+        all_events = content_private.get("events", [])
+        events_state = layer2.get("world_state", {}).get("events", {})
 
-        world_state = layer2.get("world_state", {})
-        events_state = world_state.get("events", {})
-
-        if key_events:
-            triggered = sum(
-                1 for e in key_events
-                if events_state.get(e["event_id"], {}).get("stage", 0) >= 5
+        if all_events:
+            similarity_sum = sum(
+                events_state.get(e["event_id"], {}).get("similarity", 0.0)
+                for e in all_events
             )
-            key_event_similarity = round(triggered / len(key_events) * 100, 1)
+            match_rate = round(similarity_sum / len(all_events), 1)
         else:
-            key_event_similarity = 50.0
-
-        char_states = layer2.get("char_states", {})
-        if char_states:
-            scores = []
-            for state in char_states.values():
-                emotion = state.get("emotion", {})
-                if isinstance(emotion, dict) and emotion:
-                    avg_deviation = sum(abs(v - 50) for v in emotion.values()) / len(emotion)
-                    emo_score = min(100.0, avg_deviation * 2)
-                elif isinstance(emotion, int):
-                    emo_score = min(100.0, abs(emotion - 50) * 2)
-                else:
-                    emo_score = 50.0
-
-                rels = state.get("relationships", {})
-                if isinstance(rels, dict) and rels:
-                    rel_scores = []
-                    for v in rels.values():
-                        if isinstance(v, dict):
-                            favor_dev = abs(v.get("호의", 50) - 50)
-                            hostility_val = v.get("악의", 0)
-                            rel_scores.append(min(100.0, favor_dev + hostility_val))
-                        elif isinstance(v, (int, float)):
-                            rel_scores.append(min(100.0, abs(v)))
-                    rel_score = min(100.0, sum(rel_scores) / len(rel_scores)) if rel_scores else 50.0
-                elif isinstance(rels, (int, float)):
-                    rel_score = min(100.0, abs(rels))
-                else:
-                    rel_score = 50.0
-
-                scores.append((emo_score + rel_score) / 2)
-            character_consistency = round(sum(scores) / len(scores), 1)
-        else:
-            character_consistency = 50.0
-
-        match_rate = round(key_event_similarity * 0.7 + character_consistency * 0.3, 1)
+            match_rate = 0.0
 
         return {
             "match_rate": match_rate,
-            "key_event_similarity": key_event_similarity,
-            "character_consistency": character_consistency,
             "message": self._match_rate_message(match_rate),
         }
 

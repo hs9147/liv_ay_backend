@@ -45,7 +45,7 @@ def _get_save_slot_limit(user_data: dict) -> int:
     return MAX_SLOTS
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
-HINT_COIN_COST = 1
+HINT_COIN_COST = 2
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 
@@ -280,16 +280,23 @@ class GameService:
             if state_changes:
                 stage_advances = self.story_manager.apply_state_changes(layer2, state_changes)
 
-            # 사건 단계 전환마다 AI 요약 동기 생성
+            # 사건 단계 전환마다 AI 요약 동기 생성; 종결(6) 시 원작 일치도 평가
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
                 history_so_far = layer2.get("choices_history", [])
                 for event_id, prev_stage, curr_stage in stage_advances:
                     event_name = events_info.get(event_id, {}).get("name", event_id)
                     summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+                    ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
                     if summary:
-                        ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
                         ev_state.setdefault("stage_summaries", []).append(summary)
+                    if curr_stage == 6:
+                        similarity = await self._generate_event_similarity(
+                            event_name=event_name,
+                            event_description=events_info.get(event_id, {}).get("description", ""),
+                            stage_summaries=ev_state.get("stage_summaries", []),
+                        )
+                        ev_state["similarity"] = similarity
 
             effective_type = "custom" if req.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, effective_type)
@@ -380,7 +387,7 @@ class GameService:
             "character_mood": result.get("mood", "neutral"),
         }
 
-    # ── 힌트 (5코인) ────────────────────────────────────────────
+    # ── 힌트 (2코인) ────────────────────────────────────────────
     async def request_hint(self, uid: str, req: HintRequest) -> dict:
         session_ref = self._session_ref(uid, req.content_id)
         session_data = session_ref.get().to_dict() or {}
@@ -542,6 +549,33 @@ class GameService:
         except Exception as e:
             logger.warning(f"Stage summary generation failed for {event_name}: {e}")
         return ""
+
+    async def _generate_event_similarity(
+        self,
+        event_name: str,
+        event_description: str,
+        stage_summaries: list[str],
+    ) -> float:
+        """사건 종결(stage=6) 시 원작 설명과 실제 진행 내용의 일치도를 AI로 평가 (0-100)."""
+        import json
+        summaries_text = "\n".join(f"- {s}" for s in stage_summaries) or "진행 내용 없음"
+        prompt = f"""사건 [{event_name}]이 종결되었습니다.
+원작 사건 설명: {event_description or '(설명 없음)'}
+실제 진행 내용 요약:
+{summaries_text}
+
+원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.
+반드시 JSON만 반환: {{"similarity": 85}}"""
+        try:
+            raw = await self.ai_service.generate_summary(prompt)
+            import re
+            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            if match:
+                data = json.loads(match.group())
+                return max(0.0, min(100.0, float(data.get("similarity", 0))))
+        except Exception as e:
+            logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
+        return 0.0
 
     def _scene_cache_key(
         self, session_id: str, turn_count: int,

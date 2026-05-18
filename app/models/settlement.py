@@ -92,13 +92,15 @@ class PurchaseRequest(BaseModel):
 
 
 class CashPurchaseType(str, Enum):
-    GEM  = "gem"   # 50캐시 = 1보석
-    COIN = "coin"  # 10캐시 = 10코인
+    GEM_SMALL  = "gem_small"   # 500캐시 = 11보석
+    GEM_LARGE  = "gem_large"   # 5000캐시 = 120보석
+    COIN_SMALL = "coin_small"  # 500캐시 = 1200코인
 
 
 CASH_PURCHASE_PRODUCTS: dict[CashPurchaseType, dict] = {
-    CashPurchaseType.GEM:  {"cash_cost": 50, "gem": 1,  "coin": 0},
-    CashPurchaseType.COIN: {"cash_cost": 10, "gem": 0,  "coin": 10},
+    CashPurchaseType.GEM_SMALL:  {"cash_cost": 500,  "gem": 11,   "coin": 0},
+    CashPurchaseType.GEM_LARGE:  {"cash_cost": 5000, "gem": 120,  "coin": 0},
+    CashPurchaseType.COIN_SMALL: {"cash_cost": 500,  "gem": 0,    "coin": 1200},
 }
 
 

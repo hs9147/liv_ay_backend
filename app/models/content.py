@@ -1,10 +1,27 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime
-from enum import Enum
+from enum import Enum, IntEnum
 
 
 # ── Enum ──────────────────────────────────────────────
+
+class EventPriority(IntEnum):
+    긴급 = 0   # 스토리 핵심 사건
+    메인 = 1   # 주요 사건
+    서브 = 2   # 보조 사건
+    일상 = 3   # 배경/일상 사건
+
+
+class EventStage(IntEnum):
+    미발생 = 0
+    도입 = 1
+    전개 = 2
+    위기 = 3
+    절정 = 4
+    결론 = 5
+    종료 = 6
+
 
 class Era(str, Enum):
     ANCIENT = "ancient"
@@ -120,7 +137,7 @@ class Event(BaseModel):
     name: str
     description: str
     trigger_hint: str = ""
-    priority: int = Field(default=1, ge=0, le=3)   # 0=선택, 1=보통, 2=중요, 3=핵심
+    priority: EventPriority = Field(default=EventPriority.메인)  # 0=긴급, 1=메인, 2=서브, 3=일상
     required_characters: list[str] = Field(default_factory=list)
 
 
