@@ -30,6 +30,8 @@ class TransactionType(str, Enum):
     SCENE_IMAGE_GEN_REFUND = "scene_image_gen_refund"  # 장면 이미지 생성 실패 환불
     SCENE_VIDEO_GEN = "scene_video_gen"        # 장면 동영상 생성 10보석
     SCENE_VIDEO_GEN_REFUND = "scene_video_gen_refund"  # 장면 동영상 생성 실패 환불
+    COVER_GEN = "cover_gen"                       # 표지 이미지 생성 1보석
+    COVER_GEN_REFUND = "cover_gen_refund"         # 표지 이미지 생성 실패 환불
 
 
 class CurrencyType(str, Enum):
