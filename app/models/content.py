@@ -58,6 +58,45 @@ class Gender(str, Enum):
     UNKNOWN = "unknown"
 
 
+# ── 오디오 ───────────────────────────────────────────
+
+class VoiceTone(str, Enum):
+    활발 = "활발"
+    냉정 = "냉정"
+    다정 = "다정"
+    병약 = "병약"
+    차분 = "차분"
+    거침 = "거침"
+    고상 = "고상"
+    신비 = "신비"
+
+
+class AgeGroup(str, Enum):
+    소년 = "소년"
+    청년 = "청년"
+    성인 = "성인"
+    노인 = "노인"
+
+
+class VoiceProfile(BaseModel):
+    tone:      VoiceTone = VoiceTone.활발
+    age_group: AgeGroup  = AgeGroup.성인
+    pitch:     float     = Field(default=0.0, ge=-3.0, le=3.0)
+    speed:     float     = Field(default=1.0, ge=0.85, le=1.15)
+
+
+class AudioTrack(BaseModel):
+    url:             str
+    catalog_item_id: Optional[str] = None
+
+
+class AudioSettings(BaseModel):
+    theme_bgm:     Optional[AudioTrack] = None
+    event_bgm:     dict[str, AudioTrack] = Field(default_factory=dict)  # event_id → track
+    character_bgm: dict[str, dict[str, AudioTrack]] = Field(default_factory=dict)  # char_id → 희|노|애|락 → track
+    sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
+
+
 # ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
@@ -78,6 +117,7 @@ class CharacterStatic(BaseModel):
     skin_tone: str = ""
     atmosphere: str = ""
     speech_style: str = ""
+    voice_profile: Optional["VoiceProfile"] = None
 
 
 class CharacterBehavioral(BaseModel):
@@ -202,6 +242,7 @@ class ContentPrivate(BaseModel):
     viral_reward_granted: bool = False
     total_coin_consumed: int = 0
     total_revenue_coin: int = 0
+    audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -242,11 +283,21 @@ class ContentStructureExtractRequest(BaseModel):
     max_events: int = Field(default=9, ge=1, le=100)
 
 
+class AudioRecommendation(BaseModel):
+    """AI 추출 시 추천된 오디오/UI 상점 아이템."""
+    theme_bgm_item_id: Optional[str] = None     # BGM 세트 shop item_id
+    sfx_set_item_id: Optional[str] = None        # 효과음 세트
+    ui_set_item_id: Optional[str] = None         # UI 세트
+    character_voices: dict[str, str] = {}        # char_name → tone (energetic|cold|frail)
+    mood_keywords: list[str] = []                # 장르/분위기 키워드
+
+
 class ContentStructureExtractResponse(BaseModel):
     characters: list[CharacterCreateRequest] = Field(default_factory=list)
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    audio_recommendations: AudioRecommendation = Field(default_factory=AudioRecommendation)
 
 
 class ContentUpdateRequest(BaseModel):

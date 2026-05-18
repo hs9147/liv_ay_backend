@@ -1,0 +1,83 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from app.core.firebase import get_db
+from app.core.auth import get_current_user, AuthenticatedUser
+from app.models.shop import ShopPurchaseRequest
+from app.models.transaction import TransactionType
+from app.services.credit_engine import CreditEngine
+from datetime import datetime, timezone
+
+router = APIRouter(prefix="/shop", tags=["shop"])
+
+
+@router.get("/items")
+async def get_shop_items(
+    category: str = Query(default="all"),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """상점 아이템 목록 반환 (카테고리 필터)"""
+    db = get_db()
+    ref = db.collection("shop_items").where("is_available", "==", True)
+    if category != "all":
+        ref = ref.where("category", "==", category)
+
+    items = [doc.to_dict() for doc in ref.stream()]
+
+    # 사용자 보유 아이템 확인
+    owned_refs = db.collection("users").document(current_user.uid)\
+                   .collection("owned_items").stream()
+    owned_ids = {doc.id for doc in owned_refs}
+
+    for item in items:
+        item["owned"] = item.get("item_id") in owned_ids
+
+    return {"items": items}
+
+
+@router.post("/purchase")
+async def purchase_shop_item(
+    body: ShopPurchaseRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """상점 아이템 구매 (보석 차감)"""
+    db = get_db()
+
+    item_doc = db.collection("shop_items").document(body.item_id).get()
+    if not item_doc.exists:
+        raise HTTPException(status_code=404, detail="아이템을 찾을 수 없습니다.")
+    item = item_doc.to_dict() or {}
+    if not item.get("is_available", True):
+        raise HTTPException(status_code=400, detail="현재 판매하지 않는 아이템입니다.")
+
+    # 이미 보유 중 확인
+    owned_ref = db.collection("users").document(current_user.uid)\
+                  .collection("owned_items").document(body.item_id)
+    if owned_ref.get().exists:
+        raise HTTPException(status_code=409, detail="이미 보유 중인 아이템입니다.")
+
+    gem_cost = item.get("gem_cost", 0)
+    credit = CreditEngine(db)
+    try:
+        tx = credit.apply_gem(
+            uid=current_user.uid,
+            amount=-gem_cost,
+            rate=0,
+            tx_type=TransactionType.ITEM_PURCHASE,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=402, detail=str(e))
+
+    now = datetime.now(timezone.utc)
+    # 보유 아이템 등록
+    owned_ref.set({"item_id": body.item_id, "purchased_at": now})
+    # 포함된 카탈로그 트랙 등록
+    catalog_base = db.collection("users").document(current_user.uid)\
+                     .collection("owned_catalog_items")
+    for cid in item.get("catalog_items", []):
+        catalog_base.document(cid).set({"catalog_item_id": cid, "purchased_at": now})
+
+    return {
+        "item_id": body.item_id,
+        "gem_spent": gem_cost,
+        "gem_balance": tx["balance_after"],
+        "message": f"'{item.get('name', '')}' 아이템을 구매했습니다.",
+    }
