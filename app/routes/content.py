@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
@@ -286,3 +287,30 @@ async def my_contents(
     )
     items = [doc.to_dict() for doc in docs]
     return {"items": items, "total": len(items)}
+
+
+from app.models.image import ImageStyle
+from app.services.image_gen_service import ImageGenService
+
+
+class CoverGenRequest(BaseModel):
+    character_ids: list[str] = []
+    style: str = "anime"
+
+
+@router.post("/{content_id}/generate-cover")
+async def generate_cover_image(
+    content_id: str,
+    body: CoverGenRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 표지 이미지 생성 (1💎)."""
+    try:
+        style = ImageStyle(body.style)
+    except ValueError:
+        style = ImageStyle.ANIME
+    svc = ImageGenService(get_db())
+    try:
+        return await svc.generate_cover(current_user.uid, content_id, body.character_ids, style)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

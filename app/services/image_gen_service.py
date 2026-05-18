@@ -129,6 +129,95 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Image generation failed. Gem has been refunded.")
 
+    # ── 표지 이미지 생성 (content creation, 1보석) ────────────
+    async def generate_cover(
+        self,
+        uid: str,
+        content_id: str,
+        character_ids: list[str],
+        style: ImageStyle = ImageStyle.ANIME,
+    ) -> dict:
+        """
+        콘텐츠 표지 이미지 생성.
+        character_ids 있으면 캐릭터 외형 설명 반영, 없으면 배경/분위기 위주 프롬프트.
+        생성 후 contents_public/private thumbnail_url 갱신.
+        """
+        try:
+            tx = self.credit.apply_gem(
+                uid=uid,
+                amount=-IMAGE_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.COVER_GEN,
+                content_id=content_id,
+            )
+            gem_balance = tx["balance_after"]
+        except ValueError:
+            raise ValueError("Insufficient gem balance")
+
+        try:
+            priv_doc = self.db.collection("contents_private").document(content_id).get()
+            if not priv_doc.exists:
+                raise ValueError("Content not found")
+            priv_data = priv_doc.to_dict()
+
+            positive, negative = self._build_cover_prompt(priv_data, character_ids, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
+
+            storage_path = f"covers/{content_id}/{style.value}.webp"
+            cdn_url = await self._save_to_storage_with_path(raw_url, storage_path)
+
+            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": cdn_url})
+            self.db.collection("contents_private").document(content_id).update({"thumbnail_url": cdn_url})
+
+            logger.info(f"Cover image generated: {cdn_url}")
+            return {"thumbnail_url": cdn_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
+
+        except Exception as e:
+            logger.error(f"Cover image generation failed: {e}")
+            try:
+                self.credit.apply_gem(
+                    uid=uid,
+                    amount=IMAGE_GEM_COST,
+                    rate=0,
+                    tx_type=TransactionType.COVER_GEN_REFUND,
+                    content_id=content_id,
+                )
+            except Exception as re:
+                logger.error(f"Gem refund failed: {re}")
+            raise ValueError("Cover image generation failed. Gem has been refunded.")
+
+    def _build_cover_prompt(
+        self, priv_data: dict, character_ids: list[str], style: ImageStyle
+    ) -> tuple[str, str]:
+        style_tag = STYLE_PROMPT_MAP.get(style, "")
+        neg = STYLE_NEGATIVE_MAP.get(style, "")
+
+        if character_ids:
+            chars = [
+                c for c in priv_data.get("characters", [])
+                if c.get("character_id") in character_ids
+            ]
+            if chars:
+                char = chars[0]
+                static = char.get("static") or char.get("external", {})
+                behavioral = char.get("behavioral") or {}
+                dynamic = char.get("dynamic") or char.get("internal", {})
+                combined = {**static, **behavioral, **dynamic}
+                pos, neg_char = self.prompt_builder.build_character_prompt(combined, static, style)
+                cover_pos = f"{pos}, book cover, story illustration, dramatic composition"
+                return cover_pos, neg_char
+
+        # 캐릭터 없음 — 분위기/배경 위주
+        synopsis = priv_data.get("synopsis", "")[:200]
+        bg = priv_data.get("background", {})
+        era = bg.get("era", "modern")
+        bg_desc = bg.get("description", "")[:100]
+        pos = (
+            f"{style_tag}, book cover art, no humans, atmospheric illustration, "
+            f"{era} setting, {bg_desc}, {synopsis}, dramatic mood, detailed environment"
+        )
+        return pos.strip(", "), neg
+
     # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
     async def _generate_image(
         self,
