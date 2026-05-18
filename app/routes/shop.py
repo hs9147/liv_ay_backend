@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.firebase import get_db
+from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.models.shop import ShopPurchaseRequest
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
-from app.core.dependencies import get_current_user, AuthenticatedUser
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/shop", tags=["shop"])
