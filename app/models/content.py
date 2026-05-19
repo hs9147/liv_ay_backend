@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum, IntEnum
 
 
-# ── Enum ───────────────────────────────────────────────
+# ── Enum ─────────────────────────────────────────────────────
 
 class EventPriority(IntEnum):
     긴급 = 0   # 스토리 핵심 사건
@@ -63,6 +63,18 @@ class RequiredCharsCondition(str, Enum):
     OR = "or"     # 필수 캐릭터 중 1명 이상 등장 시 발생
 
 
+class GameMode(str, Enum):
+    SYNC = "sync"    # 동기식: 모든 참가자가 동시에 풍게임 진행
+    ASYNC = "async"  # 비동기식: 자리에서 돌아가면서 턴제로 진행
+
+
+class TimeoutChange(str, Enum):
+    NONE = "none"          # 없음: 턴 초과 시 변화 없음
+    MINOR = "minor"        # 경미: 소폭 상태 변화
+    MODERATE = "moderate"  # 일반: 중간 수준 상태 변화
+    DRASTIC = "drastic"    # 급격: 큰 상태 변화
+
+
 # ── 오디오 ───────────────────────────────────────────
 
 class VoiceTone(str, Enum):
@@ -71,7 +83,7 @@ class VoiceTone(str, Enum):
     다정 = "다정"
     병약 = "병약"
     차분 = "차분"
-    거침 = "거침"
+    거칠 = "거칠"
     고상 = "고상"
     신비 = "신비"
 
@@ -108,10 +120,10 @@ class AudioSettings(BaseModel):
     sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
 
 
-# ── 쪬릭터 ───────────────────────────────────────────
+# ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
-    """쪬릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
+    """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부�, 분위기), 기본 이미지"""
     name: str
     gender: Gender
     age: Optional[int] = None
@@ -134,7 +146,7 @@ class CharacterStatic(BaseModel):
 
 
 class CharacterBehavioral(BaseModel):
-    """쪬릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
+    """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
     background: str = ""
     goals: str = ""
     plans: str = ""
@@ -146,7 +158,7 @@ class CharacterBehavioral(BaseModel):
 
 
 class CharacterDynamic(BaseModel):
-    """쪬릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
+    """캐릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
     region: str = ""
     place: str = ""
     outfit: str = ""
@@ -172,7 +184,7 @@ class Character(BaseModel):
     is_protagonist: bool = False
 
 
-# ── 인물관계 ───────────────────────────────────────────────────────
+# ── 인물관계 ──────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
     char_a: str
@@ -183,7 +195,7 @@ class CharacterRelationship(BaseModel):
     fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
 
 
-# ── 사건 ─────────────────────────────────────────────────────────────
+# ── 사건 ─────────────────────────────────────────────────────────
 
 class Event(BaseModel):
     event_id: str
@@ -196,7 +208,7 @@ class Event(BaseModel):
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
 
-# ── 배경 ─────────────────────────────────────────────────────────────
+# ── 배경 ─────────────────────────────────────────────────────────
 
 class Background(BaseModel):
     era: Era
@@ -206,7 +218,7 @@ class Background(BaseModel):
     image_url: Optional[str] = None
 
 
-# ── 흉행 기대치 평가 ────────────────────────────────────────────
+# ── 흥행 기대치 평가 ──────────────────────────────────────────
 
 class EvalScore(BaseModel):
     """AI 평가 결과 — contents_private에 저장"""
@@ -219,7 +231,7 @@ class EvalScore(BaseModel):
     next_eval_allowed_at: Optional[datetime] = None
 
 
-# ── Firestore 문서 스키마 ──────────────────────────────────────────────────────
+# ── Firestore 문서 스키마 ────────────────────────────────────────────────
 
 class ContentPublic(BaseModel):
     content_id: str
@@ -239,6 +251,7 @@ class ContentPublic(BaseModel):
     featured_until: Optional[datetime] = None
     is_trending: bool = False
     trending_until: Optional[datetime] = None
+    max_players: int = 1
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -258,11 +271,15 @@ class ContentPrivate(BaseModel):
     total_coin_consumed: int = 0
     total_revenue_coin: int = 0
     audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
+    max_players: int = 1
+    game_mode: str = "sync"
+    turn_time_limit: int = 0
+    timeout_change: str = "none"
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
 
-# ── Request / Response ──────────────────────────────────────────────────────
+# ── Request / Response ────────────────────────────────────────────────
 
 class CharacterCreateRequest(BaseModel):
     static: CharacterStatic
@@ -288,6 +305,10 @@ class ContentCreateRequest(BaseModel):
     is_adult: bool = False
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    max_players: int = Field(default=1, ge=1, le=8)
+    game_mode: GameMode = GameMode.SYNC
+    turn_time_limit: int = Field(default=0, ge=0, le=60)
+    timeout_change: TimeoutChange = TimeoutChange.NONE
 
 
 class ContentStructureExtractRequest(BaseModel):
@@ -325,6 +346,10 @@ class ContentUpdateRequest(BaseModel):
     background: Optional[BackgroundCreateRequest] = None
     character_relationships: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
+    max_players: Optional[int] = Field(default=None, ge=1, le=8)
+    game_mode: Optional[GameMode] = None
+    turn_time_limit: Optional[int] = Field(default=None, ge=0, le=60)
+    timeout_change: Optional[TimeoutChange] = None
 
 
 class ContentSummary(BaseModel):
@@ -340,6 +365,7 @@ class ContentSummary(BaseModel):
     is_featured: bool
     is_trending: bool
     play_count: int
+    max_players: int
     created_at: Optional[datetime]
 
 
@@ -357,6 +383,10 @@ class ContentDetail(BaseModel):
     is_adult: bool
     avg_rating: float
     rating_count: int
+    max_players: int = 1
+    game_mode: str = "sync"
+    turn_time_limit: int = 0
+    timeout_change: str = "none"
 
 
 class EvalResponse(BaseModel):

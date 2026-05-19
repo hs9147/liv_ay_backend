@@ -137,6 +137,64 @@ async def my_contents(
     return {"items": items, "total": len(items)}
 
 
+# ── 임시저장 슬롯 ─────────────────────────────────────────
+# NOTE: 반드시 /{content_id} 라우트 앞에 등록되어야 합니다.
+
+class SaveSlotRequest(BaseModel):
+    slot_id: Optional[str] = None
+    title: str = ""
+    synopsis: str = ""
+    context: str = ""
+    characters: list = []
+    character_relationships: list = []
+    events: list = []
+    background: Optional[dict] = None
+    is_adult: bool = False
+
+
+@router.post("/save-slot")
+async def save_draft_slot(
+    body: SaveSlotRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """임시저장 슬롯에 초안 저장 (미완성 데이터 허용, save_slots 티어 한도 적용)"""
+    svc = get_content_service()
+    try:
+        slot_id = svc.save_draft_slot(
+            current_user.uid,
+            body.model_dump(),
+            slot_id=body.slot_id,
+        )
+        return {"slot_id": slot_id, "message": "임시저장되었습니다."}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/save-slots")
+async def get_draft_slots(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """임시저장 슬롯 목록 조회"""
+    svc = get_content_service()
+    return {"slots": svc.get_draft_slots(current_user.uid)}
+
+
+@router.delete("/save-slot/{slot_id}")
+async def delete_draft_slot(
+    slot_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """임시저장 슬롯 삭제"""
+    svc = get_content_service()
+    try:
+        svc.delete_draft_slot(current_user.uid, slot_id)
+        return {"message": "삭제되었습니다."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
 # ── 상세 ──────────────────────────────────────────────
 
 @router.get("/{content_id}", response_model=ContentDetail)
