@@ -275,6 +275,7 @@ class ContentPrivate(BaseModel):
     game_mode: str = "sync"
     turn_time_limit: int = 0
     timeout_change: str = "none"
+    game_rules: str = ""
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -309,6 +310,7 @@ class ContentCreateRequest(BaseModel):
     game_mode: GameMode = GameMode.SYNC
     turn_time_limit: int = Field(default=0, ge=0, le=60)
     timeout_change: TimeoutChange = TimeoutChange.NONE
+    game_rules: str = Field(default="", max_length=300)
 
 
 class ContentStructureExtractRequest(BaseModel):
@@ -350,6 +352,7 @@ class ContentUpdateRequest(BaseModel):
     game_mode: Optional[GameMode] = None
     turn_time_limit: Optional[int] = Field(default=None, ge=0, le=60)
     timeout_change: Optional[TimeoutChange] = None
+    game_rules: Optional[str] = Field(default=None, max_length=300)
 
 
 class ContentSummary(BaseModel):
@@ -387,6 +390,7 @@ class ContentDetail(BaseModel):
     game_mode: str = "sync"
     turn_time_limit: int = 0
     timeout_change: str = "none"
+    game_rules: str = ""
 
 
 class EvalResponse(BaseModel):
