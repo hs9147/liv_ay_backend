@@ -29,6 +29,10 @@ SYSTEM_PROMPT = """
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
 - priority는 0(선택)~3(핵심) 정수입니다. 핵심 사건은 priority=3, 중요 사건은 priority=2로 표시합니다.
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
+- required_chars_condition은 "and"(필수인물 전원 등장 시 발생) 또는 "or"(1명 이상 등장 시 발생)입니다.
+- allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
+- job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 채웁니다.
+- secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
 - voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
 - voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/노인 중 하나를 선택합니다.
 - mood_keywords는 작품 장르·분위기를 나타내는 한국어 키워드 3개 이내입니다 (예: 로맨스, 학교, 판타지, 어둠, 스릴러).
@@ -56,6 +60,8 @@ USER_PROMPT_TEMPLATE = """
         "weight": null,
         "race": "human",
         "personality": "성격",
+        "job": "직업/역할",
+        "secret": "게임 중 드러날 수 있는 비밀",
         "hidden": "비밀 (AI만 인지)",
         "forbidden": "절대금지 행동/발언",
         "appearance": "전체 외형",
@@ -99,7 +105,9 @@ USER_PROMPT_TEMPLATE = """
       "description": "사건 설명",
       "trigger_hint": "발생 트리거",
       "priority": 1,
-      "required_characters": ["캐릭터이름"]
+      "required_characters": ["캐릭터이름"],
+      "required_chars_condition": "and",
+      "allow_repeat": false
     }}
   ],
   "character_voice_tones": {{
@@ -218,6 +226,8 @@ class ContentStructureExtractService:
                     "weight": self._optional_int(static.get("weight")),
                     "race": str(static.get("race") or "human")[:40],
                     "personality": str(static.get("personality") or "")[:500],
+                    "job": str(static.get("job") or "")[:200],
+                    "secret": str(static.get("secret") or "")[:500],
                     "hidden": str(static.get("hidden") or "")[:500],
                     "forbidden": str(static.get("forbidden") or "")[:500],
                     "appearance": str(static.get("appearance") or "")[:500],
@@ -296,6 +306,7 @@ class ContentStructureExtractService:
             raw_priority = event.get("priority")
             if raw_priority is None and event.get("is_key_event"):
                 raw_priority = 2
+            raw_condition = event.get("required_chars_condition", "and")
             events.append({
                 "event_id": event_id,
                 "name": name[:80],
@@ -305,6 +316,8 @@ class ContentStructureExtractService:
                 "required_characters": [
                     str(c)[:40] for c in self._as_list(event.get("required_characters"))
                 ][:10],
+                "required_chars_condition": "and" if raw_condition != "or" else "or",
+                "allow_repeat": bool(event.get("allow_repeat", False)),
             })
 
         raw_warnings = self._as_list(data.get("warnings"))
@@ -377,7 +390,8 @@ class ContentStructureExtractService:
                     "static": {
                         "name": "주인공", "gender": "unknown", "age": None,
                         "height": None, "weight": None, "race": "human",
-                        "personality": "", "hidden": "", "forbidden": "",
+                        "personality": "", "job": "", "secret": "",
+                        "hidden": "", "forbidden": "",
                         "appearance": "", "face": "", "body_type": "",
                         "skin_tone": "", "atmosphere": "", "speech_style": "",
                         "base_image_url": None,
@@ -405,6 +419,8 @@ class ContentStructureExtractService:
                     "trigger_hint": "게임 시작 직후",
                     "priority": 3,
                     "required_characters": [],
+                    "required_chars_condition": "and",
+                    "allow_repeat": False,
                 }
             ],
             "warnings": ["개발 Mock 응답입니다. Vertex AI 설정 후 실제 추출 결과가 반환됩니다."],

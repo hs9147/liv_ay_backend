@@ -27,9 +27,11 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
-- stage 6인 사건은 절대 다시 발생시키지 마세요.
+- stage 6인 사건 중 [반복가능] 표시가 없는 사건은 절대 다시 발생시키지 마세요.
+- [반복가능] 사건은 stage 6 도달 후 자동으로 stage 0으로 리셋되어 재발생 가능합니다.
 - stage_delta로 단계를 진행시키세요 (보통 1씩). 여러 단계 건너뛰기는 절정·결말에만 허용.
 - 우선도(priority): 0=선택, 1=보통, 2=중요, 3=핵심. 핵심 사건은 반드시 진행해야 합니다.
+- 필수인물 조건: "모두"는 해당 캐릭터 전원 등장 시 발생, "하나 이상"은 1명 이상 등장 시 발생.
 
 [선택지 규칙]
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
@@ -40,7 +42,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
 - 관계: 호의 0-100, 악의 0-100 (각 독립, 기본값 호의 50, 악의 0)
-- stage가 6인 사건은 절대 다시 발생시키지 말 것
+- stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
@@ -154,6 +156,8 @@ class ContextBuilder:
             values = behavioral.get("values") or dynamic.get("values", "")
             forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
             hidden = static.get("hidden") or dynamic.get("hidden", "")
+            job = static.get("job", "")
+            secret = static.get("secret", "")
             appearance = static.get("appearance") or dynamic.get("appearance", "")
             body_type = static.get("body_type", "")
             hair = dynamic.get("hair", "")
@@ -175,6 +179,8 @@ class ContextBuilder:
                 f"- 성격: {static.get('personality', '')}",
                 f"- 말투: {static.get('speech_style', '')}",
             ]
+            if job:
+                lines.append(f"- 직업/역할: {job}")
             if goals:
                 lines.append(f"- 목적: {goals}")
             if values:
@@ -186,8 +192,10 @@ class ContextBuilder:
                 f"- 헤어: {hair} | 의상: {outfit}",
                 f"- 현 상태: 기분={mood_str} | 신체={phys_str}",
             ])
+            if secret:
+                lines.append(f"- 비밀 (게임 중 드러날 수 있음): {secret}")
             if hidden:
-                lines.append(f"- 비밀 (AI만 인지, 절대 직접 발설 금지): {hidden}")
+                lines.append(f"- 내부정보 (AI만 인지, 절대 직접 발설 금지): {hidden}")
             char_descriptions.append("\n".join(lines))
 
         rel_section = ""
@@ -210,9 +218,16 @@ class ContextBuilder:
             for e in events_to_use:
                 priority = e.get("priority", 1)
                 req_chars = e.get("required_characters", [])
-                req_str = f", 필수인물: {','.join(req_chars)}" if req_chars else ""
+                condition = e.get("required_chars_condition", "and")
+                allow_repeat = e.get("allow_repeat", False)
+                if req_chars:
+                    cond_label = "모두" if condition == "and" else "하나 이상"
+                    req_str = f", 필수인물({cond_label}): {','.join(req_chars)}"
+                else:
+                    req_str = ""
+                repeat_str = " [반복가능]" if allow_repeat else ""
                 ev_lines.append(
-                    f"- [{e.get('event_id')}] {e.get('name')} (우선도:{priority}{req_str}): "
+                    f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{req_str}): "
                     f"{e.get('description')} (트리거힌트: {e.get('trigger_hint', '')})"
                 )
             event_section = "\n".join(ev_lines)

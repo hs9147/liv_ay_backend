@@ -20,6 +20,7 @@ from app.models.game import (
     GameStartRequest, GameNextRequest, GameChatRequest,
     HintRequest, EndGameRequest,
     GameScene, Layer2State, SceneStatus,
+    GameSession, PlayerAction, SessionType,
 )
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
@@ -29,6 +30,7 @@ from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
 from app.services.rag_service import RagService
+from app.services.session_manager import SessionManager
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,7 @@ def _get_save_slot_limit(user_data: dict) -> int:
     if plan == "pro" or grade_name == "pro_creator":
         return 10
     return MAX_SLOTS
+
 TEXT_COIN_COST = 2
 CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
@@ -68,6 +71,7 @@ class GameService:
         self.monitor = MonitorService(db)
         self.temp_char = TempCharService(db)
         self.rag_service = RagService(db)
+        self.session_manager = SessionManager(db)
 
     def _session_ref(self, uid: str, content_id: str):
         return self.db.collection("gameSessions").document(
@@ -82,15 +86,39 @@ class GameService:
 
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
-        docs = (
+        # 신규: players 배열에 uid가 포함된 세션 (신규 문서)
+        new_docs = (
+            self.db.collection("gameSessions")
+            .where("players", "array_contains", uid)
+            .order_by("updated_at", direction="DESCENDING")
+            .get()
+        )
+        # 기존: uid 필드로 조회 (오래된 문서 backward compat)
+        old_docs = (
             self.db.collection("gameSessions")
             .where("uid", "==", uid)
             .order_by("updated_at", direction="DESCENDING")
             .get()
         )
-        session_list = [d.to_dict() for d in docs]
+
+        # 합치고 session_id 기준 중복 제거
+        seen: set[str] = set()
+        session_list: list[dict] = []
+        for d in list(new_docs) + list(old_docs):
+            doc = d.to_dict()
+            sid = doc.get("session_id", "")
+            if sid and sid not in seen:
+                seen.add(sid)
+                session_list.append(doc)
+
+        session_list.sort(
+            key=lambda d: d.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True,
+        )
+
         if not session_list:
             return []
+
         content_ids = [d["content_id"] for d in session_list]
         pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
@@ -155,6 +183,10 @@ class GameService:
         session_doc = {
             "session_id": session_id,
             "uid": uid,
+            "host_uid": uid,
+            "players": [uid],
+            "session_type": SessionType.SINGLE.value,
+            "action_queue": [],
             "content_id": content_id,
             "slot": req.slot,
             "current_scene": {"status": SceneStatus.PROCESSING.value},
@@ -211,6 +243,19 @@ class GameService:
         if session_data["session_id"] != req.session_id:
             raise ValueError("Session ID mismatch")
 
+        # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
+        _action = PlayerAction(
+            uid=uid,
+            choice_id=req.choice_id,
+            custom_text=req.custom_text,
+        )
+        _game_session = GameSession.model_validate({
+            **session_data,
+            "session_type": session_data.get("session_type", SessionType.SINGLE.value),
+            "players": session_data.get("players") or [uid],
+        })
+        _resolved = self.session_manager.apply_action(_game_session, uid, _action)
+
         pub_data, priv_data = self._load_content(req.content_id)
         layer2 = session_data.get("layer2_state", {})
 
@@ -220,16 +265,16 @@ class GameService:
         coin_tx = None
         coin_spent = 0
 
-        if req.choice_id is not None:
+        if _resolved.choice_id is not None:
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
-                if c.get("id") == req.choice_id:
+                if c.get("id") == _resolved.choice_id:
                     is_custom = c.get("is_custom", False)
                     choice_text = c.get("text")
                     selected_choice_type = c.get("choice_type")
                     break
 
-        choice_text = req.custom_text if is_custom else choice_text
+        choice_text = _resolved.custom_text if is_custom else choice_text
 
         if is_custom:
             try:
@@ -240,7 +285,7 @@ class GameService:
                 coin_spent = CUSTOM_TEXT_COIN_COST
             except ValueError:
                 raise ValueError("Insufficient coin balance")
-        elif req.choice_id is not None:
+        elif _resolved.choice_id is not None:
             try:
                 coin_tx = self.credit.apply_coin(
                     uid=uid, amount=-TEXT_COIN_COST,
@@ -280,7 +325,6 @@ class GameService:
             if state_changes:
                 stage_advances = self.story_manager.apply_state_changes(layer2, state_changes)
 
-            # 사건 단계 전환마다 AI 요약 동기 생성; 종결(6) 시 원작 일치도 평가
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
                 history_so_far = layer2.get("choices_history", [])
@@ -298,7 +342,7 @@ class GameService:
                         )
                         ev_state["similarity"] = similarity
 
-            effective_type = "custom" if req.custom_text else selected_choice_type
+            effective_type = "custom" if _resolved.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, effective_type)
 
             turn = layer2.get("turn_count", 0) + 1
@@ -330,7 +374,7 @@ class GameService:
             sfx_hints = self._compute_sfx_hints(
                 layer2.get("unlocked_characters", []),
                 stage_advances,
-                req.custom_text,
+                _resolved.custom_text,
             )
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
@@ -496,7 +540,6 @@ class GameService:
 
         world_state = layer2_state.get("world_state", {})
 
-        # 새 구조 (v1.6)
         events_state = world_state.get("events", {})
         active_ids = world_state.get("active_event_ids", [])
         if active_ids and events_state:
@@ -509,7 +552,6 @@ class GameService:
             if active_strs:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
         else:
-            # 구버전 호환
             event_progress = world_state.get("event_progress", {})
             event_flags = world_state.get("event_flags", {})
             active_events: list[str] = []
@@ -538,7 +580,6 @@ class GameService:
         curr_stage: int,
         history: list[dict],
     ) -> str:
-        """사건 단계 전환 시 AI가 동기적으로 생성하는 단계 요약 (최대 500자)."""
         from app.services.story_manager import STAGE_NAMES
         import json, re
         prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
@@ -571,7 +612,6 @@ class GameService:
         event_description: str,
         stage_summaries: list[str],
     ) -> float:
-        """사건 종결(stage=6) 시 원작 설명과 실제 진행 내용의 일치도를 AI로 평가 (0-100)."""
         import json
         summaries_text = "\n".join(f"- {s}" for s in stage_summaries) or "진행 내용 없음"
         prompt = f"""사건 [{event_name}]이 종결되었습니다.
@@ -593,18 +633,15 @@ class GameService:
         return 0.0
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
-        """BGM 우선순위: 활성 사건 > 캐릭터 감정(희/노/애/락) > 메인 테마."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
 
-        # 1. 활성 사건별 BGM
         event_bgm = audio_settings.get("event_bgm", {})
         for eid in world.get("active_event_ids", []):
             if eid in event_bgm:
                 return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
 
-        # 2. 장면 위 캐릭터 감정 BGM (희/노/애/락)
         char_bgm = audio_settings.get("character_bgm", {})
         _mood_map = {
             "happy": "희", "joy": "희", "excited": "희",
@@ -615,11 +652,10 @@ class GameService:
         for char in scene.get("characters_on_scene", []):
             cid = char.get("character_id", "")
             mood = (char.get("current_state") or {}).get("mood", "neutral")
-            emotion_key = _mood_map.get(mood, mood)  # 이미 희/노/애/락이면 그대로
+            emotion_key = _mood_map.get(mood, mood)
             if cid in char_bgm and emotion_key in char_bgm[cid]:
                 return {"track_type": "character", "url": char_bgm[cid][emotion_key]["url"], "action": "play"}
 
-        # 3. 메인 테마
         theme = audio_settings.get("theme_bgm")
         if theme:
             return {"track_type": "theme", "url": theme["url"], "action": "play"}
@@ -645,7 +681,6 @@ class GameService:
         return hints
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
-        """장면 위 캐릭터의 TTS 스텁 설정 반환."""
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
         char_states = layer2.get("char_states", {})
         configs = []
@@ -707,7 +742,6 @@ class GameService:
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
-        # ── Scene cache check (첫 시작 및 커스텀 입력 제외) ─────────
         cache_key = None
         if turn_count > 0 and not is_custom:
             cache_key = self._scene_cache_key(session_id, turn_count, choice_text)
@@ -718,14 +752,12 @@ class GameService:
                 result["state_changes"] = {}
                 return result
 
-        # ── Memory summary (첫 시작 제외, 규칙 기반) ──────────────
         memory_summary: Optional[str] = None
         if turn_count > 0:
             summary = self._build_memory_summary(layer2_state)
             if summary.strip():
                 memory_summary = summary
 
-        # ── RAG retrieval ────────────────────────────────────
         query_parts = list(filter(None, [
             choice_text,
             layer2_state.get("location", ""),
@@ -734,7 +766,6 @@ class GameService:
         query_text = " ".join(query_parts) or "게임 시작"
 
         world_state_for_rag = layer2_state.get("world_state", {})
-        # v1.6: finished_event_ids list; backward compat: event_flags dict
         completed_event_ids = set(world_state_for_rag.get("finished_event_ids", [])) or {
             eid for eid, done in world_state_for_rag.get("event_flags", {}).items() if done
         }
@@ -745,7 +776,6 @@ class GameService:
             completed_event_ids=completed_event_ids,
         )
 
-        # ── Prompt build ─────────────────────────────────────
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
@@ -759,7 +789,6 @@ class GameService:
             memory_summary=memory_summary,
         )
 
-        # ── AI call ─────────────────────────────────────────
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
@@ -773,7 +802,6 @@ class GameService:
             session_temp_cache=temp_cache,
         )
 
-        # ── state_changes 분리 (클라이언트 스트림 노출 방지) ───────
         state_changes = scene_data.pop("state_changes", {})
 
         saved_cache = layer2_state.get("temp_char_cache", {})
@@ -787,7 +815,6 @@ class GameService:
             "updated_at": _now(),
         })
 
-        # ── Cache write (state_changes 제외, 재시도 안전) ────────
         if cache_key is not None:
             try:
                 self._set_scene_cache(cache_key, dict(scene_data))
