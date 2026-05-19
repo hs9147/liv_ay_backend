@@ -300,11 +300,11 @@ class ContentStructureExtractRequest(BaseModel):
 
 class AudioRecommendation(BaseModel):
     """AI 추출 시 추천된 오디오/UI 상점 아이템."""
-    theme_bgm_item_id: Optional[str] = None     # BGM 세트 shop item_id
-    sfx_set_item_id: Optional[str] = None        # 효과음 세트
-    ui_set_item_id: Optional[str] = None         # UI 세트
-    character_voices: dict[str, CharacterVoice] = Field(default_factory=dict)  # char_name → {tone, age_group}
-    mood_keywords: list[str] = []
+    theme_bgm_item_id: Optional[str] = None
+    sfx_set_item_id: Optional[str] = None
+    ui_set_item_id: Optional[str] = None
+    character_voices: dict[str, VoiceProfile] = Field(default_factory=dict)
+    mood_keywords: list[str] = Field(default_factory=list)
 
 
 class ContentStructureExtractResponse(BaseModel):
