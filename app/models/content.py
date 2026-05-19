@@ -58,6 +58,11 @@ class Gender(str, Enum):
     UNKNOWN = "unknown"
 
 
+class RequiredCharsCondition(str, Enum):
+    AND = "and"   # 필수 캐릭터 전원 등장 시 발생
+    OR = "or"     # 필수 캐릭터 중 1명 이상 등장 시 발생
+
+
 # ── 오디오 ───────────────────────────────────────────
 
 class VoiceTone(str, Enum):
@@ -109,7 +114,9 @@ class CharacterStatic(BaseModel):
     base_image_url: Optional[str] = None
     race: str = "human"
     personality: str = ""
-    hidden: str = ""
+    job: str = ""           # 직업/역할
+    secret: str = ""        # 게임 중 드러날 수 있는 비밀
+    hidden: str = ""        # AI만 인지하는 내부 정보
     forbidden: str = ""
     appearance: str = ""
     face: str = ""
@@ -179,6 +186,8 @@ class Event(BaseModel):
     trigger_hint: str = ""
     priority: EventPriority = Field(default=EventPriority.메인)  # 0=긴급, 1=메인, 2=서브, 3=일상
     required_characters: list[str] = Field(default_factory=list)
+    required_chars_condition: RequiredCharsCondition = RequiredCharsCondition.AND  # and=전원, or=1명 이상
+    allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
 
 # ── 배경 ─────────────────────────────────────────────────────

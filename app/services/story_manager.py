@@ -73,6 +73,7 @@ class StoryManager:
                     "stage_summaries": [],
                     "result_summary": "",
                     "similarity": 0.0,
+                    "allow_repeat": bool(e.get("allow_repeat", False)),
                 }
                 for e in events
             },
@@ -205,6 +206,7 @@ class StoryManager:
             if event_id not in events_state:
                 events_state[event_id] = {
                     "stage": 0, "stage_summaries": [], "result_summary": "", "similarity": 0.0,
+                    "allow_repeat": False,
                 }
             ev = events_state[event_id]
             stage_delta = updates.get("stage_delta", 0)
@@ -215,15 +217,23 @@ class StoryManager:
                     ev["stage"] = new_stage
                     stage_advances.append((event_id, prev_stage, new_stage))
 
-                    if new_stage >= 1 and new_stage < 6 and event_id not in active_event_ids:
-                        active_event_ids.append(event_id)
-                    if new_stage == 6:
+                    if new_stage >= 1 and new_stage < 6:
+                        if event_id not in active_event_ids:
+                            active_event_ids.append(event_id)
+                        if event_id in possible_event_ids:
+                            possible_event_ids.remove(event_id)
+                    elif new_stage == 6:
                         if event_id in active_event_ids:
                             active_event_ids.remove(event_id)
-                        if event_id not in finished_event_ids:
-                            finished_event_ids.append(event_id)
-                    if event_id in possible_event_ids:
-                        possible_event_ids.remove(event_id)
+                        if event_id in possible_event_ids:
+                            possible_event_ids.remove(event_id)
+                        if ev.get("allow_repeat", False):
+                            ev["stage"] = 0
+                            if event_id not in possible_event_ids:
+                                possible_event_ids.append(event_id)
+                        else:
+                            if event_id not in finished_event_ids:
+                                finished_event_ids.append(event_id)
 
         # AI가 가능한 사건 목록을 제안한 경우
         for eid in state_changes.get("possible_event_ids", []):
