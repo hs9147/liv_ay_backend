@@ -64,8 +64,8 @@ class RequiredCharsCondition(str, Enum):
 
 
 class GameMode(str, Enum):
-    SYNC = "sync"    # 동기식: 모든 참가자가 동시에 풍게임 진행
-    ASYNC = "async"  # 비동기식: 자리에서 돌아가면서 턴제로 진행
+    SYNC = "sync"    # 실시간: 모든 참가자가 동시에 게임 진행
+    ASYNC = "async"  # 턴제: 자리에서 돌아가면서 순서대로 진행
 
 
 class TimeoutChange(str, Enum):
@@ -123,7 +123,7 @@ class AudioSettings(BaseModel):
 # ── 캐릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
-    """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부�, 분위기), 기본 이미지"""
+    """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부색, 분위기), 기본 이미지"""
     name: str
     gender: Gender
     age: Optional[int] = None
