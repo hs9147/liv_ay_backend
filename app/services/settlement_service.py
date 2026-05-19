@@ -117,8 +117,8 @@ class SettlementService:
 
         # contents_private 누적 통계 업데이트
         self.db.collection("contents_private").document(content_id).update({
-            "total_cash_consumed": priv_data.get("total_cash_consumed", 0) + cash_consumed,
-            "total_revenue_cash":  priv_data.get("total_revenue_cash", 0) + net_cash,
+            "total_coin_consumed": priv_data.get("total_coin_consumed", 0) + cash_consumed,
+            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + net_cash,
         })
 
         logger.info(f"Revenue distributed: {net_cash} cash to {author_uid} from {content_id}")
