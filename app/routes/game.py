@@ -95,14 +95,14 @@ async def chat_with_character(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 힌트 (5코인) ───────────────────────────────────────────────
+# ── 힌트 (1코인) ───────────────────────────────────────────────
 
 @router.post("/hint")
 async def get_hint(
     body: HintRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """선택지 힌트 요청 (5코인 자동 차감)"""
+    """선택지 힌트 요청 (1코인 자동 차감)"""
     try:
         return await get_game_service().request_hint(current_user.uid, body)
     except ValueError as e:
