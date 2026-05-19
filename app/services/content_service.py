@@ -5,6 +5,7 @@
 - 홈화면 노출 로직 (오늘의 기대작 / 최신 인기작)
 - 별점 평가
 - 키워드 검색 (제목/시놉시스 인메모리 필터)
+- 임시저장 슬롯 (content_save_slots 컬렉션)
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -627,3 +628,84 @@ class ContentService:
             "updated_at": now,
         })
         return False
+
+    # ── 임시저장 슬롯 ─────────────────────────────────────────
+
+    def save_draft_slot(
+        self,
+        author_uid: str,
+        data: dict,
+        slot_id: Optional[str] = None,
+    ) -> str:
+        """임시저장 슬롯에 초안 저장. slot_id가 없으면 새 슬롯을 생성합니다."""
+        now = _now()
+        slot_ref = None
+
+        if slot_id:
+            slot_ref = self.db.collection("content_save_slots").document(slot_id)
+            existing_slot = slot_ref.get()
+            if not existing_slot.exists or existing_slot.to_dict().get("author_uid") != author_uid:
+                slot_id = None
+                slot_ref = None
+
+        if slot_id is None:
+            user_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+            limits = _get_tier_limits(user_data)
+            existing_slots = (
+                self.db.collection("content_save_slots")
+                .where("author_uid", "==", author_uid)
+                .get()
+            )
+            if len(existing_slots) >= limits["save_slots"]:
+                raise ValueError(
+                    f"임시저장 슬롯 한도 초과 ({limits['save_slots']}개). "
+                    "기존 슬롯을 삭제한 후 다시 시도하세요."
+                )
+            slot_id = f"slot_{uuid.uuid4().hex[:12]}"
+            slot_ref = self.db.collection("content_save_slots").document(slot_id)
+
+        save_data = {
+            "slot_id": slot_id,
+            "author_uid": author_uid,
+            "title": data.get("title", ""),
+            "synopsis": data.get("synopsis", ""),
+            "context": data.get("context", ""),
+            "characters": data.get("characters", []),
+            "character_relationships": data.get("character_relationships", []),
+            "events": data.get("events", []),
+            "background": data.get("background"),
+            "is_adult": data.get("is_adult", False),
+            "updated_at": now,
+        }
+
+        existing = slot_ref.get()
+        if existing.exists:
+            save_data["created_at"] = existing.to_dict().get("created_at", now)
+            slot_ref.update(save_data)
+        else:
+            save_data["created_at"] = now
+            slot_ref.set(save_data)
+
+        logger.info(f"Draft slot saved: {slot_id} by {author_uid}")
+        return slot_id
+
+    def get_draft_slots(self, author_uid: str) -> list:
+        """사용자의 임시저장 슬롯 목록 조회 (최근 수정순)"""
+        docs = (
+            self.db.collection("content_save_slots")
+            .where("author_uid", "==", author_uid)
+            .order_by("updated_at", direction="DESCENDING")
+            .get()
+        )
+        return [doc.to_dict() for doc in docs]
+
+    def delete_draft_slot(self, author_uid: str, slot_id: str) -> None:
+        """임시저장 슬롯 삭제"""
+        slot_ref = self.db.collection("content_save_slots").document(slot_id)
+        slot = slot_ref.get()
+        if not slot.exists:
+            raise ValueError("슬롯을 찾을 수 없습니다.")
+        if slot.to_dict().get("author_uid") != author_uid:
+            raise PermissionError("본인의 슬롯만 삭제할 수 있습니다.")
+        slot_ref.delete()
+        logger.info(f"Draft slot deleted: {slot_id} by {author_uid}")
