@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum, IntEnum
 
 
-# ── Enum ──────────────────────────────────────────────
+# ── Enum ───────────────────────────────────────────────
 
 class EventPriority(IntEnum):
     긴급 = 0   # 스토리 핵심 사건
@@ -85,6 +85,12 @@ class VoiceProfile(BaseModel):
     speed:     float     = Field(default=1.0, ge=0.85, le=1.15)
 
 
+class CharacterVoice(BaseModel):
+    """AI 추출 시 생성되는 간략 음성 프로필 (pitch/speed 제외)."""
+    tone:      VoiceTone = VoiceTone.활발
+    age_group: AgeGroup  = AgeGroup.성인
+
+
 class AudioTrack(BaseModel):
     url:             str
     catalog_item_id: Optional[str] = None
@@ -97,10 +103,10 @@ class AudioSettings(BaseModel):
     sfx_overrides: dict[str, AudioTrack] = Field(default_factory=dict)  # sfx_event → override
 
 
-# ── 캐릭터 ───────────────────────────────────────────
+# ── 쪬릭터 ───────────────────────────────────────────
 
 class CharacterStatic(BaseModel):
-    """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
+    """쪬릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부톤, 분위기), 기본 이미지"""
     name: str
     gender: Gender
     age: Optional[int] = None
@@ -121,7 +127,7 @@ class CharacterStatic(BaseModel):
 
 
 class CharacterBehavioral(BaseModel):
-    """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
+    """쪬릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
     background: str = ""
     goals: str = ""
     plans: str = ""
@@ -133,7 +139,7 @@ class CharacterBehavioral(BaseModel):
 
 
 class CharacterDynamic(BaseModel):
-    """캐릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
+    """쪬릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
     region: str = ""
     place: str = ""
     outfit: str = ""
@@ -159,7 +165,7 @@ class Character(BaseModel):
     is_protagonist: bool = False
 
 
-# ── 인물관계 ──────────────────────────────────────────────
+# ── 인물관계 ───────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
     char_a: str
@@ -170,7 +176,7 @@ class CharacterRelationship(BaseModel):
     fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
 
 
-# ── 사건 ────────────────────────────────────────────────────
+# ── 사건 ─────────────────────────────────────────────────────────────
 
 class Event(BaseModel):
     event_id: str
@@ -181,7 +187,7 @@ class Event(BaseModel):
     required_characters: list[str] = Field(default_factory=list)
 
 
-# ── 배경 ─────────────────────────────────────────────────────
+# ── 배경 ─────────────────────────────────────────────────────────────
 
 class Background(BaseModel):
     era: Era
@@ -191,7 +197,7 @@ class Background(BaseModel):
     image_url: Optional[str] = None
 
 
-# ── 흥행 기대치 평가 ──────────────────────────────────────────
+# ── 흉행 기대치 평가 ────────────────────────────────────────────
 
 class EvalScore(BaseModel):
     """AI 평가 결과 — contents_private에 저장"""
@@ -204,7 +210,7 @@ class EvalScore(BaseModel):
     next_eval_allowed_at: Optional[datetime] = None
 
 
-# ── Firestore 문서 스키마 ────────────────────────────────────────────
+# ── Firestore 문서 스키마 ──────────────────────────────────────────────────────
 
 class ContentPublic(BaseModel):
     content_id: str
@@ -247,7 +253,7 @@ class ContentPrivate(BaseModel):
     updated_at: Optional[datetime] = None
 
 
-# ── Request / Response ────────────────────────────────────────────────
+# ── Request / Response ──────────────────────────────────────────────────────
 
 class CharacterCreateRequest(BaseModel):
     static: CharacterStatic
@@ -288,8 +294,8 @@ class AudioRecommendation(BaseModel):
     theme_bgm_item_id: Optional[str] = None     # BGM 세트 shop item_id
     sfx_set_item_id: Optional[str] = None        # 효과음 세트
     ui_set_item_id: Optional[str] = None         # UI 세트
-    character_voices: dict[str, str] = {}        # char_name → tone (energetic|cold|frail)
-    mood_keywords: list[str] = []                # 장르/분위기 키워드
+    character_voices: dict[str, CharacterVoice] = Field(default_factory=dict)  # char_name → {tone, age_group}
+    mood_keywords: list[str] = []
 
 
 class ContentStructureExtractResponse(BaseModel):
