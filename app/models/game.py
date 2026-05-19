@@ -1,7 +1,12 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
+
+
+class SessionType(str, Enum):
+    SINGLE = "single"
+    MULTI = "multi"
 
 
 class SceneStatus(str, Enum):
@@ -64,41 +69,62 @@ class Layer2State(BaseModel):
     session_started_at: Optional[datetime] = None
 
     # 등장인물 현재 상태
-    # { "캐릭터이름": { "purpose": str, "values": str,
-    #                   "emotion": {"희": int, "노": int, "애": int, "락": int},  # 각 0-100
-    #                   "relationships": {"캐릭터명": {"호의": int, "악의": int}},  # 각 0-100
-    #                   "revealed_secrets": list[str] } }
     char_states: dict = Field(default_factory=dict)
 
     # 세계 상태
     world_state: dict = Field(default_factory=lambda: {
         "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
         "current_place": "",
-        # { event_id: { "stage": 0-6, "stage_summaries": [], "result_summary": "", "similarity": 0.0 } }
         "events": {},
-        "active_event_ids": [],     # stage 1-5
-        "finished_event_ids": [],   # stage 6
-        "possible_event_ids": [],   # 다음으로 발생 가능한 사건 (stage 0)
+        "active_event_ids": [],
+        "finished_event_ids": [],
+        "possible_event_ids": [],
     })
 
     # 연속 선택 추적
     consecutive: dict = Field(default_factory=lambda: {
-        "last_type": None,        # "conservative" | "progressive" | None
+        "last_type": None,
         "count": 0,
-        "risk_modifier": 1.0,    # 보수적 연속: 1.5배 누적 (cap 3.0 → 리스크 최대 30%)
-        "change_modifier": 1.0,  # 진보적 연속: 0.85배 감소 (floor 0.34 → 변화 최솟값 ≈5)
+        "risk_modifier": 1.0,
+        "change_modifier": 1.0,
     })
+
+
+class PlayerAction(BaseModel):
+    """단일 플레이어의 행동 (싱글/멀티 공통)"""
+    uid: str
+    choice_id: Optional[int] = None
+    custom_text: Optional[str] = None
+    submitted_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class GameSession(BaseModel):
     """Firestore gameSessions/{uid}_{contentId}"""
     session_id: str
-    uid: str
+    session_type: SessionType = SessionType.SINGLE
+    uid: str = ""                              # backward compat — 기존 문서 읽기용
+    host_uid: str = ""                         # 세션 소유자
+    players: list[str] = Field(default_factory=list)          # 참여 플레이어 uid 목록
+    action_queue: list[PlayerAction] = Field(default_factory=list)  # 멀티 턴 큐
     content_id: str
     slot: int
     current_scene: Optional[GameScene] = None
     layer2_state: Layer2State = Field(default_factory=Layer2State)
     updated_at: Optional[datetime] = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def _sync_uid_players(cls, values: dict) -> dict:
+        """기존 uid-only Firestore 문서와 신규 players 필드를 양방향 동기화."""
+        uid = values.get('uid', '')
+        players = values.get('players') or []
+        if uid and not players:
+            values['players'] = [uid]
+        if players and not uid:
+            values['uid'] = players[0]
+        if not values.get('host_uid'):
+            values['host_uid'] = players[0] if players else uid
+        return values
 
 
 # ── Request / Response ────────────────────────────────────
