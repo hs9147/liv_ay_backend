@@ -75,6 +75,11 @@ class TimeoutChange(str, Enum):
     DRASTIC = "drastic"    # 급격: 큰 상태 변화
 
 
+class CharacterSelection(str, Enum):
+    PLAYER = "player"  # 플레이어가 선택
+    RANDOM = "random"  # 랜덤 배정
+
+
 # ── 오디오 ───────────────────────────────────────────
 
 class VoiceTone(str, Enum):
@@ -143,6 +148,8 @@ class CharacterStatic(BaseModel):
     atmosphere: str = ""
     speech_style: str = ""
     voice_profile: Optional["VoiceProfile"] = None
+    required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
+    is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부
 
 
 class CharacterBehavioral(BaseModel):
@@ -273,9 +280,14 @@ class ContentPrivate(BaseModel):
     audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
     max_players: int = 1
     game_mode: str = "sync"
-    turn_time_limit: int = 0
+    turn_time_limit: int = 0    # 실시간: 0~1440분(24시간), 턴제: 1~60분
     timeout_change: str = "none"
     game_rules: str = ""
+    allow_late_join: bool = False
+    party_size_limit: int = 1   # 1=개인플레이, 2~5=파티 허용
+    allow_party_change: bool = False
+    character_selection: str = "player"  # player | random
+    character_selection_public: bool = True
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -306,11 +318,16 @@ class ContentCreateRequest(BaseModel):
     is_adult: bool = False
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
-    max_players: int = Field(default=1, ge=1, le=8)
+    max_players: int = Field(default=1, ge=1, le=10)
     game_mode: GameMode = GameMode.SYNC
-    turn_time_limit: int = Field(default=0, ge=0, le=60)
+    turn_time_limit: int = Field(default=0, ge=0, le=1440)  # 실시간 0~1440분, 턴제 1~60분
     timeout_change: TimeoutChange = TimeoutChange.NONE
     game_rules: str = Field(default="", max_length=300)
+    allow_late_join: bool = False
+    party_size_limit: int = Field(default=1, ge=1, le=5)
+    allow_party_change: bool = False
+    character_selection: CharacterSelection = CharacterSelection.PLAYER
+    character_selection_public: bool = True
 
 
 class ContentStructureExtractRequest(BaseModel):
@@ -348,11 +365,16 @@ class ContentUpdateRequest(BaseModel):
     background: Optional[BackgroundCreateRequest] = None
     character_relationships: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
-    max_players: Optional[int] = Field(default=None, ge=1, le=8)
+    max_players: Optional[int] = Field(default=None, ge=1, le=10)
     game_mode: Optional[GameMode] = None
-    turn_time_limit: Optional[int] = Field(default=None, ge=0, le=60)
+    turn_time_limit: Optional[int] = Field(default=None, ge=0, le=1440)
     timeout_change: Optional[TimeoutChange] = None
     game_rules: Optional[str] = Field(default=None, max_length=300)
+    allow_late_join: Optional[bool] = None
+    party_size_limit: Optional[int] = Field(default=None, ge=1, le=5)
+    allow_party_change: Optional[bool] = None
+    character_selection: Optional[CharacterSelection] = None
+    character_selection_public: Optional[bool] = None
 
 
 class ContentSummary(BaseModel):
@@ -391,6 +413,11 @@ class ContentDetail(BaseModel):
     turn_time_limit: int = 0
     timeout_change: str = "none"
     game_rules: str = ""
+    allow_late_join: bool = False
+    party_size_limit: int = 1
+    allow_party_change: bool = False
+    character_selection: str = "player"
+    character_selection_public: bool = True
 
 
 class EvalResponse(BaseModel):
