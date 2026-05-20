@@ -520,7 +520,10 @@ class GameService:
         priv = self._content_priv_ref(content_id).get()
         if not priv.exists:
             raise ValueError("Content data not found")
-        return pub_data, priv.to_dict()
+        priv_data = priv.to_dict()
+        from app.services.content_service import _download_context_from_storage
+        priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        return pub_data, priv_data
 
     def _build_memory_summary(self, layer2_state: dict) -> str:
         """규칙 기반 메모리 요약. AI 호출 없음."""

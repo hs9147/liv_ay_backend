@@ -134,13 +134,8 @@ class ContextBuilder:
         rag_chunks: list[dict] | None = None,
     ) -> str:
         if rag_chunks is not None:
-            world_text = "\n".join(c["text"] for c in rag_chunks if c.get("type") == "world")
-            retrieved_event_ids: set[str] = set()
-            for c in rag_chunks:
-                if c.get("type") == "event":
-                    eid = c.get("event_id") or (c.get("id", "").replace("event_", "") if c.get("id", "").startswith("event_") else None)
-                    if eid:
-                        retrieved_event_ids.add(eid)
+            world_text = context
+            retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
             events_to_use = [e for e in events if e.get("event_id") in retrieved_event_ids] or events
         else:
             world_text = context
