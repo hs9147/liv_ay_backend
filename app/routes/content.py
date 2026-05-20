@@ -259,7 +259,7 @@ async def update_content(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 수정 (퍼블리시 전에만). context/events 변경 시 RAG 재인덱싱."""
+    """콘텐츠 수정. context/events 변경 시 RAG 재인덱싱. 퍼블리시된 콘텐츠 수정 시 임시저장 상태로 변경."""
     svc = get_content_service()
     try:
         svc.update_content(current_user.uid, content_id, body)
@@ -324,12 +324,43 @@ async def evaluate_content(
 @router.post("/{content_id}/publish")
 async def publish_content(
     content_id: str,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
     svc = get_content_service()
     try:
-        return svc.publish_content(content_id, current_user.uid)
+        result = svc.publish_content(content_id, current_user.uid)
+
+        # RAG 인덱싱 (Supabase vector DB)
+        db = get_db()
+        from app.services.rag_service import RagService
+        rag = RagService(db)
+
+        async def _index():
+            priv = db.collection("contents_private").document(content_id).get()
+            if priv.exists:
+                await rag.index_content(content_id, priv.to_dict())
+
+        background_tasks.add_task(_index)
+        return result
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── 언퍼블리시 ────────────────────────────────────────────
+
+@router.post("/{content_id}/unpublish")
+async def unpublish_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """퍼블리시된 콘텐츠를 임시저장 상태로 변경"""
+    svc = get_content_service()
+    try:
+        return svc.unpublish_content(content_id, current_user.uid)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
