@@ -125,7 +125,7 @@ async def stream_room(
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         def on_snapshot(doc_snapshot, changes, read_time):
             for doc in doc_snapshot:

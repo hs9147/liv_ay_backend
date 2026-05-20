@@ -22,11 +22,61 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.story_manager import StoryManager
+from app.services.story_manager import StoryManager, STAGE_NAMES
 
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "multiInstances"
+
+
+def _build_memory_summary(layer2_state: dict) -> str:
+    """규칙 기반 메모리 요약 (game_service._build_memory_summary와 동일 로직)."""
+    parts: list[str] = []
+
+    char_states = layer2_state.get("char_states", {})
+    rel_changes: list[str] = []
+    for name, state in char_states.items():
+        for other, val in state.get("relationships", {}).items():
+            if isinstance(val, dict):
+                favor = val.get("호의", 50)
+                hostility = val.get("악의", 0)
+                if favor != 50 or hostility != 0:
+                    rel_changes.append(f"{name}↔{other}: 호의{favor}, 악의{hostility}")
+    if rel_changes:
+        parts.append("관계변화: " + " / ".join(rel_changes[:5]))
+
+    world_state = layer2_state.get("world_state", {})
+    events_state = world_state.get("events", {})
+    active_ids = world_state.get("active_event_ids", [])
+    if active_ids and events_state:
+        active_strs = []
+        for eid in active_ids[:3]:
+            stage = events_state.get(eid, {}).get("stage", 0)
+            stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+            active_strs.append(f"{eid}({stage_name})")
+        if active_strs:
+            parts.append("진행중 사건: " + ", ".join(active_strs))
+    else:
+        event_progress = world_state.get("event_progress", {})
+        event_flags = world_state.get("event_flags", {})
+        active_events: list[str] = []
+        for eid, progress in event_progress.items():
+            if not event_flags.get(eid, False) and progress > 0:
+                active_events.append(f"{eid}(진행{progress}단계)")
+        if active_events:
+            parts.append("진행중 사건: " + ", ".join(active_events[:3]))
+
+    history = layer2_state.get("choices_history", [])
+    recent = history[-2:] if len(history) >= 2 else history
+    turn_lines: list[str] = []
+    for h in recent:
+        situation = str(h.get("situation", ""))[:40]
+        action = str(h.get("user_action", ""))[:30]
+        turn_lines.append(f"[{h.get('turn')}턴] {situation} → {action}")
+    if turn_lines:
+        parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
+
+    return "\n".join(parts)
 _CHAT_COLLECTION = "instanceChats"
 
 
@@ -451,6 +501,7 @@ class PartyService:
                 await self._generate_party_scene(
                     instance_id=instance_id,
                     party_id=party_id,
+                    content_id=room.content_id,
                     pub_data=pub_data,
                     priv_data=priv_data,
                     layer2_state=layer2_state,
@@ -472,6 +523,7 @@ class PartyService:
         self,
         instance_id: str,
         party_id: str,
+        content_id: str,
         pub_data: dict,
         priv_data: dict,
         layer2_state: dict,
@@ -500,16 +552,14 @@ class PartyService:
         completed_event_ids = set(world_state.get("finished_event_ids", []))
 
         rag_chunks = await rag_service.retrieve_relevant(
-            content_id=pub_data.get("content_id", ""),
+            content_id=content_id,
             query_text=query_text,
             completed_event_ids=completed_event_ids,
         )
 
         memory_summary = None
         if not is_first:
-            from app.services.game_service import GameService
-            svc = GameService(self.db)
-            summary = svc._build_memory_summary(layer2_state)
+            summary = _build_memory_summary(layer2_state)
             if summary.strip():
                 memory_summary = summary
 
@@ -649,6 +699,7 @@ class PartyService:
             result = await self._generate_party_scene(
                 instance_id=instance_id,
                 party_id=party_id,
+                content_id=room.content_id,
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2_state,
@@ -799,6 +850,7 @@ class PartyService:
             await self._generate_party_scene(
                 instance_id=instance_id,
                 party_id=party_id,
+                content_id=room.content_id,
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2_state,
