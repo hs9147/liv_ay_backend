@@ -319,8 +319,6 @@ class ContentService:
         pub_data = pub.to_dict()
         if pub_data["author_uid"] != author_uid:
             raise PermissionError("Not your content")
-        if pub_data.get("is_published"):
-            raise ValueError("Cannot edit published content")
 
         now = _now()
         pub_updates = {"updated_at": now}
@@ -357,6 +355,11 @@ class ContentService:
             priv_updates["turn_time_limit"] = req.turn_time_limit
         if req.timeout_change is not None:
             priv_updates["timeout_change"] = req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change
+
+        # If content is published and there are actual changes, revert to unpublished
+        if pub_data.get("is_published") and (len(pub_updates) > 1 or len(priv_updates) > 1):
+            pub_updates["is_published"] = False
+            pub_updates["unpublished_at"] = now
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)
@@ -405,6 +408,26 @@ class ContentService:
             "content_id": content_id,
             "published_at": now.isoformat(),
         }
+
+    # ── 언퍼블리시 ────────────────────────────────────────────
+    def unpublish_content(self, content_id: str, uid: str) -> dict:
+        pub_ref = self._pub_ref(content_id)
+        doc = pub_ref.get()
+        if not doc.exists:
+            raise ValueError("Content not found")
+        data = doc.to_dict()
+        if data.get("author_uid") != uid:
+            raise PermissionError("Not the content author")
+        if not data.get("is_published"):
+            return {"message": "이미 임시저장 상태입니다.", "content_id": content_id}
+        now = _now()
+        pub_ref.update({
+            "is_published": False,
+            "unpublished_at": now,
+            "updated_at": now,
+        })
+        logger.info(f"Content unpublished: {content_id} by {uid}")
+        return {"message": "임시저장 상태로 변경되었습니다.", "content_id": content_id}
 
     # ── 흥행 기대치 평가 ────────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
@@ -649,6 +672,22 @@ class ContentService:
 
     # ── 임시저장 슬롯 ─────────────────────────────────────────
 
+    def _upload_context_to_storage(self, author_uid: str, slot_id: str, context: str) -> str:
+        """GCS에 context 텍스트를 업로드하고 GCS URL을 반환합니다."""
+        try:
+            from google.cloud import storage
+            from app.core.config import get_settings
+            bucket_name = get_settings().gcs_bucket_name
+            client = storage.Client()
+            bucket = client.bucket(bucket_name)
+            path = f"draft_slots/{author_uid}/{slot_id}/context.txt"
+            blob = bucket.blob(path)
+            blob.upload_from_string(context, content_type="text/plain; charset=utf-8")
+            return f"gs://{bucket_name}/{path}"
+        except Exception as e:
+            logger.warning(f"GCS context upload failed for slot {slot_id}: {e}")
+            return ""
+
     def save_draft_slot(
         self,
         author_uid: str,
@@ -682,12 +721,15 @@ class ContentService:
             slot_id = f"slot_{uuid.uuid4().hex[:12]}"
             slot_ref = self.db.collection("content_save_slots").document(slot_id)
 
+        context = data.get("context", "")
+        context_storage_url = self._upload_context_to_storage(author_uid, slot_id, context) if context else None
+
         save_data = {
             "slot_id": slot_id,
             "author_uid": author_uid,
             "title": data.get("title", ""),
             "synopsis": data.get("synopsis", ""),
-            "context": data.get("context", ""),
+            "context_storage_url": context_storage_url,
             "characters": data.get("characters", []),
             "character_relationships": data.get("character_relationships", []),
             "events": data.get("events", []),

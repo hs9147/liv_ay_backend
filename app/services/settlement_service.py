@@ -8,7 +8,7 @@
 """
 import uuid
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from google.cloud.firestore import Client
@@ -258,6 +258,7 @@ class SettlementService:
         cashable = 0
         excluded = 0
 
+        cutoff = _now() - timedelta(days=14)
         for r in records:
             d = r.to_dict()
             if d.get("is_excluded"):
@@ -266,7 +267,14 @@ class SettlementService:
                 earned = d.get("revenue_coin", 0)
                 total += earned
                 if d.get("coin_type") == "paid":
-                    cashable += earned
+                    created_at = d.get("created_at")
+                    if created_at is not None:
+                        if hasattr(created_at, 'replace'):
+                            ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+                        else:
+                            ts = created_at
+                        if ts <= cutoff:
+                            cashable += earned
 
         # 이미 현금화한 코인 제외
         cashout_docs = (
