@@ -1,0 +1,144 @@
+"""멀티플레이 채팅 서비스 — 파티 채팅 + 1:1 DM"""
+import uuid
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from google.cloud.firestore import Client
+
+logger = logging.getLogger(__name__)
+
+_COLLECTION = "multiInstances"
+_CHAT_SUB = "messages"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ChatService:
+    def __init__(self, db: Client):
+        self.db = db
+
+    def _room_ref(self, instance_id: str):
+        return self.db.collection(_COLLECTION).document(instance_id)
+
+    def _messages_ref(self, instance_id: str):
+        return self._room_ref(instance_id).collection(_CHAT_SUB)
+
+    def _get_room_data(self, instance_id: str) -> dict:
+        doc = self._room_ref(instance_id).get()
+        if not doc.exists:
+            raise ValueError("Room not found")
+        return doc.to_dict()
+
+    # ── 파티 채팅 ─────────────────────────────────────────────
+
+    def send_party_message(
+        self, uid: str, instance_id: str, party_id: str, content: str
+    ) -> dict:
+        room = self._get_room_data(instance_id)
+        parties = room.get("parties", {})
+        if party_id not in parties:
+            raise ValueError("Party not found")
+        members = parties[party_id].get("members", {})
+        if uid not in members:
+            raise PermissionError("Not in this party")
+
+        room_players = room.get("room_players", {})
+        nickname = room_players.get(uid, {}).get("nickname", uid[:8])
+
+        msg_id = str(uuid.uuid4())[:12]
+        now = _now()
+        msg = {
+            "message_id": msg_id,
+            "sender_uid": uid,
+            "sender_nickname": nickname,
+            "content": content,
+            "type": "party",
+            "party_id": party_id,
+            "target_uid": None,
+            "sent_at": now,
+        }
+        self._messages_ref(instance_id).document(msg_id).set(msg)
+        self._room_ref(instance_id).update({"updated_at": now})
+        return msg
+
+    def get_party_messages(
+        self, uid: str, instance_id: str, party_id: str,
+        limit: int = 50, before_id: Optional[str] = None
+    ) -> list[dict]:
+        room = self._get_room_data(instance_id)
+        parties = room.get("parties", {})
+        if party_id not in parties:
+            raise ValueError("Party not found")
+        members = parties[party_id].get("members", {})
+        if uid not in members:
+            raise PermissionError("Not in this party")
+
+        query = (
+            self._messages_ref(instance_id)
+            .where("type", "==", "party")
+            .where("party_id", "==", party_id)
+            .order_by("sent_at", direction="DESCENDING")
+        )
+        if before_id:
+            cursor_doc = self._messages_ref(instance_id).document(before_id).get()
+            if cursor_doc.exists:
+                query = query.start_after(cursor_doc)
+
+        docs = query.limit(limit).get()
+        return [d.to_dict() for d in reversed(list(docs))]
+
+    # ── 1:1 DM ───────────────────────────────────────────────
+
+    def send_dm(
+        self, uid: str, instance_id: str, target_uid: str, content: str
+    ) -> dict:
+        room = self._get_room_data(instance_id)
+        room_players = room.get("room_players", {})
+        if uid not in room_players:
+            raise PermissionError("Not in this room")
+        if target_uid not in room_players:
+            raise ValueError("Target not in this room")
+
+        nickname = room_players.get(uid, {}).get("nickname", uid[:8])
+        msg_id = str(uuid.uuid4())[:12]
+        now = _now()
+        msg = {
+            "message_id": msg_id,
+            "sender_uid": uid,
+            "sender_nickname": nickname,
+            "content": content,
+            "type": "dm",
+            "party_id": None,
+            "target_uid": target_uid,
+            "sent_at": now,
+        }
+        self._messages_ref(instance_id).document(msg_id).set(msg)
+        self._room_ref(instance_id).update({"updated_at": now})
+        return msg
+
+    def get_dm_messages(
+        self, uid: str, instance_id: str, target_uid: str,
+        limit: int = 50, before_id: Optional[str] = None
+    ) -> list[dict]:
+        room = self._get_room_data(instance_id)
+        if uid not in room.get("room_players", {}):
+            raise PermissionError("Not in this room")
+
+        # Firestore에서 두 방향 쿼리 후 합산
+        def _query(sender: str, receiver: str):
+            q = (
+                self._messages_ref(instance_id)
+                .where("type", "==", "dm")
+                .where("sender_uid", "==", sender)
+                .where("target_uid", "==", receiver)
+                .order_by("sent_at", direction="DESCENDING")
+                .limit(limit)
+            )
+            return [d.to_dict() for d in q.get()]
+
+        msgs = _query(uid, target_uid) + _query(target_uid, uid)
+        msgs.sort(key=lambda m: m.get("sent_at") or datetime.min.replace(tzinfo=timezone.utc))
+        return msgs[-limit:]
