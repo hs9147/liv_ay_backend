@@ -64,8 +64,8 @@ class RequiredCharsCondition(str, Enum):
 
 
 class GameMode(str, Enum):
-    SYNC = "sync"    # 실시간: 모든 참가자가 동시에 게임 진행
-    ASYNC = "async"  # 턴제: 자리에서 돌아가면서 순서대로 진행
+    SYNC = "sync"    # 동기식/턴제: 전원 입력 후 AI 일괄 처리
+    ASYNC = "async"  # 비동기식/실시간: 제출 순서대로 즉시 처리
 
 
 class TimeoutChange(str, Enum):

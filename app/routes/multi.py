@@ -1,0 +1,348 @@
+"""멀티플레이 라우터 — Room + Party + 투표 + 채팅 + SSE 스트림"""
+import asyncio
+import json
+import logging
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+
+from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.firebase import get_db
+from app.models.party import (
+    RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
+    VoteRespondRequest, VoteResponse,
+)
+from app.services.party_service import PartyService
+from app.services.chat_service import ChatService
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/multi", tags=["multi"])
+
+
+def get_party_service() -> PartyService:
+    return PartyService(get_db())
+
+
+def get_chat_service() -> ChatService:
+    return ChatService(get_db())
+
+
+def _handle(fn):
+    """공통 예외 처리 헬퍼"""
+    try:
+        return fn()
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Room ──────────────────────────────────────────────────────
+
+@router.post("/room/create")
+async def create_room(
+    req: RoomCreateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.create_room(current_user.uid, req))
+
+
+@router.get("/room/content/{content_id}")
+async def list_public_rooms(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return {"rooms": svc.get_rooms_by_content(content_id)}
+
+
+@router.get("/room/{instance_id}")
+async def get_room(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.get_room(instance_id))
+
+
+@router.post("/room/join/code/{room_code}")
+async def join_room_by_code(
+    room_code: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.join_room_by_code(current_user.uid, room_code.upper()))
+
+
+@router.post("/room/{instance_id}/join")
+async def join_room_by_id(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.join_room_by_id(current_user.uid, instance_id))
+
+
+@router.post("/room/{instance_id}/start")
+async def start_game(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    try:
+        return await svc.start_game(current_user.uid, instance_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── SSE 스트림 ────────────────────────────────────────────────
+
+@router.get("/room/{instance_id}/stream")
+async def stream_room(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    Room 상태 변경을 SSE로 push.
+    Firestore 문서 변경 감지 → data: {json} 형식으로 전송.
+    """
+    db = get_db()
+    room_ref = db.collection("multiInstances").document(instance_id)
+
+    # 방 존재 및 접근권 확인
+    doc = room_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Room not found")
+    room_data = doc.to_dict()
+    uid = current_user.uid
+    if uid not in room_data.get("room_players", {}):
+        raise HTTPException(status_code=403, detail="Not in this room")
+
+    async def event_generator():
+        queue: asyncio.Queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def on_snapshot(doc_snapshot, changes, read_time):
+            for doc in doc_snapshot:
+                data = doc.to_dict()
+                # datetime 직렬화
+                serialized = _serialize(data)
+                loop.call_soon_threadsafe(queue.put_nowait, serialized)
+
+        unsubscribe = room_ref.on_snapshot(on_snapshot)
+        try:
+            while True:
+                try:
+                    data = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            unsubscribe()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _serialize(obj):
+    """Firestore 응답의 datetime 등을 JSON 직렬화 가능한 형태로 변환"""
+    from datetime import datetime
+    if isinstance(obj, dict):
+        return {k: _serialize(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_serialize(v) for v in obj]
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    return obj
+
+
+# ── Party ─────────────────────────────────────────────────────
+
+@router.post("/{instance_id}/party/create")
+async def create_party(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.create_party(current_user.uid, instance_id))
+
+
+@router.post("/{instance_id}/party/{party_id}/join")
+async def request_join_party(
+    instance_id: str,
+    party_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.request_join_party(current_user.uid, instance_id, party_id))
+
+
+@router.post("/{instance_id}/party/{party_id}/leave")
+async def leave_party(
+    instance_id: str,
+    party_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.leave_party(current_user.uid, instance_id, party_id))
+
+
+@router.post("/{instance_id}/party/{party_id}/solo")
+async def toggle_solo(
+    instance_id: str,
+    party_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.toggle_solo(current_user.uid, instance_id, party_id))
+
+
+@router.post("/{instance_id}/party/{party_id}/character")
+async def select_character(
+    instance_id: str,
+    party_id: str,
+    req: CharacterSelectRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.select_character(
+        current_user.uid, instance_id, party_id, req.character_id
+    ))
+
+
+# ── Vote ──────────────────────────────────────────────────────
+
+@router.post("/{instance_id}/party/{party_id}/vote/expel/{target_uid}")
+async def propose_expel(
+    instance_id: str,
+    party_id: str,
+    target_uid: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.propose_expel(
+        current_user.uid, target_uid, instance_id, party_id
+    ))
+
+
+@router.post("/{instance_id}/party/{party_id}/vote/{vote_id}")
+async def respond_to_vote(
+    instance_id: str,
+    party_id: str,
+    vote_id: str,
+    req: VoteRespondRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.respond_to_vote(
+        current_user.uid, instance_id, party_id, vote_id, req.response
+    ))
+
+
+# ── Game Action ───────────────────────────────────────────────
+
+@router.post("/{instance_id}/party/{party_id}/next")
+async def submit_action(
+    instance_id: str,
+    party_id: str,
+    req: ActionSubmitRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    try:
+        return await svc.submit_action(current_user.uid, instance_id, party_id, req)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{instance_id}/party/{party_id}/timeout")
+async def process_timeout(
+    instance_id: str,
+    party_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    try:
+        return await svc.process_timeout(current_user.uid, instance_id, party_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Chat ──────────────────────────────────────────────────────
+
+@router.post("/{instance_id}/party/{party_id}/chat")
+async def send_party_chat(
+    instance_id: str,
+    party_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    content = body.get("content", "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Content is required")
+    return _handle(lambda: chat.send_party_message(
+        current_user.uid, instance_id, party_id, content
+    ))
+
+
+@router.get("/{instance_id}/party/{party_id}/chat")
+async def get_party_chat(
+    instance_id: str,
+    party_id: str,
+    limit: int = 50,
+    before_id: Optional[str] = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    return _handle(lambda: {
+        "messages": chat.get_party_messages(
+            current_user.uid, instance_id, party_id, limit=limit, before_id=before_id
+        )
+    })
+
+
+@router.post("/{instance_id}/dm")
+async def send_dm(
+    instance_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    target_uid = body.get("target_uid", "")
+    content = body.get("content", "").strip()
+    if not target_uid or not content:
+        raise HTTPException(status_code=400, detail="target_uid and content are required")
+    return _handle(lambda: chat.send_dm(
+        current_user.uid, instance_id, target_uid, content
+    ))
+
+
+@router.get("/{instance_id}/dm/{target_uid}")
+async def get_dm(
+    instance_id: str,
+    target_uid: str,
+    limit: int = 50,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    return _handle(lambda: {
+        "messages": chat.get_dm_messages(
+            current_user.uid, instance_id, target_uid, limit=limit
+        )
+    })
