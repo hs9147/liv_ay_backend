@@ -34,7 +34,7 @@ SYSTEM_PROMPT = """
 - job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 채웁니다.
 - secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
 - voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
-- voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/노인 중 하나를 선택합니다.
+- voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/고령 중 하나를 선택합니다.
 - mood_keywords는 작품 장르·분위기를 나타내는 한국어 키워드 3개 이내입니다 (예: 로맨스, 학교, 판타지, 어둠, 스릴러).
 - 반드시 JSON만 반환하세요.
 """
@@ -114,7 +114,7 @@ USER_PROMPT_TEMPLATE = """
     "캐릭터이름": "활발|냉정|다정|병약|차분|거침|고상|신비"
   }},
   "character_voice_age_groups": {{
-    "캐릭터이름": "소년|청년|성인|노인"
+    "캐릭터이름": "소년|청년|성인|고령"
   }},
   "mood_keywords": ["로맨스", "학교"],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
@@ -206,6 +206,8 @@ class ContentStructureExtractService:
         characters = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
+        valid_ages = {"소년", "청년", "성인", "고령"}
+        raw_ages = self._as_dict(data.get("character_voice_age_groups"))
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
             static = self._as_dict(item.get("static") or item.get("external"))
@@ -217,6 +219,9 @@ class ContentStructureExtractService:
             seen_names.add(name)
 
             age = self._optional_int(static.get("age"))
+            age_group = str(raw_ages.get(name, "성인"))
+            if age_group not in valid_ages:
+                age_group = "성인"
             characters.append({
                 "static": {
                     "name": name[:40],
@@ -236,6 +241,7 @@ class ContentStructureExtractService:
                     "skin_tone": str(static.get("skin_tone") or "")[:120],
                     "atmosphere": str(static.get("atmosphere") or "")[:300],
                     "speech_style": str(static.get("speech_style") or "")[:200],
+                    "age_group": age_group,
                     "base_image_url": None,
                 },
                 "behavioral": {
@@ -346,17 +352,13 @@ class ContentStructureExtractService:
             str(k)[:30] for k in self._as_list(raw_data.get("mood_keywords"))
         ][:3]
         valid_tones = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
-        valid_ages = {"소년", "청년", "성인", "노인"}
         raw_tones = self._as_dict(raw_data.get("character_voice_tones"))
-        raw_ages = self._as_dict(raw_data.get("character_voice_age_groups"))
         char_voice_tones: dict[str, dict[str, str]] = {}
         for char in characters:
             name = char.get("static", {}).get("name", "")
             tone = str(raw_tones.get(name, "활발"))
-            age = str(raw_ages.get(name, "성인"))
             char_voice_tones[name] = {
                 "tone": tone if tone in valid_tones else "활발",
-                "age_group": age if age in valid_ages else "성인",
             }
 
         def _match(category: str) -> str | None:
@@ -378,7 +380,7 @@ class ContentStructureExtractService:
             "theme_bgm_item_id": _match("bgm_set"),
             "sfx_set_item_id": _match("sfx_set"),
             "ui_set_item_id": _match("ui_set"),
-            "character_voices": char_voice_tones,  # {name: {tone, age_group}}
+            "character_voices": char_voice_tones,  # {name: {tone}}
             "mood_keywords": mood_keywords,
         }
 
