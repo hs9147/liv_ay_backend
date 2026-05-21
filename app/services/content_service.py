@@ -12,7 +12,7 @@ from typing import Optional
 import uuid
 import logging
 
-from google.cloud.firestore import Client
+from google.cloud.firestore import Client, Increment
 
 from app.models.content import (
     ContentCreateRequest, ContentUpdateRequest,
@@ -40,6 +40,8 @@ def _get_tier_limits(user_data: dict) -> dict:
 # ── 상수 ─────────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
+CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
+PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
 EVAL_COOLDOWN_HOURS = 0 # 1시간 재평가 쿨다운 (테스트용 0시간)
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
@@ -383,6 +385,12 @@ class ContentService:
 
     # ── 수동 퍼블리시 ────────────────────────────────────────
     def publish_content(self, content_id: str, uid: str) -> dict:
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        grade_info = user_data.get("creator_grade") or {}
+        grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
+        if grade not in ("creator", "pro_creator"):
+            raise PermissionError("크리에이터 이상 등급만 공개 게시할 수 있습니다.")
+
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
@@ -465,8 +473,13 @@ class ContentService:
         next_eval = now + timedelta(hours=EVAL_COOLDOWN_HOURS)
         total = scores["total"]
 
-        is_published = total >= EVAL_MIN_PUBLISH
         is_featured = total >= EVAL_MIN_FEATURED
+        author_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+        author_grade_info = author_data.get("creator_grade") or {}
+        author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
+        is_creator = author_grade in ("creator", "pro_creator")
+        is_published = is_creator and total >= EVAL_MIN_PUBLISH
+        is_link_shareable = (not is_creator) and total >= EVAL_MIN_PUBLISH
 
         self._priv_ref(content_id).update({
             "eval_detail": {
@@ -477,11 +490,14 @@ class ContentService:
             "updated_at": now,
         })
 
-        pub_updates = {
+        pub_updates: dict = {
             "eval_score": total,
-            "is_published": is_published,
             "updated_at": now,
         }
+        if is_published:
+            pub_updates["is_published"] = True
+        if is_link_shareable:
+            pub_updates["is_link_shareable"] = True
 
         if is_featured:
             pub_updates["is_featured"] = True
@@ -497,9 +513,14 @@ class ContentService:
             except Exception as e:
                 logger.warning(f"Viral reward failed: {e}")
 
-        msg = "등록되었습니다." if is_published else f"점수 미달({total}점). 60점 이상 필요합니다."
         if is_featured:
             msg = "오늘의 기대작으로 등록되었습니다!"
+        elif is_published:
+            msg = "공개 등록되었습니다."
+        elif is_link_shareable:
+            msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
+        else:
+            msg = f"점수 미달({total}점). 60점 이상 필요합니다."
 
         logger.info(f"Content evaluated: {content_id}, score={total}")
         return EvalResponse(
@@ -516,6 +537,12 @@ class ContentService:
 
     # ── 별점 평가 ─────────────────────────────────────────────
     def rate_content(self, uid: str, content_id: str, score: int) -> dict:
+        pub_doc = self._pub_ref(content_id).get()
+        if not pub_doc.exists:
+            raise ValueError("Content not found")
+        if not pub_doc.to_dict().get("ratings_enabled", False):
+            raise ValueError("별점 기능이 활성화되지 않은 콘텐츠입니다.")
+
         review_ref = (
             self.db.collection("ratings")
             .document(content_id)
@@ -548,6 +575,56 @@ class ContentService:
         update_rating(self.db.transaction())
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
+
+    # ── 링크 공유 ─────────────────────────────────────────
+    def share_content(self, content_id: str, uid: str) -> dict:
+        pub_ref = self._pub_ref(content_id)
+        doc = pub_ref.get()
+        if not doc.exists:
+            raise ValueError("Content not found")
+        data = doc.to_dict()
+        if data.get("author_uid") != uid:
+            raise PermissionError("Not the content author")
+        now = _now()
+        pub_ref.update({"is_link_shareable": True, "updated_at": now})
+        logger.info(f"Content link-shared: {content_id} by {uid}")
+        return {"message": "링크 공유가 활성화되었습니다.", "content_id": content_id}
+
+    # ── 크리에이터 등급 현황 ────────────────────────────────
+    def get_creator_grade_status(self, uid: str) -> dict:
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        grade_info = user_data.get("creator_grade") or {}
+        grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
+        daily = user_data.get("daily_status") or {}
+        attendance = daily.get("total_attendance_days", 0)
+        contents = [c.to_dict() for c in self.db.collection("contents_public").where("author_uid", "==", uid).stream()]
+        best_eval = max((c.get("eval_score", 0) for c in contents), default=0)
+        best_unique = max((c.get("unique_user_count", 0) for c in contents), default=0)
+        if grade == "player":
+            return {
+                "grade": grade,
+                "next_grade": "creator",
+                "conditions": {
+                    "attendance_days": {"current": attendance, "required": CREATOR_CONDITIONS["attendance_days"], "met": attendance >= CREATOR_CONDITIONS["attendance_days"]},
+                    "eval_score_90": {"current": best_eval, "required": CREATOR_CONDITIONS["eval_score"], "met": best_eval >= CREATOR_CONDITIONS["eval_score"]},
+                    "unique_users_10": {"current": best_unique, "required": CREATOR_CONDITIONS["unique_users"], "met": best_unique >= CREATOR_CONDITIONS["unique_users"]},
+                },
+            }
+        if grade == "creator":
+            best_play = max((c.get("play_count", 0) for c in contents), default=0)
+            best_rating_count = max((c.get("rating_count", 0) for c in contents), default=0)
+            best_avg = max((c.get("avg_rating", 0.0) for c in contents), default=0.0)
+            return {
+                "grade": grade,
+                "next_grade": "pro_creator",
+                "conditions": {
+                    "play_count_100": {"current": best_play, "required": PRO_CREATOR_CONDITIONS["play_count"], "met": best_play >= PRO_CREATOR_CONDITIONS["play_count"]},
+                    "unique_users_30": {"current": best_unique, "required": PRO_CREATOR_CONDITIONS["unique_users"], "met": best_unique >= PRO_CREATOR_CONDITIONS["unique_users"]},
+                    "rating_count_15": {"current": best_rating_count, "required": PRO_CREATOR_CONDITIONS["rating_count"], "met": best_rating_count >= PRO_CREATOR_CONDITIONS["rating_count"]},
+                    "avg_rating_3_5": {"current": best_avg, "required": PRO_CREATOR_CONDITIONS["avg_rating"], "met": best_avg >= PRO_CREATOR_CONDITIONS["avg_rating"]},
+                },
+            }
+        return {"grade": grade, "next_grade": None, "conditions": {}}
 
     # ── 신고 ─────────────────────────────────────────────
     def report_content(self, uid: str, content_id: str, reason: str, description: str) -> dict:
@@ -769,3 +846,60 @@ class ContentService:
             raise PermissionError("본인의 슬롯만 삭제할 수 있습니다.")
         slot_ref.delete()
         logger.info(f"Draft slot deleted: {slot_id} by {author_uid}")
+
+
+# ── 크리에이터 등급 자동 승급 ────────────────────────────────────────
+
+def _update_content_rating_flags(uid: str, new_grade: str, db: Client, content_list: list, now: datetime) -> None:
+    """등급 승급 시 해당 유저의 공개 콘텐츠 rating 플래그 업데이트"""
+    for c in content_list:
+        cid = c.get("content_id")
+        if not cid or not c.get("is_published", False):
+            continue
+        updates: dict = {"updated_at": now}
+        if new_grade in ("creator", "pro_creator"):
+            updates["ratings_enabled"] = True
+        if new_grade == "pro_creator":
+            updates["ratings_public"] = True
+        db.collection("contents_public").document(cid).update(updates)
+
+
+def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
+    """조건 충족 시 크리에이터 등급 자동 승급. 승급된 새 등급 반환, 변화 없으면 None."""
+    user_ref = db.collection("users").document(uid)
+    user_data = user_ref.get().to_dict() or {}
+    grade_info = user_data.get("creator_grade") or {}
+    current_grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
+
+    if current_grade == "pro_creator":
+        return None
+
+    contents = [c.to_dict() for c in db.collection("contents_public").where("author_uid", "==", uid).stream()]
+
+    if current_grade == "player":
+        daily = user_data.get("daily_status") or {}
+        if daily.get("total_attendance_days", 0) < CREATOR_CONDITIONS["attendance_days"]:
+            return None
+        if not any(c.get("eval_score", 0) >= CREATOR_CONDITIONS["eval_score"] for c in contents):
+            return None
+        if not any(c.get("unique_user_count", 0) >= CREATOR_CONDITIONS["unique_users"] for c in contents):
+            return None
+        new_grade = "creator"
+    else:  # creator → pro_creator
+        if not any(c.get("play_count", 0) >= PRO_CREATOR_CONDITIONS["play_count"] for c in contents):
+            return None
+        if not any(c.get("unique_user_count", 0) >= PRO_CREATOR_CONDITIONS["unique_users"] for c in contents):
+            return None
+        if not any(
+            c.get("rating_count", 0) >= PRO_CREATOR_CONDITIONS["rating_count"] and
+            c.get("avg_rating", 0.0) >= PRO_CREATOR_CONDITIONS["avg_rating"]
+            for c in contents
+        ):
+            return None
+        new_grade = "pro_creator"
+
+    now = _now()
+    user_ref.update({"creator_grade": {"grade": new_grade, "updated_at": now}, "updated_at": now})
+    _update_content_rating_flags(uid, new_grade, db, contents, now)
+    logger.info(f"Creator grade upgraded: {uid} → {new_grade}")
+    return new_grade

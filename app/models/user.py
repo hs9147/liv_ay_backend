@@ -43,6 +43,7 @@ class DailyStatus(BaseModel):
     last_daily_coin: Optional[datetime] = None   # 마지막 일일코인 수령
     ad_watch_count: int = 0                       # 오늘 광고 시청 횟수
     last_ad_watch_date: Optional[str] = None      # YYYY-MM-DD
+    total_attendance_days: int = 0                # 누적 출석 일수
 
 
 class UserProfile(BaseModel):

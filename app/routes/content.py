@@ -9,7 +9,7 @@ from app.models.content import (
     ContentStructureExtractResponse, ContentDetail, ContentUpdateRequest,
     RatingRequest, ReportRequest,
 )
-from app.services.content_service import ContentService, _get_tier_limits
+from app.services.content_service import ContentService, _get_tier_limits, check_and_upgrade_creator_grade
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -306,12 +306,15 @@ async def delete_content(
 @router.post("/{content_id}/evaluate")
 async def evaluate_content(
     content_id: str,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """흥행 기대치 AI 평가 (60점+ 등록, 90점+ 기대작)"""
     svc = get_content_service()
     try:
-        return await svc.evaluate_content(current_user.uid, content_id)
+        result = await svc.evaluate_content(current_user.uid, content_id)
+        background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, get_db())
+        return result
     except ValueError as e:
         status = 429 if "not allowed" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
@@ -372,14 +375,36 @@ async def unpublish_content(
 @router.post("/rate")
 async def rate_content(
     body: RatingRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """별점 평가 (1~5점, 유저-콘텐츠당 1회)"""
     svc = get_content_service()
     try:
-        return svc.rate_content(current_user.uid, body.content_id, body.score)
+        result = svc.rate_content(current_user.uid, body.content_id, body.score)
+        author_uid = svc._pub_ref(body.content_id).get().to_dict().get("author_uid", "")
+        if author_uid:
+            background_tasks.add_task(check_and_upgrade_creator_grade, author_uid, get_db())
+        return result
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+
+
+# ── 링크 공유 ─────────────────────────────────────────────
+
+@router.post("/{content_id}/share")
+async def share_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """링크 공유 활성화 (모든 등급 사용 가능)"""
+    svc = get_content_service()
+    try:
+        return svc.share_content(content_id, current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ── 신고 ──────────────────────────────────────────────

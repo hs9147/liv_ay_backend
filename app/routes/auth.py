@@ -244,3 +244,29 @@ async def cancel_withdraw(
         return svc.cancel_withdraw(current_user.uid)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/creator-status")
+async def get_creator_status(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """크리에이터 등급 현황 및 승급 조건 진행도"""
+    from app.services.content_service import ContentService
+    svc = ContentService(get_db())
+    return svc.get_creator_grade_status(current_user.uid)
+
+
+@router.post("/claim-monthly-gem")
+async def claim_monthly_gem(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """프로 구독 월정액 60보석 수령"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_monthly_gem(current_user.uid)
+        return {
+            "message": f"60보석이 지급되었습니다.",
+            "gem_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
