@@ -248,7 +248,7 @@ class Character(BaseModel):
 class CharacterRelationship(BaseModel):
     char_a: str
     char_b: str
-    affection: int = Field(default=50, ge=0, le=100)   # 호의 (0-100)
+    affection: int = Field(default=0, ge=0, le=100)    # 호의 (0-100)
     hostility: int = Field(default=0, ge=0, le=100)    # 악의 (0-100)
     trust: int = Field(default=0, ge=0, le=100)        # 신뢰 (0-100)
     fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)

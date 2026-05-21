@@ -107,7 +107,7 @@ class StoryManager:
                 "values": behavioral.get("values") or dynamic.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "relationships": {
-                    other: {"호의": 50, "악의": 0, "신뢰": 0, "두려움": 0}
+                    other: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
                     for other in names if other != name
                 },
                 "revealed_secrets": [],
@@ -117,7 +117,7 @@ class StoryManager:
             for rel in character_relationships:
                 char_a = rel.get("char_a", "")
                 char_b = rel.get("char_b", "")
-                affection = rel.get("affection", rel.get("favor", 50))
+                affection = rel.get("affection", rel.get("favor", 0))
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
                 fear = rel.get("fear", 0)
@@ -298,15 +298,15 @@ class StoryManager:
                 if isinstance(rels, (int, float)):
                     rels = {}
                 for other_name, delta in rel_delta.items():
-                    current = rels.get(other_name, {"호의": 50, "악의": 0, "신뢰": 0, "두려움": 0})
+                    current = rels.get(other_name, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
                     if isinstance(current, (int, float)):
-                        current = {"호의": max(0, min(100, 50 + int(current))), "악의": 0, "신뢰": 0, "두려움": 0}
+                        current = {"호의": max(0, min(100, int(current))), "악의": 0, "신뢰": 0, "두려움": 0}
                     if isinstance(delta, dict):
-                        for key, default in [("호의", 50), ("악의", 0), ("신뢰", 0), ("두려움", 0)]:
+                        for key, default in [("호의", 0), ("악의", 0), ("신뢰", 0), ("두려움", 0)]:
                             if key in delta:
                                 current[key] = max(0, min(100, current.get(key, default) + delta[key]))
                     else:
-                        current["호의"] = max(0, min(100, current.get("호의", 50) + int(delta)))
+                        current["호의"] = max(0, min(100, current.get("호의", 0) + int(delta)))
                     rels[other_name] = current
                 state["relationships"] = rels
 
