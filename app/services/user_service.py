@@ -177,6 +177,8 @@ class UserService:
             "creator_grade": grade.get("grade", "player"),
             "coin": credits.get("coin", 0),
             "gem": credits.get("gem", 0),
+            "next_gem_grant": sub.get("next_gem_grant").isoformat()
+                if isinstance(sub.get("next_gem_grant"), datetime) else None,
             "ad_no_expiry": ad_no_expiry.isoformat()
                 if isinstance(ad_no_expiry, datetime) else None,
             "ad_watch_count": daily.get("ad_watch_count", 0),

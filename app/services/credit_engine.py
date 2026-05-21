@@ -9,7 +9,7 @@ from typing import Optional
 import uuid
 import logging
 
-from google.cloud.firestore import Client, DocumentReference, Transaction as FSTransaction
+from google.cloud.firestore import Client, DocumentReference, Transaction as FSTransaction, Increment
 from google.cloud import firestore
 
 from app.models.transaction import TransactionType, CurrencyType
@@ -92,6 +92,7 @@ class CreditEngine:
             transaction.update(user_ref, {
                 "credits.coin": new_balance,
                 "daily_status.last_daily_coin": now,
+                "daily_status.total_attendance_days": Increment(1),
                 "updated_at": now,
             })
 
@@ -163,6 +164,47 @@ class CreditEngine:
         result = _apply_ad_coin(transaction)
         logger.info(f"Ad coin granted: {uid}")
         return result
+
+    def grant_monthly_gem(self, uid: str) -> dict:
+        """프로 구독 월정액 60보석 (30일 1회)"""
+        user_ref = self._user_ref(uid)
+        user_data = user_ref.get().to_dict() or {}
+
+        sub = user_data.get("subscription") or {}
+        if sub.get("plan", "free") != "pro":
+            raise ValueError("프로 구독자만 보석을 받을 수 있습니다.")
+
+        expires_at = sub.get("expires_at")
+        if expires_at and isinstance(expires_at, datetime) and _now() > expires_at:
+            raise ValueError("구독이 만료되었습니다.")
+
+        next_grant = sub.get("next_gem_grant")
+        if next_grant and isinstance(next_grant, datetime) and _now() < next_grant:
+            raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
+
+        now = _now()
+        amount = 60
+        current_gem = user_data.get("credits", {}).get("gem", 0)
+        new_balance = current_gem + amount
+
+        tx_ref = self._tx_ref()
+        user_ref.update({
+            "credits.gem": new_balance,
+            "subscription.next_gem_grant": now + timedelta(days=30),
+            "updated_at": now,
+        })
+        tx_ref.set({
+            "tx_id": tx_ref.id,
+            "uid": uid,
+            "type": TransactionType.PRO_MONTHLY_GEM.value,
+            "currency": CurrencyType.GEM.value,
+            "amount": amount,
+            "balance_after": new_balance,
+            "expires_at": None,
+            "created_at": now,
+        })
+        logger.info(f"Monthly gem granted: {uid}, amount={amount}")
+        return {"balance_after": new_balance, "amount": amount}
 
     # ── 공개 API: 보상 (첫 계정만) ───────────────────────
 
