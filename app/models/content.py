@@ -92,7 +92,7 @@ class TriggerCharacterRelation(BaseModel):
     """캐릭터 간 관계 조건 (서버 사이드 판단)"""
     char_a: str
     char_b: str
-    relation: str  # 호의|악의
+    relation: str  # 호의|악의|신뢰|두려움
     min_value: Optional[int] = None
     max_value: Optional[int] = None
 

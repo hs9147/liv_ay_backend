@@ -1,6 +1,6 @@
 """
 Story Manager — 마에스트로 지휘자
-- 등장인물 현재 상태 (목적·가치관·감정[희노애락 0-100]·관계[호의/악의 0-100]·비밀) 관리
+- 등장인물 현재 상태 (목적·가치관·감정[희노애락 0-100]·관계[호의/악의/신뢰/두려움 0-100]·비밀) 관리
 - 세계 상태 (구조화 시간·사건 진행 단계 0-6·활성/완료/가능 사건 목록) 관리
 - 연속 선택 보정 (보수적: 리스크 증가, 진보적: 변화 감소)
 - 게임 종료 시 원작 일치율 계산
@@ -107,7 +107,7 @@ class StoryManager:
                 "values": behavioral.get("values") or dynamic.get("values", ""),
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "relationships": {
-                    other: {"호의": 0, "악의": 0}
+                    other: {"호의": 50, "악의": 0, "신뢰": 0, "두려움": 0}
                     for other in names if other != name
                 },
                 "revealed_secrets": [],
@@ -119,10 +119,12 @@ class StoryManager:
                 char_b = rel.get("char_b", "")
                 affection = rel.get("affection", rel.get("favor", 50))
                 hostility = rel.get("hostility", 0)
+                trust = rel.get("trust", 0)
+                fear = rel.get("fear", 0)
                 if char_a in char_states and char_b in char_states[char_a]["relationships"]:
-                    char_states[char_a]["relationships"][char_b] = {"호의": affection, "악의": hostility}
+                    char_states[char_a]["relationships"][char_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
                 if char_b in char_states and char_a in char_states[char_b]["relationships"]:
-                    char_states[char_b]["relationships"][char_a] = {"호의": affection, "악의": hostility}
+                    char_states[char_b]["relationships"][char_a] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
 
         return char_states
 
@@ -296,14 +298,13 @@ class StoryManager:
                 if isinstance(rels, (int, float)):
                     rels = {}
                 for other_name, delta in rel_delta.items():
-                    current = rels.get(other_name, {"호의": 0, "악의": 0})
+                    current = rels.get(other_name, {"호의": 50, "악의": 0, "신뢰": 0, "두려움": 0})
                     if isinstance(current, (int, float)):
-                        current = {"호의": max(0, min(100, 50 + int(current))), "악의": 0}
+                        current = {"호의": max(0, min(100, 50 + int(current))), "악의": 0, "신뢰": 0, "두려움": 0}
                     if isinstance(delta, dict):
-                        if "호의" in delta:
-                            current["호의"] = max(0, min(100, current.get("호의", 50) + delta["호의"]))
-                        if "악의" in delta:
-                            current["악의"] = max(0, min(100, current.get("악의", 0) + delta["악의"]))
+                        for key, default in [("호의", 50), ("악의", 0), ("신뢰", 0), ("두려움", 0)]:
+                            if key in delta:
+                                current[key] = max(0, min(100, current.get(key, default) + delta[key]))
                     else:
                         current["호의"] = max(0, min(100, current.get("호의", 50) + int(delta)))
                     rels[other_name] = current

@@ -41,7 +41,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
-- 관계: 호의 0-100, 악의 0-100 (각 독립, 기본값 호의 50, 악의 0)
+- 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 호의 50, 나머지 0)
 - stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
@@ -77,7 +77,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "캐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
         "relationship_delta": {
-          "주인공이름": {"호의": 10, "악의": -5}
+          "주인공이름": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
         "purpose": null,
         "values": null,
@@ -312,7 +312,10 @@ class ContextBuilder:
                     parts = []
                     for k, v in rels.items():
                         if isinstance(v, dict):
-                            parts.append(f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)})")
+                            parts.append(
+                                f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)}"
+                                f"/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                            )
                         else:
                             parts.append(f"{k}:{v:+d}")
                     rel_str = ", ".join(parts)
@@ -407,7 +410,10 @@ class ContextBuilder:
             if isinstance(rels, dict) and rels:
                 for k, v in rels.items():
                     if isinstance(v, dict):
-                        rel_parts.append(f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)})")
+                        rel_parts.append(
+                            f"{k}(호의:{v.get('호의', 50)}/악의:{v.get('악의', 0)}"
+                            f"/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                        )
                     else:
                         rel_parts.append(f"{k}:{v:+d}")
             rel_str = "/".join(rel_parts)

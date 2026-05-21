@@ -34,7 +34,7 @@ SYSTEM_PROMPT = """
 - triggers.event_stages: 다른 사건이 특정 단계(stage 0-6)에 있어야 발생하는 조건입니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다. trigger_hint 역할을 대체합니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
-- triggers.character_relations: relation은 "호의" 또는 "악의"입니다.
+- triggers.character_relations: relation은 "호의", "악의", "신뢰", "두려움" 중 하나입니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
 - triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
@@ -115,7 +115,7 @@ USER_PROMPT_TEMPLATE = """
         "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 3}}],
         "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
         "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
-        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의", "min_value": 80}}],
+        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의|악의|신뢰|두려움 중 하나", "min_value": 80}}],
         "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
         "current_time": "밤",
         "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
@@ -408,7 +408,7 @@ class ContentStructureExtractService:
             "joy", "anger", "sadness", "pleasure",
             "stress", "madness", "lethargy", "stamina", "fatigue", "injury",
         }
-        _valid_relations = {"호의", "악의"}
+        _valid_relations = {"호의", "악의", "신뢰", "두려움"}
 
         event_stages = []
         for s in self._as_list(t.get("event_stages")):
