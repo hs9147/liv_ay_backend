@@ -97,7 +97,7 @@ class AgeGroup(str, Enum):
     소년 = "소년"
     청년 = "청년"
     성인 = "성인"
-    노인 = "노인"
+    고령 = "고령"
 
 
 class VoiceProfile(BaseModel):
