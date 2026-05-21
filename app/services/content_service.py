@@ -805,6 +805,7 @@ class ContentService:
         author_uid: str,
         data: dict,
         slot_id: Optional[str] = None,
+        slot_type: str = "draft",
     ) -> str:
         """임시저장 슬롯에 초안 저장. slot_id가 없으면 새 슬롯을 생성합니다."""
         now = _now()
@@ -841,6 +842,7 @@ class ContentService:
         save_data = {
             "slot_id": slot_id,
             "author_uid": author_uid,
+            "slot_type": data.get("slot_type", slot_type),
             "title": data.get("title", ""),
             "synopsis": data.get("synopsis", ""),
             "context_storage_url": context_storage_url,
@@ -872,6 +874,18 @@ class ContentService:
             .get()
         )
         return [doc.to_dict() for doc in docs]
+
+    def get_draft_slot(self, author_uid: str, slot_id: str) -> dict:
+        """임시저장 슬롯 단건 조회"""
+        slot_ref = self.db.collection("content_save_slots").document(slot_id)
+        slot = slot_ref.get()
+        if not slot.exists:
+            raise ValueError("슬롯을 찾을 수 없습니다.")
+        data = slot.to_dict()
+        if data.get("author_uid") != author_uid:
+            raise PermissionError("본인의 슬롯만 조회할 수 있습니다.")
+        context = _download_context_from_storage(data.get("context_storage_url", ""))
+        return {**data, "context": context}
 
     def delete_draft_slot(self, author_uid: str, slot_id: str) -> None:
         """임시저장 슬롯 삭제"""

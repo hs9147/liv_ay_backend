@@ -126,7 +126,7 @@ async def list_contents(
 async def my_contents(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """내가 만든 콘텐츠 목록 (공개/미공개 콘텐츠 + 임시저장 슬롯 통합)"""
+    """내가 만든 콘텐츠 목록 (공개/비공개 콘텐츠 + 콘텐츠 슬롯 통합)"""
     db = get_db()
 
     content_docs = (
@@ -142,6 +142,9 @@ async def my_contents(
         .order_by("updated_at", direction="DESCENDING")
         .get()
     )
+
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    limits = _get_tier_limits(user_data)
 
     items = []
     for doc in content_docs:
@@ -163,6 +166,7 @@ async def my_contents(
         items.append({
             "item_type": "draft_slot",
             "id": d.get("slot_id"),
+            "slot_type": d.get("slot_type", "saved"),
             "title": d.get("title", ""),
             "synopsis": d.get("synopsis", ""),
             "thumbnail_url": None,
@@ -174,7 +178,19 @@ async def my_contents(
         })
 
     items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    return {"items": items, "total": len(items)}
+
+    slot_count = len(draft_docs)
+    can_create_new = slot_count < limits["save_slots"]
+
+    return {
+        "items": items,
+        "total": len(items),
+        "slot_limits": {
+            "max": limits["save_slots"],
+            "used": slot_count,
+            "can_create_new": can_create_new,
+        },
+    }
 
 
 # ── 임시저장 슬롯 ─────────────────────────────────────────
@@ -182,6 +198,7 @@ async def my_contents(
 
 class SaveSlotRequest(BaseModel):
     slot_id: Optional[str] = None
+    slot_type: str = "draft"  # "draft" = auto-saved on back, "saved" = explicit save
     title: str = ""
     synopsis: str = ""
     context: str = ""
@@ -204,8 +221,9 @@ async def save_draft_slot(
             current_user.uid,
             body.model_dump(),
             slot_id=body.slot_id,
+            slot_type=body.slot_type,
         )
-        return {"slot_id": slot_id, "message": "임시저장되었습니다."}
+        return {"slot_id": slot_id, "message": "저장되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -229,6 +247,21 @@ async def delete_draft_slot(
     try:
         svc.delete_draft_slot(current_user.uid, slot_id)
         return {"message": "삭제되었습니다."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@router.get("/save-slot/{slot_id}")
+async def get_draft_slot(
+    slot_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """임시저장 슬롯 단건 조회"""
+    svc = get_content_service()
+    try:
+        return svc.get_draft_slot(current_user.uid, slot_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
