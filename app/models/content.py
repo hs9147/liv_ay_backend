@@ -101,16 +101,14 @@ class AgeGroup(str, Enum):
 
 
 class VoiceProfile(BaseModel):
-    tone:      VoiceTone = VoiceTone.활발
-    age_group: AgeGroup  = AgeGroup.성인
-    pitch:     float     = Field(default=0.0, ge=-3.0, le=3.0)
-    speed:     float     = Field(default=1.0, ge=0.85, le=1.15)
+    tone:  VoiceTone = VoiceTone.활발
+    pitch: float     = Field(default=0.0, ge=-3.0, le=3.0)
+    speed: float     = Field(default=1.0, ge=0.85, le=1.15)
 
 
 class CharacterVoice(BaseModel):
     """AI 추출 시 생성되는 간략 음성 프로필 (pitch/speed 제외)."""
-    tone:      VoiceTone = VoiceTone.활발
-    age_group: AgeGroup  = AgeGroup.성인
+    tone: VoiceTone = VoiceTone.활발
 
 
 class AudioTrack(BaseModel):
@@ -147,6 +145,7 @@ class CharacterStatic(BaseModel):
     skin_tone: str = ""
     atmosphere: str = ""
     speech_style: str = ""
+    age_group: Optional[AgeGroup] = None
     voice_profile: Optional["VoiceProfile"] = None
     required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
     is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부

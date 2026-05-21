@@ -206,6 +206,8 @@ class ContentStructureExtractService:
         characters = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
+        valid_ages = {"소년", "청년", "성인", "노인"}
+        raw_ages = self._as_dict(data.get("character_voice_age_groups"))
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
             static = self._as_dict(item.get("static") or item.get("external"))
@@ -217,6 +219,9 @@ class ContentStructureExtractService:
             seen_names.add(name)
 
             age = self._optional_int(static.get("age"))
+            age_group = str(raw_ages.get(name, "성인"))
+            if age_group not in valid_ages:
+                age_group = "성인"
             characters.append({
                 "static": {
                     "name": name[:40],
@@ -236,6 +241,7 @@ class ContentStructureExtractService:
                     "skin_tone": str(static.get("skin_tone") or "")[:120],
                     "atmosphere": str(static.get("atmosphere") or "")[:300],
                     "speech_style": str(static.get("speech_style") or "")[:200],
+                    "age_group": age_group,
                     "base_image_url": None,
                 },
                 "behavioral": {
@@ -346,17 +352,13 @@ class ContentStructureExtractService:
             str(k)[:30] for k in self._as_list(raw_data.get("mood_keywords"))
         ][:3]
         valid_tones = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
-        valid_ages = {"소년", "청년", "성인", "노인"}
         raw_tones = self._as_dict(raw_data.get("character_voice_tones"))
-        raw_ages = self._as_dict(raw_data.get("character_voice_age_groups"))
         char_voice_tones: dict[str, dict[str, str]] = {}
         for char in characters:
             name = char.get("static", {}).get("name", "")
             tone = str(raw_tones.get(name, "활발"))
-            age = str(raw_ages.get(name, "성인"))
             char_voice_tones[name] = {
                 "tone": tone if tone in valid_tones else "활발",
-                "age_group": age if age in valid_ages else "성인",
             }
 
         def _match(category: str) -> str | None:
@@ -378,7 +380,7 @@ class ContentStructureExtractService:
             "theme_bgm_item_id": _match("bgm_set"),
             "sfx_set_item_id": _match("sfx_set"),
             "ui_set_item_id": _match("ui_set"),
-            "character_voices": char_voice_tones,  # {name: {tone, age_group}}
+            "character_voices": char_voice_tones,  # {name: {tone}}
             "mood_keywords": mood_keywords,
         }
 
