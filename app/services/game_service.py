@@ -323,7 +323,9 @@ class GameService:
             state_changes = scene.pop("state_changes", {})
             stage_advances: list = []
             if state_changes:
-                stage_advances = self.story_manager.apply_state_changes(layer2, state_changes)
+                stage_advances = self.story_manager.apply_state_changes(
+                    layer2, state_changes, events=priv_data.get("events", [])
+                )
 
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -761,22 +763,13 @@ class GameService:
             if summary.strip():
                 memory_summary = summary
 
-        query_parts = list(filter(None, [
-            choice_text,
-            layer2_state.get("location", ""),
-            (layer2_state.get("choices_history") or [{}])[-1].get("situation", ""),
-        ]))
-        query_text = " ".join(query_parts) or "게임 시작"
-
         world_state_for_rag = layer2_state.get("world_state", {})
-        completed_event_ids = set(world_state_for_rag.get("finished_event_ids", [])) or {
-            eid for eid, done in world_state_for_rag.get("event_flags", {}).items() if done
-        }
-
-        rag_chunks = await self.rag_service.retrieve_relevant(
-            content_id=content_id,
-            query_text=query_text,
-            completed_event_ids=completed_event_ids,
+        possible_event_ids = world_state_for_rag.get("possible_event_ids", [])
+        rag_chunks = await self.rag_service.compute_event_weights(
+            possible_event_ids=possible_event_ids,
+            events=priv_data.get("events", []),
+            world_state=world_state_for_rag,
+            char_states=layer2_state.get("char_states", {}),
         )
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(

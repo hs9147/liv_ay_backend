@@ -1,11 +1,14 @@
 """
 RAG (Retrieval-Augmented Generation) 서비스
-- 사건(event)을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 저장/검색
-- 벡터 저장/검색: Supabase (pgvector) only
+- 사건(event)을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 저장
+- 벡터 저장: Supabase (pgvector)
+- 검색: 가능한 사건 목록 기반 AI 일치율 가중치 (pgvector 코사인 검색 대체)
 - 임베딩: Vertex AI text-multilingual-embedding-002
 """
 import asyncio
+import json
 import logging
+import re
 from functools import partial
 from google.cloud.firestore import Client
 
@@ -51,35 +54,109 @@ def _get_supabase():
 # ── 청크 빌더 ───────────────────────────────────────────
 # RAG는 사건을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 한다.
 
+def _event_to_chunk_text(event: dict) -> str:
+    """사건 정보를 청크 텍스트로 변환."""
+    name = event.get("name", "")
+    desc = event.get("description", "")
+    triggers = event.get("triggers", {})
+    req_chars = event.get("required_characters", [])
+    priority = event.get("priority", 1)
+
+    parts = [f"[사건: {name}]"]
+    for r in triggers.get("event_results", []):
+        result_text = r.get("result", "")
+        if result_text:
+            parts.append(f"선행사건결과: {r.get('event_name', r.get('event_id', ''))} "
+                         f"단계{r.get('stage', '')}→{result_text}")
+    parts.append(f"설명: {desc}")
+    if req_chars:
+        parts.append(f"필수등장인물: {', '.join(req_chars)}")
+    if triggers.get("current_time"):
+        parts.append(f"발생시간: {triggers['current_time']}")
+    for loc in triggers.get("character_locations", []):
+        parts.append(f"위치조건: {loc.get('character_name')}={loc.get('location_keyword')}")
+    parts.append(f"우선도: {priority}")
+    return "\n".join(parts)
+
+
 def _build_chunks(priv_data: dict) -> list[dict]:
     chunks: list[dict] = []
-
     for event in priv_data.get("events", []):
         event_id = event.get("event_id", "")
         if not event_id:
             continue
-        name = event.get("name", "")
-        desc = event.get("description", "")
-        trigger = event.get("trigger_hint", "")
-        req_chars = event.get("required_characters", [])
-        priority = event.get("priority", 1)
-
-        parts = [f"[사건: {name}]"]
-        if trigger:
-            parts.append(f"발생조건: {trigger}")
-        parts.append(f"설명: {desc}")
-        if req_chars:
-            parts.append(f"필수등장인물: {', '.join(req_chars)}")
-        parts.append(f"우선도: {priority}")
-
         chunks.append({
             "id": event_id,
             "type": "event",
             "event_id": event_id,
-            "text": "\n".join(parts),
+            "text": _event_to_chunk_text(event),
         })
-
     return chunks
+
+
+async def _ai_judge_match_rates(
+    possible_events: list[dict],
+    world_state: dict,
+    char_states: dict,
+) -> dict[str, float]:
+    """가능한 사건의 event_results/character_locations/current_time 조건에 대해
+    AI가 현재 상태와의 일치율(0.0-1.0)을 판단."""
+    events_state = world_state.get("events", {})
+    current_time = world_state.get("current_time", {})
+    current_place = world_state.get("current_place", "")
+
+    eval_items = []
+    for event in possible_events:
+        triggers = event.get("triggers", {})
+        conditions: dict = {}
+        if triggers.get("event_results"):
+            conditions["event_results"] = triggers["event_results"]
+        if triggers.get("character_locations"):
+            conditions["character_locations"] = triggers["character_locations"]
+        if triggers.get("current_time"):
+            conditions["required_time"] = triggers["current_time"]
+        if conditions:
+            eval_items.append({"event_id": event["event_id"], "conditions": conditions})
+
+    if not eval_items:
+        return {e["event_id"]: 1.0 for e in possible_events}
+
+    event_results_ctx = {}
+    for eid, ev_state in events_state.items():
+        summaries = ev_state.get("stage_summaries", [])
+        if summaries or ev_state.get("stage", 0) > 0:
+            event_results_ctx[eid] = {
+                "stage": ev_state.get("stage", 0),
+                "last_summary": summaries[-1][:100] if summaries else "",
+            }
+
+    system = (
+        "당신은 게임 엔진입니다. 사건 발생조건과 현재 게임 상태를 비교하여 "
+        "일치율을 0.0-1.0으로 판단합니다. "
+        "조건이 없으면 1.0, 완전 불일치면 0.0, 부분 일치는 중간값. "
+        "반드시 JSON만 반환하세요."
+    )
+    user = (
+        f"현재 상태:\n"
+        f"- 시간: {current_time}\n"
+        f"- 장소: {current_place}\n"
+        f"- 사건 진행 결과: {event_results_ctx}\n\n"
+        f"판단할 사건 목록:\n{eval_items}\n\n"
+        f'JSON 응답 형식: {{"evt_001": 0.8, "evt_002": 0.3}}'
+    )
+
+    try:
+        from app.services.vertex_ai_service import VertexAIService
+        ai = VertexAIService()
+        raw = await ai.generate_summary(system + "\n\n" + user)
+        m = re.search(r'\{[^{}]+\}', raw, re.DOTALL)
+        if m:
+            rates = json.loads(m.group())
+            return {k: max(0.0, min(1.0, float(v))) for k, v in rates.items()}
+    except Exception as e:
+        logger.warning(f"AI match rate judgment failed: {e}")
+
+    return {e["event_id"]: 1.0 for e in possible_events}
 
 
 # ── 서비스 ────────────────────────────────────────────────────
@@ -124,41 +201,56 @@ class RagService:
         except Exception as e:
             logger.error(f"Supabase RAG index failed: {e}")
 
-    async def retrieve_relevant(
+    async def compute_event_weights(
         self,
-        content_id: str,
-        query_text: str,
-        completed_event_ids: set | None = None,
-    ) -> list[dict] | None:
-        """쿼리와 가장 관련성 높은 사건 청크 TOP_K개 반환. 완료된 사건은 제외."""
-        query_embs = await _embed([query_text])
-        if not query_embs:
-            return None
-        qv = query_embs[0]
+        possible_event_ids: list[str],
+        events: list[dict],
+        world_state: dict,
+        char_states: dict,
+    ) -> list[dict]:
+        """
+        가능한 사건에 대해 AI가 일치율(0.0-1.0)을 판단하고
+        가중치(총합≤1.0, 임계값≥0.2)가 적용된 사건 청크 목록을 반환.
 
-        supabase = _get_supabase()
-        if supabase is None:
-            return None
+        세션 초기값: possible_event_ids에 도입부 사건만 있으면 가중치 1.0으로 반환.
+        """
+        if not possible_event_ids:
+            return []
 
-        try:
-            excluded = list(completed_event_ids or set())
-            result = supabase.rpc("match_rag_chunks", {
-                "p_content_id": content_id,
-                "query_embedding": qv,
-                "match_count": TOP_K,
-                "excluded_chunk_ids": excluded or None,
-            }).execute()
-            if result.data:
-                return [
-                    {
-                        "id": r["chunk_id"],
-                        "type": r["chunk_type"],
-                        "event_id": r.get("event_id"),
-                        "text": r["text"],
-                    }
-                    for r in result.data
-                ]
-        except Exception as e:
-            logger.warning(f"Supabase RAG retrieve failed: {e}")
+        event_map = {e.get("event_id", ""): e for e in events}
+        possible_events = [event_map[eid] for eid in possible_event_ids if eid in event_map]
+        if not possible_events:
+            return []
 
-        return None
+        needs_ai = any(
+            e.get("triggers", {}).get("event_results")
+            or e.get("triggers", {}).get("character_locations")
+            or e.get("triggers", {}).get("current_time")
+            for e in possible_events
+        )
+
+        if needs_ai:
+            match_rates = await _ai_judge_match_rates(possible_events, world_state, char_states)
+        else:
+            match_rates = {e["event_id"]: 1.0 for e in possible_events}
+
+        result = []
+        accumulated = 0.0
+        for event in possible_events:
+            eid = event["event_id"]
+            rate = match_rates.get(eid, 0.0)
+            if rate < 0.2:
+                continue
+            remaining = 1.0 - accumulated
+            if remaining <= 0:
+                break
+            weight = min(rate, remaining)
+            result.append({
+                "event_id": eid,
+                "type": "event",
+                "weight": round(weight, 3),
+                "text": _event_to_chunk_text(event),
+            })
+            accumulated += weight
+
+        return result

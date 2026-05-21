@@ -31,6 +31,14 @@ SYSTEM_PROMPT = """
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - required_chars_condition은 "and"(필수인물 전원 등장 시 발생) 또는 "or"(1명 이상 등장 시 발생)입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
+- triggers.event_stages: 다른 사건이 특정 단계(stage 0-6)에 있어야 발생하는 조건입니다.
+- triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다. trigger_hint 역할을 대체합니다.
+- triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
+- triggers.character_relations: relation은 "호의" 또는 "악의"입니다.
+- triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
+- triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
+- triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
+- 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
 - job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 채웁니다.
 - secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
 - voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
@@ -103,9 +111,18 @@ USER_PROMPT_TEMPLATE = """
       "event_id": "evt_001",
       "name": "사건명",
       "description": "사건 설명",
-      "trigger_hint": "발생 트리거",
+      "triggers": {{
+        "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 3}}],
+        "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
+        "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
+        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의", "min_value": 80}}],
+        "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
+        "current_time": "밤",
+        "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
+        "forbidden_characters": ["발생조건: 이 캐릭터가 없어야 함"]
+      }},
       "priority": 1,
-      "required_characters": ["캐릭터이름"],
+      "required_characters": ["씬에 반드시 등장해야 하는 캐릭터"],
       "required_chars_condition": "and",
       "allow_repeat": false
     }}
@@ -313,11 +330,12 @@ class ContentStructureExtractService:
             if raw_priority is None and event.get("is_key_event"):
                 raw_priority = 2
             raw_condition = event.get("required_chars_condition", "and")
+            triggers = self._normalize_triggers(event.get("triggers"), event.get("trigger_hint"))
             events.append({
                 "event_id": event_id,
                 "name": name[:80],
                 "description": description[:700],
-                "trigger_hint": str(event.get("trigger_hint") or "")[:300],
+                "triggers": triggers,
                 "priority": self._clamp_int(raw_priority, 0, 3, 1),
                 "required_characters": [
                     str(c)[:40] for c in self._as_list(event.get("required_characters"))
@@ -384,6 +402,112 @@ class ContentStructureExtractService:
             "mood_keywords": mood_keywords,
         }
 
+    def _normalize_triggers(self, raw_triggers: Any, legacy_hint: Any = None) -> dict:
+        """triggers 딕셔너리를 EventTriggers 스키마로 정규화.
+        legacy_hint(trigger_hint)가 있으면 event_results[0]으로 변환."""
+        t = self._as_dict(raw_triggers)
+        _valid_stats = {
+            "joy", "anger", "sadness", "pleasure",
+            "stress", "madness", "lethargy", "stamina", "fatigue", "injury",
+        }
+        _valid_relations = {"호의", "악의"}
+
+        event_stages = []
+        for s in self._as_list(t.get("event_stages")):
+            s = self._as_dict(s)
+            eid = str(s.get("event_id") or "").strip()
+            if not eid:
+                continue
+            event_stages.append({
+                "event_id": eid,
+                "event_name": str(s.get("event_name") or "")[:60],
+                "stage": self._clamp_int(s.get("stage"), 0, 6, 0),
+            })
+
+        event_results = []
+        for r in self._as_list(t.get("event_results")):
+            r = self._as_dict(r)
+            eid = str(r.get("event_id") or "").strip()
+            if not eid:
+                continue
+            event_results.append({
+                "event_id": eid,
+                "event_name": str(r.get("event_name") or "")[:60],
+                "stage": self._clamp_int(r.get("stage"), 0, 6, 6),
+                "result": str(r.get("result") or "")[:200],
+            })
+        # 구버전 trigger_hint → event_results로 마이그레이션
+        if not event_results and legacy_hint:
+            hint = str(legacy_hint).strip()
+            if hint:
+                event_results.append({
+                    "event_id": "",
+                    "event_name": "",
+                    "stage": 0,
+                    "result": hint[:200],
+                })
+
+        character_states = []
+        for s in self._as_list(t.get("character_states")):
+            s = self._as_dict(s)
+            name = str(s.get("character_name") or "").strip()
+            stat = str(s.get("stat") or "").lower().strip()
+            if not name or stat not in _valid_stats:
+                continue
+            character_states.append({
+                "character_name": name[:40],
+                "stat": stat,
+                "min_value": self._optional_int(s.get("min_value")),
+                "max_value": self._optional_int(s.get("max_value")),
+            })
+
+        character_relations = []
+        for r in self._as_list(t.get("character_relations")):
+            r = self._as_dict(r)
+            char_a = str(r.get("char_a") or "").strip()
+            char_b = str(r.get("char_b") or "").strip()
+            relation = str(r.get("relation") or "").strip()
+            if not char_a or not char_b or relation not in _valid_relations:
+                continue
+            character_relations.append({
+                "char_a": char_a[:40],
+                "char_b": char_b[:40],
+                "relation": relation,
+                "min_value": self._optional_int(r.get("min_value")),
+                "max_value": self._optional_int(r.get("max_value")),
+            })
+
+        character_locations = []
+        for loc in self._as_list(t.get("character_locations")):
+            loc = self._as_dict(loc)
+            name = str(loc.get("character_name") or "").strip()
+            kw = str(loc.get("location_keyword") or "").strip()
+            if not name or not kw:
+                continue
+            character_locations.append({
+                "character_name": name[:40],
+                "location_keyword": kw[:60],
+            })
+
+        current_time = str(t.get("current_time") or "").strip()[:40]
+        required_characters = [
+            str(c)[:40] for c in self._as_list(t.get("required_characters"))
+        ][:10]
+        forbidden_characters = [
+            str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))
+        ][:10]
+
+        return {
+            "event_stages": event_stages,
+            "event_results": event_results,
+            "character_states": character_states,
+            "character_relations": character_relations,
+            "character_locations": character_locations,
+            "current_time": current_time,
+            "required_characters": required_characters,
+            "forbidden_characters": forbidden_characters,
+        }
+
     def _mock_extract(self, context: str) -> dict:
         sample = context.strip().splitlines()[0][:80] if context.strip() else "Context 기반 사건"
         return {
@@ -418,7 +542,12 @@ class ContentStructureExtractService:
                     "event_id": "evt_001",
                     "name": "도입 사건",
                     "description": sample,
-                    "trigger_hint": "게임 시작 직후",
+                    "triggers": {
+                        "event_stages": [], "event_results": [],
+                        "character_states": [], "character_relations": [],
+                        "character_locations": [], "current_time": "",
+                        "required_characters": [], "forbidden_characters": [],
+                    },
                     "priority": 3,
                     "required_characters": [],
                     "required_chars_condition": "and",
