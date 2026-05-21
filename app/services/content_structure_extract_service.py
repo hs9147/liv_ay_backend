@@ -32,9 +32,9 @@ SYSTEM_PROMPT = """
 - required_chars_condition은 "and"(필수인물 전원 등장 시 발생) 또는 "or"(1명 이상 등장 시 발생)입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
 - triggers.event_stages: 다른 사건이 특정 단계(stage 0-6)에 있어야 발생하는 조건입니다.
-- triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다. trigger_hint 역할을 대체합니다.
+- triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
-- triggers.character_relations: relation은 "호의" 또는 "악의"입니다.
+- triggers.character_relations: relation은 "호의", "악의", "신뢰", "두려움" 중 하나입니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
 - triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
@@ -115,7 +115,7 @@ USER_PROMPT_TEMPLATE = """
         "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 3}}],
         "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
         "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
-        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의", "min_value": 80}}],
+        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의|악의|신뢰|두려움 중 하나", "min_value": 80}}],
         "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
         "current_time": "밤",
         "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
@@ -308,9 +308,9 @@ class ContentStructureExtractService:
             relationships.append({
                 "char_a": char_a,
                 "char_b": char_b,
-                "affection": self._clamp_int(rel.get("affection", rel.get("favor")), 0, 100, 50),
+                "affection": self._clamp_int(rel.get("affection"), 0, 100, 0),
                 "hostility": self._clamp_int(rel.get("hostility"), 0, 100, 0),
-                "trust": self._clamp_int(rel.get("trust", rel.get("credity")), 0, 100, 0),
+                "trust": self._clamp_int(rel.get("trust"), 0, 100, 0),
                 "fear": self._clamp_int(rel.get("fear"), 0, 100, 0),
             })
 
@@ -325,12 +325,9 @@ class ContentStructureExtractService:
             event_id = str(event.get("event_id") or f"evt_{i:03d}").strip()
             if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", event_id):
                 event_id = f"evt_{i:03d}"
-            # backward compat: is_key_event → priority 2
             raw_priority = event.get("priority")
-            if raw_priority is None and event.get("is_key_event"):
-                raw_priority = 2
             raw_condition = event.get("required_chars_condition", "and")
-            triggers = self._normalize_triggers(event.get("triggers"), event.get("trigger_hint"))
+            triggers = self._normalize_triggers(event.get("triggers"))
             events.append({
                 "event_id": event_id,
                 "name": name[:80],
@@ -402,15 +399,14 @@ class ContentStructureExtractService:
             "mood_keywords": mood_keywords,
         }
 
-    def _normalize_triggers(self, raw_triggers: Any, legacy_hint: Any = None) -> dict:
-        """triggers 딕셔너리를 EventTriggers 스키마로 정규화.
-        legacy_hint(trigger_hint)가 있으면 event_results[0]으로 변환."""
+    def _normalize_triggers(self, raw_triggers: Any) -> dict:
+        """triggers 딕셔너리를 EventTriggers 스키마로 정규화."""
         t = self._as_dict(raw_triggers)
         _valid_stats = {
             "joy", "anger", "sadness", "pleasure",
             "stress", "madness", "lethargy", "stamina", "fatigue", "injury",
         }
-        _valid_relations = {"호의", "악의"}
+        _valid_relations = {"호의", "악의", "신뢰", "두려움"}
 
         event_stages = []
         for s in self._as_list(t.get("event_stages")):
@@ -436,17 +432,6 @@ class ContentStructureExtractService:
                 "stage": self._clamp_int(r.get("stage"), 0, 6, 6),
                 "result": str(r.get("result") or "")[:200],
             })
-        # 구버전 trigger_hint → event_results로 마이그레이션
-        if not event_results and legacy_hint:
-            hint = str(legacy_hint).strip()
-            if hint:
-                event_results.append({
-                    "event_id": "",
-                    "event_name": "",
-                    "stage": 0,
-                    "result": hint[:200],
-                })
-
         character_states = []
         for s in self._as_list(t.get("character_states")):
             s = self._as_dict(s)

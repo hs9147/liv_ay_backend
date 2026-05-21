@@ -86,25 +86,15 @@ class GameService:
 
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
-        # 신규: players 배열에 uid가 포함된 세션 (신규 문서)
-        new_docs = (
+        docs = (
             self.db.collection("gameSessions")
             .where("players", "array_contains", uid)
             .order_by("updated_at", direction="DESCENDING")
             .get()
         )
-        # 기존: uid 필드로 조회 (오래된 문서 backward compat)
-        old_docs = (
-            self.db.collection("gameSessions")
-            .where("uid", "==", uid)
-            .order_by("updated_at", direction="DESCENDING")
-            .get()
-        )
-
-        # 합치고 session_id 기준 중복 제거
         seen: set[str] = set()
         session_list: list[dict] = []
-        for d in list(new_docs) + list(old_docs):
+        for d in docs:
             doc = d.to_dict()
             sid = doc.get("session_id", "")
             if sid and sid not in seen:
@@ -536,10 +526,13 @@ class GameService:
         for name, state in char_states.items():
             for other, val in state.get("relationships", {}).items():
                 if isinstance(val, dict):
-                    favor = val.get("호의", 50)
-                    hostility = val.get("악의", 0)
-                    if favor != 50 or hostility != 0:
-                        rel_changes.append(f"{name}↔{other}: 호의{favor}, 악의{hostility}")
+                    parts_rel = []
+                    for key in ("호의", "악의", "신뢰", "두려움"):
+                        v = val.get(key, 0)
+                        if v != 0:
+                            parts_rel.append(f"{key}{v}")
+                    if parts_rel:
+                        rel_changes.append(f"{name}↔{other}: " + ", ".join(parts_rel))
         if rel_changes:
             parts.append("관계변화: " + " / ".join(rel_changes[:5]))
 
@@ -556,16 +549,6 @@ class GameService:
                 active_strs.append(f"{eid}({stage_name})")
             if active_strs:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
-        else:
-            event_progress = world_state.get("event_progress", {})
-            event_flags = world_state.get("event_flags", {})
-            active_events: list[str] = []
-            for eid, progress in event_progress.items():
-                if not event_flags.get(eid, False) and progress > 0:
-                    active_events.append(f"{eid}(진행{progress}단계)")
-            if active_events:
-                parts.append("진행중 사건: " + ", ".join(active_events[:3]))
-
         history = layer2_state.get("choices_history", [])
         recent = history[-2:] if len(history) >= 2 else history
         turn_lines: list[str] = []
