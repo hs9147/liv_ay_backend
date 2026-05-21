@@ -215,15 +215,33 @@ class ContextBuilder:
                 req_chars = e.get("required_characters", [])
                 condition = e.get("required_chars_condition", "and")
                 allow_repeat = e.get("allow_repeat", False)
+                triggers = e.get("triggers", {})
                 if req_chars:
                     cond_label = "모두" if condition == "and" else "하나 이상"
                     req_str = f", 필수인물({cond_label}): {','.join(req_chars)}"
                 else:
                     req_str = ""
                 repeat_str = " [반복가능]" if allow_repeat else ""
+                trigger_parts = []
+                for es in triggers.get("event_stages", []):
+                    trigger_parts.append(
+                        f"단계[{es.get('event_name') or es.get('event_id')}≥{es.get('stage')}]"
+                    )
+                for er in triggers.get("event_results", []):
+                    if er.get("result"):
+                        trigger_parts.append(
+                            f"선행결과[{er.get('event_name') or er.get('event_id')}→{er.get('result')}]"
+                        )
+                if triggers.get("current_time"):
+                    trigger_parts.append(f"시간[{triggers['current_time']}]")
+                for loc in triggers.get("character_locations", []):
+                    trigger_parts.append(
+                        f"위치[{loc.get('character_name')}:{loc.get('location_keyword')}]"
+                    )
+                trigger_str = f" (발생조건: {', '.join(trigger_parts)})" if trigger_parts else ""
                 ev_lines.append(
                     f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{req_str}): "
-                    f"{e.get('description')} (트리거힌트: {e.get('trigger_hint', '')})"
+                    f"{e.get('description')}{trigger_str}"
                 )
             event_section = "\n".join(ev_lines)
 

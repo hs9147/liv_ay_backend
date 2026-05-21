@@ -18,6 +18,70 @@ EMOTION_KEYS = ("희", "노", "애", "락")
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
+# 감정 stat 이름 → char_states emotion dict 키 매핑
+_EMOTION_STAT_MAP = {
+    "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
+}
+
+
+def _get_stat_value(char_state: dict, stat: str) -> int | None:
+    """char_state에서 stat 값을 조회. 추적되지 않는 stat은 None 반환."""
+    emotion = char_state.get("emotion", {})
+    mapped = _EMOTION_STAT_MAP.get(stat)
+    if mapped is not None:
+        return emotion.get(mapped)
+    return None
+
+
+def _check_trigger_conditions(
+    triggers: dict,
+    events_state: dict,
+    char_states: dict,
+    unlocked: set,
+) -> bool:
+    """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
+    for cond in triggers.get("event_stages", []):
+        actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
+        if actual_stage != cond.get("stage", 0):
+            return False
+
+    for cond in triggers.get("character_states", []):
+        name = cond.get("character_name", "")
+        stat = cond.get("stat", "")
+        char = char_states.get(name, {})
+        actual = _get_stat_value(char, stat)
+        if actual is None:
+            continue  # 추적되지 않는 stat은 건너뜀
+        min_v = cond.get("min_value")
+        max_v = cond.get("max_value")
+        if min_v is not None and actual < min_v:
+            return False
+        if max_v is not None and actual > max_v:
+            return False
+
+    for cond in triggers.get("character_relations", []):
+        char_a = cond.get("char_a", "")
+        char_b = cond.get("char_b", "")
+        relation = cond.get("relation", "호의")
+        rel = char_states.get(char_a, {}).get("relationships", {}).get(char_b, {})
+        actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
+        min_v = cond.get("min_value")
+        max_v = cond.get("max_value")
+        if min_v is not None and actual < min_v:
+            return False
+        if max_v is not None and actual > max_v:
+            return False
+
+    for char_name in triggers.get("required_characters", []):
+        if char_name not in unlocked:
+            return False
+
+    for char_name in triggers.get("forbidden_characters", []):
+        if char_name in unlocked:
+            return False
+
+    return True
+
 
 class StoryManager:
 
@@ -63,7 +127,8 @@ class StoryManager:
         return char_states
 
     def init_world_state(self, events: list[dict]) -> dict:
-        """사건 목록을 기반으로 월드 상태 초기화"""
+        """사건 목록을 기반으로 월드 상태 초기화. 도입부 사건(첫 번째)이 초기 possible."""
+        initial_possible = [events[0]["event_id"]] if events else []
         return {
             "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
             "current_place": "",
@@ -79,8 +144,61 @@ class StoryManager:
             },
             "active_event_ids": [],
             "finished_event_ids": [],
-            "possible_event_ids": [],
+            "possible_event_ids": initial_possible,
         }
+
+    def compute_possible_events(
+        self,
+        events: list[dict],
+        world_state: dict,
+        char_states: dict,
+        unlocked_characters: list | None = None,
+    ) -> list[str]:
+        """
+        서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
+        체크 대상: event_stages, character_states, character_relations,
+                  required_characters, forbidden_characters
+        체크 제외(AI 판단): event_results, character_locations, current_time
+        정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
+        """
+        events_state = world_state.get("events", {})
+        active_ids = set(world_state.get("active_event_ids", []))
+        finished_ids = set(world_state.get("finished_event_ids", []))
+        unlocked = set(unlocked_characters or [])
+
+        possible = []
+        for event in events:
+            eid = event.get("event_id", "")
+            if not eid:
+                continue
+            ev_state = events_state.get(eid, {})
+            # 이미 진행중이거나 완료된 사건은 제외 (allow_repeat은 stage=0 리셋으로 처리됨)
+            if eid in active_ids or eid in finished_ids:
+                continue
+            if ev_state.get("stage", 0) != 0:
+                continue
+
+            triggers = event.get("triggers", {})
+            if not _check_trigger_conditions(triggers, events_state, char_states, unlocked):
+                continue
+            possible.append(eid)
+
+        event_map = {e.get("event_id", ""): e for e in events}
+
+        def _sort_key(eid: str) -> tuple:
+            e = event_map.get(eid, {})
+            t = e.get("triggers", {})
+            condition_count = (
+                len(t.get("event_stages", []))
+                + len(t.get("character_states", []))
+                + len(t.get("character_relations", []))
+                + len(t.get("required_characters", []))
+                + len(t.get("forbidden_characters", []))
+            )
+            return (e.get("priority", 1), -condition_count)
+
+        possible.sort(key=_sort_key)
+        return possible
 
     # ── 연속 선택 보정 ────────────────────────────
 
@@ -118,7 +236,12 @@ class StoryManager:
 
     # ── 상태 변화 적용 ────────────────────────────
 
-    def apply_state_changes(self, layer2: dict, state_changes: dict) -> list[tuple[str, int, int]]:
+    def apply_state_changes(
+        self,
+        layer2: dict,
+        state_changes: dict,
+        events: list[dict] | None = None,
+    ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
         반환: [(event_id, prev_stage, new_stage)] — 단계가 오른 사건 목록 (stage summary 생성용)
@@ -235,13 +358,6 @@ class StoryManager:
                             if event_id not in finished_event_ids:
                                 finished_event_ids.append(event_id)
 
-        # AI가 가능한 사건 목록을 제안한 경우
-        for eid in state_changes.get("possible_event_ids", []):
-            if (eid not in possible_event_ids
-                    and eid not in active_event_ids
-                    and eid not in finished_event_ids):
-                possible_event_ids.append(eid)
-
         # ── 시간/장소 ────────────────────────────────────────────
         ct = state_changes.get("current_time")
         if ct:
@@ -260,6 +376,14 @@ class StoryManager:
         world_state["events"] = events_state
         world_state["active_event_ids"] = active_event_ids
         world_state["finished_event_ids"] = finished_event_ids
+
+        # 단계 변경이 있었으면 possible_event_ids를 서버 사이드로 재계산
+        if stage_advances and events is not None:
+            unlocked = layer2.get("unlocked_characters", [])
+            possible_event_ids = self.compute_possible_events(
+                events, world_state, char_states, unlocked
+            )
+
         world_state["possible_event_ids"] = possible_event_ids
         layer2["char_states"] = char_states
         layer2["world_state"] = world_state

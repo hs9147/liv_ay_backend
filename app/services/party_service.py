@@ -544,20 +544,13 @@ class PartyService:
         rag_service = RagService(self.db)
         temp_char_svc = TempCharService(self.db)
 
-        query_parts = list(filter(None, [
-            choice_text,
-            layer2_state.get("location", ""),
-            (layer2_state.get("choices_history") or [{}])[-1].get("situation", ""),
-        ]))
-        query_text = " ".join(query_parts) or "게임 시작"
-
         world_state = layer2_state.get("world_state", {})
-        completed_event_ids = set(world_state.get("finished_event_ids", []))
-
-        rag_chunks = await rag_service.retrieve_relevant(
-            content_id=content_id,
-            query_text=query_text,
-            completed_event_ids=completed_event_ids,
+        possible_event_ids = world_state.get("possible_event_ids", [])
+        rag_chunks = await rag_service.compute_event_weights(
+            possible_event_ids=possible_event_ids,
+            events=priv_data.get("events", []),
+            world_state=world_state,
+            char_states=layer2_state.get("char_states", {}),
         )
 
         memory_summary = None
@@ -716,7 +709,9 @@ class PartyService:
 
         state_changes = result.get("state_changes", {})
         if state_changes:
-            self.story_manager.apply_state_changes(layer2_state, state_changes)
+            self.story_manager.apply_state_changes(
+                layer2_state, state_changes, events=priv_data.get("events", [])
+            )
 
         turn = layer2_state.get("turn_count", 0) + 1
         history = layer2_state.get("choices_history", [])

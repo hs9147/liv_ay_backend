@@ -63,6 +63,58 @@ class RequiredCharsCondition(str, Enum):
     OR = "or"     # 필수 캐릭터 중 1명 이상 등장 시 발생
 
 
+# ── 사건 발생조건 ────────────────────────────────────────────────
+
+class TriggerEventStage(BaseModel):
+    """다른 사건이 특정 단계에 있어야 하는 조건 (서버 사이드 판단)"""
+    event_id: str
+    event_name: str = ""
+    stage: int = 0
+
+
+class TriggerEventResult(BaseModel):
+    """다른 사건의 진행결과 조건 (AI RAG 가중치용, trigger_hint 대체)"""
+    event_id: str
+    event_name: str = ""
+    stage: int = 0
+    result: str = ""
+
+
+class TriggerCharacterState(BaseModel):
+    """캐릭터 감정/정신/신체 상태 조건 (서버 사이드 판단)"""
+    character_name: str
+    stat: str  # joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
+    min_value: Optional[int] = None
+    max_value: Optional[int] = None
+
+
+class TriggerCharacterRelation(BaseModel):
+    """캐릭터 간 관계 조건 (서버 사이드 판단)"""
+    char_a: str
+    char_b: str
+    relation: str  # 호의|악의
+    min_value: Optional[int] = None
+    max_value: Optional[int] = None
+
+
+class TriggerCharacterLocation(BaseModel):
+    """캐릭터 위치 조건 (AI RAG 가중치용)"""
+    character_name: str
+    location_keyword: str
+
+
+class EventTriggers(BaseModel):
+    """사건 발생조건 구조체"""
+    event_stages: list[TriggerEventStage] = Field(default_factory=list)       # 서버 판단
+    event_results: list[TriggerEventResult] = Field(default_factory=list)     # AI 가중치
+    character_states: list[TriggerCharacterState] = Field(default_factory=list)  # 서버 판단
+    character_relations: list[TriggerCharacterRelation] = Field(default_factory=list)  # 서버 판단
+    character_locations: list[TriggerCharacterLocation] = Field(default_factory=list)  # AI 가중치
+    current_time: str = ""                                                     # AI 가중치
+    required_characters: list[str] = Field(default_factory=list)              # 서버 판단
+    forbidden_characters: list[str] = Field(default_factory=list)             # 서버 판단
+
+
 class GameMode(str, Enum):
     SYNC = "sync"    # 동기식/턴제: 전원 입력 후 AI 일괄 처리
     ASYNC = "async"  # 비동기식/실시간: 제출 순서대로 즉시 처리
@@ -208,9 +260,9 @@ class Event(BaseModel):
     event_id: str
     name: str
     description: str
-    trigger_hint: str = ""
+    triggers: EventTriggers = Field(default_factory=EventTriggers)
     priority: EventPriority = Field(default=EventPriority.메인)  # 0=긴급, 1=메인, 2=서브, 3=일상
-    required_characters: list[str] = Field(default_factory=list)
+    required_characters: list[str] = Field(default_factory=list)  # 씬 등장용
     required_chars_condition: RequiredCharsCondition = RequiredCharsCondition.AND  # and=전원, or=1명 이상
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
