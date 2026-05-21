@@ -117,7 +117,7 @@ class StoryManager:
             for rel in character_relationships:
                 char_a = rel.get("char_a", "")
                 char_b = rel.get("char_b", "")
-                affection = rel.get("affection", rel.get("favor", 0))
+                affection = rel.get("affection", 0)
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
                 fear = rel.get("fear", 0)
@@ -285,8 +285,6 @@ class StoryManager:
             emotion_delta = changes.get("emotion_delta", {})
             if emotion_delta:
                 emotion = state.get("emotion", {})
-                if isinstance(emotion, int):
-                    emotion = {k: emotion for k in EMOTION_KEYS}
                 for key in EMOTION_KEYS:
                     if key in emotion_delta:
                         emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
@@ -295,18 +293,11 @@ class StoryManager:
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:
                 rels = state.get("relationships", {})
-                if isinstance(rels, (int, float)):
-                    rels = {}
                 for other_name, delta in rel_delta.items():
                     current = rels.get(other_name, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
-                    if isinstance(current, (int, float)):
-                        current = {"호의": max(0, min(100, int(current))), "악의": 0, "신뢰": 0, "두려움": 0}
-                    if isinstance(delta, dict):
-                        for key, default in [("호의", 0), ("악의", 0), ("신뢰", 0), ("두려움", 0)]:
-                            if key in delta:
-                                current[key] = max(0, min(100, current.get(key, default) + delta[key]))
-                    else:
-                        current["호의"] = max(0, min(100, current.get("호의", 0) + int(delta)))
+                    for key in ("호의", "악의", "신뢰", "두려움"):
+                        if key in delta:
+                            current[key] = max(0, min(100, current.get(key, 0) + delta[key]))
                     rels[other_name] = current
                 state["relationships"] = rels
 

@@ -196,7 +196,7 @@ class ContextBuilder:
         if character_relationships:
             rel_lines = ["\n[인물관계]"]
             for r in character_relationships:
-                affection = r.get("affection", r.get("favor", 0))
+                affection = r.get("affection", 0)
                 trust = r.get("trust", 0)
                 fear = r.get("fear", 0)
                 rel_lines.append(
@@ -347,19 +347,6 @@ class ContextBuilder:
             if possible_ids:
                 possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
                 event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
-
-        # 구버전 호환 (event_progress/event_flags가 있는 경우)
-        elif events:
-            event_progress = world_state.get("event_progress", {})
-            event_flags = world_state.get("event_flags", {})
-            if event_progress:
-                event_text = "\n[사건 진행 현황]"
-                for e in events:
-                    eid = e.get("event_id", "")
-                    progress = event_progress.get(eid, 0)
-                    completed = event_flags.get(eid, False)
-                    status = "완료" if completed else f"{progress}/{e.get('progress_max', 3)}"
-                    event_text += f"\n  [{eid}] {e.get('name')}: {status}"
 
         consecutive_text = ""
         last_type = consecutive.get("last_type")
