@@ -478,8 +478,8 @@ class ContentService:
         author_grade_info = author_data.get("creator_grade") or {}
         author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
         is_creator = author_grade in ("creator", "pro_creator")
-        is_published = is_creator and total >= EVAL_MIN_PUBLISH
-        is_link_shareable = (not is_creator) and total >= EVAL_MIN_PUBLISH
+        is_published = False
+        is_link_shareable = False
 
         self._priv_ref(content_id).update({
             "eval_detail": {
