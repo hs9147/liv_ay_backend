@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import Optional
@@ -125,15 +126,54 @@ async def list_contents(
 async def my_contents(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """내가 만든 콘텐츠 목록 (미공개 포함)"""
+    """내가 만든 콘텐츠 목록 (공개/미공개 콘텐츠 + 임시저장 슬롯 통합)"""
     db = get_db()
-    docs = (
+
+    content_docs = (
         db.collection("contents_public")
         .where("author_uid", "==", current_user.uid)
-        .order_by("created_at", direction="DESCENDING")
+        .where("is_hidden", "==", False)
+        .order_by("updated_at", direction="DESCENDING")
         .get()
     )
-    items = [doc.to_dict() for doc in docs]
+    draft_docs = (
+        db.collection("content_save_slots")
+        .where("author_uid", "==", current_user.uid)
+        .order_by("updated_at", direction="DESCENDING")
+        .get()
+    )
+
+    items = []
+    for doc in content_docs:
+        d = doc.to_dict()
+        items.append({
+            "item_type": "content",
+            "id": d.get("content_id"),
+            "title": d.get("title", ""),
+            "synopsis": d.get("synopsis", ""),
+            "thumbnail_url": d.get("thumbnail_url"),
+            "is_published": d.get("is_published", False),
+            "is_adult": d.get("is_adult", False),
+            "eval_score": d.get("eval_score", 0),
+            "created_at": d.get("created_at"),
+            "updated_at": d.get("updated_at"),
+        })
+    for doc in draft_docs:
+        d = doc.to_dict()
+        items.append({
+            "item_type": "draft_slot",
+            "id": d.get("slot_id"),
+            "title": d.get("title", ""),
+            "synopsis": d.get("synopsis", ""),
+            "thumbnail_url": None,
+            "is_published": False,
+            "is_adult": d.get("is_adult", False),
+            "eval_score": 0,
+            "created_at": d.get("created_at"),
+            "updated_at": d.get("updated_at"),
+        })
+
+    items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return {"items": items, "total": len(items)}
 
 
