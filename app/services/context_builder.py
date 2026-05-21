@@ -87,7 +87,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
     "event_updates": {
       "evt_001": {"stage_delta": 1}
     },
-    "possible_event_ids": ["evt_002"],
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_place": "현재 장소"
   },

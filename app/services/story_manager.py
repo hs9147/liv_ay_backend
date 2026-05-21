@@ -250,10 +250,11 @@ class StoryManager:
         {
           "char_states": { "캐릭터이름": { "emotion_delta": {...}, "relationship_delta": {...}, ... } },
           "event_updates": { "evt_001": { "stage_delta": 1 } },
-          "possible_event_ids": ["evt_002"],
           "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
           "current_place": "..."
         }
+        가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
+        stage_delta가 있는 경우 events 파라미터로 재계산됨.
         """
         if not state_changes:
             return []

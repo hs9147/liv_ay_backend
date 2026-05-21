@@ -130,11 +130,6 @@ async def _ai_judge_match_rates(
                 "last_summary": summaries[-1][:100] if summaries else "",
             }
 
-    char_locations = {
-        name: state.get("place", "") or state.get("region", "")
-        for name, state in char_states.items()
-    }
-
     system = (
         "당신은 게임 엔진입니다. 사건 발생조건과 현재 게임 상태를 비교하여 "
         "일치율을 0.0-1.0으로 판단합니다. "
@@ -145,7 +140,6 @@ async def _ai_judge_match_rates(
         f"현재 상태:\n"
         f"- 시간: {current_time}\n"
         f"- 장소: {current_place}\n"
-        f"- 캐릭터 위치: {char_locations}\n"
         f"- 사건 진행 결과: {event_results_ctx}\n\n"
         f"판단할 사건 목록:\n{eval_items}\n\n"
         f'JSON 응답 형식: {{"evt_001": 0.8, "evt_002": 0.3}}'
@@ -154,7 +148,7 @@ async def _ai_judge_match_rates(
     try:
         from app.services.vertex_ai_service import VertexAIService
         ai = VertexAIService()
-        raw = await ai.generate_summary(user + "\n\n" + system)
+        raw = await ai.generate_summary(system + "\n\n" + user)
         m = re.search(r'\{[^{}]+\}', raw, re.DOTALL)
         if m:
             rates = json.loads(m.group())
