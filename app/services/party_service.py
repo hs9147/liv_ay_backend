@@ -114,7 +114,10 @@ class PartyService:
         priv = self.db.collection("contents_private").document(content_id).get()
         if not priv.exists:
             raise ValueError("Content data not found")
-        return pub_data, priv.to_dict()
+        priv_data = priv.to_dict()
+        from app.services.content_service import _download_context_from_storage
+        priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        return pub_data, priv_data
 
     def _nickname_for(self, uid: str) -> str:
         user_doc = self.db.collection("users").document(uid).get()

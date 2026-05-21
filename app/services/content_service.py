@@ -22,6 +22,29 @@ from app.models.content import (
 logger = logging.getLogger(__name__)
 
 
+def _download_context_from_storage(url: str) -> str:
+    """GCS URL에서 context 텍스트를 다운로드합니다."""
+    if not url:
+        return ""
+    try:
+        from google.cloud import storage
+        # gs://bucket/path 형식 파싱
+        if url.startswith("gs://"):
+            parts = url[5:].split("/", 1)
+            if len(parts) != 2:
+                return ""
+            bucket_name, blob_path = parts[0], parts[1]
+        else:
+            return ""
+        client = storage.Client()
+        bucket = client.bucket(bucket_name)
+        blob = bucket.blob(blob_path)
+        return blob.download_as_text(encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"GCS context download failed ({url}): {e}")
+        return ""
+
+
 def _get_tier_limits(user_data: dict) -> dict:
     plan = user_data.get("subscription_plan", "free")
     grade = user_data.get("creator_grade", {})
@@ -132,6 +155,10 @@ class ContentService:
         content_id = _new_content_id()
         now = _now()
 
+        context_storage_url = self._upload_context_to_storage(
+            f"contents/{author_uid}/{content_id}/context.txt", req.context
+        ) if req.context else ""
+
         characters_with_ids, char_ids = self._build_characters_private(req.characters)
 
         pub_data = {
@@ -161,7 +188,7 @@ class ContentService:
         priv_data = {
             "content_id": content_id,
             "author_uid": author_uid,
-            "context": req.context,
+            "context_storage_url": context_storage_url,
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
@@ -282,12 +309,14 @@ class ContentService:
                 "is_protagonist": char.get("is_protagonist", False),
             })
 
+        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+
         return {
             "content_id": content_id,
             "author_uid": pub_data["author_uid"],
             "title": pub_data["title"],
             "synopsis": pub_data["synopsis"],
-            "context": priv_data["context"],
+            "context": context,
             "characters": characters_out,
             "background": priv_data.get("background"),
             "character_relationships": priv_data.get("character_relationships", []),
@@ -309,7 +338,8 @@ class ContentService:
         if pub_data["author_uid"] != author_uid:
             raise PermissionError("Not your content")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
-        return {**pub_data, **priv_data}
+        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        return {**pub_data, **priv_data, "context": context}
 
     # ── 수정 ─────────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -331,7 +361,10 @@ class ContentService:
         if req.is_adult is not None:
             pub_updates["is_adult"] = req.is_adult
         if req.context is not None:
-            priv_updates["context"] = req.context
+            url = self._upload_context_to_storage(
+                f"contents/{pub_data['author_uid']}/{content_id}/context.txt", req.context
+            )
+            priv_updates["context_storage_url"] = url
         if req.characters is not None:
             priv_data = self._priv_ref(content_id).get().to_dict() or {}
             characters_with_ids, char_ids = self._build_characters_private(
@@ -456,8 +489,9 @@ class ContentService:
 
         from app.services.content_eval_service import ContentEvalService
         eval_svc = ContentEvalService()
+        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         scores = await eval_svc.evaluate(
-            context=priv_data.get("context", ""),
+            context=context,
             characters=priv_data.get("characters", []),
         )
 
@@ -670,9 +704,9 @@ class ContentService:
         })
         return False
 
-    # ── 임시저장 슬롯 ─────────────────────────────────────────
+    # ── 저장소 헬퍼 ──────────────────────────────────────────
 
-    def _upload_context_to_storage(self, author_uid: str, slot_id: str, context: str) -> str:
+    def _upload_context_to_storage(self, path: str, context: str) -> str:
         """GCS에 context 텍스트를 업로드하고 GCS URL을 반환합니다."""
         try:
             from google.cloud import storage
@@ -680,13 +714,14 @@ class ContentService:
             bucket_name = get_settings().gcs_bucket_name
             client = storage.Client()
             bucket = client.bucket(bucket_name)
-            path = f"draft_slots/{author_uid}/{slot_id}/context.txt"
             blob = bucket.blob(path)
             blob.upload_from_string(context, content_type="text/plain; charset=utf-8")
             return f"gs://{bucket_name}/{path}"
         except Exception as e:
-            logger.warning(f"GCS context upload failed for slot {slot_id}: {e}")
+            logger.warning(f"GCS context upload failed for {path}: {e}")
             return ""
+
+    # ── 임시저장 슬롯 ─────────────────────────────────────────
 
     def save_draft_slot(
         self,
@@ -722,7 +757,9 @@ class ContentService:
             slot_ref = self.db.collection("content_save_slots").document(slot_id)
 
         context = data.get("context", "")
-        context_storage_url = self._upload_context_to_storage(author_uid, slot_id, context) if context else None
+        context_storage_url = self._upload_context_to_storage(
+            f"draft_slots/{author_uid}/{slot_id}/context.txt", context
+        ) if context else None
 
         save_data = {
             "slot_id": slot_id,
