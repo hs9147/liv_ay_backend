@@ -311,7 +311,7 @@ class ContentPublic(BaseModel):
     play_count: int = 0
     unique_user_count: int = 0
     is_published: bool = False
-    is_link_shareable: bool = False
+    # is_link_shareable: bool = False
     ratings_enabled: bool = False
     ratings_public: bool = False
     is_adult: bool = False

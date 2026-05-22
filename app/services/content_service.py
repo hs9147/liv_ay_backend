@@ -408,7 +408,7 @@ class ContentService:
         """공개 목록 조회. search_q가 있으면 제목/시놉시스 인메모리 키워드 필터 적용."""
         query = (
             self.db.collection("contents_public")
-            .where("is_published", "==", True)
+            .where("is_registered", "==", True)
             .where("is_hidden", "==", False)
         )
 
@@ -416,10 +416,16 @@ class ContentService:
             query = query.where("is_adult", "==", False)
 
         if featured_only:
-            query = query.where("is_featured", "==", True)
+            query = (
+                query.where("is_featured", "==", True)
+                .where("is_published", "==", True)
+            )
 
         if trending_only:
-            query = query.where("is_trending", "==", True)
+            query = (
+                query.where("is_trending", "==", True)
+                .where("is_published", "==", True)
+            )
 
         query = query.order_by("created_at", direction="DESCENDING")
 
@@ -630,7 +636,7 @@ class ContentService:
         })
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
-    # ── 수동 퍼블리시 ────────────────────────────────────────
+    # ── 콘텐츠 등록 ────────────────────────────────────────
     def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
@@ -646,6 +652,7 @@ class ContentService:
         now = _now()
         pub_ref.update({
             "status": ContentStatus.REGISTERED.value,
+            "is_registered": True,
             "is_published": False,
             "registered_at": now,
             "updated_at": now,
@@ -658,6 +665,7 @@ class ContentService:
             "registered_at": now.isoformat(),
         }
 
+    # ── 콘텐츠 퍼블리시 ─────────────────────────────────────────
     def publish_content(self, content_id: str, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         grade_info = user_data.get("creator_grade") or {}
@@ -806,8 +814,8 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        elif is_link_shareable:
-            msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
+        # elif is_link_shareable:
+        #     msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
         elif total >= EVAL_MIN_PUBLISH:
             msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
         else:
@@ -866,20 +874,6 @@ class ContentService:
         update_rating(self.db.transaction())
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
-
-    # ── 콘텐츠 등록 ─────────────────────────────────────────
-    def register_content(self, content_id: str, uid: str) -> dict:
-        pub_ref = self._pub_ref(content_id)
-        doc = pub_ref.get()
-        if not doc.exists:
-            raise ValueError("Content not found")
-        data = doc.to_dict()
-        if data.get("author_uid") != uid:
-            raise PermissionError("Not the content author")
-        now = _now()
-        pub_ref.update({"is_registered": True, "updated_at": now})
-        logger.info(f"Content registered: {content_id} by {uid}")
-        return {"message": "콘텐츠가 등록되었습니다.", "content_id": content_id}
 
     # ── 크리에이터 등급 현황 ────────────────────────────────
     def get_creator_grade_status(self, uid: str) -> dict:

@@ -148,9 +148,8 @@ async def my_contents(
             "content_id": d.get("content_id"),
             "title": d.get("title", ""),
             "synopsis": d.get("synopsis", ""),
-            "status": d.get("status", "published" if d.get("is_published") else "saved"),
+            "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
-            "is_published": d.get("is_published", False),
             "is_adult": d.get("is_adult", False),
             "eval_score": d.get("eval_score", 0),
             "created_at": d.get("created_at"),
@@ -258,17 +257,6 @@ async def create_content(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
-    # db = get_db()
-    # from app.services.rag_service import RagService
-    # rag = RagService(db)
-
-    # async def _index():
-    #     priv = db.collection("contents_private").document(content_id).get()
-    #     if priv.exists:
-    #         await rag.index_content(content_id, priv.to_dict())
-
-    # background_tasks.add_task(_index)
-
     return {
         "content_id": content_id,
         "status": "saved",
@@ -289,19 +277,6 @@ async def update_content(
     svc = get_content_service()
     try:
         svc.update_content(current_user.uid, content_id, body)
-
-        # if body.context is not None or body.characters is not None or body.events is not None:
-        #     db = get_db()
-        #     from app.services.rag_service import RagService
-        #     rag = RagService(db)
-
-        #     async def _reindex():
-        #         priv = db.collection("contents_private").document(content_id).get()
-        #         if priv.exists:
-        #             await rag.index_content(content_id, priv.to_dict())
-
-        #     background_tasks.add_task(_reindex)
-
         return {"message": "수정되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -353,27 +328,13 @@ async def evaluate_content(
 @router.post("/{content_id}/register")
 async def register_content(
     content_id: str,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """평가 점수 60점 이상 콘텐츠를 작품등록(비공개) 상태로 전환"""
     svc = get_content_service()
     try:
-        return svc.register_content(content_id, current_user.uid)
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-@router.post("/{content_id}/publish")
-async def publish_content(
-    content_id: str,
-    background_tasks: BackgroundTasks,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
-    svc = get_content_service()
-    try:
-        result = svc.publish_content(content_id, current_user.uid)
+        result = svc.register_content(content_id, current_user.uid)
 
         # RAG 인덱싱 (Supabase vector DB)
         db = get_db()
@@ -386,7 +347,24 @@ async def publish_content(
                 await rag.index_content(content_id, priv.to_dict())
 
         background_tasks.add_task(_index)
+
         return result
+    
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/{content_id}/publish")
+async def publish_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
+    svc = get_content_service()
+    try:
+        return svc.publish_content(content_id, current_user.uid)
+    
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
