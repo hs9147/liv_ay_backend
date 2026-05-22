@@ -29,6 +29,7 @@ async def extract_content_structure(
     """Context에서 캐릭터·인물관계·사건을 AI로 추출하고 오디오/UI 아이템을 추천."""
     db = get_db()
 
+    from json_repair import repair_json
     from app.models.monitor import RequestType
     from app.services.monitor_service import MonitorService
     monitor = MonitorService(db)
@@ -74,7 +75,8 @@ async def extract_content_structure(
             shop_items=shop_items,
         )
         success = True
-        return result
+        repaired = repair_json(result)
+        return repaired
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
     finally:
