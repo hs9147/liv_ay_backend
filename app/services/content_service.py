@@ -65,7 +65,7 @@ EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
-EVAL_COOLDOWN_HOURS = 0 # 1시간 재평가 쿨다운 (테스트용 0시간)
+EVAL_COOLDOWN_HOURS = 1 # 1시간 재평가 쿨다운
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
@@ -765,7 +765,7 @@ class ContentService:
         author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
         is_creator = author_grade in ("creator", "pro_creator")
         is_published = False
-        is_link_shareable = False
+        is_registered = False
 
         self._priv_ref(content_id).update({
             "eval_detail": {
@@ -785,8 +785,8 @@ class ContentService:
         if is_published:
             pub_updates["status"] = ContentStatus.PUBLISHED.value
             pub_updates["is_published"] = True
-        if is_link_shareable:
-            pub_updates["is_link_shareable"] = True
+        if is_registered:
+            pub_updates["is_registered"] = True
 
         if is_featured:
             pub_updates["is_featured"] = True
@@ -867,8 +867,8 @@ class ContentService:
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
 
-    # ── 링크 공유 ─────────────────────────────────────────
-    def share_content(self, content_id: str, uid: str) -> dict:
+    # ── 콘텐츠 등록 ─────────────────────────────────────────
+    def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
@@ -877,9 +877,9 @@ class ContentService:
         if data.get("author_uid") != uid:
             raise PermissionError("Not the content author")
         now = _now()
-        pub_ref.update({"is_link_shareable": True, "updated_at": now})
-        logger.info(f"Content link-shared: {content_id} by {uid}")
-        return {"message": "링크 공유가 활성화되었습니다.", "content_id": content_id}
+        pub_ref.update({"is_registered": True, "updated_at": now})
+        logger.info(f"Content registered: {content_id} by {uid}")
+        return {"message": "콘텐츠가 등록되었습니다.", "content_id": content_id}
 
     # ── 크리에이터 등급 현황 ────────────────────────────────
     def get_creator_grade_status(self, uid: str) -> dict:
