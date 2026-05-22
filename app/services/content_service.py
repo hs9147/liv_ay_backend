@@ -144,6 +144,41 @@ class ContentService:
 
         return characters_with_ids, char_ids
 
+    def _build_draft_characters_private(
+        self,
+        characters: list,
+        existing_characters: Optional[list[dict]] = None,
+    ) -> tuple[list[dict], list[str]]:
+        existing_by_name = {}
+        for char in existing_characters or []:
+            static = char.get("static") or char.get("external") or {}
+            name = static.get("name")
+            if name:
+                existing_by_name[name] = char
+
+        characters_with_ids = []
+        char_ids = []
+        for char in characters or []:
+            if not isinstance(char, dict):
+                continue
+            static = char.get("static") or char.get("external") or {}
+            name = static.get("name")
+            existing = existing_by_name.get(name) if name else None
+            char_id = char.get("character_id") or (existing or {}).get("character_id") or _new_char_id()
+
+            if (
+                isinstance(static, dict)
+                and not static.get("base_image_url")
+                and ((existing or {}).get("static") or {}).get("base_image_url")
+            ):
+                static = {**static, "base_image_url": existing["static"]["base_image_url"]}
+                char = {**char, "static": static}
+
+            characters_with_ids.append({**char, "character_id": char_id})
+            char_ids.append(char_id)
+
+        return characters_with_ids, char_ids
+
     # ── 생성 ─────────────────────────────────────────────
     def create_content(self, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None) -> str:
         limits = _get_tier_limits(user_data or {})
@@ -220,6 +255,7 @@ class ContentService:
             "background": req.background.model_dump(mode="json"),
             "character_relationships": [r.model_dump() for r in req.character_relationships],
             "events": [e.model_dump() for e in req.events],
+            "audio_settings": req.audio_settings,
             "eval_detail": None,
             "revenue_rate": existing_priv_data.get("revenue_rate", 5),
             "viral_reward_granted": existing_priv_data.get("viral_reward_granted", False),
@@ -284,6 +320,11 @@ class ContentService:
 
         title = req.title or "Untitled draft"
         synopsis = req.synopsis or ""
+        characters_with_ids, char_ids = self._build_draft_characters_private(
+            req.characters,
+            existing_characters=priv_data.get("characters", []),
+        )
+
         pub_payload = {
             "content_id": content_id,
             "author_uid": author_uid,
@@ -318,15 +359,12 @@ class ContentService:
             "content_id": content_id,
             "author_uid": author_uid,
             "context_storage_url": context_storage_url,
-            "characters": req.characters,
-            "character_ids": [
-                c.get("character_id")
-                for c in req.characters
-                if isinstance(c, dict) and c.get("character_id")
-            ],
+            "characters": characters_with_ids,
+            "character_ids": char_ids,
             "background": req.background,
             "character_relationships": req.character_relationships,
             "events": req.events,
+            "audio_settings": req.audio_settings,
             "eval_detail": priv_data.get("eval_detail"),
             "revenue_rate": priv_data.get("revenue_rate", 5),
             "viral_reward_granted": priv_data.get("viral_reward_granted", False),
@@ -469,6 +507,7 @@ class ContentService:
             "background": priv_data.get("background"),
             "character_relationships": priv_data.get("character_relationships", []),
             "events": priv_data.get("events", []),
+            "audio_settings": priv_data.get("audio_settings", {}),
             "is_adult": pub_data.get("is_adult", False),
             "avg_rating": pub_data.get("avg_rating", 0.0),
             "rating_count": pub_data.get("rating_count", 0),
@@ -493,7 +532,8 @@ class ContentService:
             raise PermissionError("Not your content")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-        return {**pub_data, **priv_data, "context": context}
+        status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
+        return {**pub_data, **priv_data, "status": status, "context": context}
 
     # ── 수정 ─────────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -533,6 +573,8 @@ class ContentService:
             priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
+        if req.audio_settings is not None:
+            priv_updates["audio_settings"] = req.audio_settings
         if req.max_players is not None:
             priv_updates["max_players"] = req.max_players
             pub_updates["max_players"] = req.max_players
@@ -589,6 +631,33 @@ class ContentService:
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
     # ── 수동 퍼블리시 ────────────────────────────────────────
+    def register_content(self, content_id: str, uid: str) -> dict:
+        pub_ref = self._pub_ref(content_id)
+        doc = pub_ref.get()
+        if not doc.exists:
+            raise ValueError("Content not found")
+        data = doc.to_dict()
+        if data.get("author_uid") != uid:
+            raise PermissionError("Not the content author")
+        score = data.get("eval_score") or 0
+        if score < EVAL_MIN_PUBLISH:
+            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 {EVAL_MIN_PUBLISH}점 필요)")
+
+        now = _now()
+        pub_ref.update({
+            "status": ContentStatus.REGISTERED.value,
+            "is_published": False,
+            "registered_at": now,
+            "updated_at": now,
+        })
+        logger.info(f"Content registered: {content_id} by {uid}")
+        return {
+            "message": "작품등록(비공개) 상태로 변경되었습니다.",
+            "content_id": content_id,
+            "status": ContentStatus.REGISTERED.value,
+            "registered_at": now.isoformat(),
+        }
+
     def publish_content(self, content_id: str, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         grade_info = user_data.get("creator_grade") or {}
@@ -620,6 +689,7 @@ class ContentService:
         return {
             "message": "콘텐츠가 퍼블리시되었습니다.",
             "content_id": content_id,
+            "status": ContentStatus.PUBLISHED.value,
             "published_at": now.isoformat(),
         }
 
@@ -633,7 +703,11 @@ class ContentService:
         if data.get("author_uid") != uid:
             raise PermissionError("Not the content author")
         if not data.get("is_published"):
-            return {"message": "이미 공개되지 않은 상태입니다.", "content_id": content_id}
+            return {
+                "message": "이미 공개되지 않은 상태입니다.",
+                "content_id": content_id,
+                "status": data.get("status", ContentStatus.REGISTERED.value),
+            }
         now = _now()
         pub_ref.update({
             "status": ContentStatus.REGISTERED.value,
@@ -642,7 +716,11 @@ class ContentService:
             "updated_at": now,
         })
         logger.info(f"Content unpublished: {content_id} by {uid}")
-        return {"message": "작품등록(비공개) 상태로 변경되었습니다.", "content_id": content_id}
+        return {
+            "message": "작품등록(비공개) 상태로 변경되었습니다.",
+            "content_id": content_id,
+            "status": ContentStatus.REGISTERED.value,
+        }
 
     # ── 흥행 기대치 평가 ────────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:

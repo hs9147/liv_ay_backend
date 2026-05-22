@@ -128,6 +128,8 @@ async def my_contents(
 ):
     """내가 만든 콘텐츠 목록 (draft/saved/registered/published 통합)"""
     db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    limits = _get_tier_limits(user_data)
 
     content_docs = (
         db.collection("contents_public")
@@ -143,6 +145,7 @@ async def my_contents(
         items.append({
             "item_type": "content",
             "id": d.get("content_id"),
+            "content_id": d.get("content_id"),
             "title": d.get("title", ""),
             "synopsis": d.get("synopsis", ""),
             "status": d.get("status", "published" if d.get("is_published") else "saved"),
@@ -155,7 +158,17 @@ async def my_contents(
         })
 
     items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    return {"items": items, "total": len(items)}
+    used = len(items)
+    max_slots = limits["content_slots"]
+    return {
+        "items": items,
+        "total": used,
+        "slot_limits": {
+            "used": used,
+            "max": max_slots,
+            "can_create_new": used < max_slots,
+        },
+    }
 
 
 # ── 임시저장 ─────────────────────────────────────────
@@ -176,9 +189,33 @@ async def save_draft_content(
             body,
             user_data=user_data,
         )
-        return {"content_id": content_id, "status": "draft", "message": "임시저장되었습니다."}
+        saved = svc.get_my_content(current_user.uid, content_id)
+        return {
+            "content_id": content_id,
+            "status": "draft",
+            "characters": saved.get("characters", []),
+            "character_ids": saved.get("character_ids", []),
+            "message": "임시저장되었습니다.",
+        }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── 내 콘텐츠 상세 ─────────────────────────────────────────
+
+@router.get("/me/{content_id}")
+async def get_my_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """작성/편집용 콘텐츠 상세 조회 (draft/saved/registered/published)."""
+    svc = get_content_service()
+    try:
+        return svc.get_my_content(current_user.uid, content_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 상세 ──────────────────────────────────────────────
@@ -312,6 +349,20 @@ async def evaluate_content(
 
 
 # ── 수동 퍼블리시 ─────────────────────────────────────────
+
+@router.post("/{content_id}/register")
+async def register_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """평가 점수 60점 이상 콘텐츠를 작품등록(비공개) 상태로 전환"""
+    svc = get_content_service()
+    try:
+        return svc.register_content(content_id, current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/{content_id}/publish")
 async def publish_content(

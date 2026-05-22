@@ -381,6 +381,7 @@ class ContentCreateRequest(BaseModel):
     is_adult: bool = False
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    audio_settings: dict = Field(default_factory=dict)
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: GameMode = GameMode.SYNC
     turn_time_limit: int = Field(default=0, ge=0, le=1440)  # 실시간 0~1440분, 턴제 1~60분
@@ -401,6 +402,7 @@ class ContentDraftRequest(BaseModel):
     characters: list = Field(default_factory=list)
     character_relationships: list = Field(default_factory=list)
     events: list = Field(default_factory=list)
+    audio_settings: dict = Field(default_factory=dict)
     background: Optional[dict] = None
     is_adult: bool = False
     max_players: int = Field(default=1, ge=1, le=10)
@@ -450,6 +452,7 @@ class ContentUpdateRequest(BaseModel):
     background: Optional[BackgroundCreateRequest] = None
     character_relationships: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
+    audio_settings: Optional[dict] = None
     max_players: Optional[int] = Field(default=None, ge=1, le=10)
     game_mode: Optional[GameMode] = None
     turn_time_limit: Optional[int] = Field(default=None, ge=0, le=1440)
@@ -492,6 +495,7 @@ class ContentDetail(BaseModel):
     background: Optional[Background]
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    audio_settings: dict = Field(default_factory=dict)
     is_adult: bool
     avg_rating: float
     rating_count: int
