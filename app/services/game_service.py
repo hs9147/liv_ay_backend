@@ -864,13 +864,13 @@ class GameService:
                 updates["new_users_today"] = Increment(1)
             pub_ref.update(updates)
 
-            if is_new_session or is_first_play:
-                author_uid = (pub_ref.get().to_dict() or {}).get("author_uid", "")
-                if author_uid:
-                    from app.services.content_service import check_and_upgrade_creator_grade
-                    try:
-                        check_and_upgrade_creator_grade(author_uid, self.db)
-                    except Exception:
-                        pass
+            # if is_new_session or is_first_play:
+            #     author_uid = (pub_ref.get().to_dict() or {}).get("author_uid", "")
+            #     if author_uid:
+            #         from app.services.content_service import check_and_upgrade_creator_grade
+            #         try:
+            #             check_and_upgrade_creator_grade(author_uid, self.db)
+            #         except Exception:
+            #             pass
         except Exception as e:
             logger.warning(f"Play stats update failed: {e}")

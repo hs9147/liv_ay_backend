@@ -247,7 +247,7 @@ async def create_content(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 생성 + RAG 인덱싱 (백그라운드)"""
+    """콘텐츠 생성"""
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
@@ -258,16 +258,16 @@ async def create_content(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
-    db = get_db()
-    from app.services.rag_service import RagService
-    rag = RagService(db)
+    # db = get_db()
+    # from app.services.rag_service import RagService
+    # rag = RagService(db)
 
-    async def _index():
-        priv = db.collection("contents_private").document(content_id).get()
-        if priv.exists:
-            await rag.index_content(content_id, priv.to_dict())
+    # async def _index():
+    #     priv = db.collection("contents_private").document(content_id).get()
+    #     if priv.exists:
+    #         await rag.index_content(content_id, priv.to_dict())
 
-    background_tasks.add_task(_index)
+    # background_tasks.add_task(_index)
 
     return {
         "content_id": content_id,
@@ -285,22 +285,22 @@ async def update_content(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 수정. context/events 변경 시 RAG 재인덱싱. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
+    """콘텐츠 수정. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
     svc = get_content_service()
     try:
         svc.update_content(current_user.uid, content_id, body)
 
-        if body.context is not None or body.characters is not None or body.events is not None:
-            db = get_db()
-            from app.services.rag_service import RagService
-            rag = RagService(db)
+        # if body.context is not None or body.characters is not None or body.events is not None:
+        #     db = get_db()
+        #     from app.services.rag_service import RagService
+        #     rag = RagService(db)
 
-            async def _reindex():
-                priv = db.collection("contents_private").document(content_id).get()
-                if priv.exists:
-                    await rag.index_content(content_id, priv.to_dict())
+        #     async def _reindex():
+        #         priv = db.collection("contents_private").document(content_id).get()
+        #         if priv.exists:
+        #             await rag.index_content(content_id, priv.to_dict())
 
-            background_tasks.add_task(_reindex)
+        #     background_tasks.add_task(_reindex)
 
         return {"message": "수정되었습니다."}
     except ValueError as e:
@@ -339,7 +339,7 @@ async def evaluate_content(
     svc = get_content_service()
     try:
         result = await svc.evaluate_content(current_user.uid, content_id)
-        background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, get_db())
+        # background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, get_db())
         return result
     except ValueError as e:
         status = 429 if "not allowed" in str(e) else 400
@@ -422,9 +422,9 @@ async def rate_content(
     svc = get_content_service()
     try:
         result = svc.rate_content(current_user.uid, body.content_id, body.score)
-        author_uid = svc._pub_ref(body.content_id).get().to_dict().get("author_uid", "")
-        if author_uid:
-            background_tasks.add_task(check_and_upgrade_creator_grade, author_uid, get_db())
+        # author_uid = svc._pub_ref(body.content_id).get().to_dict().get("author_uid", "")
+        # if author_uid:
+        #     background_tasks.add_task(check_and_upgrade_creator_grade, author_uid, get_db())
         return result
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))

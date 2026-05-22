@@ -184,7 +184,6 @@ class RagService:
             return
 
         try:
-            supabase.table("rag_chunks").delete().eq("content_id", content_id).execute()
             rows = [
                 {
                     "content_id": content_id,
@@ -196,7 +195,7 @@ class RagService:
                 }
                 for c in chunks
             ]
-            supabase.table("rag_chunks").insert(rows).execute()
+            supabase.table("rag_chunks").upsert(rows, on_conflict="content_id,chunk_id").execute()
             logger.info(f"RAG (Supabase): {len(chunks)} event chunks indexed for {content_id}")
         except Exception as e:
             logger.error(f"Supabase RAG index failed: {e}")
