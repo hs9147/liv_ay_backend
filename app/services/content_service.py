@@ -65,7 +65,7 @@ EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
-EVAL_COOLDOWN_HOURS = 0 # 1시간 재평가 쿨다운 (테스트용 0시간)
+EVAL_COOLDOWN_HOURS = 1 # 1시간 재평가 쿨다운
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
@@ -513,7 +513,7 @@ class ContentService:
         author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
         is_creator = author_grade in ("creator", "pro_creator")
         is_published = False
-        is_link_shareable = False
+        is_registered = False
 
         self._priv_ref(content_id).update({
             "eval_detail": {
@@ -530,8 +530,8 @@ class ContentService:
         }
         if is_published:
             pub_updates["is_published"] = True
-        if is_link_shareable:
-            pub_updates["is_link_shareable"] = True
+        if is_registered:
+            pub_updates["is_registered"] = True
 
         if is_featured:
             pub_updates["is_featured"] = True
@@ -551,8 +551,8 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        elif is_link_shareable:
-            msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
+        elif is_registered:
+            msg = "콘텐츠가 등록되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
         else:
             msg = f"점수 미달({total}점). 60점 이상 필요합니다."
 
@@ -610,8 +610,8 @@ class ContentService:
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
 
-    # ── 링크 공유 ─────────────────────────────────────────
-    def share_content(self, content_id: str, uid: str) -> dict:
+    # ── 콘텐츠 등록 ─────────────────────────────────────────
+    def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
@@ -620,9 +620,9 @@ class ContentService:
         if data.get("author_uid") != uid:
             raise PermissionError("Not the content author")
         now = _now()
-        pub_ref.update({"is_link_shareable": True, "updated_at": now})
-        logger.info(f"Content link-shared: {content_id} by {uid}")
-        return {"message": "링크 공유가 활성화되었습니다.", "content_id": content_id}
+        pub_ref.update({"is_registered": True, "updated_at": now})
+        logger.info(f"Content registered: {content_id} by {uid}")
+        return {"message": "콘텐츠가 등록되었습니다.", "content_id": content_id}
 
     # ── 크리에이터 등급 현황 ────────────────────────────────
     def get_creator_grade_status(self, uid: str) -> dict:
@@ -798,15 +798,15 @@ class ContentService:
             logger.warning(f"GCS context upload failed for {path}: {e}")
             return ""
 
-    # ── 임시저장 슬롯 ─────────────────────────────────────────
+    # ── 저장 슬롯 ─────────────────────────────────────────
 
-    def save_draft_slot(
+    def save_content_slot(
         self,
         author_uid: str,
         data: dict,
         slot_id: Optional[str] = None,
     ) -> str:
-        """임시저장 슬롯에 초안 저장. slot_id가 없으면 새 슬롯을 생성합니다."""
+        """저장 슬롯에 초안 저장. slot_id가 없으면 새 슬롯을 생성합니다."""
         now = _now()
         slot_ref = None
 
@@ -827,7 +827,7 @@ class ContentService:
             )
             if len(existing_slots) >= limits["save_slots"]:
                 raise ValueError(
-                    f"임시저장 슬롯 한도 초과 ({limits['save_slots']}개). "
+                    f"저장 슬롯 한도 초과 ({limits['save_slots']}개). "
                     "기존 슬롯을 삭제한 후 다시 시도하세요."
                 )
             slot_id = f"slot_{uuid.uuid4().hex[:12]}"
@@ -835,7 +835,7 @@ class ContentService:
 
         context = data.get("context", "")
         context_storage_url = self._upload_context_to_storage(
-            f"draft_slots/{author_uid}/{slot_id}/context.txt", context
+            f"content_slots/{author_uid}/{slot_id}/context.txt", context
         ) if context else None
 
         save_data = {
@@ -860,10 +860,10 @@ class ContentService:
             save_data["created_at"] = now
             slot_ref.set(save_data)
 
-        logger.info(f"Draft slot saved: {slot_id} by {author_uid}")
+        logger.info(f"Content slot saved: {slot_id} by {author_uid}")
         return slot_id
 
-    def get_draft_slots(self, author_uid: str) -> list:
+    def get_content_slots(self, author_uid: str) -> list:
         """사용자의 임시저장 슬롯 목록 조회 (최근 수정순)"""
         docs = (
             self.db.collection("content_save_slots")
@@ -873,7 +873,7 @@ class ContentService:
         )
         return [doc.to_dict() for doc in docs]
 
-    def delete_draft_slot(self, author_uid: str, slot_id: str) -> None:
+    def delete_content_slot(self, author_uid: str, slot_id: str) -> None:
         """임시저장 슬롯 삭제"""
         slot_ref = self.db.collection("content_save_slots").document(slot_id)
         slot = slot_ref.get()
@@ -882,7 +882,7 @@ class ContentService:
         if slot.to_dict().get("author_uid") != author_uid:
             raise PermissionError("본인의 슬롯만 삭제할 수 있습니다.")
         slot_ref.delete()
-        logger.info(f"Draft slot deleted: {slot_id} by {author_uid}")
+        logger.info(f"Content slot deleted: {slot_id} by {author_uid}")
 
 
 # ── 크리에이터 등급 자동 승급 ────────────────────────────────────────
