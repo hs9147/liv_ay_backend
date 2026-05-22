@@ -5,7 +5,7 @@
 - 홈화면 노출 로직 (오늘의 기대작 / 최신 인기작)
 - 별점 평가
 - 키워드 검색 (제목/시놉시스 인메모리 필터)
-- 임시저장 슬롯 (content_save_slots 컬렉션)
+- 콘텐츠 상태(status=draft/saved/registered/published) 관리
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -15,7 +15,7 @@ import logging
 from google.cloud.firestore import Client, Increment
 
 from app.models.content import (
-    ContentCreateRequest, ContentUpdateRequest,
+    ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
 )
 
@@ -51,9 +51,9 @@ def _get_tier_limits(user_data: dict) -> dict:
     grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
     is_pro = plan == "pro"
     is_pro_creator = grade_name == "pro_creator"
+    content_slots = 10 if (is_pro or is_pro_creator) else 3
     return {
-        "writing_slots": 10 if is_pro_creator else 3,
-        "save_slots": 10 if (is_pro or is_pro_creator) else 3,
+        "content_slots": content_slots,
         "context_max_length": 100_000 if is_pro_creator else 9_000,
         "max_characters": 10 if is_pro_creator else 3,
         "max_events": 100 if is_pro_creator else 9,
@@ -95,6 +95,16 @@ class ContentService:
     def _priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
+    def _enforce_content_slot_limit(self, author_uid: str, limit: int) -> None:
+        existing_docs = (
+            self.db.collection("contents_public")
+            .where("author_uid", "==", author_uid)
+            .where("is_hidden", "==", False)
+            .get()
+        )
+        if len(existing_docs) >= limit:
+            raise ValueError(f"Content slot limit reached ({limit}). Delete an existing work first.")
+
     def _build_characters_private(
         self,
         characters: list,
@@ -134,18 +144,61 @@ class ContentService:
 
         return characters_with_ids, char_ids
 
+    def _build_draft_characters_private(
+        self,
+        characters: list,
+        existing_characters: Optional[list[dict]] = None,
+    ) -> tuple[list[dict], list[str]]:
+        existing_by_name = {}
+        for char in existing_characters or []:
+            static = char.get("static") or char.get("external") or {}
+            name = static.get("name")
+            if name:
+                existing_by_name[name] = char
+
+        characters_with_ids = []
+        char_ids = []
+        for char in characters or []:
+            if not isinstance(char, dict):
+                continue
+            static = char.get("static") or char.get("external") or {}
+            name = static.get("name")
+            existing = existing_by_name.get(name) if name else None
+            char_id = char.get("character_id") or (existing or {}).get("character_id") or _new_char_id()
+
+            if (
+                isinstance(static, dict)
+                and not static.get("base_image_url")
+                and ((existing or {}).get("static") or {}).get("base_image_url")
+            ):
+                static = {**static, "base_image_url": existing["static"]["base_image_url"]}
+                char = {**char, "static": static}
+
+            characters_with_ids.append({**char, "character_id": char_id})
+            char_ids.append(char_id)
+
+        return characters_with_ids, char_ids
+
     # ── 생성 ─────────────────────────────────────────────
     def create_content(self, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None) -> str:
         limits = _get_tier_limits(user_data or {})
+        existing_pub_data = {}
+        existing_priv_data = {}
 
-        existing_docs = (
-            self.db.collection("contents_public")
-            .where("author_uid", "==", author_uid)
-            .where("is_hidden", "==", False)
-            .get()
-        )
-        if len(existing_docs) >= limits["writing_slots"]:
-            raise ValueError(f"Writing slot limit reached ({limits['writing_slots']}). Delete an existing work first.")
+        if req.content_id:
+            content_id = req.content_id
+            pub = self._pub_ref(content_id).get()
+            if not pub.exists:
+                raise ValueError("Content not found")
+            existing_pub_data = pub.to_dict()
+            if existing_pub_data.get("author_uid") != author_uid:
+                raise PermissionError("Not your content")
+            if existing_pub_data.get("is_hidden"):
+                raise ValueError("Content is hidden")
+            existing_priv_data = self._priv_ref(content_id).get().to_dict() or {}
+        else:
+            self._enforce_content_slot_limit(author_uid, limits["content_slots"])
+            content_id = _new_content_id()
 
         if len(req.context) > limits["context_max_length"]:
             raise ValueError(f"Context too long (max {limits['context_max_length']} chars).")
@@ -154,26 +207,29 @@ class ContentService:
         if len(req.events) > limits["max_events"]:
             raise ValueError(f"Too many events (max {limits['max_events']}).")
 
-        content_id = _new_content_id()
         now = _now()
 
         context_storage_url = self._upload_context_to_storage(
             f"contents/{author_uid}/{content_id}/context.txt", req.context
         ) if req.context else ""
 
-        characters_with_ids, char_ids = self._build_characters_private(req.characters)
+        characters_with_ids, char_ids = self._build_characters_private(
+            req.characters,
+            existing_characters=existing_priv_data.get("characters", []),
+        )
 
         pub_data = {
             "content_id": content_id,
             "author_uid": author_uid,
             "title": req.title,
             "synopsis": req.synopsis,
-            "thumbnail_url": None,
+            "status": ContentStatus.SAVED.value,
+            "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "eval_score": 0,
-            "avg_rating": 0.0,
-            "rating_count": 0,
-            "play_count": 0,
-            "unique_user_count": 0,
+            "avg_rating": existing_pub_data.get("avg_rating", 0.0),
+            "rating_count": existing_pub_data.get("rating_count", 0),
+            "play_count": existing_pub_data.get("play_count", 0),
+            "unique_user_count": existing_pub_data.get("unique_user_count", 0),
             "is_published": False,
             "is_adult": req.is_adult,
             "max_players": req.max_players,
@@ -182,10 +238,13 @@ class ContentService:
             "featured_until": None,
             "is_trending": False,
             "trending_until": None,
-            "created_at": now,
+            "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
-        self._pub_ref(content_id).set(pub_data)
+        if existing_pub_data:
+            self._pub_ref(content_id).update(pub_data)
+        else:
+            self._pub_ref(content_id).set(pub_data)
 
         priv_data = {
             "content_id": content_id,
@@ -196,21 +255,144 @@ class ContentService:
             "background": req.background.model_dump(mode="json"),
             "character_relationships": [r.model_dump() for r in req.character_relationships],
             "events": [e.model_dump() for e in req.events],
+            "audio_settings": req.audio_settings,
             "eval_detail": None,
-            "revenue_rate": 5,
-            "viral_reward_granted": False,
-            "total_coin_consumed": 0,
-            "total_revenue_coin": 0,
+            "revenue_rate": existing_priv_data.get("revenue_rate", 5),
+            "viral_reward_granted": existing_priv_data.get("viral_reward_granted", False),
+            "total_coin_consumed": existing_priv_data.get("total_coin_consumed", 0),
+            "total_revenue_coin": existing_priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change,
-            "created_at": now,
+            "game_rules": req.game_rules,
+            "allow_late_join": req.allow_late_join,
+            "party_size_limit": req.party_size_limit,
+            "allow_party_change": req.allow_party_change,
+            "character_selection": req.character_selection.value if hasattr(req.character_selection, 'value') else req.character_selection,
+            "character_selection_public": req.character_selection_public,
+            "created_at": existing_priv_data.get("created_at", now),
             "updated_at": now,
         }
-        self._priv_ref(content_id).set(priv_data)
+        if existing_priv_data:
+            self._priv_ref(content_id).update(priv_data)
+        else:
+            self._priv_ref(content_id).set(priv_data)
 
         logger.info(f"Content created: {content_id} by {author_uid}")
+        return content_id
+
+    def save_draft_content(
+        self,
+        author_uid: str,
+        req: ContentDraftRequest,
+        user_data: Optional[dict] = None,
+    ) -> str:
+        """미완성 콘텐츠를 contents_public/private에 draft 상태로 저장."""
+        now = _now()
+        content_id = req.content_id
+        pub_ref = None
+        pub_data = {}
+        priv_data = {}
+
+        if content_id:
+            pub_ref = self._pub_ref(content_id)
+            pub = pub_ref.get()
+            if not pub.exists or pub.to_dict().get("author_uid") != author_uid:
+                raise ValueError("Content not found")
+            pub_data = pub.to_dict()
+            if pub_data.get("is_hidden"):
+                raise ValueError("Content is hidden")
+            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+        else:
+            limits = _get_tier_limits(user_data or {})
+            self._enforce_content_slot_limit(author_uid, limits["content_slots"])
+            content_id = _new_content_id()
+            pub_ref = self._pub_ref(content_id)
+
+        context_storage_url = (
+            self._upload_context_to_storage(
+                f"contents/{author_uid}/{content_id}/context.txt", req.context
+            )
+            if req.context
+            else priv_data.get("context_storage_url", "")
+        )
+
+        title = req.title or "Untitled draft"
+        synopsis = req.synopsis or ""
+        characters_with_ids, char_ids = self._build_draft_characters_private(
+            req.characters,
+            existing_characters=priv_data.get("characters", []),
+        )
+
+        pub_payload = {
+            "content_id": content_id,
+            "author_uid": author_uid,
+            "title": title,
+            "synopsis": synopsis,
+            "status": ContentStatus.DRAFT.value,
+            "thumbnail_url": pub_data.get("thumbnail_url"),
+            "eval_score": pub_data.get("eval_score", 0),
+            "avg_rating": pub_data.get("avg_rating", 0.0),
+            "rating_count": pub_data.get("rating_count", 0),
+            "play_count": pub_data.get("play_count", 0),
+            "unique_user_count": pub_data.get("unique_user_count", 0),
+            "is_published": False,
+            "is_adult": req.is_adult,
+            "max_players": req.max_players,
+            "is_hidden": False,
+            "is_featured": False,
+            "featured_until": None,
+            "is_trending": False,
+            "trending_until": None,
+            "updated_at": now,
+        }
+
+        if pub_data:
+            pub_payload["created_at"] = pub_data.get("created_at", now)
+            pub_ref.update(pub_payload)
+        else:
+            pub_payload["created_at"] = now
+            pub_ref.set(pub_payload)
+
+        private_payload = {
+            "content_id": content_id,
+            "author_uid": author_uid,
+            "context_storage_url": context_storage_url,
+            "characters": characters_with_ids,
+            "character_ids": char_ids,
+            "background": req.background,
+            "character_relationships": req.character_relationships,
+            "events": req.events,
+            "audio_settings": req.audio_settings,
+            "eval_detail": priv_data.get("eval_detail"),
+            "revenue_rate": priv_data.get("revenue_rate", 5),
+            "viral_reward_granted": priv_data.get("viral_reward_granted", False),
+            "total_coin_consumed": priv_data.get("total_coin_consumed", 0),
+            "total_revenue_coin": priv_data.get("total_revenue_coin", 0),
+            "max_players": req.max_players,
+            "game_mode": req.game_mode,
+            "turn_time_limit": req.turn_time_limit,
+            "timeout_change": req.timeout_change,
+            "game_rules": req.game_rules,
+            "allow_late_join": req.allow_late_join,
+            "party_size_limit": req.party_size_limit,
+            "allow_party_change": req.allow_party_change,
+            "character_selection": req.character_selection,
+            "character_selection_public": req.character_selection_public,
+            "updated_at": now,
+        }
+
+        priv_ref = self._priv_ref(content_id)
+        existing_priv = priv_ref.get()
+        if existing_priv.exists:
+            private_payload["created_at"] = existing_priv.to_dict().get("created_at", now)
+            priv_ref.update(private_payload)
+        else:
+            private_payload["created_at"] = now
+            priv_ref.set(private_payload)
+
+        logger.info(f"Draft content saved: {content_id} by {author_uid}")
         return content_id
 
     # ── 조회 ─────────────────────────────────────────────
@@ -268,6 +450,7 @@ class ContentService:
                 "author_uid": d["author_uid"],
                 "title": d["title"],
                 "synopsis": d["synopsis"],
+                "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
                 "thumbnail_url": d.get("thumbnail_url"),
                 "eval_score": d.get("eval_score", 0),
                 "avg_rating": d.get("avg_rating", 0.0),
@@ -318,11 +501,13 @@ class ContentService:
             "author_uid": pub_data["author_uid"],
             "title": pub_data["title"],
             "synopsis": pub_data["synopsis"],
+            "status": pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value),
             "context": context,
             "characters": characters_out,
             "background": priv_data.get("background"),
             "character_relationships": priv_data.get("character_relationships", []),
             "events": priv_data.get("events", []),
+            "audio_settings": priv_data.get("audio_settings", {}),
             "is_adult": pub_data.get("is_adult", False),
             "avg_rating": pub_data.get("avg_rating", 0.0),
             "rating_count": pub_data.get("rating_count", 0),
@@ -330,6 +515,12 @@ class ContentService:
             "game_mode": priv_data.get("game_mode", "sync"),
             "turn_time_limit": priv_data.get("turn_time_limit", 0),
             "timeout_change": priv_data.get("timeout_change", "none"),
+            "game_rules": priv_data.get("game_rules", ""),
+            "allow_late_join": priv_data.get("allow_late_join", False),
+            "party_size_limit": priv_data.get("party_size_limit", 1),
+            "allow_party_change": priv_data.get("allow_party_change", False),
+            "character_selection": priv_data.get("character_selection", "player"),
+            "character_selection_public": priv_data.get("character_selection_public", True),
         }
 
     def get_my_content(self, author_uid: str, content_id: str) -> dict:
@@ -341,7 +532,8 @@ class ContentService:
             raise PermissionError("Not your content")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-        return {**pub_data, **priv_data, "context": context}
+        status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
+        return {**pub_data, **priv_data, "status": status, "context": context}
 
     # ── 수정 ─────────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -381,6 +573,8 @@ class ContentService:
             priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
+        if req.audio_settings is not None:
+            priv_updates["audio_settings"] = req.audio_settings
         if req.max_players is not None:
             priv_updates["max_players"] = req.max_players
             pub_updates["max_players"] = req.max_players
@@ -390,9 +584,28 @@ class ContentService:
             priv_updates["turn_time_limit"] = req.turn_time_limit
         if req.timeout_change is not None:
             priv_updates["timeout_change"] = req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change
+        if req.game_rules is not None:
+            priv_updates["game_rules"] = req.game_rules
+        if req.allow_late_join is not None:
+            priv_updates["allow_late_join"] = req.allow_late_join
+        if req.party_size_limit is not None:
+            priv_updates["party_size_limit"] = req.party_size_limit
+        if req.allow_party_change is not None:
+            priv_updates["allow_party_change"] = req.allow_party_change
+        if req.character_selection is not None:
+            priv_updates["character_selection"] = (
+                req.character_selection.value
+                if hasattr(req.character_selection, "value")
+                else req.character_selection
+            )
+        if req.character_selection_public is not None:
+            priv_updates["character_selection_public"] = req.character_selection_public
 
-        # If content is published and there are actual changes, revert to unpublished
-        if pub_data.get("is_published") and (len(pub_updates) > 1 or len(priv_updates) > 1):
+        status = pub_data.get("status")
+        has_changes = len(pub_updates) > 1 or len(priv_updates) > 1
+        if has_changes and status in (ContentStatus.REGISTERED.value, ContentStatus.PUBLISHED.value):
+            pub_updates["status"] = ContentStatus.SAVED.value
+        if pub_data.get("is_published") and has_changes:
             pub_updates["is_published"] = False
             pub_updates["unpublished_at"] = now
 
@@ -412,11 +625,39 @@ class ContentService:
         self._pub_ref(content_id).update({
             "is_hidden": True,
             "is_published": False,
+            "status": pub.to_dict().get("status", ContentStatus.SAVED.value),
             "updated_at": now,
         })
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
     # ── 수동 퍼블리시 ────────────────────────────────────────
+    def register_content(self, content_id: str, uid: str) -> dict:
+        pub_ref = self._pub_ref(content_id)
+        doc = pub_ref.get()
+        if not doc.exists:
+            raise ValueError("Content not found")
+        data = doc.to_dict()
+        if data.get("author_uid") != uid:
+            raise PermissionError("Not the content author")
+        score = data.get("eval_score") or 0
+        if score < EVAL_MIN_PUBLISH:
+            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 {EVAL_MIN_PUBLISH}점 필요)")
+
+        now = _now()
+        pub_ref.update({
+            "status": ContentStatus.REGISTERED.value,
+            "is_published": False,
+            "registered_at": now,
+            "updated_at": now,
+        })
+        logger.info(f"Content registered: {content_id} by {uid}")
+        return {
+            "message": "작품등록(비공개) 상태로 변경되었습니다.",
+            "content_id": content_id,
+            "status": ContentStatus.REGISTERED.value,
+            "registered_at": now.isoformat(),
+        }
+
     def publish_content(self, content_id: str, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         grade_info = user_data.get("creator_grade") or {}
@@ -439,6 +680,7 @@ class ContentService:
 
         now = _now()
         pub_ref.update({
+            "status": ContentStatus.PUBLISHED.value,
             "is_published": True,
             "published_at": now,
             "updated_at": now,
@@ -447,6 +689,7 @@ class ContentService:
         return {
             "message": "콘텐츠가 퍼블리시되었습니다.",
             "content_id": content_id,
+            "status": ContentStatus.PUBLISHED.value,
             "published_at": now.isoformat(),
         }
 
@@ -460,15 +703,24 @@ class ContentService:
         if data.get("author_uid") != uid:
             raise PermissionError("Not the content author")
         if not data.get("is_published"):
-            return {"message": "이미 임시저장 상태입니다.", "content_id": content_id}
+            return {
+                "message": "이미 공개되지 않은 상태입니다.",
+                "content_id": content_id,
+                "status": data.get("status", ContentStatus.REGISTERED.value),
+            }
         now = _now()
         pub_ref.update({
+            "status": ContentStatus.REGISTERED.value,
             "is_published": False,
             "unpublished_at": now,
             "updated_at": now,
         })
         logger.info(f"Content unpublished: {content_id} by {uid}")
-        return {"message": "임시저장 상태로 변경되었습니다.", "content_id": content_id}
+        return {
+            "message": "작품등록(비공개) 상태로 변경되었습니다.",
+            "content_id": content_id,
+            "status": ContentStatus.REGISTERED.value,
+        }
 
     # ── 흥행 기대치 평가 ────────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
@@ -528,7 +780,10 @@ class ContentService:
             "eval_score": total,
             "updated_at": now,
         }
+        if total >= EVAL_MIN_PUBLISH:
+            pub_updates["status"] = ContentStatus.REGISTERED.value
         if is_published:
+            pub_updates["status"] = ContentStatus.PUBLISHED.value
             pub_updates["is_published"] = True
         if is_registered:
             pub_updates["is_registered"] = True
@@ -551,8 +806,10 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        elif is_registered:
-            msg = "콘텐츠가 등록되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
+        elif is_link_shareable:
+            msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
+        elif total >= EVAL_MIN_PUBLISH:
+            msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
         else:
             msg = f"점수 미달({total}점). 60점 이상 필요합니다."
 
@@ -797,92 +1054,6 @@ class ContentService:
         except Exception as e:
             logger.warning(f"GCS context upload failed for {path}: {e}")
             return ""
-
-    # ── 저장 슬롯 ─────────────────────────────────────────
-
-    def save_content_slot(
-        self,
-        author_uid: str,
-        data: dict,
-        slot_id: Optional[str] = None,
-    ) -> str:
-        """저장 슬롯에 초안 저장. slot_id가 없으면 새 슬롯을 생성합니다."""
-        now = _now()
-        slot_ref = None
-
-        if slot_id:
-            slot_ref = self.db.collection("content_save_slots").document(slot_id)
-            existing_slot = slot_ref.get()
-            if not existing_slot.exists or existing_slot.to_dict().get("author_uid") != author_uid:
-                slot_id = None
-                slot_ref = None
-
-        if slot_id is None:
-            user_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
-            limits = _get_tier_limits(user_data)
-            existing_slots = (
-                self.db.collection("content_save_slots")
-                .where("author_uid", "==", author_uid)
-                .get()
-            )
-            if len(existing_slots) >= limits["save_slots"]:
-                raise ValueError(
-                    f"저장 슬롯 한도 초과 ({limits['save_slots']}개). "
-                    "기존 슬롯을 삭제한 후 다시 시도하세요."
-                )
-            slot_id = f"slot_{uuid.uuid4().hex[:12]}"
-            slot_ref = self.db.collection("content_save_slots").document(slot_id)
-
-        context = data.get("context", "")
-        context_storage_url = self._upload_context_to_storage(
-            f"content_slots/{author_uid}/{slot_id}/context.txt", context
-        ) if context else None
-
-        save_data = {
-            "slot_id": slot_id,
-            "author_uid": author_uid,
-            "title": data.get("title", ""),
-            "synopsis": data.get("synopsis", ""),
-            "context_storage_url": context_storage_url,
-            "characters": data.get("characters", []),
-            "character_relationships": data.get("character_relationships", []),
-            "events": data.get("events", []),
-            "background": data.get("background"),
-            "is_adult": data.get("is_adult", False),
-            "updated_at": now,
-        }
-
-        existing = slot_ref.get()
-        if existing.exists:
-            save_data["created_at"] = existing.to_dict().get("created_at", now)
-            slot_ref.update(save_data)
-        else:
-            save_data["created_at"] = now
-            slot_ref.set(save_data)
-
-        logger.info(f"Content slot saved: {slot_id} by {author_uid}")
-        return slot_id
-
-    def get_content_slots(self, author_uid: str) -> list:
-        """사용자의 임시저장 슬롯 목록 조회 (최근 수정순)"""
-        docs = (
-            self.db.collection("content_save_slots")
-            .where("author_uid", "==", author_uid)
-            .order_by("updated_at", direction="DESCENDING")
-            .get()
-        )
-        return [doc.to_dict() for doc in docs]
-
-    def delete_content_slot(self, author_uid: str, slot_id: str) -> None:
-        """임시저장 슬롯 삭제"""
-        slot_ref = self.db.collection("content_save_slots").document(slot_id)
-        slot = slot_ref.get()
-        if not slot.exists:
-            raise ValueError("슬롯을 찾을 수 없습니다.")
-        if slot.to_dict().get("author_uid") != author_uid:
-            raise PermissionError("본인의 슬롯만 삭제할 수 있습니다.")
-        slot_ref.delete()
-        logger.info(f"Content slot deleted: {slot_id} by {author_uid}")
 
 
 # ── 크리에이터 등급 자동 승급 ────────────────────────────────────────

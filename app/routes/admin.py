@@ -74,6 +74,7 @@ async def hide_content(
     db = get_db()
     try:
         db.collection("contents_public").document(content_id).update({
+            "status": "registered",
             "is_hidden": True,
             "is_published": False,
             "is_featured": False,
