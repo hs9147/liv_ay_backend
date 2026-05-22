@@ -6,7 +6,7 @@ from typing import Optional
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import (
-    ContentCreateRequest, ContentStructureExtractRequest,
+    ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
     ContentStructureExtractResponse, ContentDetail, ContentUpdateRequest,
     RatingRequest, ReportRequest,
 )
@@ -126,19 +126,13 @@ async def list_contents(
 async def my_contents(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """내가 만든 콘텐츠 목록 (공개/미공개 콘텐츠 + 임시저장 슬롯 통합)"""
+    """내가 만든 콘텐츠 목록 (draft/saved/registered/published 통합)"""
     db = get_db()
 
     content_docs = (
         db.collection("contents_public")
         .where("author_uid", "==", current_user.uid)
         .where("is_hidden", "==", False)
-        .order_by("updated_at", direction="DESCENDING")
-        .get()
-    )
-    draft_docs = (
-        db.collection("content_save_slots")
-        .where("author_uid", "==", current_user.uid)
         .order_by("updated_at", direction="DESCENDING")
         .get()
     )
@@ -151,24 +145,11 @@ async def my_contents(
             "id": d.get("content_id"),
             "title": d.get("title", ""),
             "synopsis": d.get("synopsis", ""),
+            "status": d.get("status", "published" if d.get("is_published") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_published": d.get("is_published", False),
             "is_adult": d.get("is_adult", False),
             "eval_score": d.get("eval_score", 0),
-            "created_at": d.get("created_at"),
-            "updated_at": d.get("updated_at"),
-        })
-    for doc in draft_docs:
-        d = doc.to_dict()
-        items.append({
-            "item_type": "draft_slot",
-            "id": d.get("slot_id"),
-            "title": d.get("title", ""),
-            "synopsis": d.get("synopsis", ""),
-            "thumbnail_url": None,
-            "is_published": False,
-            "is_adult": d.get("is_adult", False),
-            "eval_score": 0,
             "created_at": d.get("created_at"),
             "updated_at": d.get("updated_at"),
         })
@@ -177,62 +158,27 @@ async def my_contents(
     return {"items": items, "total": len(items)}
 
 
-# ── 임시저장 슬롯 ─────────────────────────────────────────
+# ── 임시저장 ─────────────────────────────────────────
 # NOTE: 반드시 /{content_id} 라우트 앞에 등록되어야 합니다.
 
-class SaveSlotRequest(BaseModel):
-    slot_id: Optional[str] = None
-    title: str = ""
-    synopsis: str = ""
-    context: str = ""
-    characters: list = []
-    character_relationships: list = []
-    events: list = []
-    background: Optional[dict] = None
-    is_adult: bool = False
-
-
-@router.post("/save-slot")
-async def save_draft_slot(
-    body: SaveSlotRequest,
+@router.post("/draft")
+async def save_draft_content(
+    body: ContentDraftRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """임시저장 슬롯에 초안 저장 (미완성 데이터 허용, save_slots 티어 한도 적용)"""
+    """미완성 콘텐츠를 draft 상태로 저장합니다."""
     svc = get_content_service()
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     try:
-        slot_id = svc.save_draft_slot(
+        content_id = svc.save_draft_content(
             current_user.uid,
-            body.model_dump(),
-            slot_id=body.slot_id,
+            body,
+            user_data=user_data,
         )
-        return {"slot_id": slot_id, "message": "임시저장되었습니다."}
+        return {"content_id": content_id, "status": "draft", "message": "임시저장되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.get("/save-slots")
-async def get_draft_slots(
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """임시저장 슬롯 목록 조회"""
-    svc = get_content_service()
-    return {"slots": svc.get_draft_slots(current_user.uid)}
-
-
-@router.delete("/save-slot/{slot_id}")
-async def delete_draft_slot(
-    slot_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """임시저장 슬롯 삭제"""
-    svc = get_content_service()
-    try:
-        svc.delete_draft_slot(current_user.uid, slot_id)
-        return {"message": "삭제되었습니다."}
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 상세 ──────────────────────────────────────────────
@@ -272,6 +218,8 @@ async def create_content(
         content_id = svc.create_content(current_user.uid, body, user_data=user_data)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
     db = get_db()
     from app.services.rag_service import RagService
@@ -286,7 +234,8 @@ async def create_content(
 
     return {
         "content_id": content_id,
-        "message": "콘텐츠가 생성되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
+        "status": "saved",
+        "message": "콘텐츠가 저장되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
     }
 
 
@@ -299,7 +248,7 @@ async def update_content(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 수정. context/events 변경 시 RAG 재인덱싱. 퍼블리시된 콘텐츠 수정 시 임시저장 상태로 변경."""
+    """콘텐츠 수정. context/events 변경 시 RAG 재인덱싱. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
     svc = get_content_service()
     try:
         svc.update_content(current_user.uid, content_id, body)
@@ -400,7 +349,7 @@ async def unpublish_content(
     content_id: str,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """퍼블리시된 콘텐츠를 임시저장 상태로 변경"""
+    """퍼블리시된 콘텐츠를 작품등록(비공개) 상태로 변경"""
     svc = get_content_service()
     try:
         return svc.unpublish_content(content_id, current_user.uid)

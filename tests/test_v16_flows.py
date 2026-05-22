@@ -55,23 +55,20 @@ class TestLoginFlow:
     def test_free_user_tier_limits(self):
         from app.services.content_service import _get_tier_limits
         limits = _get_tier_limits(self._make_user_data())
-        assert limits["writing_slots"] == 3
-        assert limits["save_slots"] == 3
+        assert limits["content_slots"] == 3
         assert limits["context_max_length"] == 9_000
         assert limits["max_characters"] == 3
         assert limits["max_events"] == 9
 
-    def test_pro_user_save_slots(self):
+    def test_pro_user_content_slots(self):
         from app.services.content_service import _get_tier_limits
         limits = _get_tier_limits(self._make_user_data(plan="pro"))
-        assert limits["save_slots"] == 10
-        assert limits["writing_slots"] == 3  # pro는 writing 슬롯 그대로
+        assert limits["content_slots"] == 10
 
     def test_pro_creator_full_limits(self):
         from app.services.content_service import _get_tier_limits
         limits = _get_tier_limits(self._make_user_data(grade="pro_creator"))
-        assert limits["writing_slots"] == 10
-        assert limits["save_slots"] == 10
+        assert limits["content_slots"] == 10
         assert limits["context_max_length"] == 100_000
         assert limits["max_characters"] == 10
         assert limits["max_events"] == 100

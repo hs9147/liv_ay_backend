@@ -132,6 +132,13 @@ class CharacterSelection(str, Enum):
     RANDOM = "random"  # 랜덤 배정
 
 
+class ContentStatus(str, Enum):
+    DRAFT = "draft"          # 임시저장: 미완성 데이터 허용
+    SAVED = "saved"          # 저장: 정식 콘텐츠 데이터 저장 완료
+    REGISTERED = "registered"  # 작품등록: 비공개, 공개 전 상태
+    PUBLISHED = "published"  # 작품공개
+
+
 # ── 오디오 ───────────────────────────────────────────
 
 class VoiceTone(str, Enum):
@@ -296,6 +303,7 @@ class ContentPublic(BaseModel):
     author_uid: str
     title: str
     synopsis: str
+    status: ContentStatus = ContentStatus.SAVED
     thumbnail_url: Optional[str] = None
     eval_score: int = 0
     avg_rating: float = 0.0
@@ -364,6 +372,7 @@ class BackgroundCreateRequest(BaseModel):
 
 
 class ContentCreateRequest(BaseModel):
+    content_id: Optional[str] = None
     title: str = Field(..., min_length=1, max_length=100)
     synopsis: str = Field(..., min_length=10, max_length=500)
     context: str = Field(..., min_length=50)
@@ -381,6 +390,28 @@ class ContentCreateRequest(BaseModel):
     party_size_limit: int = Field(default=1, ge=1, le=5)
     allow_party_change: bool = False
     character_selection: CharacterSelection = CharacterSelection.PLAYER
+    character_selection_public: bool = True
+
+
+class ContentDraftRequest(BaseModel):
+    content_id: Optional[str] = None
+    title: str = ""
+    synopsis: str = ""
+    context: str = ""
+    characters: list = Field(default_factory=list)
+    character_relationships: list = Field(default_factory=list)
+    events: list = Field(default_factory=list)
+    background: Optional[dict] = None
+    is_adult: bool = False
+    max_players: int = Field(default=1, ge=1, le=10)
+    game_mode: str = "sync"
+    turn_time_limit: int = Field(default=0, ge=0, le=1440)
+    timeout_change: str = "none"
+    game_rules: str = Field(default="", max_length=300)
+    allow_late_join: bool = False
+    party_size_limit: int = Field(default=1, ge=1, le=5)
+    allow_party_change: bool = False
+    character_selection: str = "player"
     character_selection_public: bool = True
 
 
@@ -436,6 +467,7 @@ class ContentSummary(BaseModel):
     author_uid: str
     title: str
     synopsis: str
+    status: ContentStatus = ContentStatus.SAVED
     thumbnail_url: Optional[str]
     eval_score: int
     avg_rating: float
@@ -454,6 +486,7 @@ class ContentDetail(BaseModel):
     author_uid: str
     title: str
     synopsis: str
+    status: ContentStatus = ContentStatus.SAVED
     context: str
     characters: list[Character]
     background: Optional[Background]

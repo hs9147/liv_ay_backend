@@ -82,16 +82,14 @@ Firestore                          Vertex AI (Gemini)
 | POST | `/content/extract-structure` | Context → 캐릭터/관계/사건 AI 추출 (429 rate limit) |
 | GET | `/content/list` | 콘텐츠 목록 (페이지네이션, 키워드 검색, 성인 필터) |
 | GET | `/content/me/list` | 내 콘텐츠 목록 (미공개 포함) |
-| POST | `/content/save-slot` | 임시저장 슬롯 저장 |
-| GET | `/content/save-slots` | 임시저장 슬롯 목록 |
-| DELETE | `/content/save-slot/{slot_id}` | 임시저장 슬롯 삭제 |
+| POST | `/content/draft` | 콘텐츠 임시저장 (`status=draft`, 미완성 데이터 허용) |
 | GET | `/content/{content_id}` | 콘텐츠 상세 (게임 시작용) |
 | POST | `/content` | 콘텐츠 생성 + RAG 백그라운드 인덱싱 |
 | PATCH | `/content/{content_id}` | 콘텐츠 수정 (퍼블리시 전만) |
 | DELETE | `/content/{content_id}` | 콘텐츠 삭제 |
 | POST | `/content/{content_id}/evaluate` | 흥행 기대치 AI 평가 (60점+ 공개 가능) |
 | POST | `/content/{content_id}/publish` | 수동 퍼블리시 |
-| POST | `/content/{content_id}/unpublish` | 임시저장으로 전환 |
+| POST | `/content/{content_id}/unpublish` | 작품등록(비공개)으로 전환 |
 | POST | `/content/rate` | 별점 평가 (1~5점) |
 | POST | `/content/{content_id}/report` | 신고 |
 | POST | `/content/{content_id}/generate-cover` | 표지 이미지 생성 (1보석) |
@@ -207,6 +205,7 @@ uid (doc)
 ```
 {content_id} (doc)
 ├── content_id, author_uid, title, synopsis, thumbnail_url
+├── status: draft | saved | registered | published
 ├── eval_score, avg_rating, rating_count, play_count, unique_user_count
 ├── is_published, is_adult, is_hidden, is_featured, is_trending
 ├── featured_until, trending_until
@@ -415,19 +414,19 @@ uid (doc)
 작성 (Context)
     │
     ▼
-extract-structure (AI 추출) → 편집 → save-slot (임시저장)
+extract-structure (AI 추출) → 편집 → draft (임시저장)
     │
     ▼
-create (콘텐츠 생성) → RAG 인덱싱 (백그라운드)
+create (저장: status=saved) → RAG 인덱싱 (백그라운드)
     │
     ▼
-evaluate (AI 평가, 60점+ 공개 가능)
+evaluate (60점+ status=registered, 비공개 등록)
     │
     ▼
-publish (공개) → 플레이어 접근 가능
+publish (status=published, 작품공개) → 플레이어 접근 가능
     │
     ▼
-unpublish (임시저장으로 전환) → 수정 가능
+unpublish (status=registered, 비공개 등록) → 수정 가능
 ```
 
 ### 평가 기준
