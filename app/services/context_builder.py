@@ -66,7 +66,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "image_url": null
     }
   ],
-  "dialogue": "캐릭터이름: 대화와 주인공의 행동 묘사",
+  "dialogue": "캐릭터이름: 대화와 행동 묘사",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},

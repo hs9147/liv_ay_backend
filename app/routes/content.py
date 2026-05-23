@@ -243,7 +243,6 @@ async def get_content(
 @router.post("", status_code=201)
 async def create_content(
     body: ContentCreateRequest,
-    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 생성"""
@@ -339,7 +338,7 @@ async def register_content(
         # RAG 인덱싱 (Supabase vector DB)
         db = get_db()
         from app.services.rag_service import RagService
-        rag = RagService(db)
+        rag = RagService(db)                                        
 
         async def _index():
             priv = db.collection("contents_private").document(content_id).get()

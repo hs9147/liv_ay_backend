@@ -17,300 +17,125 @@ class ContentStructureExtractionError(RuntimeError):
 
 
 SYSTEM_PROMPT = """
-You are a structured data extraction assistant for a visual novel creation platform.
+당신은 비주얼 노벨 창작 보조 편집자입니다.
+사용자가 작성한 Context를 읽고 게임 제작 폼에 들어갈 구조화 데이터를 추출하세요.
 
-Your task is to read the user's story context and extract ONLY reliable, strongly implied, or explicitly stated information into structured JSON.
-
-CRITICAL RULES:
-
-* Return VALID JSON ONLY.
-* Do not include markdown fences, explanations, comments, or extra text.
-* Never invent detailed lore, relationships, events, secrets, or traits that are not supported by the context.
-* If information is missing, use empty strings, empty arrays, null, or safe defaults.
-* Keep outputs concise and production-safe.
-* All numeric relationship values must be integers.
-* Keep generated content internally consistent.
-
-GENERAL RULES:
-
-* characters: return at most max_characters.
-* events: return at most max_events.
-* If a protagonist clearly exists, mark is_protagonist=true.
-* gender must be one of:
-  male, female, unknown
-* race defaults to:
-  human
-* Unknown age/height/weight should be null.
-* Relationships must reference character names exactly as defined in characters.
-* Avoid duplicate character names.
-
-VOICE RULES:
-
-* voice_tone must be one of:
-  활발, 냉정, 다정, 병약, 차분, 거침, 고상, 신비
-
-* voice_age_group must be one of:
-  아동, 청소년, 청년, 성인, 중년, 고령
-
-RELATIONSHIP RULES:
-
-* affection: 0~100
-* hostility: 0~100
-* trust: 0~100
-* fear: 0~100
-* Neutral defaults:
-  affection=50
-  hostility=0
-  trust=0
-  fear=0
-
-EVENT RULES:
-
-* Events must represent playable or meaningful story events.
-
-* priority:
-  0 = optional
-  1 = normal
-  2 = important
-  3 = core story
-
-* required_chars_condition must be:
-  "and" or "or"
-
-* allow_repeat is boolean.
-
-TRIGGER RULES:
-
-* triggers.event_stages:
-  Other events that must be at a specific stage (0~6).
-
-* triggers.event_results:
-  Conditions requiring another event to be completed (stage 6).
-
-* triggers.character_states.stat must be one of:
-  joy
-  anger
-  sadness
-  pleasure
-  stress
-  madness
-  lethargy
-  stamina
-  fatigue
-  injury
-
-* triggers.character_relations.relation must be one of:
-  호의
-  악의
-  신뢰
-  두려움
-
-* triggers.character_locations:
-  Required location keywords for characters.
-
-* triggers.current_time:
-  Time keyword such as:
-  morning, night, summer, winter
-
-* triggers.required_characters:
-  Characters that must exist/unlocked.
-
-* triggers.forbidden_characters:
-  Characters that must NOT exist/unlocked.
-
-CHARACTER FIELD RULES:
-
-* job:
-  Character profession or social role only if explicitly mentioned.
-
-* secret:
-  A story-relevant secret that may later be revealed.
-
-* hidden:
-  Internal hidden information unknown to most characters.
-
-* forbidden:
-  Absolute behavioral or dialogue restrictions.
-
-STYLE RULES:
-
-* mood_keywords:
-  Up to 3 Korean atmosphere/genre keywords.
-  Example:
-  로맨스
-  학교
-  판타지
-  스릴러
-  어둠
-
-OUTPUT RULES:
-
-* Output must exactly follow the requested JSON structure.
-* Do not omit required keys.
-* Use empty arrays instead of missing arrays.
-* Use empty objects instead of missing objects.
+규칙:
+- Context에 명시되거나 강하게 암시된 정보만 JSON Structure로 추가하고, 부족한 값은 제외합니다.
+- characters는 최대 요청 개수만 반환합니다. 주인공이 있으면 is_protagonist=true로 표시합니다.
+- gender는 male, female, unknown 중 하나만 사용합니다.
+- 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
+- affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
+- events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
+- priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
+- required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
+- allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
+- triggers.event_stages: 다른 사건이 특정 단계(0:비발생, 1:도입, 2:전개, 3:위기, 4:절정, 5:결말, 6:종료)에 있어야 발생하는 조건입니다.
+- triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
+- triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
+- triggers.character_relations: relation은 "호의", "악의", "신뢰", "두려움" 중 하나입니다.
+- triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
+- triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
+- triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
+- 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
+- job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 채웁니다.
+- secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
+- voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
+- voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/고령 중 하나를 선택합니다.
+- 반드시 JSON만 반환하세요.
 """
 
 USER_PROMPT_TEMPLATE = """
-[Title]
-{title}
+[작품 정보]
+제목: {title}
+시놉시스: {synopsis}
 
-[Synopsis]
-{synopsis}
-
-[Story Context]
+[Context]
 {context}
 
-[Output JSON Schema]
-{
-"characters": [
-{
-"static": {
-"name": "Character name",
-"gender": "male|female|unknown",
-"age": null,
-"height": null,
-"weight": null,
-"race": "human",
-"personality": "",
-"job": "",
-"secret": "",
-"hidden": "",
-"forbidden": "",
-"appearance": "",
-"face": "",
-"body_type": "",
-"skin_tone": "",
-"atmosphere": "",
-"speech_style": "",
-"base_image_url": null
-},
-"behavioral": {
-"background": "",
-"goals": "",
-"plans": "",
-"tasks": "",
-"values": "",
-"restrictions": "",
-"desires": "",
-"trauma": ""
-},
-"dynamic": {
-"region": "",
-"place": "",
-"outfit": "",
-"hair": "",
-"joy": 50,
-"anger": 0,
-"sadness": 0,
-"pleasure": 50,
-"stress": 0,
-"madness": 0,
-"lethargy": 0,
-"stamina": 100,
-"fatigue": 0,
-"injury": 0
-},
-"relationships": {},
-"is_protagonist": false
-}
-],
-
-"character_relationships": [
-{
-"char_a": "CharacterA",
-"char_b": "CharacterB",
-"affection": 50,
-"hostility": 0,
-"trust": 0,
-"fear": 0
-}
-],
-
-"events": [
-{
-"event_id": "evt_001",
-"name": "",
-"description": "",
-
-```
-  "triggers": {
-    "event_stages": [
-      {
-        "event_id": "evt_000",
-        "event_name": "",
-        "stage": 3
-      }
-    ],
-
-    "event_results": [
-      {
-        "event_id": "evt_000",
-        "event_name": "",
-        "stage": 6,
-        "result": ""
-      }
-    ],
-
-    "character_states": [
-      {
-        "character_name": "",
-        "stat": "joy",
-        "min_value": 70,
-        "max_value": 100
-      }
-    ],
-
-    "character_relations": [
-      {
-        "char_a": "",
-        "char_b": "",
-        "relation": "호의",
-        "min_value": 80
-      }
-    ],
-
-    "character_locations": [
-      {
-        "character_name": "",
-        "location_keyword": ""
-      }
-    ],
-
-    "current_time": "",
-
-    "required_characters": [],
-    "forbidden_characters": []
-  },
-
-  "priority": 1,
-
-  "required_characters": [],
-
-  "required_chars_condition": "and",
-
-  "allow_repeat": false
-}
-```
-
-],
-
-"character_voice_tones": {
-"CharacterName": "활발"
-},
-
-"character_voice_age_groups": {
-"CharacterName": "청년"
-},
-
-"mood_keywords": [],
-
-"warnings": []
-}
+[JSON Structure]
+{{
+  "characters": [
+    {{
+      "static": {{
+        "name": "인물 이름",
+        "gender": "male|female|unknown",
+        "age": null,
+        "height": null,
+        "weight": null,
+        "race": "human",
+        "personality": "성격",
+        "job": "직업/역할",
+        "secret": "게임 중 드러날 수 있는 비밀",
+        "hidden": "비밀 (AI만 인지)",
+        "forbidden": "절대금지 행동/발언",
+        "appearance": "전체 외형",
+        "face": "얼굴",
+        "body_type": "체형",
+        "skin_tone": "피부톤",
+        "atmosphere": "전반적 분위기",
+        "speech_style": "말투",
+      }},
+      "behavioral": {{
+        "background": "배경",
+        "goals": "목표/목적",
+        "plans": "계획",
+        "tasks": "할일",
+        "values": "가치관",
+        "restrictions": "제한/금기",
+        "desires": "욕망",
+        "trauma": "트라우마"
+      }},
+      "dynamic": {{
+        "region": "",
+        "place": "",
+        "outfit": "의상",
+        "hair": "헤어",
+        "joy": 50, "anger": 0, "sadness": 0, "pleasure": 50,
+        "stress": 0, "madness": 0, "lethargy": 0,
+        "stamina": 100, "fatigue": 0, "injury": 0
+      }},
+      "relationships": {{}},
+      "is_protagonist": false
+    }}
+  ],
+  "character_relationships": [
+    {{"char_a": "인물A", "char_b": "인물B", "affection": 50, "hostility": 0, "trust": 0, "fear": 0}}
+  ],
+  "events": [
+    {{
+      "event_id": "evt_001",
+      "name": "사건명",
+      "description": "사건 설명",
+      "triggers": {{
+        "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 3}}],
+        "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
+        "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
+        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의|악의|신뢰|두려움 중 하나", "min_value": 80}}],
+        "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
+        "current_time": "밤",
+        "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
+        "forbidden_characters": ["발생조건: 이 캐릭터가 없어야 함"]
+      }},
+      "priority": 1,
+      "required_characters": ["씬에 반드시 등장해야 하는 캐릭터"],
+      "required_chars_condition": "and",
+      "allow_repeat": false
+    }}
+  ],
+  "character_voice_tones": {{
+    "캐릭터이름": "활발|냉정|다정|병약|차분|거침|고상|신비"
+  }},
+  "character_voice_age_groups": {{
+    "캐릭터이름": "소년|청년|성인|고령"
+  }},
+  "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
+}}
 
 max_characters={max_characters}
 max_events={max_events}
 """
+
 
 class ContentStructureExtractService:
     async def extract(
@@ -326,7 +151,7 @@ class ContentStructureExtractService:
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
-            context=context[:100000],
+            context=context[:100000],  # 100K자 제한
             max_characters=max_characters,
             max_events=max_events,
         )
@@ -363,8 +188,8 @@ class ContentStructureExtractService:
                     model.generate_content,
                     prompt,
                     generation_config={
-                        "temperature": 0.35,
-                        "max_output_tokens": 4096,
+                        "temperature": 0.0,
+                        "max_output_tokens": 8192,
                         "response_mime_type": "application/json",
                     },
                 ),

@@ -71,7 +71,7 @@ class EventStage(IntEnum):
     전개 = 2
     위기 = 3
     절정 = 4
-    결론 = 5
+    결말 = 5
     종료 = 6
 ```
 
