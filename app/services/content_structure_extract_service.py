@@ -151,7 +151,7 @@ class ContentStructureExtractService:
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
-            context=context[:100000],  # 100K자 제한
+            context=context[:10000],  # 10K 제한
             max_characters=max_characters,
             max_events=max_events,
         )
@@ -189,7 +189,7 @@ class ContentStructureExtractService:
                     prompt,
                     generation_config={
                         "temperature": 0.0,
-                        "max_output_tokens": 8192,
+                        "max_output_tokens": 4096,
                         "response_mime_type": "application/json",
                     },
                 ),
