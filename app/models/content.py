@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional
 from datetime import datetime
 from enum import Enum, IntEnum
@@ -159,6 +159,15 @@ class AgeGroup(str, Enum):
     고령 = "고령"
 
 
+class CharacterAgeGroup(str, Enum):
+    아동 = "아동"
+    청소년 = "청소년"
+    청년 = "청년"
+    성인 = "성인"
+    중년 = "중년"
+    고령 = "고령"
+
+
 class VoiceProfile(BaseModel):
     tone:  VoiceTone = VoiceTone.활발
     pitch: float     = Field(default=0.0, ge=-3.0, le=3.0)
@@ -204,14 +213,24 @@ class CharacterStatic(BaseModel):
     skin_tone: str = ""
     atmosphere: str = ""
     speech_style: str = ""
-    age_group: Optional[AgeGroup] = None
+    talent: str = ""
+    age_group: Optional[CharacterAgeGroup] = None
     voice_profile: Optional["VoiceProfile"] = None
     required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
     is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부
 
+    @model_validator(mode='before')
+    @classmethod
+    def _normalize_age_group(cls, data):
+        if isinstance(data, dict):
+            ag = data.get('age_group')
+            if ag == '소년':
+                data = {**data, 'age_group': '아동'}
+        return data
+
 
 class CharacterBehavioral(BaseModel):
-    """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 트라우마"""
+    """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 능력, 트라우마"""
     background: str = ""
     goals: str = ""
     plans: str = ""
@@ -219,6 +238,7 @@ class CharacterBehavioral(BaseModel):
     values: str = ""
     restrictions: str = ""
     desires: str = ""
+    abilities: str = ""
     trauma: str = ""
 
 
@@ -252,12 +272,28 @@ class Character(BaseModel):
 # ── 인물관계 ──────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
-    char_a: str
-    char_b: str
+    char_a: str = ""
+    char_b: str = ""
+    subject_id: str = ""
+    subject_name: str = ""
+    target_id: str = ""
+    target_name: str = ""
     affection: int = Field(default=0, ge=0, le=100)    # 호의 (0-100)
     hostility: int = Field(default=0, ge=0, le=100)    # 악의 (0-100)
     trust: int = Field(default=0, ge=0, le=100)        # 신뢰 (0-100)
     fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
+
+    @model_validator(mode='after')
+    def _sync_names(self) -> 'CharacterRelationship':
+        if self.subject_name and not self.char_a:
+            self.char_a = self.subject_name
+        if self.target_name and not self.char_b:
+            self.char_b = self.target_name
+        if self.char_a and not self.subject_name:
+            self.subject_name = self.char_a
+        if self.char_b and not self.target_name:
+            self.target_name = self.char_b
+        return self
 
 
 # ── 사건 ─────────────────────────────────────────────────────────

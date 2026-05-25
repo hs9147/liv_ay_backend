@@ -92,6 +92,19 @@ class ImageGenService:
             raw_url = await self._call_provider(positive, negative, target, style)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
 
+            try:
+                await self._save_media_metadata(
+                    uid=uid,
+                    media_type="character",
+                    url=gs_url,
+                    scene_id="",
+                    content_id=content_id,
+                    context_path="",
+                    expires_hours=365 * 24,
+                )
+            except Exception as _me:
+                logger.warning(f"Failed to save character image to media library: {_me}")
+
             logger.info(f"Character image generated: {gs_url}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {
@@ -387,6 +400,7 @@ class ImageGenService:
         scene_id: str,
         content_id: str,
         context_path: str,
+        expires_hours: int = 24,
     ) -> str:
         media_id = uuid.uuid4().hex
         now = _now()
@@ -398,7 +412,7 @@ class ImageGenService:
             "content_id": content_id,
             "context_path": context_path,
             "created_at": now,
-            "expires_at": now + timedelta(hours=24),
+            "expires_at": now + timedelta(hours=expires_hours),
         })
         return media_id
 

@@ -32,6 +32,8 @@ class TransactionType(str, Enum):
     SCENE_VIDEO_GEN_REFUND = "scene_video_gen_refund"  # 장면 동영상 생성 실패 환불
     COVER_GEN = "cover_gen"                       # 표지 이미지 생성 1보석
     COVER_GEN_REFUND = "cover_gen_refund"         # 표지 이미지 생성 실패 환불
+    CONTENT_REGISTER = "content_register"          # 5000자 이상 작품 등록 1보석
+    CONTENT_REGISTER_REFUND = "content_register_refund"  # 작품 등록 실패 환불
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)
 
 

@@ -55,6 +55,10 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
 
+[장면 묘사 규칙]
+- situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
+- dialogue는 주인공과 등장인물 간 대화입니다. 캐릭터는 ID가 아닌 이름으로 표기하세요(임시 캐릭터는 role_hint 사용).
+
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
   "situation": "현재 상황 묘사",
@@ -181,6 +185,12 @@ class ContextBuilder:
                 lines.append(f"- 가치관: {values}")
             if forbidden:
                 lines.append(f"- 절대금지: {forbidden}")
+            talent = static.get("talent", "")
+            if talent:
+                lines.append(f"- 재능: {talent}")
+            abilities = behavioral.get("abilities", "")
+            if abilities:
+                lines.append(f"- 능력: {abilities}")
             lines.extend([
                 f"- 외모: {appearance} | 체형: {body_type}",
                 f"- 헤어: {hair} | 의상: {outfit}",
@@ -199,8 +209,10 @@ class ContextBuilder:
                 affection = r.get("affection", 0)
                 trust = r.get("trust", 0)
                 fear = r.get("fear", 0)
+                subject = r.get("subject_name") or r.get("char_a", "")
+                target = r.get("target_name") or r.get("char_b", "")
                 rel_lines.append(
-                    f"- {r.get('char_a')} ↔ {r.get('char_b')}: "
+                    f"- {subject} → {target}: "
                     f"호의={affection}, 악의={r.get('hostility', 0)}, 신뢰={trust}, 두려움={fear}"
                 )
             rel_section = "\n".join(rel_lines)
@@ -284,7 +296,6 @@ class ContextBuilder:
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
 
-        # 구조화된 시간
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
             year = ct.get("year", "")
@@ -326,7 +337,6 @@ class ContextBuilder:
                 if s.get("purpose"):
                     char_text += f", 목적={s['purpose']}"
 
-        # 사건 진행 현황 (새 구조)
         event_text = ""
         events_state = world_state.get("events", {})
         active_ids = set(world_state.get("active_event_ids", []))
