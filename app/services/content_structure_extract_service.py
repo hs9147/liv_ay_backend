@@ -1,5 +1,5 @@
 """
-창작 Context 구조 추출 서비스
+삽작 Context 구조 추출 서비스
 - 긴 설정문에서 캐릭터 / 인물관계 / 사건을 ContentCreateRequest 호환 구조로 추출
 """
 import asyncio
@@ -17,7 +17,7 @@ class ContentStructureExtractionError(RuntimeError):
 
 
 SYSTEM_PROMPT = """
-당신은 비주얼 노벨 창작 보조 편집자입니다.
+당신은 비주얼 노벨 삽작 보조 편집자입니다.
 사용자가 작성한 Context를 읽고 게임 제작 폼에 들어갈 구조화 데이터를 추출하세요.
 
 규칙:
@@ -38,17 +38,20 @@ SYSTEM_PROMPT = """
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
 - triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
 - 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
-- job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 채웁니다.
-- secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
+- job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 쉡욳니다.
+- secret은 게임 중 드러렬 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
 - voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
 - voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/고령 중 하나를 선택합니다.
+- character_age_group은 캐릭터의 연령대로 아동/청소년/청년/성인/중년/고령 중 하나를 선택합니다.
+- talent는 캐릭터의 재능이나 특기입니다. Context에 명시된 경우에만 쉡욳니다.
+- abilities는 캐릭터의 능력이나 스킬입니다. Context에 명시된 경우에만 쉡욳니다.
 - 반드시 JSON만 반환하세요.
 """
 
 USER_PROMPT_TEMPLATE = """
 [작품 정보]
 제목: {title}
-시놉시스: {synopsis}
+시노프시스: {synopsis}
 
 [Context]
 {context}
@@ -75,6 +78,7 @@ USER_PROMPT_TEMPLATE = """
         "skin_tone": "피부톤",
         "atmosphere": "전반적 분위기",
         "speech_style": "말투",
+        "talent": "재능/특기"
       }},
       "behavioral": {{
         "background": "배경",
@@ -84,6 +88,7 @@ USER_PROMPT_TEMPLATE = """
         "values": "가치관",
         "restrictions": "제한/금기",
         "desires": "욕망",
+        "abilities": "능력/스킬",
         "trauma": "트라우마"
       }},
       "dynamic": {{
@@ -123,6 +128,9 @@ USER_PROMPT_TEMPLATE = """
       "allow_repeat": false
     }}
   ],
+  "character_age_groups": {{
+    "캐릭터이름": "아동|청소년|청년|성인|중년|고령"
+  }},
   "character_voice_tones": {{
     "캐릭터이름": "활발|냉정|다정|병약|차분|거침|고상|신비"
   }},
@@ -151,7 +159,7 @@ class ContentStructureExtractService:
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
-            context=context[:10000],  # 10K 제한
+            context=context[:10000],
             max_characters=max_characters,
             max_events=max_events,
         )
@@ -219,8 +227,14 @@ class ContentStructureExtractService:
         characters = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
-        valid_ages = {"소년", "청년", "성인", "고령"}
-        raw_ages = self._as_dict(data.get("character_voice_age_groups"))
+        valid_char_ages = {"아동", "청소년", "청년", "성인", "중년", "고령"}
+        raw_char_ages = self._as_dict(data.get("character_age_groups"))
+        if not raw_char_ages:
+            voice_to_char = {"소년": "아동", "청년": "청년", "성인": "성인", "고령": "고령"}
+            raw_char_ages = {
+                k: voice_to_char.get(v, "성인")
+                for k, v in self._as_dict(data.get("character_voice_age_groups")).items()
+            }
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
             static = self._as_dict(item.get("static") or item.get("external"))
@@ -232,9 +246,9 @@ class ContentStructureExtractService:
             seen_names.add(name)
 
             age = self._optional_int(static.get("age"))
-            age_group = str(raw_ages.get(name, "성인"))
-            if age_group not in valid_ages:
-                age_group = "성인"
+            age_group_val = str(raw_char_ages.get(name, "성인"))
+            if age_group_val not in valid_char_ages:
+                age_group_val = "성인"
             characters.append({
                 "static": {
                     "name": name[:40],
@@ -254,7 +268,8 @@ class ContentStructureExtractService:
                     "skin_tone": str(static.get("skin_tone") or "")[:120],
                     "atmosphere": str(static.get("atmosphere") or "")[:300],
                     "speech_style": str(static.get("speech_style") or "")[:200],
-                    "age_group": age_group,
+                    "talent": str(static.get("talent") or "")[:300],
+                    "age_group": age_group_val,
                     "base_image_url": None,
                 },
                 "behavioral": {
@@ -265,6 +280,7 @@ class ContentStructureExtractService:
                     "values": str(behavioral.get("values") or "")[:300],
                     "restrictions": str(behavioral.get("restrictions") or behavioral.get("forbidden") or "")[:300],
                     "desires": str(behavioral.get("desires") or "")[:300],
+                    "abilities": str(behavioral.get("abilities") or "")[:300],
                     "trauma": str(behavioral.get("trauma") or "")[:300],
                 },
                 "dynamic": {
@@ -304,6 +320,8 @@ class ContentStructureExtractService:
             relationships.append({
                 "char_a": char_a,
                 "char_b": char_b,
+                "subject_name": char_a,
+                "target_name": char_b,
                 "affection": self._clamp_int(rel.get("affection"), 0, 100, 0),
                 "hostility": self._clamp_int(rel.get("hostility"), 0, 100, 0),
                 "trust": self._clamp_int(rel.get("trust"), 0, 100, 0),
@@ -358,7 +376,6 @@ class ContentStructureExtractService:
     def _build_audio_recommendations(
         self, raw_data: dict, characters: list[dict], shop_items: list[dict]
     ) -> dict:
-        """AI 추출 결과와 상점 아이템으로 오디오/UI 추천 생성."""
         mood_keywords: list[str] = [
             str(k)[:30] for k in self._as_list(raw_data.get("mood_keywords"))
         ][:3]
@@ -373,7 +390,6 @@ class ContentStructureExtractService:
             }
 
         def _match(category: str) -> str | None:
-            """mood_keywords를 이용해 상점 아이템 이름/설명에서 최적 매칭."""
             candidates = [i for i in shop_items if i.get("category") == category]
             if not candidates:
                 return None
@@ -391,12 +407,11 @@ class ContentStructureExtractService:
             "theme_bgm_item_id": _match("bgm_set"),
             "sfx_set_item_id": _match("sfx_set"),
             "ui_set_item_id": _match("ui_set"),
-            "character_voices": char_voice_tones,  # {name: {tone}}
+            "character_voices": char_voice_tones,
             "mood_keywords": mood_keywords,
         }
 
     def _normalize_triggers(self, raw_triggers: Any) -> dict:
-        """triggers 딕셔너리를 EventTriggers 스키마로 정규화."""
         t = self._as_dict(raw_triggers)
         _valid_stats = {
             "joy", "anger", "sadness", "pleasure",
@@ -498,14 +513,15 @@ class ContentStructureExtractService:
                         "name": "주인공", "gender": "unknown", "age": None,
                         "height": None, "weight": None, "race": "human",
                         "personality": "", "job": "", "secret": "",
-                        "hidden": "", "forbidden": "",
+                        "hidden": "", "forbidden": "", "talent": "",
                         "appearance": "", "face": "", "body_type": "",
                         "skin_tone": "", "atmosphere": "", "speech_style": "",
                         "base_image_url": None,
                     },
                     "behavioral": {
                         "background": "", "goals": "", "plans": "", "tasks": "",
-                        "values": "", "restrictions": "", "desires": "", "trauma": "",
+                        "values": "", "restrictions": "", "desires": "",
+                        "abilities": "", "trauma": "",
                     },
                     "dynamic": {
                         "region": "", "place": "", "outfit": "", "hair": "",
