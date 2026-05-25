@@ -270,3 +270,13 @@ async def claim_monthly_gem(
         }
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
+
+
+@router.get("/usage")
+async def get_usage(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """오늘 AI 사용량 조회 (등급별 한도 포함)"""
+    from app.services.monitor_service import MonitorService
+    svc = MonitorService(get_db())
+    return svc.get_user_usage(current_user.uid)

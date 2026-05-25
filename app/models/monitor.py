@@ -24,14 +24,60 @@ COST_KRW = {
     RequestType.CHAT:         4.0,
 }
 
-# ── 유저별 일일 한도 ──────────────────────────────────────
-USER_DAILY_LIMIT = {
-    RequestType.GAME_NEXT:    1000,   # 하루 100회, 테스트 1000회
-    RequestType.IMAGE_GEN:    200,    # 하루 20회
-    RequestType.CONTENT_EVAL: 30,    # 하루 30회
-    RequestType.CONTENT_EXTRACT: 30,  # 하루 30회
-    RequestType.CHAT:         500,    # 하루 50회
+# ── 등급별 일일 한도 ──────────────────────────────────────
+# 등급 결정: subscription.plan + creator_grade.grade
+#   user        : plan=free,  grade=player
+#   creator     : plan=free,  grade=creator
+#   pro_user    : plan=pro,   grade=player|creator
+#   pro_creator : plan=pro,   grade=pro_creator
+TIER_DAILY_LIMITS: dict[str, dict] = {
+    "user": {
+        RequestType.GAME_NEXT:       100,
+        RequestType.IMAGE_GEN:        20,
+        RequestType.CONTENT_EVAL:     20,
+        RequestType.CONTENT_EXTRACT:  20,
+        RequestType.CHAT:            100,
+    },
+    "creator": {
+        RequestType.GAME_NEXT:       200,
+        RequestType.IMAGE_GEN:        50,
+        RequestType.CONTENT_EVAL:     50,
+        RequestType.CONTENT_EXTRACT:  50,
+        RequestType.CHAT:            200,
+    },
+    "pro_user": {
+        RequestType.GAME_NEXT:      1000,
+        RequestType.IMAGE_GEN:       200,
+        RequestType.CONTENT_EVAL:     20,
+        RequestType.CONTENT_EXTRACT:  20,
+        RequestType.CHAT:           1000,
+    },
+    "pro_creator": {
+        RequestType.GAME_NEXT:      1000,
+        RequestType.IMAGE_GEN:       200,
+        RequestType.CONTENT_EVAL:    200,
+        RequestType.CONTENT_EXTRACT: 200,
+        RequestType.CHAT:           1000,
+    },
 }
+
+
+def get_user_tier(subscription_plan: str, creator_grade: str) -> str:
+    """subscription plan + creator grade → tier name"""
+    is_pro = subscription_plan == "pro"
+    if is_pro and creator_grade == "pro_creator":
+        return "pro_creator"
+    if is_pro:
+        return "pro_user"
+    if creator_grade == "creator":
+        return "creator"
+    return "user"
+
+
+def get_tier_limits(subscription_plan: str, creator_grade: str) -> dict:
+    tier = get_user_tier(subscription_plan, creator_grade)
+    return TIER_DAILY_LIMITS[tier]
+
 
 # ── 서버 전체 일일 예산 캡 ────────────────────────────────
 SERVER_DAILY_BUDGET_KRW = 50_000   # 5만원

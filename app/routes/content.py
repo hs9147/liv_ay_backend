@@ -310,10 +310,17 @@ async def evaluate_content(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """흥행 기대치 AI 평가 (60점+ 등록, 90점+ 기대작)"""
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    monitor = MonitorService(get_db())
+    try:
+        monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EVAL)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
     svc = get_content_service()
     try:
         result = await svc.evaluate_content(current_user.uid, content_id)
-        # background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, get_db())
         return result
     except ValueError as e:
         status = 429 if "not allowed" in str(e) else 400
@@ -399,9 +406,6 @@ async def rate_content(
     svc = get_content_service()
     try:
         result = svc.rate_content(current_user.uid, body.content_id, body.score)
-        # author_uid = svc._pub_ref(body.content_id).get().to_dict().get("author_uid", "")
-        # if author_uid:
-        #     background_tasks.add_task(check_and_upgrade_creator_grade, author_uid, get_db())
         return result
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))

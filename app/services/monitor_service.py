@@ -1,6 +1,6 @@
 """
 모니터링 서비스
-- 유저별 일일 사용량 제한 (이미지/텍스트 각각 상한)
+- 유저별 일일 사용량 제한 (등급별 상한 적용)
 - 서버 전체 일일 예산 캡 (5만원 초과 시 AI 요청 차단)
 - AI 요청 로그 (user_id / 요청 종류 / 비용)
 - Firestore 트랜잭션으로 동시성 안전
@@ -14,7 +14,7 @@ from google.cloud.firestore import Client
 from google.cloud import firestore
 
 from app.models.monitor import (
-    RequestType, COST_KRW, USER_DAILY_LIMIT,
+    RequestType, COST_KRW, get_tier_limits, get_user_tier,
     SERVER_DAILY_BUDGET_KRW,
 )
 
@@ -39,6 +39,23 @@ _COUNT_FIELD = {
 }
 
 
+def _get_user_tier_from_db(db: Client, uid: str) -> tuple[str, dict]:
+    """Firestore에서 유저 등급 정보 조회, (tier_name, limits_dict) 반환"""
+    user_doc = db.collection("users").document(uid).get()
+    user_data = user_doc.to_dict() or {}
+    sub = user_data.get("subscription", {}) or {}
+    grade_info = user_data.get("creator_grade", {}) or {}
+    subscription_plan = sub.get("plan", "free")
+    creator_grade = (
+        grade_info.get("grade", "player")
+        if isinstance(grade_info, dict)
+        else str(grade_info)
+    )
+    tier = get_user_tier(subscription_plan, creator_grade)
+    limits = get_tier_limits(subscription_plan, creator_grade)
+    return tier, limits
+
+
 class MonitorService:
     def __init__(self, db: Client):
         self.db = db
@@ -52,7 +69,7 @@ class MonitorService:
         """
         AI 요청 전 호출
         1. 서버 예산 캡 확인
-        2. 유저 일일 한도 확인
+        2. 유저 등급별 일일 한도 확인
         3. 카운터 증가
         4. 예산 누적
 
@@ -63,8 +80,9 @@ class MonitorService:
         # 1. 서버 예산 캡 확인
         self._check_server_budget(today)
 
-        # 2. 유저 한도 확인 + 카운터 증가 (트랜잭션)
-        self._check_and_increment_user(uid, today, request_type)
+        # 2. 유저 등급별 한도 조회 + 확인 + 카운터 증가 (트랜잭션)
+        _, limits = _get_user_tier_from_db(self.db, uid)
+        self._check_and_increment_user(uid, today, request_type, limits)
 
         # 3. 서버 예산 누적 (best-effort, 실패해도 요청은 허용)
         cost = COST_KRW.get(request_type, 0)
@@ -139,7 +157,8 @@ class MonitorService:
             logger.warning(f"Budget update failed: {e}")
 
     def _check_and_increment_user(
-        self, uid: str, today: str, request_type: RequestType
+        self, uid: str, today: str, request_type: RequestType,
+        limits: dict,
     ) -> None:
         usage_ref = (
             self.db.collection("daily_usage")
@@ -148,13 +167,13 @@ class MonitorService:
             .document(uid)
         )
         transaction = self.db.transaction()
+        limit = limits[request_type]
 
         # ── 유저 일일 한도 ────────────────────────────────────
         @firestore.transactional
         def _txn_check_user(transaction) -> None:
             snap = usage_ref.get(transaction=transaction)
             field = _COUNT_FIELD[request_type]
-            limit = USER_DAILY_LIMIT[request_type]
 
             if snap.exists:
                 count = snap.to_dict().get(field, 0)
@@ -203,8 +222,9 @@ class MonitorService:
         }
 
     def get_user_usage(self, uid: str, today: Optional[str] = None) -> dict:
-        """유저의 오늘 사용량 현황"""
+        """유저의 오늘 사용량 현황 (등급별 한도 포함)"""
         date = today or _today()
+        tier, limits = _get_user_tier_from_db(self.db, uid)
         doc = (
             self.db.collection("daily_usage")
             .document(date)
@@ -215,9 +235,10 @@ class MonitorService:
         data = doc.to_dict() if doc.exists else {}
         return {
             "date": date,
-            "game_next":    {"used": data.get("game_next_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.GAME_NEXT]},
-            "image_gen":    {"used": data.get("image_gen_count", 0),    "limit": USER_DAILY_LIMIT[RequestType.IMAGE_GEN]},
-            "content_eval": {"used": data.get("content_eval_count", 0), "limit": USER_DAILY_LIMIT[RequestType.CONTENT_EVAL]},
-            "content_extract": {"used": data.get("content_extract_count", 0), "limit": USER_DAILY_LIMIT[RequestType.CONTENT_EXTRACT]},
-            "chat":         {"used": data.get("chat_count", 0),         "limit": USER_DAILY_LIMIT[RequestType.CHAT]},
+            "tier": tier,
+            "game_next":    {"used": data.get("game_next_count", 0),    "limit": limits[RequestType.GAME_NEXT]},
+            "image_gen":    {"used": data.get("image_gen_count", 0),    "limit": limits[RequestType.IMAGE_GEN]},
+            "content_eval": {"used": data.get("content_eval_count", 0), "limit": limits[RequestType.CONTENT_EVAL]},
+            "content_extract": {"used": data.get("content_extract_count", 0), "limit": limits[RequestType.CONTENT_EXTRACT]},
+            "chat":         {"used": data.get("chat_count", 0),         "limit": limits[RequestType.CHAT]},
         }
