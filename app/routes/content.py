@@ -19,7 +19,7 @@ def get_content_service() -> ContentService:
     return ContentService(get_db())
 
 
-# ── Context 구조 추출 ─────────────────────────────────────
+# ── Context 구조 추출 ───────────────────────────────────
 
 @router.post("/extract-structure", response_model=ContentStructureExtractResponse)
 async def extract_content_structure(
@@ -43,12 +43,10 @@ async def extract_content_structure(
     max_chars = min(body.max_characters, limits["max_characters"])
     max_events_allowed = min(body.max_events, limits["max_events"])
 
-    # 상점 아이템 조회 (추천용)
     shop_items = [
         doc.to_dict()
         for doc in db.collection("shop_items").where("is_available", "==", True).stream()
     ]
-    # 사용자 보유 아이템 확인
     owned_ids = {
         doc.id
         for doc in db.collection("users").document(current_user.uid)
@@ -85,7 +83,7 @@ async def extract_content_structure(
         )
 
 
-# ── 목록 ──────────────────────────────────────────────
+# ── 목록 ────────────────────────────────────────────────
 
 @router.get("/list")
 async def list_contents(
@@ -94,10 +92,10 @@ async def list_contents(
     featured: bool = Query(default=False),
     trending: bool = Query(default=False),
     adult: bool = Query(default=False),
-    q: Optional[str] = Query(default=None, description="키워드 검색 (제목/시놉시스 포함 여부)"),
+    q: Optional[str] = Query(default=None, description="키워드 검색 (제목/시노프시스 포함 여부)"),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 목록 조회. q 파라미터로 제목·시놉시스 키워드 검색 가능."""
+    """콘텐츠 목록 조회. q 파라미터로 제목·시노프시스 키워드 검색 가능."""
     svc = get_content_service()
 
     include_adult = False
@@ -118,9 +116,7 @@ async def list_contents(
     )
 
 
-# ── 내 콘텐츠 목록 ─────────────────────────────────────────
-# NOTE: must be registered before /{content_id} or FastAPI routes
-# /me/list to the parameterized handler with content_id="me"
+# ── 내 콘텐츠 목록 ───────────────────────────────────────
 
 @router.get("/me/list")
 async def my_contents(
@@ -170,8 +166,7 @@ async def my_contents(
     }
 
 
-# ── 임시저장 ─────────────────────────────────────────
-# NOTE: 반드시 /{content_id} 라우트 앞에 등록되어야 합니다.
+# ── 임시저장 ───────────────────────────────────────────
 
 @router.post("/draft")
 async def save_draft_content(
@@ -200,7 +195,7 @@ async def save_draft_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 내 콘텐츠 상세 ─────────────────────────────────────────
+# ── 내 콘텐츠 상세 ───────────────────────────────────────
 
 @router.get("/me/{content_id}")
 async def get_my_content(
@@ -217,7 +212,7 @@ async def get_my_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 상세 ──────────────────────────────────────────────
+# ── 상세 ────────────────────────────────────────────────
 
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
@@ -238,7 +233,7 @@ async def get_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 생성 ──────────────────────────────────────────────
+# ── 생성 ────────────────────────────────────────────────
 
 @router.post("", status_code=201)
 async def create_content(
@@ -263,7 +258,7 @@ async def create_content(
     }
 
 
-# ── 수정 ──────────────────────────────────────────────
+# ── 수정 ────────────────────────────────────────────────
 
 @router.patch("/{content_id}")
 async def update_content(
@@ -283,7 +278,7 @@ async def update_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 삭제 ──────────────────────────────────────────────
+# ── 삭제 ────────────────────────────────────────────────
 
 @router.delete("/{content_id}")
 async def delete_content(
@@ -301,7 +296,7 @@ async def delete_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 평가 ──────────────────────────────────────────────
+# ── 평가 ────────────────────────────────────────────────
 
 @router.post("/{content_id}/evaluate")
 async def evaluate_content(
@@ -329,7 +324,7 @@ async def evaluate_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 수동 퍼블리시 ─────────────────────────────────────────
+# ── 작품 등록 ───────────────────────────────────────────────
 
 @router.post("/{content_id}/register")
 async def register_content(
@@ -337,29 +332,49 @@ async def register_content(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """평가 점수 60점 이상 콘텐츠를 작품등록(비공개) 상태로 전환"""
+    """5000자 미만: 평가 점수 60점 이상 등록. 5000자 이상: 1보석 소모하여 추출·평가·등록."""
     svc = get_content_service()
+    db = get_db()
+
     try:
-        result = svc.register_content(content_id, current_user.uid)
+        priv = db.collection("contents_private").document(content_id).get()
+        if not priv.exists:
+            raise HTTPException(status_code=404, detail="Content not found")
+        priv_data = priv.to_dict() or {}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=404, detail="Content not found")
 
-        # RAG 인덱싱 (Supabase vector DB)
-        db = get_db()
-        from app.services.rag_service import RagService
-        rag = RagService(db)                                        
+    from app.services.content_service import _download_context_from_storage, CONTEXT_GEM_THRESHOLD
+    context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
 
-        async def _index():
-            priv = db.collection("contents_private").document(content_id).get()
-            if priv.exists:
-                await rag.index_content(content_id, priv.to_dict())
+    async def _rag_index():
+        p = db.collection("contents_private").document(content_id).get()
+        if p.exists:
+            from app.services.rag_service import RagService
+            rag = RagService(db)
+            await rag.index_content(content_id, p.to_dict())
 
-        background_tasks.add_task(_index)
+    if len(context) >= CONTEXT_GEM_THRESHOLD:
+        try:
+            result = await svc.register_with_gem(current_user.uid, content_id)
+            background_tasks.add_task(_rag_index)
+            return result
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    else:
+        try:
+            result = svc.register_content(content_id, current_user.uid)
+            background_tasks.add_task(_rag_index)
+            return result
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
-        return result
-    
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/{content_id}/publish")
 async def publish_content(
@@ -370,7 +385,6 @@ async def publish_content(
     svc = get_content_service()
     try:
         return svc.publish_content(content_id, current_user.uid)
-    
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
@@ -394,7 +408,7 @@ async def unpublish_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 별점 평가 ─────────────────────────────────────────────
+# ── 별점 평가 ───────────────────────────────────────────────
 
 @router.post("/rate")
 async def rate_content(
@@ -411,7 +425,7 @@ async def rate_content(
         raise HTTPException(status_code=409, detail=str(e))
 
 
-# ── 링크 공유 ─────────────────────────────────────────────
+# ── 링크 공유 ───────────────────────────────────────────────
 
 @router.post("/{content_id}/share")
 async def share_content(
@@ -428,7 +442,7 @@ async def share_content(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 신고 ──────────────────────────────────────────────
+# ── 신고 ────────────────────────────────────────────────
 
 @router.post("/{content_id}/report")
 async def report_content(
