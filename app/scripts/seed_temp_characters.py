@@ -18,7 +18,7 @@ from app.services.temp_char_service import TempCharService
 
 settings = get_settings()
 BUCKET = settings.gcs_bucket_name
-CDN = f"https://storage.googleapis.com/{BUCKET}"
+GS_URL = f"gs://{BUCKET}"
 
 
 def build_entries() -> list[dict]:
@@ -36,7 +36,7 @@ def build_entries() -> list[dict]:
                         "role_id": role["role_id"],
                         "role_keywords": role["role_keywords"],
                         "type": char_type,
-                        "image_url": f"{CDN}/{image_path}",
+                        "image_url": f"{GS_URL}/{image_path}",
                         "description": (
                             f"{role['role_id']} / {gender} / type-{char_type} #{idx}"
                         ),

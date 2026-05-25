@@ -19,7 +19,8 @@ class ImageProvider(str, Enum):
 
 class ImageTarget(str, Enum):
     CHARACTER = "character"
-    BACKGROUND = "background"
+    COVER = "cover"
+    SCENE = "scene"
 
 
 # ── 화풍별 Animagine XL 프롬프트 수식어 ───────────────────
@@ -50,7 +51,7 @@ STYLE_MODEL_MAP = {
 
 class ImageGenerateRequest(BaseModel):
     content_id: str
-    target: ImageTarget = ImageTarget.CHARACTER
+    target: ImageTarget = ImageTarget.SCENE
     character_id: Optional[str] = None       # target=character 시 필수
     style: ImageStyle = ImageStyle.ANIME
     prompt_override: Optional[str] = Field(

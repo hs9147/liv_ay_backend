@@ -21,7 +21,6 @@ from typing import Optional
 from google.cloud.firestore import Client
 
 from app.core.config import get_settings
-from app.core.firebase import get_bucket
 from app.models.image import (
     ImageStyle, ImageTarget,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
@@ -43,8 +42,8 @@ SCENE_IMAGE_GEM_COST = 2
 SCENE_VIDEO_GEM_COST = 10
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
-BG_WIDTH = 1216
-BG_HEIGHT = 832
+VIDEO_WIDTH = 832
+VIDEO_HEIGHT = 1216
 
 
 def _now() -> datetime:
@@ -68,16 +67,6 @@ class ImageGenService:
         character_id: Optional[str] = None,
         prompt_override: Optional[str] = None,
     ) -> dict:
-        cache_url = await self._check_cache(content_id, target, character_id, style)
-        if cache_url:
-            gem_balance = self._get_gem_balance(uid)
-            return {
-                "image_url": cache_url,
-                "gem_spent": 0,
-                "gem_balance": gem_balance,
-                "style": style,
-                "is_cached": True,
-            }
 
         try:
             self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
@@ -101,13 +90,12 @@ class ImageGenService:
                 content_id, target, character_id, style, prompt_override
             )
             raw_url = await self._call_provider(positive, negative, target, style)
-            cdn_url = await self._save_to_storage(raw_url, content_id, target, character_id, style)
-            await self._save_cache(content_id, target, character_id, style, cdn_url)
+            gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
 
-            logger.info(f"Character image generated: {cdn_url}")
+            logger.info(f"Character image generated: {gs_url}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {
-                "image_url": cdn_url,
+                "image_url": gs_url,
                 "gem_spent": IMAGE_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
@@ -161,16 +149,14 @@ class ImageGenService:
             priv_data = priv_doc.to_dict()
 
             positive, negative = self._build_cover_prompt(priv_data, character_ids, style)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style)
+            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
+           
+            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
+            self.db.collection("contents_private").document(content_id).update({"thumbnail_url": gs_url})
 
-            storage_path = f"covers/{content_id}/{style.value}.webp"
-            cdn_url = await self._save_to_storage_with_path(raw_url, storage_path)
-
-            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": cdn_url})
-            self.db.collection("contents_private").document(content_id).update({"thumbnail_url": cdn_url})
-
-            logger.info(f"Cover image generated: {cdn_url}")
-            return {"thumbnail_url": cdn_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
+            logger.info(f"Cover image generated: {gs_url}")
+            return {"thumbnail_url": gs_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
 
         except Exception as e:
             logger.error(f"Cover image generation failed: {e}")
@@ -246,26 +232,23 @@ class ImageGenService:
         except ValueError:
             raise ValueError("Insufficient gem balance")
 
-        storage_path = f"media/images/{uid}/{content_id}/{scene_id}_{style}.webp"
-
         try:
             positive, negative = self._build_scene_prompt(scene_data, style)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style)
-            cdn_url = await self._save_to_storage_with_path(raw_url, storage_path)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style)
+            gs_url = await self._save_to_storage(raw_url, uid,content_id, ImageTarget.SCENE, None, style)
 
             media_id = await self._save_media_metadata(
                 uid=uid,
                 media_type="image",
-                url=cdn_url,
+                url=gs_url,
                 scene_id=scene_id,
                 content_id=content_id,
-                storage_path=storage_path,
                 context_path=context_path,
             )
 
-            logger.info(f"Scene image generated: {cdn_url}")
+            logger.info(f"Scene image generated: {gs_url}")
             return {
-                "image_url": cdn_url,
+                "image_url": gs_url,
                 "gem_spent": SCENE_IMAGE_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
@@ -325,23 +308,22 @@ class ImageGenService:
                 resp.raise_for_status()
                 video_bytes = resp.content
 
-            cdn_url = await self._upload_bytes_to_storage(
+            gs_url = await self._upload_bytes_to_storage(
                 video_bytes, "mp4", storage_path, content_type="video/mp4"
             )
 
             media_id = await self._save_media_metadata(
                 uid=uid,
                 media_type="video",
-                url=cdn_url,
+                url=gs_url,
                 scene_id=scene_id,
                 content_id=content_id,
-                storage_path=storage_path,
                 context_path=context_path,
             )
 
-            logger.info(f"Scene video generated: {cdn_url}")
+            logger.info(f"Scene video generated: {gs_url}")
             return {
-                "video_url": cdn_url,
+                "video_url": gs_url,
                 "gem_spent": SCENE_VIDEO_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
@@ -404,7 +386,6 @@ class ImageGenService:
         url: str,
         scene_id: str,
         content_id: str,
-        storage_path: str,
         context_path: str,
     ) -> str:
         media_id = uuid.uuid4().hex
@@ -415,7 +396,6 @@ class ImageGenService:
             "url": url,
             "scene_id": scene_id,
             "content_id": content_id,
-            "storage_path": storage_path,
             "context_path": context_path,
             "created_at": now,
             "expires_at": now + timedelta(hours=24),
@@ -476,8 +456,8 @@ class ImageGenService:
         self, positive: str, negative: str, target: ImageTarget, style: ImageStyle = ImageStyle.ANIME
     ) -> str:
         provider = settings.image_provider
-        w = ANIMAGINE_WIDTH if target == ImageTarget.CHARACTER else BG_WIDTH
-        h = ANIMAGINE_HEIGHT if target == ImageTarget.CHARACTER else BG_HEIGHT
+        w = ANIMAGINE_WIDTH
+        h = ANIMAGINE_HEIGHT
 
         if provider == "sdwebui":
             return await self._call_sd_webui(positive, negative, w, h)
@@ -513,8 +493,8 @@ class ImageGenService:
                 input={
                     "prompt": positive,
                     "negative_prompt": negative,
-                    "width": BG_WIDTH,
-                    "height": BG_HEIGHT,
+                    "width": VIDEO_WIDTH,
+                    "height": VIDEO_HEIGHT,
                     "num_frames": 24,
                     "num_inference_steps": 40,
                 },
@@ -541,8 +521,8 @@ class ImageGenService:
                 json={
                     "prompt": positive,
                     "negative_prompt": negative,
-                    "width": BG_WIDTH,
-                    "height": BG_HEIGHT,
+                    "width": VIDEO_WIDTH,
+                    "height": VIDEO_HEIGHT,
                 },
             )
             resp.raise_for_status()
@@ -655,26 +635,37 @@ class ImageGenService:
     async def _save_to_storage(
         self,
         raw_url: str,
+        uid: str,
         content_id: str,
         target: ImageTarget,
         character_id: Optional[str],
         style: ImageStyle,
     ) -> str:
+        timestamp = int(datetime.now().timestamp())
         if target == ImageTarget.CHARACTER:
-            path = f"generated/chars/{content_id}/{character_id}_{style}.webp"
+            path = f"generated/{uid}/{content_id}/{timestamp}_{character_id}_{style.value}.webp"
+        elif target == ImageTarget.COVER:
+            path = f"generated/{uid}/{content_id}/{timestamp}_cover_{style.value}.webp"
         else:
-            path = f"generated/bg/{content_id}_{style}.webp"
-        return await self._save_to_storage_with_path(raw_url, path)
+            path = f"generated/{uid}/{content_id}/{timestamp}_scene_{style.value}.webp"
 
-    async def _save_to_storage_with_path(self, raw_url: str, path: str) -> str:
-        """URL에서 이미지 다운로드 → WebP 변환 → Firebase Storage 업로드"""
+        webp_bytes = await self._save_to_storage_with_path(raw_url, path)
+        return await self._upload_bytes_to_storage(uid, webp_bytes, "webp", path)
+
+    async def _save_to_storage_with_path(self, raw_url: str, path: str) -> bytes:
+        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환 (실패 시 원본 URL 반환)"""
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.get(raw_url)
-                resp.raise_for_status()
-                image_bytes = resp.content
-            webp_bytes = self._convert_to_webp(image_bytes)
-            return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
+            if raw_url.startswith("file://"):
+                local_path = raw_url[7:]
+                with open(local_path, "rb") as f:
+                    image_bytes = f.read()
+            else:
+                async with httpx.AsyncClient(timeout=30) as client:
+                    resp = await client.get(raw_url)
+                    resp.raise_for_status()
+                    image_bytes = resp.content
+
+            return self._convert_to_webp(image_bytes)
         except Exception as e:
             logger.warning(f"Storage save failed, returning raw URL: {e}")
             return raw_url
@@ -692,6 +683,7 @@ class ImageGenService:
 
     async def _upload_bytes_to_storage(
         self,
+        uid: str,
         data: bytes,
         fmt: str,
         path: Optional[str] = None,
@@ -702,11 +694,32 @@ class ImageGenService:
         if content_type is None:
             content_type = f"image/{fmt}"
         try:
-            bucket = get_bucket()
+            from google.cloud import storage
+            from app.core.config import get_settings
+
+            import urllib.parse
+            import uuid
+            
+            bucket_name = get_settings().gcs_bucket_name
+            client = storage.Client()
+            bucket = client.bucket(bucket_name)
+
             blob = bucket.blob(path)
+    
+            encoded_path = urllib.parse.quote(path, safe="")
+
+            token = str(uuid.uuid4())
+            gs_url = (
+                f"https://firebasestorage.googleapis.com/v0/b/"
+                f"{bucket.name}/o/"
+                f"{encoded_path}"
+                f"?alt=media&token={token}"
+            )
+
             blob.upload_from_string(data, content_type=content_type)
-            blob.make_public()
-            return f"https://storage.googleapis.com/{settings.gcs_bucket_name}/{path}"
+
+            return gs_url
+
         except Exception as e:
             logger.error(f"GCS upload failed: {e}")
             raise
@@ -728,22 +741,6 @@ class ImageGenService:
             return cache.get(key)
         except Exception:
             return None
-
-    async def _save_cache(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-        url: str,
-    ) -> None:
-        try:
-            key = f"{target}_{character_id}_{style}" if character_id else f"{target}_{style}"
-            self.db.collection("contents_private").document(content_id).set(
-                {f"image_cache.{key}": url}, merge=True
-            )
-        except Exception as e:
-            logger.warning(f"Cache save failed: {e}")
 
     def _get_gem_balance(self, uid: str) -> int:
         try:
