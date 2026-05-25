@@ -4,7 +4,7 @@
 - 흥행 기대치 평가 (Vertex AI)
 - 홈화면 노출 로직 (오늘의 기대작 / 최신 인기작)
 - 별점 평가
-- 키워드 검색 (제목/시놉시스 인메모리 필터)
+- 키워드 검색 (제목/시노프시스 인메모리 필터)
 - 콘텐츠 상태(status=draft/saved/registered/published) 관리
 """
 from datetime import datetime, timedelta, timezone
@@ -28,7 +28,6 @@ def _download_context_from_storage(url: str) -> str:
         return ""
     try:
         from google.cloud import storage
-        # gs://bucket/path 형식 파싱
         if url.startswith("gs://"):
             parts = url[5:].split("/", 1)
             if len(parts) != 2:
@@ -60,17 +59,19 @@ def _get_tier_limits(user_data: dict) -> dict:
     }
 
 
-# ── 상수 ─────────────────────────────────────────────
+# ── 상수 ───────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
-EVAL_COOLDOWN_HOURS = 1 # 1시간 재평가 쿨다운
+EVAL_COOLDOWN_HOURS = 1
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
 TRENDING_MIN_NEW_USERS = 5
 TRENDING_MIN_PLAYS = 20
+CONTEXT_GEM_THRESHOLD = 5000   # 5000자 이상이면 보석 1개 소모하여 등록
+REGISTER_GEM_COST = 1          # 작품 등록 비용 (보석)
 
 
 def _now() -> datetime:
@@ -179,7 +180,7 @@ class ContentService:
 
         return characters_with_ids, char_ids
 
-    # ── 생성 ─────────────────────────────────────────────
+    # ── 생성 ───────────────────────────────────────────
     def create_content(self, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None) -> str:
         limits = _get_tier_limits(user_data or {})
         existing_pub_data = {}
@@ -395,7 +396,7 @@ class ContentService:
         logger.info(f"Draft content saved: {content_id} by {author_uid}")
         return content_id
 
-    # ── 조회 ─────────────────────────────────────────────
+    # ── 조회 ───────────────────────────────────────────
     def get_content_list(
         self,
         page: int = 1,
@@ -405,7 +406,6 @@ class ContentService:
         include_adult: bool = False,
         search_q: Optional[str] = None,
     ) -> dict:
-        """공개 목록 조회. search_q가 있으면 제목/시놉시스 인메모리 키워드 필터 적용."""
         query = (
             self.db.collection("contents_public")
             .where("is_registered", "==", True)
@@ -428,10 +428,8 @@ class ContentService:
             )
 
         query = query.order_by("created_at", direction="DESCENDING")
-
         docs = query.get()
 
-        # 키워드 필터 (인메모리 — 소규모 컬렉션 대상)
         if search_q:
             q_lower = search_q.strip().lower()
             filtered = []
@@ -444,7 +442,6 @@ class ContentService:
             docs = filtered
 
         total = len(docs)
-
         start = (page - 1) * size
         paged = docs[start:start + size]
 
@@ -476,10 +473,8 @@ class ContentService:
             raise ValueError("Content not found")
 
         pub_data = pub.to_dict()
-
         if pub_data.get("is_hidden"):
             raise ValueError("Content is hidden")
-
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
 
@@ -541,7 +536,7 @@ class ContentService:
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
         return {**pub_data, **priv_data, "status": status, "context": context}
 
-    # ── 수정 ─────────────────────────────────────────────
+    # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
@@ -620,7 +615,7 @@ class ContentService:
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
 
-    # ── 삭제 ─────────────────────────────────────────────
+    # ── 삭제 ───────────────────────────────────────────
     def delete_content(self, author_uid: str, content_id: str) -> None:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
@@ -636,7 +631,7 @@ class ContentService:
         })
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
-    # ── 콘텐츠 등록 ────────────────────────────────────────
+    # ── 콘텐츠 등록 ────────────────────────────────────
     def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
@@ -665,7 +660,81 @@ class ContentService:
             "registered_at": now.isoformat(),
         }
 
-    # ── 콘텐츠 퍼블리시 ─────────────────────────────────────────
+    async def register_with_gem(self, author_uid: str, content_id: str) -> dict:
+        """5000자 이상: 1보석 소모하여 추출·평가·등록 (점수 무관)"""
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict()
+        if pub_data["author_uid"] != author_uid:
+            raise PermissionError("Not your content")
+        priv_data = self._priv_ref(content_id).get().to_dict() or {}
+        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        if len(context) < CONTEXT_GEM_THRESHOLD:
+            raise ValueError(f"5000자 이상 작품에만 해당됩니다. (현재 {len(context)}자)")
+
+        from app.services.credit_engine import CreditEngine
+        from app.models.transaction import TransactionType
+        credit = CreditEngine(self.db)
+        try:
+            credit.apply_gem(
+                uid=author_uid,
+                amount=-REGISTER_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.CONTENT_REGISTER,
+                content_id=content_id,
+            )
+        except ValueError:
+            raise ValueError("보석이 부족합니다. (1보석 필요)")
+
+        try:
+            from app.services.content_eval_service import ContentEvalService
+            eval_svc = ContentEvalService()
+            scores = await eval_svc.evaluate(
+                context=context,
+                characters=priv_data.get("characters", []),
+            )
+            total = scores["total"]
+        except Exception as e:
+            try:
+                credit.apply_gem(
+                    uid=author_uid,
+                    amount=REGISTER_GEM_COST,
+                    rate=0,
+                    tx_type=TransactionType.CONTENT_REGISTER_REFUND,
+                    content_id=content_id,
+                )
+            except Exception:
+                pass
+            raise ValueError(f"AI 평가 중 오류가 발생했습니다: {e}")
+
+        now = _now()
+        self._priv_ref(content_id).update({
+            "eval_detail": {**scores, "evaluated_at": now, "next_eval_allowed_at": now},
+            "updated_at": now,
+        })
+        pub_updates = {
+            "eval_score": total,
+            "status": ContentStatus.REGISTERED.value,
+            "is_registered": True,
+            "is_published": False,
+            "registered_at": now,
+            "updated_at": now,
+        }
+        if total >= EVAL_MIN_FEATURED:
+            pub_updates["is_featured"] = True
+            pub_updates["featured_until"] = now + timedelta(hours=FEATURED_HOURS)
+        self._pub_ref(content_id).update(pub_updates)
+        logger.info(f"Content registered with gem: {content_id} by {author_uid}, score={total}")
+        return {
+            "message": "작품이 등록되었습니다.",
+            "content_id": content_id,
+            "status": ContentStatus.REGISTERED.value,
+            "eval_score": total,
+            "registered_at": now.isoformat(),
+        }
+
+    # ── 콘텐츠 퍼블리시 ─────────────────────────────────────
     def publish_content(self, content_id: str, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         grade_info = user_data.get("creator_grade") or {}
@@ -701,7 +770,7 @@ class ContentService:
             "published_at": now.isoformat(),
         }
 
-    # ── 언퍼블리시 ────────────────────────────────────────────
+    # ── 언퍼블리시 ────────────────────────────────────────
     def unpublish_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
@@ -730,7 +799,7 @@ class ContentService:
             "status": ContentStatus.REGISTERED.value,
         }
 
-    # ── 흥행 기대치 평가 ────────────────────────────────────
+    # ── 흥행 기대치 평가 ──────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
@@ -814,8 +883,6 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        # elif is_link_shareable:
-        #     msg = "링크 공유가 활성화되었습니다. 크리에이터가 되면 공개 게시할 수 있습니다."
         elif total >= EVAL_MIN_PUBLISH:
             msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
         else:
@@ -834,7 +901,7 @@ class ContentService:
             message=msg,
         )
 
-    # ── 별점 평가 ─────────────────────────────────────────────
+    # ── 별점 평가 ───────────────────────────────────────────────
     def rate_content(self, uid: str, content_id: str, score: int) -> dict:
         pub_doc = self._pub_ref(content_id).get()
         if not pub_doc.exists:
@@ -875,7 +942,7 @@ class ContentService:
         logger.info(f"Rating added: content={content_id}, uid={uid}, score={score}")
         return {"message": "평가가 등록되었습니다.", "score": score}
 
-    # ── 크리에이터 등급 현황 ────────────────────────────────
+    # ── 크리에이터 등급 현황 ────────────────────────────
     def get_creator_grade_status(self, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         grade_info = user_data.get("creator_grade") or {}
@@ -911,7 +978,7 @@ class ContentService:
             }
         return {"grade": grade, "next_grade": None, "conditions": {}}
 
-    # ── 신고 ─────────────────────────────────────────────
+    # ── 신고 ───────────────────────────────────────────
     def report_content(self, uid: str, content_id: str, reason: str, description: str) -> dict:
         report_id = str(uuid.uuid4())
         self.db.collection("reports").document(report_id).set({
@@ -926,7 +993,7 @@ class ContentService:
         logger.info(f"Report filed: {report_id}, content={content_id}, reason={reason}")
         return {"message": "신고가 접수되었습니다. 검토 후 처리됩니다.", "report_id": report_id}
 
-    # ── 일일 통계 롤오버 + 트렌딩 자동 갱신 ───────
+    # ── 일일 통계 롤오버 + 트렌딩 자동 갱신 ─────────────
     def rotate_daily_stats(self) -> dict:
         now = _now()
         rotated = 0
@@ -1050,10 +1117,9 @@ class ContentService:
             return ""
 
 
-# ── 크리에이터 등급 자동 승급 ────────────────────────────────────────
+# ── 크리에이터 등급 자동 승급 ──────────────────────────────────────────
 
 def _update_content_rating_flags(uid: str, new_grade: str, db: Client, content_list: list, now: datetime) -> None:
-    """등급 승급 시 해당 유저의 공개 콘텐츠 rating 플래그 업데이트"""
     for c in content_list:
         cid = c.get("content_id")
         if not cid or not c.get("is_published", False):
@@ -1067,7 +1133,6 @@ def _update_content_rating_flags(uid: str, new_grade: str, db: Client, content_l
 
 
 def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
-    """조건 충족 시 크리에이터 등급 자동 승급. 승급된 새 등급 반환, 변화 없으면 None."""
     user_ref = db.collection("users").document(uid)
     user_data = user_ref.get().to_dict() or {}
     grade_info = user_data.get("creator_grade") or {}
@@ -1087,7 +1152,7 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
         if not any(c.get("unique_user_count", 0) >= CREATOR_CONDITIONS["unique_users"] for c in contents):
             return None
         new_grade = "creator"
-    else:  # creator → pro_creator
+    else:
         if not any(c.get("play_count", 0) >= PRO_CREATOR_CONDITIONS["play_count"] for c in contents):
             return None
         if not any(c.get("unique_user_count", 0) >= PRO_CREATOR_CONDITIONS["unique_users"] for c in contents):
