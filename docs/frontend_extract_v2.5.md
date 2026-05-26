@@ -11,21 +11,23 @@ Context 구조 추출이 두 가지 방식으로 분리된다.
 
 | 구분 | 대상 | 엔드포인트 | 방식 |
 |------|------|------------|------|
-| **무료 추출** | free / creator 등급 | `POST /api/v1/content/extract-structure` | 단건 요청 → JSON 응답 |
-| **유료 추출** | pro_creator 등급 | `POST /api/v1/content/extract-structure-stream` | SSE 스트리밍 → 진행상황 + JSON 응답 |
+| **무료 추출** | 모든 등급 | `POST /api/v1/content/extract-structure` | 단건 요청 → JSON 응답 |
+| **유료 추출** | 모든 등급 (보석 1개 소모) | `POST /api/v1/content/extract-structure-stream` | SSE 스트리밍 → 진행상황 + JSON 응답 |
 
 ---
 
-## 2. 등급 판별 조건
+## 2. 추출 방식 선택
+
+유료 추출은 **모든 등급의 사용자**가 사용할 수 있으며, 요청 시 **보석 1개**가 차감된다.  
+무료 추출은 보석 소모 없이 사용 가능하다.
+
+두 방식 중 선택은 사용자가 직접 결정하도록 UI를 구성한다.
 
 ```
-유료 추출 활성화 조건:
-  user.creator_grade === 'pro_creator'
-
-그 외 모든 등급(free, creator 포함) → 무료 추출 사용
+UI 예시:
+  [무료 추출]  빠른 분석, 보석 불필요
+  [정밀 추출] ◆ 1보석  씬 단위 정밀 분석, 긴 소설에 권장
 ```
-
-유저 정보는 기존 `/api/v1/auth/me` 또는 세션에 캐시된 `creator_grade` 값으로 판별한다.
 
 ---
 
@@ -319,14 +321,11 @@ interface SceneInfo {
 
 ---
 
-## 10. 백엔드 선행 작업 요청 (백엔드 팀 확인 필요)
+## 10. 보석 소모 안내 (유료 추출)
 
-현재 `/extract-structure-stream`에 pro_creator 전용 게이트가 없다. 아래 중 하나를 백엔드에서 적용해야 한다:
-
-- **옵션 A**: 엔드포인트 내에서 `creator_grade != 'pro_creator'`이면 HTTP 403 반환
-- **옵션 B**: 보석(gem) 1개 소모 로직 추가 (등록 시 `register_with_gem`과 동일한 패턴)
-
-프론트엔드는 백엔드 게이트가 확정되면 해당 오류 코드를 처리한다.
+`/extract-structure-stream` 요청 시 백엔드에서 **보석 1개를 SSE 시작 전에 자동 차감**한다.  
+잔액 부족 시 HTTP 400 반환 (`"보석이 부족합니다. (1보석 필요)"`).  
+프론트엔드는 요청 전 잔액을 확인하거나, 400 응답 시 보석 충전 화면으로 유도한다.
 
 ---
 
