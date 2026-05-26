@@ -308,6 +308,13 @@ class Event(BaseModel):
     required_chars_condition: RequiredCharsCondition = RequiredCharsCondition.AND  # and=전원, or=1명 이상
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
+    # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
+    first_occurrence_condition: Optional[dict] = None   # {time, character_changes}
+    character_actions: dict[str, dict] = Field(default_factory=dict)  # {이름: {background,values,...}}
+    scene_ids: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
+    stage_range: list[str] = Field(default_factory=list)
+
 
 # ── 배경 ─────────────────────────────────────────────────────────
 
@@ -459,6 +466,56 @@ class ContentStructureExtractRequest(BaseModel):
     context: str = Field(..., min_length=100, max_length=100_000)
     max_characters: int = Field(default=3, ge=1, le=10)
     max_events: int = Field(default=9, ge=1, le=100)
+
+
+# ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
+
+class SceneInfo(BaseModel):
+    scene_id: str
+    text: str
+    summary: str
+    characters: list[str] = Field(default_factory=list)
+    event_id: str = ""
+    event_stage_labels: list[str] = Field(default_factory=list)
+
+
+class SceneEventFirstCondition(BaseModel):
+    time: str = ""
+    character_changes: dict[str, str] = Field(default_factory=dict)
+
+
+class SceneEventSecondCondition(BaseModel):
+    event_stages: list[dict] = Field(default_factory=list)
+    event_results: list[dict] = Field(default_factory=list)
+
+
+class SceneExtractedEvent(BaseModel):
+    event_id: str
+    name: str
+    summary: str
+    priority: int = 1  # 0=긴급 1=메인 2=서브 3=일상
+    scene_ids: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
+    stage_range: list[str] = Field(default_factory=list)
+    first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
+    second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
+    character_actions: dict[str, dict] = Field(default_factory=dict)
+
+
+class SceneExtractedCharacter(BaseModel):
+    name: str
+    titles: list[str] = Field(default_factory=list)
+    static_info: str = ""
+    actions: dict[str, str] = Field(default_factory=dict)
+
+
+class SceneStructureExtractResponse(BaseModel):
+    scenes: list[SceneInfo] = Field(default_factory=list)
+    events: list[SceneExtractedEvent] = Field(default_factory=list)
+    characters: list[SceneExtractedCharacter] = Field(default_factory=list)
+    scene_count: int = 0
+    event_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class AudioRecommendation(BaseModel):
