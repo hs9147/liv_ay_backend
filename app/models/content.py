@@ -461,6 +461,56 @@ class ContentStructureExtractRequest(BaseModel):
     max_events: int = Field(default=9, ge=1, le=100)
 
 
+# ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
+
+class SceneInfo(BaseModel):
+    scene_id: str
+    text: str
+    summary: str
+    characters: list[str] = Field(default_factory=list)
+    event_id: str = ""
+    event_stage_labels: list[str] = Field(default_factory=list)
+
+
+class SceneEventFirstCondition(BaseModel):
+    time: str = ""
+    character_changes: dict[str, str] = Field(default_factory=dict)
+
+
+class SceneEventSecondCondition(BaseModel):
+    event_stages: list[dict] = Field(default_factory=list)
+    event_results: list[dict] = Field(default_factory=list)
+
+
+class SceneExtractedEvent(BaseModel):
+    event_id: str
+    name: str
+    summary: str
+    priority: int = 1  # 0=긴급 1=메인 2=서브 3=일상
+    scene_ids: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
+    stage_range: list[str] = Field(default_factory=list)
+    first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
+    second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
+    character_actions: dict[str, dict] = Field(default_factory=dict)
+
+
+class SceneExtractedCharacter(BaseModel):
+    name: str
+    titles: list[str] = Field(default_factory=list)
+    static_info: str = ""
+    actions: dict[str, str] = Field(default_factory=dict)
+
+
+class SceneStructureExtractResponse(BaseModel):
+    scenes: list[SceneInfo] = Field(default_factory=list)
+    events: list[SceneExtractedEvent] = Field(default_factory=list)
+    characters: list[SceneExtractedCharacter] = Field(default_factory=list)
+    scene_count: int = 0
+    event_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
 class AudioRecommendation(BaseModel):
     """AI 추출 시 추천된 오디오/UI 상점 아이템."""
     theme_bgm_item_id: Optional[str] = None

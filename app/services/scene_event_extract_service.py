@@ -1,0 +1,603 @@
+"""
+v2.5 씬 기반 사건 추출 서비스
+
+파이프라인:
+  1. context → 씬(scene) 분할 (600-1200자)
+  2. 씬별 AI 요약 병렬 추출
+  3. 씬 순차 처리 → 동일 사건 판단 → 사건 완성
+  4. 전체 사건 2차 분석 (사건 관계, 캐릭터 행동정보)
+"""
+import asyncio
+import json
+import logging
+import re
+from functools import partial
+from typing import Callable
+
+logger = logging.getLogger(__name__)
+
+MIN_SCENE = 600
+MAX_SCENE = 1200
+MAX_ACCUMULATED = 1500
+COMPRESSED_LEN = 500
+SAME_EVENT_THRESHOLD = 0.6
+MAX_PARALLEL = 8  # 동시 AI 호출 제한
+
+# ── 프롬프트 ────────────────────────────────────────────────────
+
+SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니다.
+주어진 씬(장면) 텍스트를 분석하여 JSON을 반환합니다.
+
+규칙:
+- summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
+- characters: 씬에 등장하거나 언급되는 인물 이름 목록
+- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀")
+- character_static_info: 각 인물의 외모·성격·나이·직업 등 고정 정보 텍스트. 명시된 경우에만 기재, 없으면 빈 문자열
+
+반드시 JSON만 반환합니다.
+JSON Schema:
+{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static_info": {string: string}}"""
+
+SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
+
+[누적 사건 요약]과 [새 Scene 요약]을 비교하여 동일 사건 여부를 판단하라.
+
+판단 기준:
+1. 가장 중요한 기준은 핵심 갈등과 상황의 연속성이다.
+2. 목표가 변하더라도 동일한 갈등을 해결하는 과정이면 동일 사건으로 본다.
+3. 장소 변경만으로 사건을 분리하지 않는다.
+4. 등장인물 변경만으로 사건을 분리하지 않는다.
+5. 이전 Scene의 결과가 현재 Scene의 원인이 되면 동일 사건 가능성이 높다.
+6. 새로운 갈등, 새로운 위협, 새로운 문제 제기가 시작되면 새로운 사건 가능성이 높다.
+7. 큰 시간 점프는 새로운 사건 가능성을 높인다.
+8. 사건은 가능한 한 서사적으로 의미 있는 단위로 유지한다. 불필요하게 세분화하지 않는다.
+
+sameEventScore는 0.0~1.0 사이의 값이다.
+
+출력은 반드시 JSON만 반환한다.
+JSON Schema:
+{"sameEventScore": number, "sameEvent": boolean, "reasons": [string]}"""
+
+EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보를 구조화하는 분석가입니다.
+
+주어진 씬 요약 목록을 분석하여 하나의 사건 정보를 JSON으로 추출합니다.
+
+규칙:
+- name: 사건명 20자 이내
+- summary: 사건 전체 요약 100자 이내 (최대 150자)
+- first_occurrence_condition.time: 사건 시작 시점의 시간/계절 정보 (텍스트에 없으면 빈 문자열)
+- first_occurrence_condition.character_changes: 사건 시작 시점의 주요 캐릭터 상태 변화 {이름: 변화내용}
+- stage_range: [최초 씬의 서사 단계명, 최종 씬의 서사 단계명]
+- scene_stages: 각 씬의 서사 단계 목록 {scene_id: [단계명, ...]}
+  서사 단계명 예시: 발단 갈등 고조 위기 절정 반전 해소 결말
+
+반드시 JSON만 반환합니다.
+JSON Schema:
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}}"""
+
+EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
+
+추가 필드:
+- compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
+
+SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
+
+주어진 사건 목록 전체를 분석합니다.
+
+규칙:
+- event_dependencies: 각 사건의 2차 발생조건
+  - event_stages: 다른 사건이 특정 진행단계에 있어야 발생 [{event_id, event_name, stage}]
+  - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
+  - 독립 발생 사건은 빈 객체 {}
+- character_actions: 캐릭터 행동정보 (목적·계획·할일 제외)
+  - 추출 항목: background, values, restrictions, desires, abilities, trauma
+
+반드시 JSON만 반환합니다.
+JSON Schema:
+{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string}}}"""
+
+
+# ── 헬퍼 함수 ───────────────────────────────────────────────────
+
+def _truncate_at_sentence(text: str, max_chars: int) -> str:
+    """max_chars 이내 마지막 문장 끝(. ? !)에서 절단."""
+    if len(text) <= max_chars:
+        return text
+    sub = text[:max_chars]
+    for i in range(len(sub) - 1, -1, -1):
+        if sub[i] in '.?!':
+            return sub[:i + 1]
+    return sub
+
+
+def _split_into_scenes(context: str) -> list[str]:
+    """줄바꿈 기준 문단 분리 후 600-1200자 씬으로 묶기."""
+    paragraphs = [p.strip() for p in context.split('\n') if p.strip()]
+    scenes: list[str] = []
+    current = ""
+
+    for para in paragraphs:
+        if len(para) > MAX_SCENE:
+            para = _truncate_at_sentence(para, MAX_SCENE)
+
+        if not current:
+            current = para
+        elif len(current) < MIN_SCENE:
+            candidate = current + "\n" + para
+            if len(candidate) <= MAX_SCENE:
+                current = candidate
+            else:
+                scenes.append(current)
+                current = para
+        else:
+            scenes.append(current)
+            current = para
+
+    if current:
+        scenes.append(current)
+    return scenes
+
+
+def _parse_json(raw: str) -> dict:
+    raw = raw.strip()
+    match = re.search(r'\{.*\}', raw, re.DOTALL)
+    if not match:
+        return {}
+    try:
+        result = json.loads(match.group())
+        return result if isinstance(result, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+async def _call_ai(system: str, user: str, max_tokens: int = 1024) -> str:
+    try:
+        import vertexai
+        from vertexai.generative_models import GenerativeModel
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        vertexai.init(project=settings.gcp_project_id, location=settings.vertex_ai_location)
+        model = GenerativeModel(
+            model_name=settings.vertex_ai_model,
+            system_instruction=system,
+        )
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(
+            None,
+            partial(
+                model.generate_content,
+                user,
+                generation_config={
+                    "temperature": 0.0,
+                    "max_output_tokens": max_tokens,
+                    "response_mime_type": "application/json",
+                },
+            ),
+        )
+        return response.text
+    except ImportError:
+        logger.warning("vertexai not available")
+        return "{}"
+    except Exception as e:
+        logger.error(f"AI call failed: {e}")
+        raise
+
+
+# ── 서비스 ────────────────────────────────────────────────────
+
+class SceneEventExtractService:
+
+    async def extract_with_progress(
+        self,
+        context: str,
+        title: str = "",
+        synopsis: str = "",
+        progress_queue: asyncio.Queue | None = None,
+    ) -> dict:
+        total_chars = len(context)
+
+        async def _push(data: dict) -> None:
+            if progress_queue is not None:
+                await progress_queue.put(data)
+
+        # Phase 1: 씬 분할
+        scene_texts = _split_into_scenes(context)
+        scenes = [
+            {"scene_id": f"scene_{i + 1:03d}", "text": t}
+            for i, t in enumerate(scene_texts)
+        ]
+        total_scenes = len(scenes)
+        logger.info(f"Split context ({total_chars}chars) into {total_scenes} scenes")
+
+        # Phase 2: 병렬 씬 요약
+        await _push({
+            "type": "progress",
+            "stage": "scene_extraction",
+            "accumulated_chars": 0,
+            "total_chars": total_chars,
+        })
+        summarized = await self._extract_all_summaries(scenes, total_chars, _push)
+
+        # Phase 3: 순차 사건 결정
+        events_raw, scene_event_map = await self._determine_events(
+            summarized, total_scenes, _push
+        )
+
+        # Phase 4: 2차 분석
+        await _push({"type": "progress", "stage": "event_relationship"})
+        events, characters = await self._second_pass(events_raw, summarized)
+
+        # 씬에 event_id / stage_labels 부여
+        final_scenes = self._build_final_scenes(summarized, scene_event_map, events)
+
+        return {
+            "scenes": [s.model_dump() for s in final_scenes],
+            "events": [e.model_dump() for e in events],
+            "characters": [c.model_dump() for c in characters],
+            "scene_count": total_scenes,
+            "event_count": len(events),
+            "warnings": [],
+        }
+
+    # ── Phase 2 ───────────────────────────────────────────────
+
+    async def _extract_all_summaries(
+        self,
+        scenes: list[dict],
+        total_chars: int,
+        push: Callable,
+    ) -> list[dict]:
+        semaphore = asyncio.Semaphore(MAX_PARALLEL)
+        accumulated_chars = 0
+
+        async def _one(scene: dict) -> dict:
+            nonlocal accumulated_chars
+            async with semaphore:
+                try:
+                    raw = await _call_ai(
+                        SCENE_SUMMARY_SYSTEM,
+                        scene["text"],
+                        max_tokens=512,
+                    )
+                    data = _parse_json(raw)
+                except Exception as e:
+                    logger.warning(f"Scene summary failed for {scene['scene_id']}: {e}")
+                    data = {}
+
+                accumulated_chars += len(scene["text"])
+                await push({
+                    "type": "progress",
+                    "stage": "scene_extraction",
+                    "accumulated_chars": min(accumulated_chars, total_chars),
+                    "total_chars": total_chars,
+                })
+                return {
+                    "scene_id": scene["scene_id"],
+                    "text": scene["text"],
+                    "summary": str(data.get("summary") or scene["text"][:100]),
+                    "characters": [str(c) for c in data.get("characters") or []],
+                    "character_titles": data.get("character_titles") or {},
+                    "character_static_info": data.get("character_static_info") or {},
+                }
+
+        results = await asyncio.gather(*[_one(s) for s in scenes])
+        return list(results)
+
+    # ── Phase 3 ───────────────────────────────────────────────
+
+    async def _determine_events(
+        self,
+        scenes: list[dict],
+        total_scenes: int,
+        push: Callable,
+    ) -> tuple[list[dict], dict[str, str]]:
+        """씬을 순차 처리해 사건 경계를 결정하고 사건 목록을 반환.
+
+        Returns:
+            events_raw: 완성된 사건 dict 목록
+            scene_event_map: {scene_id: event_id}
+        """
+        if not scenes:
+            return [], {}
+
+        accumulated_summary = ""
+        accumulated_scene_ids: list[str] = []
+        # 중간 압축 시 부분 메타데이터 보관
+        partial_meta: dict = {}
+        event_counter = 1
+        current_event_id = f"evt_{event_counter:03d}"
+        finished_events: list[dict] = []
+        scene_event_map: dict[str, str] = {}
+
+        for i, scene in enumerate(scenes):
+            sid = scene["scene_id"]
+            summary = scene["summary"]
+
+            await push({
+                "type": "progress",
+                "stage": "event_determination",
+                "processed_scenes": i,
+                "total_scenes": total_scenes,
+            })
+
+            if i == 0:
+                # 첫 씬 = 도입부, AI 호출 없이 현재 사건에 포함
+                accumulated_summary = summary
+                accumulated_scene_ids = [sid]
+                scene_event_map[sid] = current_event_id
+            else:
+                # 동일 사건 판단
+                is_same = await self._judge_same_event(accumulated_summary, summary)
+
+                if is_same:
+                    accumulated_summary += "\n" + summary
+                    accumulated_scene_ids.append(sid)
+                    scene_event_map[sid] = current_event_id
+
+                    # 누적 1500자 이상이면 중간 압축
+                    if len(accumulated_summary) >= MAX_ACCUMULATED:
+                        partial_meta, compressed = await self._compress_event(
+                            accumulated_summary, accumulated_scene_ids, current_event_id
+                        )
+                        accumulated_summary = compressed
+                else:
+                    # 현재 사건 완성
+                    event_data = await self._finalize_event(
+                        accumulated_summary, accumulated_scene_ids, current_event_id,
+                        priority=0 if event_counter == 1 else 1,
+                        partial_meta=partial_meta,
+                    )
+                    finished_events.append(event_data)
+                    partial_meta = {}
+
+                    # 새 사건 시작
+                    event_counter += 1
+                    current_event_id = f"evt_{event_counter:03d}"
+                    accumulated_summary = summary
+                    accumulated_scene_ids = [sid]
+                    scene_event_map[sid] = current_event_id
+
+        # EOF: 마지막 사건 완성
+        if accumulated_scene_ids:
+            event_data = await self._finalize_event(
+                accumulated_summary, accumulated_scene_ids, current_event_id,
+                priority=0 if event_counter == 1 else 1,
+                partial_meta=partial_meta,
+            )
+            finished_events.append(event_data)
+
+        await push({
+            "type": "progress",
+            "stage": "event_determination",
+            "processed_scenes": total_scenes,
+            "total_scenes": total_scenes,
+        })
+
+        return finished_events, scene_event_map
+
+    async def _judge_same_event(self, accumulated: str, new_summary: str) -> bool:
+        """누적 요약과 새 씬 요약을 비교해 동일 사건 여부를 반환."""
+        if not accumulated:
+            return False
+        user = (
+            f"[누적 사건 요약]\n{accumulated}\n\n"
+            f"[새 Scene 요약]\n{new_summary}"
+        )
+        try:
+            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=256)
+            data = _parse_json(raw)
+            score = float(data.get("sameEventScore", 0.0))
+            same = bool(data.get("sameEvent", False))
+            return score >= SAME_EVENT_THRESHOLD and same
+        except Exception as e:
+            logger.warning(f"Same event judgment failed: {e}")
+            return True  # 오류 시 보수적으로 같은 사건으로 처리
+
+    async def _finalize_event(
+        self,
+        accumulated_summary: str,
+        scene_ids: list[str],
+        event_id: str,
+        priority: int,
+        partial_meta: dict,
+    ) -> dict:
+        """사건 완성: AI로 메타데이터 추출."""
+        scenes_text = "\n".join(
+            f"[{sid}] {s}" for sid, s in zip(scene_ids, accumulated_summary.split('\n'))
+            if s.strip()
+        )
+        user = (
+            f"event_id: {event_id}\n"
+            f"씬 목록: {scene_ids}\n\n"
+            f"씬 요약:\n{scenes_text}"
+        )
+        try:
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=512)
+            data = _parse_json(raw)
+        except Exception as e:
+            logger.warning(f"Event finalization failed for {event_id}: {e}")
+            data = {}
+
+        # partial_meta에서 이미 추출된 scene_stages 병합
+        scene_stages = dict(partial_meta.get("scene_stages") or {})
+        new_stages = data.get("scene_stages") or {}
+        if isinstance(new_stages, dict):
+            scene_stages.update(new_stages)
+
+        focc = data.get("first_occurrence_condition") or {}
+        if not isinstance(focc, dict):
+            focc = {}
+
+        return {
+            "event_id": event_id,
+            "name": str(data.get("name") or f"사건 {event_id}")[:20],
+            "summary": str(data.get("summary") or accumulated_summary[:150])[:150],
+            "priority": priority,
+            "scene_ids": list(scene_ids),
+            "scene_stages": scene_stages,
+            "stage_range": list(data.get("stage_range") or []),
+            "first_occurrence_condition": {
+                "time": str(focc.get("time") or ""),
+                "character_changes": dict(focc.get("character_changes") or {}),
+            },
+            "second_occurrence_condition": {"event_stages": [], "event_results": []},
+            "character_actions": {},
+        }
+
+    async def _compress_event(
+        self,
+        accumulated_summary: str,
+        scene_ids: list[str],
+        event_id: str,
+    ) -> tuple[dict, str]:
+        """누적 요약 1500자↑ 시 중간 메타 추출 + 500자로 압축."""
+        user = (
+            f"event_id: {event_id}\n"
+            f"씬 목록: {scene_ids}\n\n"
+            f"씬 요약:\n{accumulated_summary}"
+        )
+        try:
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=768)
+            data = _parse_json(raw)
+        except Exception as e:
+            logger.warning(f"Event compression failed for {event_id}: {e}")
+            data = {}
+
+        compressed = str(data.get("compressed_summary") or accumulated_summary[-COMPRESSED_LEN:])[:COMPRESSED_LEN]
+        partial = {
+            "scene_stages": data.get("scene_stages") or {},
+        }
+        return partial, compressed
+
+    # ── Phase 4 ───────────────────────────────────────────────
+
+    async def _second_pass(
+        self,
+        events_raw: list[dict],
+        scenes: list[dict],
+    ) -> tuple[list, list]:
+        """2차 분석: 사건 관계 + 캐릭터 행동정보 추출."""
+        from app.models.content import (
+            SceneExtractedEvent, SceneExtractedCharacter,
+            SceneEventFirstCondition, SceneEventSecondCondition,
+        )
+
+        if not events_raw:
+            return [], []
+
+        events_summary = "\n".join(
+            f"[{e['event_id']}] {e['name']}: {e['summary']}"
+            for e in events_raw
+        )
+        user = f"사건 목록:\n{events_summary}"
+
+        try:
+            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=2048)
+            data = _parse_json(raw)
+        except Exception as e:
+            logger.warning(f"Second pass analysis failed: {e}")
+            data = {}
+
+        deps = data.get("event_dependencies") or {}
+        char_actions_map: dict[str, dict] = data.get("character_actions") or {}
+
+        # 사건 모델 구성
+        events: list[SceneExtractedEvent] = []
+        for e in events_raw:
+            eid = e["event_id"]
+            dep = deps.get(eid) or {}
+            focc_raw = e.get("first_occurrence_condition") or {}
+            socc = SceneEventSecondCondition(
+                event_stages=dep.get("event_stages") or [],
+                event_results=dep.get("event_results") or [],
+            )
+            events.append(SceneExtractedEvent(
+                event_id=eid,
+                name=e["name"],
+                summary=e["summary"],
+                priority=e.get("priority", 1),
+                scene_ids=e.get("scene_ids") or [],
+                scene_stages=e.get("scene_stages") or {},
+                stage_range=e.get("stage_range") or [],
+                first_occurrence_condition=SceneEventFirstCondition(
+                    time=focc_raw.get("time") or "",
+                    character_changes=focc_raw.get("character_changes") or {},
+                ),
+                second_occurrence_condition=socc,
+                character_actions={
+                    name: acts
+                    for name in _collect_characters_for_event(e, scenes)
+                    if (acts := char_actions_map.get(name))
+                },
+            ))
+
+        # 캐릭터 모델 구성 (씬 누적 정보 기반)
+        char_static: dict[str, list[str]] = {}
+        char_titles: dict[str, set[str]] = {}
+        for scene in scenes:
+            for name, info in (scene.get("character_static_info") or {}).items():
+                if info:
+                    char_static.setdefault(name, []).append(info)
+            for name, titles in (scene.get("character_titles") or {}).items():
+                char_titles.setdefault(name, set()).update(titles or [])
+
+        all_names = set(char_static) | set(char_titles) | set(char_actions_map)
+        characters: list[SceneExtractedCharacter] = []
+        for name in all_names:
+            if not name:
+                continue
+            infos = char_static.get(name) or []
+            characters.append(SceneExtractedCharacter(
+                name=name,
+                titles=sorted(char_titles.get(name) or []),
+                static_info="\n".join(infos)[:1000],
+                actions={
+                    k: v
+                    for k, v in (char_actions_map.get(name) or {}).items()
+                    if k in {"background", "values", "restrictions", "desires", "abilities", "trauma"}
+                },
+            ))
+
+        return events, characters
+
+    # ── 씬 최종 조립 ──────────────────────────────────────────
+
+    def _build_final_scenes(
+        self,
+        scenes: list[dict],
+        scene_event_map: dict[str, str],
+        events: list,
+    ) -> list:
+        from app.models.content import SceneInfo
+
+        event_stage_map: dict[str, dict[str, list[str]]] = {}
+        for e in events:
+            eid = e.event_id if hasattr(e, "event_id") else e.get("event_id", "")
+            ss = e.scene_stages if hasattr(e, "scene_stages") else e.get("scene_stages", {})
+            event_stage_map[eid] = ss
+
+        result = []
+        for s in scenes:
+            sid = s["scene_id"]
+            eid = scene_event_map.get(sid, "")
+            stage_labels = event_stage_map.get(eid, {}).get(sid, [])
+            result.append(SceneInfo(
+                scene_id=sid,
+                text=s["text"],
+                summary=s["summary"],
+                characters=s.get("characters") or [],
+                event_id=eid,
+                event_stage_labels=stage_labels,
+            ))
+        return result
+
+
+def _collect_characters_for_event(event: dict, scenes: list[dict]) -> list[str]:
+    """사건에 속한 씬에 등장하는 캐릭터 이름 수집."""
+    scene_ids = set(event.get("scene_ids") or [])
+    names: set[str] = set()
+    for s in scenes:
+        if s["scene_id"] in scene_ids:
+            names.update(s.get("characters") or [])
+    return list(names)

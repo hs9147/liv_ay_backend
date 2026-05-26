@@ -1,0 +1,92 @@
+"""
+v2.5 씬 기반 구조 추출 - SSE 스트리밍 엔드포인트
+POST /api/v1/content/extract-structure-stream
+"""
+import asyncio
+import json
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+
+from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.firebase import get_db
+from app.models.content import ContentStructureExtractRequest
+from app.services.content_service import _get_tier_limits
+
+router = APIRouter(prefix="/content", tags=["content-stream"])
+logger = logging.getLogger(__name__)
+
+
+@router.post("/extract-structure-stream")
+async def extract_structure_stream(
+    body: ContentStructureExtractRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    씬 분할 → 병렬 요약 → 순차 사건 결정 → 2차 분석을 SSE로 스트리밍.
+
+    진행 이벤트:
+      {"type":"progress","stage":"scene_extraction","accumulated_chars":N,"total_chars":M}
+      {"type":"progress","stage":"event_determination","processed_scenes":n,"total_scenes":N}
+      {"type":"progress","stage":"event_relationship"}
+    완료 이벤트:
+      {"type":"result","scenes":[...],"events":[...],"characters":[...],"scene_count":N,"event_count":M}
+    오류 이벤트:
+      {"type":"error","detail":"..."}
+    """
+    db = get_db()
+
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    monitor = MonitorService(db)
+    try:
+        monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    limits = _get_tier_limits(user_data)
+    # max_events는 사건 수 상한으로 참고용 (pipeline이 자동 결정)
+    _ = min(body.max_events, limits["max_events"])
+
+    progress_queue: asyncio.Queue = asyncio.Queue()
+
+    async def _run() -> None:
+        from app.services.scene_event_extract_service import SceneEventExtractService
+        svc = SceneEventExtractService()
+        success = False
+        try:
+            result = await svc.extract_with_progress(
+                context=body.context,
+                title=body.title or "",
+                synopsis=body.synopsis or "",
+                progress_queue=progress_queue,
+            )
+            result["type"] = "result"
+            await progress_queue.put(result)
+            success = True
+        except Exception as e:
+            logger.error(f"Scene extraction failed: {e}")
+            await progress_queue.put({"type": "error", "detail": str(e)})
+        finally:
+            monitor.log_request(current_user.uid, RequestType.CONTENT_EXTRACT, success=success)
+            await progress_queue.put(None)  # sentinel
+
+    asyncio.create_task(_run())
+
+    async def event_generator():
+        while True:
+            item = await progress_queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
