@@ -358,6 +358,27 @@ class ContextBuilder:
                 possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
                 event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
 
+            # v2.5: 활성 사건의 캐릭터 행동맥락 (character_actions 필드가 있는 경우)
+            action_lines: list[str] = []
+            for eid in active_ids:
+                event_def = events_map.get(eid, {})
+                char_actions = event_def.get("character_actions") or {}
+                if not char_actions:
+                    continue
+                action_lines.append(f"\n  [{eid}] {event_def.get('name', eid)} 캐릭터 행동맥락:")
+                for char_name, acts in char_actions.items():
+                    if not isinstance(acts, dict):
+                        continue
+                    parts = []
+                    for key in ("background", "values", "restrictions", "desires", "abilities", "trauma"):
+                        val = acts.get(key, "")
+                        if val:
+                            parts.append(f"{key}={str(val)[:50]}")
+                    if parts:
+                        action_lines.append(f"    {char_name}: {', '.join(parts)}")
+            if action_lines:
+                event_text += "\n[진행 중 사건 캐릭터 행동맥락]" + "".join(action_lines)
+
         consecutive_text = ""
         last_type = consecutive.get("last_type")
         count = consecutive.get("count", 0)

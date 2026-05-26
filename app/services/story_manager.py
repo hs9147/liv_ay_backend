@@ -129,24 +129,25 @@ class StoryManager:
         return char_states
 
     def init_world_state(self, events: list[dict]) -> dict:
-        """사건 목록을 기반으로 월드 상태 초기화. 도입부 사건(첫 번째)이 초기 possible."""
-        initial_possible = [events[0]["event_id"]] if events else []
+        """사건 목록을 기반으로 월드 상태 초기화. 도입부(첫 번째 사건)는 stage 1로 즉시 활성화."""
+        intro_id = events[0]["event_id"] if events else None
+        events_state = {
+            e["event_id"]: {
+                "stage": 1 if e["event_id"] == intro_id else 0,
+                "stage_summaries": [],
+                "result_summary": "",
+                "similarity": 0.0,
+                "allow_repeat": bool(e.get("allow_repeat", False)),
+            }
+            for e in events
+        }
         return {
             "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
             "current_place": "",
-            "events": {
-                e["event_id"]: {
-                    "stage": 0,
-                    "stage_summaries": [],
-                    "result_summary": "",
-                    "similarity": 0.0,
-                    "allow_repeat": bool(e.get("allow_repeat", False)),
-                }
-                for e in events
-            },
-            "active_event_ids": [],
+            "events": events_state,
+            "active_event_ids": [intro_id] if intro_id else [],
             "finished_event_ids": [],
-            "possible_event_ids": initial_possible,
+            "possible_event_ids": [],
         }
 
     def compute_possible_events(

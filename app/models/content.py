@@ -308,6 +308,13 @@ class Event(BaseModel):
     required_chars_condition: RequiredCharsCondition = RequiredCharsCondition.AND  # and=전원, or=1명 이상
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
+    # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
+    first_occurrence_condition: Optional[dict] = None   # {time, character_changes}
+    character_actions: dict[str, dict] = Field(default_factory=dict)  # {이름: {background,values,...}}
+    scene_ids: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
+    stage_range: list[str] = Field(default_factory=list)
+
 
 # ── 배경 ─────────────────────────────────────────────────────────
 
