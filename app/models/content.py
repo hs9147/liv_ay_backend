@@ -476,6 +476,7 @@ class SceneInfo(BaseModel):
     summary: str
     characters: list[str] = Field(default_factory=list)
     event_id: str = ""
+    event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)
 
 

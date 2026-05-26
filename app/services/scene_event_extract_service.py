@@ -18,6 +18,17 @@ logger = logging.getLogger(__name__)
 
 MIN_SCENE = 600
 MAX_SCENE = 1200
+
+_STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
+
+
+def _calc_event_stage(scene_idx: int, total: int, stage_range: list[str]) -> float:
+    """씬의 사건 내 순서를 stage_range 사이에서 선형 보간한 float (0.0~6.0)."""
+    s_min = float(_STAGE_INT.get(stage_range[0], 1) if stage_range else 1)
+    s_max = float(_STAGE_INT.get(stage_range[-1], 5) if stage_range else 5)
+    if total <= 1:
+        return s_min
+    return round(s_min + (scene_idx / (total - 1)) * (s_max - s_min), 2)
 MAX_ACCUMULATED = 1500
 COMPRESSED_LEN = 500
 SAME_EVENT_THRESHOLD = 0.6
@@ -572,22 +583,31 @@ class SceneEventExtractService:
         from app.models.content import SceneInfo
 
         event_stage_map: dict[str, dict[str, list[str]]] = {}
+        event_scene_ids: dict[str, list[str]] = {}
+        event_stage_range: dict[str, list[str]] = {}
         for e in events:
             eid = e.event_id if hasattr(e, "event_id") else e.get("event_id", "")
-            ss = e.scene_stages if hasattr(e, "scene_stages") else e.get("scene_stages", {})
-            event_stage_map[eid] = ss
+            event_stage_map[eid] = e.scene_stages if hasattr(e, "scene_stages") else e.get("scene_stages", {})
+            event_scene_ids[eid] = e.scene_ids if hasattr(e, "scene_ids") else e.get("scene_ids", [])
+            event_stage_range[eid] = e.stage_range if hasattr(e, "stage_range") else e.get("stage_range", [])
 
         result = []
         for s in scenes:
             sid = s["scene_id"]
             eid = scene_event_map.get(sid, "")
             stage_labels = event_stage_map.get(eid, {}).get(sid, [])
+            scene_ids_in_event = event_scene_ids.get(eid, [])
+            scene_idx = scene_ids_in_event.index(sid) if sid in scene_ids_in_event else 0
+            event_stage = _calc_event_stage(
+                scene_idx, len(scene_ids_in_event), event_stage_range.get(eid, [])
+            )
             result.append(SceneInfo(
                 scene_id=sid,
                 text=s["text"],
                 summary=s["summary"],
                 characters=s.get("characters") or [],
                 event_id=eid,
+                event_stage=event_stage,
                 event_stage_labels=stage_labels,
             ))
         return result

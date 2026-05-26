@@ -165,6 +165,99 @@ class RagService:
     def __init__(self, db: Client):
         self.db = db
 
+    # ── scene_chunks (v2.51) ─────────────────────────────────────────────
+    # Supabase DDL (한 번만 실행):
+    # CREATE TABLE scene_chunks (
+    #   content_id TEXT, scene_id TEXT, event_id TEXT,
+    #   event_stage FLOAT DEFAULT 0.0, text TEXT DEFAULT '',
+    #   embedding VECTOR(768),
+    #   PRIMARY KEY (content_id, scene_id)
+    # );
+    # CREATE INDEX ON scene_chunks(content_id, event_id);
+
+    async def index_scene_chunks(self, content_id: str, scenes: list) -> None:
+        """씬 원문 임베딩 생성 후 Supabase scene_chunks upsert."""
+        if not scenes:
+            return
+        texts = [
+            (s.text if hasattr(s, "text") else s.get("text", ""))[:2000]
+            for s in scenes
+        ]
+        embeddings = await _embed(texts)
+        if embeddings is None:
+            logger.warning(f"Scene chunk embedding failed for {content_id}")
+            return
+        supabase = _get_supabase()
+        if supabase is None:
+            logger.warning(f"Scene chunk index skipped (Supabase unavailable) for {content_id}")
+            return
+        try:
+            rows = []
+            for scene, emb in zip(scenes, embeddings):
+                sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
+                eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
+                estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
+                text = scene.text if hasattr(scene, "text") else scene.get("text", "")
+                rows.append({
+                    "content_id": content_id,
+                    "scene_id": sid,
+                    "event_id": eid,
+                    "event_stage": estage,
+                    "text": text,
+                    "embedding": emb,
+                })
+            supabase.table("scene_chunks").upsert(rows, on_conflict="content_id,scene_id").execute()
+            logger.info(f"RAG (Supabase): {len(rows)} scene chunks indexed for {content_id}")
+        except Exception as e:
+            logger.error(f"Supabase scene_chunks index failed: {e}")
+
+    async def fetch_scene_chunks(
+        self,
+        content_id: str,
+        event_ids: list[str],
+        current_stage: float,
+        top_k: int = 3,
+    ) -> list[dict]:
+        """
+        active/possible 사건의 씬 청크를 현재 stage와 근접한 순으로 반환.
+        event_id별 top_k개, 전체 합산 최대 event_ids × top_k개.
+        """
+        if not event_ids or not content_id:
+            return []
+        supabase = _get_supabase()
+        if supabase is None:
+            return []
+        try:
+            resp = (
+                supabase.table("scene_chunks")
+                .select("scene_id,event_id,event_stage,text")
+                .eq("content_id", content_id)
+                .in_("event_id", event_ids)
+                .limit(len(event_ids) * top_k * 4)  # 충분히 가져온 후 Python에서 top-k
+                .execute()
+            )
+            rows = resp.data or []
+        except Exception as e:
+            logger.warning(f"Supabase fetch_scene_chunks failed: {e}")
+            return []
+
+        # event_id별로 stage 거리 기준 상위 top_k 선택
+        from collections import defaultdict
+        grouped: dict[str, list] = defaultdict(list)
+        for r in rows:
+            grouped[r["event_id"]].append(r)
+        result = []
+        for eid, chunks in grouped.items():
+            chunks.sort(key=lambda c: abs(c["event_stage"] - current_stage))
+            for c in chunks[:top_k]:
+                result.append({
+                    "scene_id": c["scene_id"],
+                    "event_id": c["event_id"],
+                    "event_stage": c["event_stage"],
+                    "text": c["text"],
+                })
+        return result
+
     async def index_content(self, content_id: str, priv_data: dict) -> None:
         """사건 청크 임베딩 생성 후 Supabase 저장."""
         chunks = _build_chunks(priv_data)

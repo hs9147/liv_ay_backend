@@ -121,6 +121,7 @@ class ContextBuilder:
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         rag_chunks: list[dict] | None = None,
+        scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
@@ -130,6 +131,7 @@ class ContextBuilder:
             character_relationships or [], events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
+            scene_chunks=scene_chunks,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -147,6 +149,7 @@ class ContextBuilder:
         events: list[dict],
         rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
+        scene_chunks: list[dict] | None = None,
     ) -> str:
         if rag_chunks is not None:
             world_text = context
@@ -275,6 +278,16 @@ class ContextBuilder:
         bg = background or {}
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
 
+        scene_section = ""
+        if scene_chunks:
+            lines = ["\n[관련 씬 원문 (서사 참고)]"]
+            for c in scene_chunks:
+                eid = c.get("event_id", "")
+                estage = c.get("event_stage", 0.0)
+                text = (c.get("text") or "")[:500]
+                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
+            scene_section = "\n".join(lines)
+
         return f"""{SYSTEM_PROMPT}
 
 [세계관 설정]
@@ -287,7 +300,7 @@ class ContextBuilder:
 [등장인물]
 {''.join(char_descriptions)}
 {rel_section}
-{event_section}{adult_note}
+{event_section}{scene_section}{adult_note}
 """
 
     def _build_user_message(

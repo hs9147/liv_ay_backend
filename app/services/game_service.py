@@ -747,12 +747,27 @@ class GameService:
                 memory_summary = summary
 
         world_state_for_rag = layer2_state.get("world_state", {})
+        active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
+        possible_event_ids_rag = world_state_for_rag.get("possible_event_ids", [])
+
         rag_chunks = await self.rag_service.compute_event_weights(
-            possible_event_ids=world_state_for_rag.get("possible_event_ids", []),
+            possible_event_ids=possible_event_ids_rag,
             events=priv_data.get("events", []),
             world_state=world_state_for_rag,
             char_states=layer2_state.get("char_states", {}),
-            active_event_ids=world_state_for_rag.get("active_event_ids", []),
+            active_event_ids=active_event_ids_rag,
+        )
+
+        # active + possible 사건의 씬 청크 (현재 stage 근접 순)
+        events_state = world_state_for_rag.get("events", {})
+        current_stage = float(max(
+            (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
+            default=1,
+        ))
+        scene_chunks = await self.rag_service.fetch_scene_chunks(
+            content_id=req.content_id,
+            event_ids=active_event_ids_rag + possible_event_ids_rag,
+            current_stage=current_stage,
         )
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
@@ -765,6 +780,7 @@ class GameService:
             events=priv_data.get("events", []),
             choice_text=choice_text,
             rag_chunks=rag_chunks,
+            scene_chunks=scene_chunks,
             memory_summary=memory_summary,
         )
 
