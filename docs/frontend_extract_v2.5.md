@@ -1,7 +1,7 @@
 # 프론트엔드 작업지시서 — Context 구조 추출 v2.5
 
 > 백엔드 브랜치: `claude/backend-scene-event-v2.5-gBWaP`  
-> 작성일: 2026-05-26
+> 작성일: 2026-05-26 | 최종 수정: 2026-05-26
 
 ---
 
@@ -224,7 +224,7 @@ interface SceneExtractedEvent {
     character_changes: Record<string, string>; // {이름: 변경정보}
   };
   second_occurrence_condition: {
-    event_stages: Array<{ event_id: string; event_name: string; stage: number }>;
+    event_stages: Array<{ event_id: string; event_name: string; stage: number[] }>; // stage는 유효 단계 목록
     event_results: Array<{ event_id: string; event_name: string; stage: number; result: string }>;
   };
   character_actions: Record<string, {
@@ -284,7 +284,7 @@ interface SceneInfo {
 | `description` | `summary` | 요약을 설명으로 사용 |
 | `priority` | `priority` | 그대로 사용 |
 | `triggers.current_time` | `first_occurrence_condition.time` | 빈 문자열이면 생략 |
-| `triggers.event_stages` | `second_occurrence_condition.event_stages` | 배열 그대로 |
+| `triggers.event_stages` | `second_occurrence_condition.event_stages` | 배열 그대로 (각 항목의 `stage`는 `number[]`) |
 | `triggers.event_results` | `second_occurrence_condition.event_results` | 배열 그대로 |
 | `required_characters` | `character_actions`의 키 목록 | 등장 캐릭터 이름 |
 | `allow_repeat` | 없음 | 기본값 `false` |
@@ -342,16 +342,115 @@ interface SceneInfo {
    - [ ] `static_info` 원문 패널 표시 (캐릭터 검토용)
    - [ ] `warnings` 표시
 
-3. **선택 (UX 향상)**
+3. **필수 (게임 플레이 상태 표시)**
+   - [ ] 캐릭터 정신 상태 (`mental`: 평온/이성/의지) UI 표시
+   - [ ] 캐릭터 신체 상태 (`physical`: 체력/피로/부상) UI 표시
+   - [ ] 캐릭터 위치 (`location`: region/place) 장면 헤더 표시
+   - [ ] 캐릭터 외관 (`appearance`: outfit/hair) 스프라이트 연동
+
+4. **선택 (UX 향상)**
    - [ ] 씬 뷰어: `scenes` 배열로 씬별 요약 + 소속 사건 시각화
    - [ ] 사건 타임라인: `scene_stages` 기반 서사 단계 표시
    - [ ] 캐릭터 호칭 목록(`titles`) 표시
 
 ---
 
-## 12. 타입 정의 파일 (TypeScript)
+## 12. 게임 플레이 — 캐릭터 상태 변경정보 (v2.5 추가)
 
-> 위 인터페이스를 그대로 `types/extract.ts`에 정의하여 사용.
+게임 진행 중 AI가 반환하는 `state_changes.char_states` 구조에 아래 필드가 추가되었다.
+
+### 12-1. 신규 필드
+
+```ts
+interface CharStateChanges {
+  // 기존
+  emotion_delta?: { 희?: number; 노?: number; 애?: number; 락?: number };
+  relationship_delta?: Record<string, { 호의?: number; 악의?: number; 신뢰?: number; 두려움?: number }>;
+  purpose?: string | null;
+  values?: string | null;
+  reveal_secret?: string | null;
+
+  // ── v2.5 신규 ─────────────────────────────────────────
+  mental_delta?: {
+    평온?: number;  // 스트레스-평온  (0:나쁨 ~ 100:좋음)
+    이성?: number;  // 광기-이성      (0:나쁨 ~ 100:좋음)
+    의지?: number;  // 무기력-의지    (0:나쁨 ~ 100:좋음)
+  };
+  physical_delta?: {
+    체력?: number;  // 0:나쁨 ~ 100:좋음
+    피로?: number;  // 0:나쁨 ~ 100:좋음
+    부상?: number;  // 0:나쁨 ~ 100:좋음
+  };
+  location?: {
+    region?: string;  // 지역명 (예: "왕도", "북부 산악")
+    place?: string;   // 장소명 (예: "왕궁 정원", "선술집")
+  };
+  appearance?: {
+    outfit?: string;  // 의상 설명
+    hair?: string;    // 헤어 설명
+  };
+}
+```
+
+### 12-2. 세션 초기값
+
+`init_char_states` 시 모든 캐릭터의 초기값:
+
+| 필드 | 초기값 |
+|------|--------|
+| `mental.평온` | 50 |
+| `mental.이성` | 100 |
+| `mental.의지` | 100 |
+| `physical.체력` | 100 |
+| `physical.피로` | 100 |
+| `physical.부상` | 100 |
+| `location.region` | `""` |
+| `location.place` | `""` |
+| `appearance.outfit` | 캐릭터 카드 `dynamic.outfit` 값 |
+| `appearance.hair` | 캐릭터 카드 `dynamic.hair` 값 |
+
+### 12-3. UI 표시 가이드
+
+- **정신/신체 수치**: 상태바 또는 아이콘으로 표시. 100에 가까울수록 정상, 0에 가까울수록 위험.
+- **위치**: 장면 헤더 또는 캐릭터 카드에 "지역 > 장소" 형태로 표시.
+- **외관**: 캐릭터 스프라이트 오버레이 또는 장면 묘사에 자동 반영.
+- `delta` 필드는 변화량이므로 세션 상태(`layer2_state.char_states`)에 누적 적용은 **백엔드가 처리**한다. 프론트엔드는 최신 `layer2_state` 스냅샷을 표시하면 된다.
+
+---
+
+## 13. 가능한 사건 목록 (게임 플레이)
+
+백엔드가 자동 관리하는 `world_state.possible_event_ids` 관련 동작:
+
+- **세션 시작**: `active_event_ids = [evt_001(도입부)]`, `possible_event_ids = []`
+- **사건 단계 변경 시**: 서버가 `possible_event_ids`를 자동 재계산하여 응답
+- 프론트엔드는 `world_state.possible_event_ids`를 별도로 관리할 필요 없음
+
+### 사건 발생조건 트리거 타입
+
+트리거 조건(`triggers`) 중 **서버 사이드 체크** 항목:
+
+| 필드 | 설명 |
+|------|------|
+| `event_stages` | `stage: number[]` — 다른 사건의 현재 단계가 목록 내에 있어야 함 |
+| `character_states` | 캐릭터 stat의 min/max 범위 — stat 이름: `희/노/애/락`, `평온/이성/의지`, `체력/피로/부상` |
+| `character_relations` | 캐릭터 간 관계 수치의 min/max 범위 |
+| `required_characters` | 잠금 해제된 캐릭터 필수 조건 |
+| `forbidden_characters` | 잠금 해제 시 사건 불가 조건 |
+
+**AI 사이드 체크** (RAG 가중치에 영향):
+
+| 필드 | 설명 |
+|------|------|
+| `event_results` | 다른 사건의 결과 텍스트 일치율 |
+| `character_locations` | 캐릭터 위치 키워드 일치율 |
+| `current_time` | 현재 시간 상태 일치율 |
+
+---
+
+## 14. 타입 정의 파일 (TypeScript)
+
+> 위 인터페이스를 `types/extract.ts`에 정의하여 사용.
 
 ```ts
 // types/extract.ts
@@ -405,7 +504,7 @@ export interface SceneExtractedEvent {
     character_changes: Record<string, string>;
   };
   second_occurrence_condition: {
-    event_stages: Array<{ event_id: string; event_name: string; stage: number }>;
+    event_stages: Array<{ event_id: string; event_name: string; stage: number[] }>; // stage는 유효 단계 목록
     event_results: Array<{ event_id: string; event_name: string; stage: number; result: string }>;
   };
   character_actions: Record<string, {
@@ -430,5 +529,49 @@ export interface SceneExtractedCharacter {
     abilities?: string;
     trauma?: string;
   };
+}
+
+// ── 게임 플레이 캐릭터 상태 (v2.5) ──────────────────
+
+export interface CharMentalState {
+  평온: number;  // 0:스트레스 ~ 100:평온
+  이성: number;  // 0:광기 ~ 100:이성
+  의지: number;  // 0:무기력 ~ 100:의지
+}
+
+export interface CharPhysicalState {
+  체력: number;  // 0:나쁨 ~ 100:좋음
+  피로: number;  // 0:나쁨 ~ 100:좋음
+  부상: number;  // 0:나쁨 ~ 100:좋음
+}
+
+export interface CharLocation {
+  region: string;
+  place: string;
+}
+
+export interface CharAppearance {
+  outfit: string;
+  hair: string;
+}
+
+// AI state_changes.char_states 응답 (변화량/텍스트)
+export interface CharStateChanges {
+  emotion_delta?: { 희?: number; 노?: number; 애?: number; 락?: number };
+  mental_delta?: Partial<CharMentalState>;
+  physical_delta?: Partial<CharPhysicalState>;
+  location?: Partial<CharLocation>;
+  appearance?: Partial<CharAppearance>;
+  relationship_delta?: Record<string, { 호의?: number; 악의?: number; 신뢰?: number; 두려움?: number }>;
+  purpose?: string | null;
+  values?: string | null;
+  reveal_secret?: string | null;
+}
+
+// event_stages 트리거 조건
+export interface EventStageTrigger {
+  event_id: string;
+  event_name: string;
+  stage: number[];  // 유효 단계 목록 (actual이 목록 내에 있어야 조건 충족)
 }
 ```
