@@ -249,11 +249,8 @@ class ContextBuilder:
                 repeat_str = " [반복가능]" if allow_repeat else ""
                 trigger_parts = []
                 for es in triggers.get("event_stages", []):
-                    required = es.get("stage", [])
-                    if isinstance(required, list):
-                        stage_str = "{" + ",".join(str(s) for s in required) + "}"
-                    else:
-                        stage_str = f"≥{required}"
+                    stages = es.get("stage", [])
+                    stage_str = "{" + ",".join(str(s) for s in stages) + "}"
                     trigger_parts.append(
                         f"단계[{es.get('event_name') or es.get('event_id')}∈{stage_str}]"
                     )

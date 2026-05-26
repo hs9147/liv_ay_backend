@@ -52,14 +52,8 @@ def _check_trigger_conditions(
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
         actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
-        required = cond.get("stage", [])
-        if isinstance(required, list):
-            if actual_stage not in required:
-                return False
-        else:
-            # 레거시 단일 정수: 이상(≥) 체크
-            if actual_stage < required:
-                return False
+        if actual_stage not in cond.get("stage", []):
+            return False
 
     for cond in triggers.get("character_states", []):
         name = cond.get("character_name", "")
