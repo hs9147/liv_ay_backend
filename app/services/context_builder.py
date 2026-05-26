@@ -41,6 +41,10 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
+- 정신: 평온/이성/의지 각 0-100 범위 (mental_delta) — 0:나쁨, 100:좋음
+- 신체: 체력/피로/부상 각 0-100 범위 (physical_delta) — 0:나쁨, 100:좋음
+- 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
+- 외관: outfit(의상)/hair(헤어) 텍스트, 변화 시만 포함 (appearance)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
@@ -80,6 +84,10 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
     "char_states": {
       "캐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
+        "mental_delta": {"평온": -10, "이성": 0, "의지": -5},
+        "physical_delta": {"체력": -5, "피로": -10, "부상": 0},
+        "location": {"region": "지역명", "place": "장소명"},
+        "appearance": {"outfit": "의상 설명", "hair": "헤어 설명"},
         "relationship_delta": {
           "주인공이름": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
@@ -241,8 +249,13 @@ class ContextBuilder:
                 repeat_str = " [반복가능]" if allow_repeat else ""
                 trigger_parts = []
                 for es in triggers.get("event_stages", []):
+                    required = es.get("stage", [])
+                    if isinstance(required, list):
+                        stage_str = "{" + ",".join(str(s) for s in required) + "}"
+                    else:
+                        stage_str = f"≥{required}"
                     trigger_parts.append(
-                        f"단계[{es.get('event_name') or es.get('event_id')}≥{es.get('stage')}]"
+                        f"단계[{es.get('event_name') or es.get('event_id')}∈{stage_str}]"
                     )
                 for er in triggers.get("event_results", []):
                     if er.get("result"):
@@ -339,7 +352,27 @@ class ContextBuilder:
                 else:
                     rel_str = "없음"
 
-                char_text += f"\n  {name}: 감정=({emo_str}), 관계=({rel_str})"
+                mental = s.get("mental", {})
+                physical = s.get("physical", {})
+                location = s.get("location", {})
+                appearance = s.get("appearance", {})
+
+                char_text += f"\n  {name}: 감정=({emo_str})"
+                if mental:
+                    char_text += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
+                if physical:
+                    char_text += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
+                loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
+                if loc_str:
+                    char_text += f", 위치={loc_str}"
+                app_parts = []
+                if appearance.get("outfit"):
+                    app_parts.append(f"의상:{appearance['outfit']}")
+                if appearance.get("hair"):
+                    app_parts.append(f"헤어:{appearance['hair']}")
+                if app_parts:
+                    char_text += f", 외관=({', '.join(app_parts)})"
+                char_text += f", 관계=({rel_str})"
                 if s.get("purpose"):
                     char_text += f", 목적={s['purpose']}"
 

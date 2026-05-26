@@ -15,10 +15,12 @@ CHANGE_MODIFIER_FLOOR = 0.34
 CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
+MENTAL_KEYS = ("평온", "이성", "의지")       # 스트레스-평온 / 광기-이성 / 무기력-의지
+PHYSICAL_KEYS = ("체력", "피로", "부상")     # 0:나쁨 ~ 100:좋음
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
-# 감정 stat 이름 → char_states emotion dict 키 매핑
+# 감정 stat 영문 별칭 → char_states emotion dict 키
 _EMOTION_STAT_MAP = {
     "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
 }
@@ -30,6 +32,14 @@ def _get_stat_value(char_state: dict, stat: str) -> int | None:
     mapped = _EMOTION_STAT_MAP.get(stat)
     if mapped is not None:
         return emotion.get(mapped)
+    if stat in emotion:
+        return emotion.get(stat)
+    mental = char_state.get("mental", {})
+    if stat in mental:
+        return mental.get(stat)
+    physical = char_state.get("physical", {})
+    if stat in physical:
+        return physical.get(stat)
     return None
 
 
@@ -42,8 +52,14 @@ def _check_trigger_conditions(
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
         actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
-        if actual_stage < cond.get("stage", 0):
-            return False
+        required = cond.get("stage", [])
+        if isinstance(required, list):
+            if actual_stage not in required:
+                return False
+        else:
+            # 레거시 단일 정수: 이상(≥) 체크
+            if actual_stage < required:
+                return False
 
     for cond in triggers.get("character_states", []):
         name = cond.get("character_name", "")
@@ -105,7 +121,14 @@ class StoryManager:
             char_states[name] = {
                 "purpose": behavioral.get("goals") or behavioral.get("purpose") or dynamic.get("purpose", ""),
                 "values": behavioral.get("values") or dynamic.get("values", ""),
+                "location": {"region": "", "place": ""},
+                "appearance": {
+                    "outfit": dynamic.get("outfit", ""),
+                    "hair": dynamic.get("hair", ""),
+                },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
+                "mental": {"평온": 50, "이성": 100, "의지": 100},
+                "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
                     other: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
                     for other in names if other != name
@@ -285,11 +308,45 @@ class StoryManager:
 
             emotion_delta = changes.get("emotion_delta", {})
             if emotion_delta:
-                emotion = state.get("emotion", {})
+                emotion = state.get("emotion", {k: 50 for k in EMOTION_KEYS})
                 for key in EMOTION_KEYS:
                     if key in emotion_delta:
                         emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
                 state["emotion"] = emotion
+
+            mental_delta = changes.get("mental_delta", {})
+            if mental_delta:
+                mental = state.get("mental", {"평온": 50, "이성": 100, "의지": 100})
+                for key in MENTAL_KEYS:
+                    if key in mental_delta:
+                        mental[key] = max(0, min(100, mental.get(key, 50) + mental_delta[key]))
+                state["mental"] = mental
+
+            physical_delta = changes.get("physical_delta", {})
+            if physical_delta:
+                physical = state.get("physical", {"체력": 100, "피로": 100, "부상": 100})
+                for key in PHYSICAL_KEYS:
+                    if key in physical_delta:
+                        physical[key] = max(0, min(100, physical.get(key, 100) + physical_delta[key]))
+                state["physical"] = physical
+
+            location = changes.get("location", {})
+            if location:
+                cur_loc = state.get("location", {"region": "", "place": ""})
+                if location.get("region") is not None:
+                    cur_loc["region"] = location["region"]
+                if location.get("place") is not None:
+                    cur_loc["place"] = location["place"]
+                state["location"] = cur_loc
+
+            appearance = changes.get("appearance", {})
+            if appearance:
+                cur_app = state.get("appearance", {"outfit": "", "hair": ""})
+                if appearance.get("outfit") is not None:
+                    cur_app["outfit"] = appearance["outfit"]
+                if appearance.get("hair") is not None:
+                    cur_app["hair"] = appearance["hair"]
+                state["appearance"] = cur_app
 
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:
