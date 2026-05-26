@@ -115,10 +115,13 @@ class ContextBuilder:
         rag_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
     ) -> tuple[str, str]:
+        world_state = layer2_state.get("world_state", {})
+        active_event_ids = set(world_state.get("active_event_ids", []))
         system = self._build_system(
             context, characters, background, is_adult,
             character_relationships or [], events or [],
             rag_chunks=rag_chunks,
+            active_event_ids=active_event_ids,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -135,11 +138,14 @@ class ContextBuilder:
         character_relationships: list[dict],
         events: list[dict],
         rag_chunks: list[dict] | None = None,
+        active_event_ids: set | None = None,
     ) -> str:
         if rag_chunks is not None:
             world_text = context
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
-            events_to_use = [e for e in events if e.get("event_id") in retrieved_event_ids] or events
+            # 진행 중인 사건(active)은 RAG 필터와 무관하게 항상 포함
+            must_include = (active_event_ids or set()) | retrieved_event_ids
+            events_to_use = [e for e in events if e.get("event_id") in must_include] or events
         else:
             world_text = context
             events_to_use = events
