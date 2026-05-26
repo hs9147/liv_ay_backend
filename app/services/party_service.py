@@ -539,12 +539,12 @@ class PartyService:
         temp_char_svc = TempCharService(self.db)
 
         world_state = layer2_state.get("world_state", {})
-        possible_event_ids = world_state.get("possible_event_ids", [])
         rag_chunks = await rag_service.compute_event_weights(
-            possible_event_ids=possible_event_ids,
+            possible_event_ids=world_state.get("possible_event_ids", []),
             events=priv_data.get("events", []),
             world_state=world_state,
             char_states=layer2_state.get("char_states", {}),
+            active_event_ids=world_state.get("active_event_ids", []),
         )
 
         memory_summary = None
