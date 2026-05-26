@@ -329,10 +329,11 @@ async def evaluate_content(
 @router.post("/{content_id}/register")
 async def register_content(
     content_id: str,
-    background_tasks: BackgroundTasks,
+    use_gem: bool = False,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """5000자 미만: 평가 점수 60점 이상 등록. 5000자 이상: 1보석 소모하여 추출·평가·등록."""
+    """use_gem=True 또는 5000자 이상: 1보석 소모하여 추출·평가·등록. 그 외: 평가 점수 60점 이상 등록."""
     svc = get_content_service()
     db = get_db()
 
@@ -356,7 +357,7 @@ async def register_content(
             rag = RagService(db)
             await rag.index_content(content_id, p.to_dict())
 
-    if len(context) >= CONTEXT_GEM_THRESHOLD:
+    if use_gem or len(context) >= CONTEXT_GEM_THRESHOLD:
         try:
             result = await svc.register_with_gem(current_user.uid, content_id)
             background_tasks.add_task(_rag_index)
