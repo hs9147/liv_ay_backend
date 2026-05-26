@@ -747,12 +747,12 @@ class GameService:
                 memory_summary = summary
 
         world_state_for_rag = layer2_state.get("world_state", {})
-        possible_event_ids = world_state_for_rag.get("possible_event_ids", [])
         rag_chunks = await self.rag_service.compute_event_weights(
-            possible_event_ids=possible_event_ids,
+            possible_event_ids=world_state_for_rag.get("possible_event_ids", []),
             events=priv_data.get("events", []),
             world_state=world_state_for_rag,
             char_states=layer2_state.get("char_states", {}),
+            active_event_ids=world_state_for_rag.get("active_event_ids", []),
         )
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(

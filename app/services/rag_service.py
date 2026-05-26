@@ -206,20 +206,44 @@ class RagService:
         events: list[dict],
         world_state: dict,
         char_states: dict,
+        active_event_ids: list[str] | None = None,
     ) -> list[dict]:
         """
-        가능한 사건에 대해 AI가 일치율(0.0-1.0)을 판단하고
-        가중치(총합≤1.0, 임계값≥0.2)가 적용된 사건 청크 목록을 반환.
+        활성 사건(weight=1.0 우선) → 가능한 사건(AI 일치율, 임계값≥0.2) 순으로
+        가중치(총합≤1.0)가 적용된 사건 청크 목록을 반환.
 
-        세션 초기값: possible_event_ids에 도입부 사건만 있으면 가중치 1.0으로 반환.
+        세션 초기값: active_event_ids=[intro_id], possible_event_ids=[] → 도입부 1.0.
         """
-        if not possible_event_ids:
-            return []
-
         event_map = {e.get("event_id", ""): e for e in events}
+        result: list[dict] = []
+        accumulated = 0.0
+
+        # 1. 활성 사건: priority 오름차순, weight=1.0 (budget 내)
+        if active_event_ids:
+            active_events = sorted(
+                [event_map[eid] for eid in active_event_ids if eid in event_map],
+                key=lambda e: e.get("priority", 1),
+            )
+            for event in active_events:
+                remaining = 1.0 - accumulated
+                if remaining <= 0:
+                    break
+                weight = min(1.0, remaining)
+                result.append({
+                    "event_id": event["event_id"],
+                    "type": "event",
+                    "weight": round(weight, 3),
+                    "text": _event_to_chunk_text(event),
+                })
+                accumulated += weight
+
+        # 2. 가능한 사건: AI 일치율 판단
+        if not possible_event_ids or accumulated >= 1.0:
+            return result
+
         possible_events = [event_map[eid] for eid in possible_event_ids if eid in event_map]
         if not possible_events:
-            return []
+            return result
 
         needs_ai = any(
             e.get("triggers", {}).get("event_results")
@@ -233,8 +257,6 @@ class RagService:
         else:
             match_rates = {e["event_id"]: 1.0 for e in possible_events}
 
-        result = []
-        accumulated = 0.0
         for event in possible_events:
             eid = event["event_id"]
             rate = match_rates.get(eid, 0.0)
