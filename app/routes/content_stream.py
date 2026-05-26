@@ -31,7 +31,7 @@ async def extract_structure_stream(
       {"type":"progress","stage":"event_determination","processed_scenes":n,"total_scenes":N}
       {"type":"progress","stage":"event_relationship"}
     완료 이벤트:
-      {"type":"result","scenes":[...],"events":[...],"characters":[...],"scene_count":N,"event_count":M}
+      {"type":"events":[...],"characters":[...],"scene_count":N,"event_count":M}
     오류 이벤트:
       {"type":"error","detail":"..."}
     """
@@ -78,8 +78,8 @@ async def extract_structure_stream(
                 progress_queue=progress_queue,
             )
             result["type"] = "result"
-            await progress_queue.put(result)
             success = True
+
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
             await progress_queue.put({"type": "error", "detail": str(e)})
