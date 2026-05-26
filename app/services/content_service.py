@@ -661,7 +661,7 @@ class ContentService:
         }
 
     async def register_with_gem(self, author_uid: str, content_id: str) -> dict:
-        """5000자 이상: 1보석 소모하여 추출·평가·등록 (점수 무관)"""
+        """1보석 소모하여 추출·평가·등록 (점수 무관, 글자수 무관)"""
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
@@ -670,8 +670,6 @@ class ContentService:
             raise PermissionError("Not your content")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-        if len(context) < CONTEXT_GEM_THRESHOLD:
-            raise ValueError(f"5000자 이상 작품에만 해당됩니다. (현재 {len(context)}자)")
 
         from app.services.credit_engine import CreditEngine
         from app.models.transaction import TransactionType
