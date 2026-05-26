@@ -769,6 +769,14 @@ class GameService:
             event_ids=active_event_ids_rag + possible_event_ids_rag,
             current_stage=current_stage,
         )
+        # offset/size → 원본 context 텍스트 복원
+        context_text = priv_data.get("context", "")
+        if context_text and scene_chunks:
+            for chunk in scene_chunks:
+                off = chunk.get("offset", 0)
+                sz = chunk.get("size", 0)
+                if sz > 0:
+                    chunk["text"] = context_text[off:off + sz]
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             context=priv_data.get("context", ""),

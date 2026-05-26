@@ -121,31 +121,49 @@ def _truncate_at_sentence(text: str, max_chars: int) -> str:
     return sub
 
 
-def _split_into_scenes(context: str) -> list[str]:
-    """줄바꿈 기준 문단 분리 후 600-1200자 씬으로 묶기."""
-    paragraphs = [p.strip() for p in context.split('\n') if p.strip()]
-    scenes: list[str] = []
-    current = ""
+def _split_into_scenes(context: str) -> list[dict]:
+    """줄바꿈 기준 문단 분리 후 600-1200자 씬으로 묶기.
+    각 씬은 {text, offset, size} — offset/size는 원본 context 내 위치."""
+    paras: list[tuple[int, int, str]] = []
+    pos = 0
+    for line in context.split('\n'):
+        end = pos + len(line)
+        stripped = line.strip()
+        if stripped:
+            paras.append((pos, end, stripped))
+        pos = end + 1  # skip '\n'
 
-    for para in paragraphs:
-        if len(para) > MAX_SCENE:
-            para = _truncate_at_sentence(para, MAX_SCENE)
+    scenes: list[dict] = []
+    cur_text = ""
+    cur_offset = 0
+    cur_end = 0
 
-        if not current:
-            current = para
-        elif len(current) < MIN_SCENE:
-            candidate = current + "\n" + para
+    for para_start, para_end, stripped in paras:
+        if len(stripped) > MAX_SCENE:
+            stripped = _truncate_at_sentence(stripped, MAX_SCENE)
+
+        if not cur_text:
+            cur_text = stripped
+            cur_offset = para_start
+            cur_end = para_end
+        elif len(cur_text) < MIN_SCENE:
+            candidate = cur_text + "\n" + stripped
             if len(candidate) <= MAX_SCENE:
-                current = candidate
+                cur_text = candidate
+                cur_end = para_end
             else:
-                scenes.append(current)
-                current = para
+                scenes.append({"text": cur_text, "offset": cur_offset, "size": cur_end - cur_offset})
+                cur_text = stripped
+                cur_offset = para_start
+                cur_end = para_end
         else:
-            scenes.append(current)
-            current = para
+            scenes.append({"text": cur_text, "offset": cur_offset, "size": cur_end - cur_offset})
+            cur_text = stripped
+            cur_offset = para_start
+            cur_end = para_end
 
-    if current:
-        scenes.append(current)
+    if cur_text:
+        scenes.append({"text": cur_text, "offset": cur_offset, "size": cur_end - cur_offset})
     return scenes
 
 
@@ -213,10 +231,10 @@ class SceneEventExtractService:
                 await progress_queue.put(data)
 
         # Phase 1: 씬 분할
-        scene_texts = _split_into_scenes(context)
+        scene_dicts = _split_into_scenes(context)
         scenes = [
-            {"scene_id": f"scene_{i + 1:03d}", "text": t}
-            for i, t in enumerate(scene_texts)
+            {"scene_id": f"scene_{i + 1:03d}", "text": d["text"], "offset": d["offset"], "size": d["size"]}
+            for i, d in enumerate(scene_dicts)
         ]
         total_scenes = len(scenes)
         logger.info(f"Split context ({total_chars}chars) into {total_scenes} scenes")
@@ -286,6 +304,8 @@ class SceneEventExtractService:
                 return {
                     "scene_id": scene["scene_id"],
                     "text": scene["text"],
+                    "offset": scene.get("offset", 0),
+                    "size": scene.get("size", 0),
                     "summary": str(data.get("summary") or scene["text"][:100]),
                     "characters": [str(c) for c in data.get("characters") or []],
                     "character_titles": data.get("character_titles") or {},
@@ -609,6 +629,8 @@ class SceneEventExtractService:
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,
+                offset=s.get("offset", 0),
+                size=s.get("size", 0),
             ))
         return result
 

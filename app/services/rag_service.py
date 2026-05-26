@@ -169,7 +169,8 @@ class RagService:
     # Supabase DDL (한 번만 실행):
     # CREATE TABLE scene_chunks (
     #   content_id TEXT, scene_id TEXT, event_id TEXT,
-    #   event_stage FLOAT DEFAULT 0.0, text TEXT DEFAULT '',
+    #   event_stage FLOAT DEFAULT 0.0,
+    #   offset INT DEFAULT 0, size INT DEFAULT 0,
     #   embedding VECTOR(768),
     #   PRIMARY KEY (content_id, scene_id)
     # );
@@ -197,13 +198,15 @@ class RagService:
                 sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
                 eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
                 estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
-                text = scene.text if hasattr(scene, "text") else scene.get("text", "")
+                offset = scene.offset if hasattr(scene, "offset") else scene.get("offset", 0)
+                size = scene.size if hasattr(scene, "size") else scene.get("size", 0)
                 rows.append({
                     "content_id": content_id,
                     "scene_id": sid,
                     "event_id": eid,
                     "event_stage": estage,
-                    "text": text,
+                    "offset": offset,
+                    "size": size,
                     "embedding": emb,
                 })
             supabase.table("scene_chunks").upsert(rows, on_conflict="content_id,scene_id").execute()
@@ -230,7 +233,7 @@ class RagService:
         try:
             resp = (
                 supabase.table("scene_chunks")
-                .select("scene_id,event_id,event_stage,text")
+                .select("scene_id,event_id,event_stage,offset,size")
                 .eq("content_id", content_id)
                 .in_("event_id", event_ids)
                 .limit(len(event_ids) * top_k * 4)  # 충분히 가져온 후 Python에서 top-k
@@ -254,7 +257,8 @@ class RagService:
                     "scene_id": c["scene_id"],
                     "event_id": c["event_id"],
                     "event_stage": c["event_stage"],
-                    "text": c["text"],
+                    "offset": c["offset"],
+                    "size": c["size"],
                 })
         return result
 

@@ -354,6 +354,8 @@ class ContentService:
                 "event_stage": s.event_stage if hasattr(s, "event_stage") else s.get("event_stage", 0.0),
                 "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
                 "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
+                "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
+                "size": s.size if hasattr(s, "size") else s.get("size", 0),
             }
             for s in raw_scenes
         ]
