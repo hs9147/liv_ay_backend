@@ -103,12 +103,12 @@ class StoryManager:
         character_relationships: list[dict] | None = None,
     ) -> dict:
         names = [
-            ((char.get("static") or char.get("external", {})).get("name") or char.get("character_id", "unknown"))
+            ((char.get("static") or {}).get("name") or char.get("character_id", "unknown"))
             for char in characters
         ]
         char_states: dict = {}
         for char in characters:
-            static = char.get("static") or char.get("external", {})
+            static = char.get("static") or {}
             behavioral = char.get("behavioral") or {}
             name = static.get("name") or char.get("character_id", "unknown")
             init = char.get("initial_state") or {}
@@ -323,7 +323,7 @@ class StoryManager:
         for name, changes in state_changes.get("char_states", {}).items():
             if name not in char_states:
                 char_states[name] = {
-                    "purpose": "", "values": "",
+                    "values": "",
                     "emotion": {k: 50 for k in EMOTION_KEYS},
                     "relationships": {},
                     "revealed_secrets": [],
@@ -451,9 +451,6 @@ class StoryManager:
                 site["region"] = cs["region"]
             if cs.get("place"):
                 site["place"] = cs["place"]
-        elif state_changes.get("current_place"):
-            site = world_state.setdefault("current_site", {})
-            site["place"] = state_changes["current_place"]
 
         world_state["events"] = events_state
         world_state["active_event_ids"] = active_event_ids

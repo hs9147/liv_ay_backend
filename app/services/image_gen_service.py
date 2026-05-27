@@ -198,7 +198,7 @@ class ImageGenService:
             ]
             if chars:
                 char = chars[0]
-                static = char.get("static") or char.get("external", {})
+                static = char.get("static") or {}
                 behavioral = char.get("behavioral") or {}
                 dynamic = char.get("dynamic") or char.get("internal", {})
                 combined = {**static, **behavioral, **dynamic}
@@ -444,7 +444,7 @@ class ImageGenService:
             )
             if not char:
                 raise ValueError("Character not found")
-            static = char.get("static") or char.get("external", {})
+            static = char.get("static") or {}
             behavioral = char.get("behavioral") or {}
             dynamic = char.get("dynamic") or char.get("internal", {})
             combined = {**static, **behavioral, **dynamic}

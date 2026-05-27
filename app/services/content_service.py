@@ -113,7 +113,7 @@ class ContentService:
     ) -> tuple[list[dict], list[str]]:
         existing_by_name = {}
         for char in existing_characters or []:
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             if name:
                 existing_by_name[name] = char
@@ -129,7 +129,7 @@ class ContentService:
             existing = existing_by_name.pop(name, None) if name else None
 
             char_id = (existing or {}).get("character_id") or _new_char_id()
-            existing_static = (existing or {}).get("static") or (existing or {}).get("external") or {}
+            existing_static = (existing or {}).get("static") or {}
             if not static_data.get("base_image_url") and existing_static.get("base_image_url"):
                 static_data["base_image_url"] = existing_static["base_image_url"]
 
@@ -152,7 +152,7 @@ class ContentService:
     ) -> tuple[list[dict], list[str]]:
         existing_by_name = {}
         for char in existing_characters or []:
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             if name:
                 existing_by_name[name] = char
@@ -162,7 +162,7 @@ class ContentService:
         for char in characters or []:
             if not isinstance(char, dict):
                 continue
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             existing = existing_by_name.get(name) if name else None
             char_id = char.get("character_id") or (existing or {}).get("character_id") or _new_char_id()
@@ -651,7 +651,7 @@ class ContentService:
         for char in priv_data.get("characters", []):
             characters_out.append({
                 "character_id": char["character_id"],
-                "static": char.get("static") or char.get("external", {}),
+                "static": char.get("static") or {},
                 "behavioral": char.get("behavioral") or {},
                 "dynamic": char.get("dynamic") or char.get("internal", {}),
                 "relationships": char.get("relationships", {}),

@@ -171,7 +171,7 @@ class ContextBuilder:
         return [
             c for c in characters
             if c.get("is_protagonist")
-            or ((c.get("static") or c.get("external", {})).get("name", "") in canon_names)
+            or (c.get("static", {}).get("name", "") in canon_names)
         ] or characters
 
     def _build_system(
@@ -195,7 +195,7 @@ class ContextBuilder:
 
         char_descriptions = []
         for char in chars_to_show:
-            static = char.get("static") or char.get("external", {})
+            static = char.get("static") or {}
             behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
 
@@ -311,7 +311,7 @@ class ContextBuilder:
             # 호칭→정규화 실명 매핑 (씬 텍스트 내 호칭 해석용)
             alias_pairs = []
             for char in chars_to_show:
-                static = char.get("static") or char.get("external", {})
+                static = char.get("static") or {}
                 cname = static.get("name", "")
                 for title in (static.get("titles") or []):
                     if title != cname:
@@ -352,7 +352,7 @@ class ContextBuilder:
         active_char_names: set[str] | None = None
         if chars_to_show:
             active_char_names = {
-                (c.get("static") or c.get("external", {})).get("name", "")
+                c.get("static", {}).get("name", "")
                 for c in chars_to_show
             }
         consecutive = layer2_state.get("consecutive", {})
@@ -532,7 +532,7 @@ class ContextBuilder:
         message: str,
         layer2_state: dict,
     ) -> tuple[str, str]:
-        static = character.get("static") or character.get("external", {})
+        static = character.get("static") or {}
         behavioral = character.get("behavioral") or {}
         forbidden = static.get("forbidden") or ""
         forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""

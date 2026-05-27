@@ -237,9 +237,9 @@ class ContentStructureExtractService:
             }
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
-            static = self._as_dict(item.get("static") or item.get("external"))
-            behavioral = self._as_dict(item.get("behavioral") or item.get("internal"))
-            dynamic = self._as_dict(item.get("dynamic") or item.get("internal"))
+            static = self._as_dict(item.get("static"))
+            behavioral = self._as_dict(item.get("behavioral"))
+            dynamic = self._as_dict(item.get("dynamic"))
             name = str(static.get("name") or "").strip()
             if not name or name in seen_names:
                 continue
@@ -274,7 +274,7 @@ class ContentStructureExtractService:
                 },
                 "behavioral": {
                     "background": str(behavioral.get("background") or "")[:500],
-                    "goals": str(behavioral.get("goals") or behavioral.get("purpose") or "")[:300],
+                    "goals": str(behavioral.get("goals") or "")[:300],
                     "plans": str(behavioral.get("plans") or "")[:300],
                     "tasks": str(behavioral.get("tasks") or "")[:300],
                     "values": str(behavioral.get("values") or "")[:300],
