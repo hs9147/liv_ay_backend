@@ -161,9 +161,7 @@ class StoryManager:
             e["event_id"]: {
                 "stage": 1 if e["event_id"] == intro_id else 0,
                 "stage_summaries": [],
-                "result_summary": "",
                 "similarity": 0.0,
-                "allow_repeat": bool(e.get("allow_repeat", False)),
             }
             for e in events
         }
@@ -396,12 +394,12 @@ class StoryManager:
         possible_event_ids: list = world_state.get("possible_event_ids", [])
 
         stage_advances: list[tuple[str, int, int]] = []
+        event_map = {e.get("event_id", ""): e for e in (events or [])}
 
         for event_id, updates in state_changes.get("event_updates", {}).items():
             if event_id not in events_state:
                 events_state[event_id] = {
-                    "stage": 0, "stage_summaries": [], "result_summary": "", "similarity": 0.0,
-                    "allow_repeat": False,
+                    "stage": 0, "stage_summaries": [], "similarity": 0.0,
                 }
             ev = events_state[event_id]
             stage_delta = updates.get("stage_delta", 0)
@@ -422,7 +420,7 @@ class StoryManager:
                             active_event_ids.remove(event_id)
                         if event_id in possible_event_ids:
                             possible_event_ids.remove(event_id)
-                        if ev.get("allow_repeat", False):
+                        if (event_map.get(event_id) or {}).get("allow_repeat", False):
                             ev["stage"] = 0
                             if event_id not in possible_event_ids:
                                 possible_event_ids.append(event_id)
@@ -456,7 +454,6 @@ class StoryManager:
 
         # 단계 변경이 있었으면 completion_effects 적용 후 possible_event_ids 재계산
         if stage_advances and events is not None:
-            event_map = {e.get("event_id", ""): e for e in events}
             for adv_event_id, _prev, _new in stage_advances:
                 effects = (event_map.get(adv_event_id) or {}).get("completion_effects") or {}
                 if effects:
