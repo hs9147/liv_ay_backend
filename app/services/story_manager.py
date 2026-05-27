@@ -298,8 +298,8 @@ class StoryManager:
         가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
         stage_delta가 있는 경우 events 파라미터로 재계산됨.
         """
-        if not state_changes:
-            return []
+        if state_changes is None:
+            state_changes = {}
 
         # 호칭 키를 정규화 실명으로 변환 (AI가 호칭으로 반환한 경우 대비)
         if title_to_canonical:

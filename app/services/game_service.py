@@ -314,20 +314,18 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
-            stage_advances: list = []
-            if state_changes:
-                title_to_canonical = {
-                    title: (char.get("static") or {}).get("name", "")
-                    for char in priv_data.get("characters", [])
-                    for title in ((char.get("static") or {}).get("titles") or [])
-                    if (char.get("static") or {}).get("name")
-                }
-                stage_advances = self.story_manager.apply_state_changes(
-                    layer2, state_changes,
-                    events=priv_data.get("events", []),
-                    title_to_canonical=title_to_canonical,
-                    estimated_change=selected_estimated_change,
-                )
+            title_to_canonical = {
+                title: (char.get("static") or {}).get("name", "")
+                for char in priv_data.get("characters", [])
+                for title in ((char.get("static") or {}).get("titles") or [])
+                if (char.get("static") or {}).get("name")
+            }
+            stage_advances = self.story_manager.apply_state_changes(
+                layer2, state_changes,
+                events=priv_data.get("events", []),
+                title_to_canonical=title_to_canonical,
+                estimated_change=selected_estimated_change,
+            )
 
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
