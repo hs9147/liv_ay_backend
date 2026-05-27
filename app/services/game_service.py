@@ -61,18 +61,6 @@ def _session_doc_id(uid: str, content_id: str) -> str:
     return f"{uid}_{content_id}"
 
 
-def _compute_scene_density(scene_chunks: list[dict]) -> float:
-    """앞뒤 씬의 event_stage 차이 평균 → 0.1~1.0 밀도."""
-    stages = sorted(
-        c["event_stage"]
-        for c in scene_chunks
-        if c.get("event_stage") is not None
-    )
-    if len(stages) < 2:
-        return 0.5
-    diffs = [stages[i + 1] - stages[i] for i in range(len(stages) - 1)]
-    return max(0.1, min(1.0, sum(diffs) / len(diffs)))
-
 
 class GameService:
     def __init__(self, db: Client):
@@ -324,7 +312,6 @@ class GameService:
                 choice_text=choice_text,
             )
 
-            scene_density = scene.pop("_scene_density", 1.0)
             state_changes = scene.pop("state_changes", {})
             stage_advances: list = []
             if state_changes:
@@ -338,7 +325,6 @@ class GameService:
                     layer2, state_changes,
                     events=priv_data.get("events", []),
                     title_to_canonical=title_to_canonical,
-                    scene_density=scene_density,
                 )
 
             if stage_advances:
@@ -828,7 +814,6 @@ class GameService:
             session_temp_cache=temp_cache,
         )
 
-        scene_density = _compute_scene_density(scene_chunks)
         state_changes = scene_data.pop("state_changes", {})
 
         saved_cache = layer2_state.get("temp_char_cache", {})
@@ -849,7 +834,6 @@ class GameService:
                 logger.warning(f"Scene cache write failed: {e}")
 
         scene_data["state_changes"] = state_changes
-        scene_data["_scene_density"] = scene_density
         return scene_data
 
     def _should_show_rating(self, uid: str, content_id: str, turn: int) -> bool:

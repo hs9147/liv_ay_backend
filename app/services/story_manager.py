@@ -282,7 +282,6 @@ class StoryManager:
         state_changes: dict,
         events: list[dict] | None = None,
         title_to_canonical: dict | None = None,
-        scene_density: float = 1.0,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -321,8 +320,6 @@ class StoryManager:
         })
 
         # ── 캐릭터 상태 ────────────────────────────────────────
-        density = max(0.1, min(1.0, float(scene_density)))
-
         for name, changes in state_changes.get("char_states", {}).items():
             if name not in char_states:
                 char_states[name] = {
@@ -338,7 +335,7 @@ class StoryManager:
                 emotion = state.get("emotion", {k: 50 for k in EMOTION_KEYS})
                 for key in EMOTION_KEYS:
                     if key in emotion_delta:
-                        emotion[key] = max(0, min(100, emotion.get(key, 50) + round(emotion_delta[key] * density)))
+                        emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
                 state["emotion"] = emotion
 
             mental_delta = changes.get("mental_delta", {})
@@ -346,7 +343,7 @@ class StoryManager:
                 mental = state.get("mental", {"평온": 50, "이성": 100, "의지": 100})
                 for key in MENTAL_KEYS:
                     if key in mental_delta:
-                        mental[key] = max(0, min(100, mental.get(key, 50) + round(mental_delta[key] * density)))
+                        mental[key] = max(0, min(100, mental.get(key, 50) + mental_delta[key]))
                 state["mental"] = mental
 
             physical_delta = changes.get("physical_delta", {})
@@ -354,7 +351,7 @@ class StoryManager:
                 physical = state.get("physical", {"체력": 100, "피로": 100, "부상": 100})
                 for key in PHYSICAL_KEYS:
                     if key in physical_delta:
-                        physical[key] = max(0, min(100, physical.get(key, 100) + round(physical_delta[key] * density)))
+                        physical[key] = max(0, min(100, physical.get(key, 100) + physical_delta[key]))
                 state["physical"] = physical
 
             location = changes.get("location", {})
@@ -382,7 +379,7 @@ class StoryManager:
                     current = rels.get(other_name, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
-                            current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * density)))
+                            current[key] = max(0, min(100, current.get(key, 0) + delta[key]))
                     rels[other_name] = current
                 state["relationships"] = rels
 
