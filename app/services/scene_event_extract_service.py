@@ -294,10 +294,10 @@ class SceneEventExtractService:
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters = await self._second_pass(events_raw, summarized, context)
+        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, context)
 
-        # 씬에 event_id / stage_labels 부여
-        final_scenes = self._build_final_scenes(summarized, scene_event_map, events)
+        # 씬에 event_id / stage_labels / canonical_characters 부여
+        final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map)
 
         return {
             "scenes": [s.model_dump() for s in final_scenes],
@@ -576,7 +576,7 @@ class SceneEventExtractService:
         events_raw: list[dict],
         scenes: list[dict],
         context: str = "",
-    ) -> tuple[list, list]:
+    ) -> tuple[list, list, dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
             SceneExtractedEvent, SceneExtractedCharacter,
@@ -664,6 +664,12 @@ class SceneEventExtractService:
         all_titles = {t for ts in char_titles.values() for t in ts}
         char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
 
+        # scene_id → 정규화된 실명 목록 역인덱스
+        scene_canonical_map: dict[str, list[str]] = {}
+        for canonical_name, scene_list in char_scenes.items():
+            for s in scene_list:
+                scene_canonical_map.setdefault(s["scene_id"], []).append(canonical_name)
+
         # 캐릭터 고정정보 병렬 추출
         all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
         static_infos = await asyncio.gather(*[
@@ -692,7 +698,7 @@ class SceneEventExtractService:
                 },
             ))
 
-        return events, characters
+        return events, characters, scene_canonical_map
 
     async def _extract_char_static(
         self,
@@ -731,6 +737,7 @@ class SceneEventExtractService:
         scenes: list[dict],
         scene_event_map: dict[str, str],
         events: list,
+        scene_canonical_map: dict[str, list[str]] | None = None,
     ) -> list:
         from app.models.content import SceneInfo
 
@@ -758,6 +765,7 @@ class SceneEventExtractService:
                 text=s["text"],
                 summary=s["summary"],
                 characters=s.get("characters") or [],
+                canonical_characters=(scene_canonical_map or {}).get(sid, []),
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,

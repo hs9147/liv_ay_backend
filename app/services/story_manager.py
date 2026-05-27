@@ -279,6 +279,7 @@ class StoryManager:
         layer2: dict,
         state_changes: dict,
         events: list[dict] | None = None,
+        title_to_canonical: dict | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -296,6 +297,15 @@ class StoryManager:
         """
         if not state_changes:
             return []
+
+        # 호칭 키를 정규화 실명으로 변환 (AI가 호칭으로 반환한 경우 대비)
+        if title_to_canonical:
+            raw = state_changes.get("char_states", {})
+            if raw:
+                state_changes = {
+                    **state_changes,
+                    "char_states": {title_to_canonical.get(k, k): v for k, v in raw.items()},
+                }
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {

@@ -314,8 +314,16 @@ class GameService:
             state_changes = scene.pop("state_changes", {})
             stage_advances: list = []
             if state_changes:
+                title_to_canonical = {
+                    title: (char.get("static") or {}).get("name", "")
+                    for char in priv_data.get("characters", [])
+                    for title in ((char.get("static") or {}).get("titles") or [])
+                    if (char.get("static") or {}).get("name")
+                }
                 stage_advances = self.story_manager.apply_state_changes(
-                    layer2, state_changes, events=priv_data.get("events", [])
+                    layer2, state_changes,
+                    events=priv_data.get("events", []),
+                    title_to_canonical=title_to_canonical,
                 )
 
             if stage_advances:
@@ -791,6 +799,7 @@ class GameService:
             scene_chunks=scene_chunks,
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
+            scenes_meta=priv_data.get("scenes", []),
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

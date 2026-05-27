@@ -124,6 +124,7 @@ class ContextBuilder:
         scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
         game_rules: str = "",
+        scenes_meta: list[dict] | None = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
@@ -136,6 +137,7 @@ class ContextBuilder:
             scene_chunks=scene_chunks,
             char_states=char_states,
             game_rules=game_rules,
+            scenes_meta=scenes_meta,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -155,6 +157,7 @@ class ContextBuilder:
         scene_chunks: list[dict] | None = None,
         char_states: dict | None = None,
         game_rules: str = "",
+        scenes_meta: list[dict] | None = None,
     ) -> str:
         if rag_chunks is not None:
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
@@ -164,16 +167,25 @@ class ContextBuilder:
         else:
             events_to_use = events
 
-        # 현재 사건(events_to_use) 관련 캐릭터만 포함; 주인공은 항상 포함
-        relevant_names: set[str] = set()
-        for e in events_to_use:
-            relevant_names.update(e.get("required_characters") or [])
-            relevant_names.update((e.get("character_actions") or {}).keys())
+        # 진행 중인 사건의 씬에 등장하는 정규화된 캐릭터만 포함; 주인공은 항상 포함
+        if scenes_meta:
+            canon_names: set[str] = {
+                name
+                for s in scenes_meta
+                if s.get("event_id") in (active_event_ids or set())
+                for name in (s.get("canonical_characters") or [])
+            }
+        else:
+            # fallback: character_actions 키 기반
+            canon_names = set()
+            for e in events_to_use:
+                canon_names.update((e.get("character_actions") or {}).keys())
+
         chars_to_show = [
             c for c in characters
             if c.get("is_protagonist")
-            or ((c.get("static") or c.get("external", {})).get("name", "") in relevant_names)
-        ] or characters  # 결과 없으면 전원 fallback
+            or ((c.get("static") or c.get("external", {})).get("name", "") in canon_names)
+        ] or characters
 
         char_descriptions = []
         for char in chars_to_show:
@@ -305,6 +317,16 @@ class ContextBuilder:
         scene_section = ""
         if scene_chunks:
             lines = ["\n[관련 씬 원문 (서사 참고)]"]
+            # 호칭→정규화 실명 매핑 (씬 텍스트 내 호칭 해석용)
+            alias_pairs = []
+            for char in chars_to_show:
+                static = char.get("static") or char.get("external", {})
+                cname = static.get("name", "")
+                for title in (static.get("titles") or []):
+                    if title != cname:
+                        alias_pairs.append(f"{title}→{cname}")
+            if alias_pairs:
+                lines.append(f"※ 호칭 매핑: {', '.join(alias_pairs)}")
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)

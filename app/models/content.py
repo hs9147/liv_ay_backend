@@ -196,6 +196,7 @@ class AudioSettings(BaseModel):
 class CharacterStatic(BaseModel):
     """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부색, 분위기), 기본 이미지"""
     name: str
+    titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
     age: Optional[int] = None
     height: Optional[int] = None
@@ -454,7 +455,8 @@ class SceneInfo(BaseModel):
     scene_id: str
     text: str
     summary: str
-    characters: list[str] = Field(default_factory=list)
+    characters: list[str] = Field(default_factory=list)            # Phase 2 raw (호칭 포함)
+    canonical_characters: list[str] = Field(default_factory=list)  # Phase 4 정규화 실명
     event_id: str = ""
     event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)
