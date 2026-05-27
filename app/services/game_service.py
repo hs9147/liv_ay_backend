@@ -17,7 +17,7 @@ import logging
 from google.cloud.firestore import Client, Increment
 
 from app.models.game import (
-    GameStartRequest, GameNextRequest, GameChatRequest,
+    GameStartRequest, GameNextRequest,
     HintRequest, EndGameRequest,
     GameScene, Layer2State, SceneStatus,
     GameSession, PlayerAction, SessionType,
@@ -59,6 +59,7 @@ def _now() -> datetime:
 
 def _session_doc_id(uid: str, content_id: str) -> str:
     return f"{uid}_{content_id}"
+
 
 
 class GameService:
@@ -146,8 +147,7 @@ class GameService:
                 "slot": session_data["slot"],
                 "is_new": False,
                 "first_scene": session_data.get("current_scene"),
-                "unlocked_characters": layer2_resume.get("unlocked_characters", []),
-                "debug": {
+                    "debug": {
                     "world_state": layer2_resume.get("world_state", {}),
                     "char_states": layer2_resume.get("char_states", {}),
                 },
@@ -168,7 +168,8 @@ class GameService:
         char_states = self.story_manager.init_char_states(
             characters, priv_data.get("character_relationships", [])
         )
-        world_state = self.story_manager.init_world_state(events)
+        intro_world = events[0].get("world_state") if events else None
+        world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
         session_doc = {
             "session_id": session_id,
@@ -181,7 +182,6 @@ class GameService:
             "slot": req.slot,
             "current_scene": {"status": SceneStatus.PROCESSING.value},
             "layer2_state": {
-                "unlocked_characters": [],
                 "choices_history": [],
                 "turn_count": 0,
                 "session_started_at": now,
@@ -217,10 +217,9 @@ class GameService:
             "slot": req.slot,
             "is_new": True,
             "first_scene": first_scene,
-            "unlocked_characters": layer2_after.get("unlocked_characters", []),
+            "char_states": layer2_after.get("char_states", {}),
             "debug": {
                 "world_state": layer2_after.get("world_state", {}),
-                "char_states": layer2_after.get("char_states", {}),
             },
         }
 
@@ -255,6 +254,7 @@ class GameService:
         coin_tx = None
         coin_spent = 0
 
+        selected_estimated_change: int = 10
         if _resolved.choice_id is not None:
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
@@ -262,6 +262,9 @@ class GameService:
                     is_custom = c.get("is_custom", False)
                     choice_text = c.get("text")
                     selected_choice_type = c.get("choice_type")
+                    selected_estimated_change = c.get("estimated_change") or (
+                        0 if c.get("choice_type") == "move" else 10
+                    )
                     break
 
         choice_text = _resolved.custom_text if is_custom else choice_text
@@ -311,11 +314,18 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
-            stage_advances: list = []
-            if state_changes:
-                stage_advances = self.story_manager.apply_state_changes(
-                    layer2, state_changes, events=priv_data.get("events", [])
-                )
+            title_to_canonical = {
+                title: (char.get("static") or {}).get("name", "")
+                for char in priv_data.get("characters", [])
+                for title in ((char.get("static") or {}).get("titles") or [])
+                if (char.get("static") or {}).get("name")
+            }
+            stage_advances = self.story_manager.apply_state_changes(
+                layer2, state_changes,
+                events=priv_data.get("events", []),
+                title_to_canonical=title_to_canonical,
+                estimated_change=selected_estimated_change,
+            )
 
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -363,11 +373,7 @@ class GameService:
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(
-                layer2.get("unlocked_characters", []),
-                stage_advances,
-                _resolved.custom_text,
-            )
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
             debug_world = layer2.get("world_state", {})
@@ -377,16 +383,12 @@ class GameService:
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
-                "unlocked_characters": layer2.get("unlocked_characters", []),
+                "char_states": layer2.get("char_states", {}),
                 "bgm_hint": bgm_hint,
                 "sfx_hints": sfx_hints,
                 "tts_configs": tts_configs,
                 "debug": {
                     "world_state": debug_world,
-                    "char_states": layer2.get("char_states", {}),
-                    "bgm_hint": bgm_hint,
-                    "sfx_hints": sfx_hints,
-                    "tts_configs": tts_configs,
                 },
             }
 
@@ -407,36 +409,6 @@ class GameService:
             })
             raise
 
-    # ── 1:1 캐릭터 체팅 ────────────────────────────────────────────
-    async def chat_with_character(
-        self, uid: str, content_id: str, character_id: str, req: GameChatRequest
-    ) -> dict:
-        session_ref = self._session_ref(uid, content_id)
-        session_data = session_ref.get().to_dict() or {}
-        unlocked = session_data.get("layer2_state", {}).get("unlocked_characters", [])
-        if character_id not in unlocked:
-            raise PermissionError("Character not unlocked yet")
-
-        _, priv_data = self._load_content(content_id)
-        character = next(
-            (c for c in priv_data.get("characters", []) if c["character_id"] == character_id),
-            None,
-        )
-        if not character:
-            raise ValueError("Character not found")
-
-        system_prompt, user_msg = self.context_builder.build_chat_prompt(
-            character=character,
-            context=priv_data.get("context", ""),
-            message=req.message,
-            layer2_state=session_data.get("layer2_state", {}),
-        )
-        result = await self.ai_service.generate_chat_reply(system_prompt, user_msg)
-        return {
-            "character_id": character_id,
-            "reply": result.get("reply", ""),
-            "character_mood": result.get("mood", "neutral"),
-        }
 
     # ── 힌트 (1코인) ────────────────────────────────────────────
     async def request_hint(self, uid: str, req: HintRequest) -> dict:
@@ -543,9 +515,10 @@ class GameService:
         if active_ids and events_state:
             active_strs = []
             for eid in active_ids[:3]:
-                stage = events_state.get(eid, {}).get("stage", 0)
+                stage = events_state.get(eid, {}).get("stage", 0.0)
                 from app.services.story_manager import STAGE_NAMES
-                stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+                stage_idx = int(stage)
+                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
                 active_strs.append(f"{eid}({stage_name})")
             if active_strs:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
@@ -652,13 +625,10 @@ class GameService:
 
     def _compute_sfx_hints(
         self,
-        unlocked_characters: list,
         stage_advances: list,
         custom_text: str | None,
     ) -> list[str]:
         hints = []
-        if unlocked_characters:
-            hints.append("appear")
         for _, _, curr_stage in stage_advances:
             if curr_stage == 6:
                 hints.append("success")
@@ -779,17 +749,16 @@ class GameService:
                     chunk["text"] = context_text[off:off + sz]
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
-            context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),
             layer2_state=layer2_state,
-            character_relationships=priv_data.get("character_relationships", []),
             events=priv_data.get("events", []),
             choice_text=choice_text,
-            rag_chunks=rag_chunks,
             scene_chunks=scene_chunks,
             memory_summary=memory_summary,
+            game_rules=priv_data.get("game_rules", ""),
+            scenes_meta=priv_data.get("scenes", []),
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

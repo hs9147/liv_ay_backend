@@ -113,7 +113,7 @@ class ContentService:
     ) -> tuple[list[dict], list[str]]:
         existing_by_name = {}
         for char in existing_characters or []:
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             if name:
                 existing_by_name[name] = char
@@ -129,7 +129,7 @@ class ContentService:
             existing = existing_by_name.pop(name, None) if name else None
 
             char_id = (existing or {}).get("character_id") or _new_char_id()
-            existing_static = (existing or {}).get("static") or (existing or {}).get("external") or {}
+            existing_static = (existing or {}).get("static") or {}
             if not static_data.get("base_image_url") and existing_static.get("base_image_url"):
                 static_data["base_image_url"] = existing_static["base_image_url"]
 
@@ -152,7 +152,7 @@ class ContentService:
     ) -> tuple[list[dict], list[str]]:
         existing_by_name = {}
         for char in existing_characters or []:
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             if name:
                 existing_by_name[name] = char
@@ -162,7 +162,7 @@ class ContentService:
         for char in characters or []:
             if not isinstance(char, dict):
                 continue
-            static = char.get("static") or char.get("external") or {}
+            static = char.get("static") or {}
             name = static.get("name")
             existing = existing_by_name.get(name) if name else None
             char_id = char.get("character_id") or (existing or {}).get("character_id") or _new_char_id()
@@ -330,6 +330,8 @@ class ContentService:
                     "character_states": e.get("character_states", []),
                     "character_relations": e.get("character_relations", []),
                 },
+                "world_state": e.get("world_state") or {},
+                "completion_effects": e.get("completion_effects") or {},
             }
 
         raw_events = extraction_result.get("events", [])
@@ -351,6 +353,7 @@ class ContentService:
                 "character_id": _new_char_id(),
                 "static": {
                     "name": c.get("name", ""),
+                    "titles": c.get("titles", []),
                     "gender": s.get("gender") or "unknown",
                     "age": s.get("age"),
                     "age_group": s.get("age_group"),
@@ -363,9 +366,9 @@ class ContentService:
                     "atmosphere": s.get("atmosphere", ""),
                     "speech_style": s.get("speech_style", ""),
                     "talent": s.get("talent", ""),
-                    "secret": "",
-                    "hidden": "",
-                    "forbidden": "",
+                    "secret": s.get("secret", ""),
+                    "hidden": s.get("hidden", ""),
+                    "forbidden": s.get("forbidden", ""),
                     "race": "human",
                     "required_appearance": False,
                     "is_playable": True,
@@ -381,6 +384,12 @@ class ContentService:
                     "abilities": b.get("abilities", ""),
                     "trauma": b.get("trauma", ""),
                 },
+                "initial_state": {
+                    "outfit": s.get("initial_outfit") or "",
+                    "hair": s.get("initial_hair") or "",
+                    "region": s.get("initial_region") or "",
+                    "place": s.get("initial_place") or "",
+                },
                 "relationships": {},
                 "is_protagonist": False,
             }
@@ -395,6 +404,7 @@ class ContentService:
                 "event_stage": s.event_stage if hasattr(s, "event_stage") else s.get("event_stage", 0.0),
                 "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
                 "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
+                "canonical_characters": s.canonical_characters if hasattr(s, "canonical_characters") else s.get("canonical_characters", []),
                 "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
                 "size": s.size if hasattr(s, "size") else s.get("size", 0),
             }
@@ -641,7 +651,7 @@ class ContentService:
         for char in priv_data.get("characters", []):
             characters_out.append({
                 "character_id": char["character_id"],
-                "static": char.get("static") or char.get("external", {}),
+                "static": char.get("static") or {},
                 "behavioral": char.get("behavioral") or {},
                 "dynamic": char.get("dynamic") or char.get("internal", {}),
                 "relationships": char.get("relationships", {}),

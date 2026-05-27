@@ -5,7 +5,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import RatingRequest
 from app.models.game import (
-    GameStartRequest, GameNextRequest, GameChatRequest,
+    GameStartRequest, GameNextRequest,
     HintRequest, EndGameRequest,
 )
 from app.models.image import ImageStyle
@@ -76,23 +76,6 @@ async def next_scene(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
-
-# ── 1:1 캐릭터 채팅 ───────────────────────────────────────────
-
-@router.post("/chat/{character_id}")
-async def chat_with_character(
-    character_id: str,
-    body: GameChatRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    try:
-        return await get_game_service().chat_with_character(
-            current_user.uid, body.content_id, character_id, body
-        )
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ── 힌트 (1코인) ───────────────────────────────────────────────

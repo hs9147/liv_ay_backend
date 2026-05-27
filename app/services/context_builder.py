@@ -22,15 +22,15 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [원작 해석]
 원작 콘텐츠는 확정된 시계열이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합입니다.
-실제 스토리는 기본설정·등장인물·인물관계·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
+실제 스토리는 기본설정·등장인물·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
 
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
+- 단계는 서버가 유저 선택 누적으로 자동 진행합니다. stage_delta 불필요.
+- 가능한 사건(possible)을 지금 시작할 경우 event_updates에 activate: true를 반환하세요.
 - stage 6인 사건 중 [반복가능] 표시가 없는 사건은 절대 다시 발생시키지 마세요.
-- [반복가능] 사건은 stage 6 도달 후 자동으로 stage 0으로 리셋되어 재발생 가능합니다.
-- stage_delta로 단계를 진행시키세요 (보통 1씩). 여러 단계 건너뛰기는 절정·결말에만 허용.
-- 우선도(priority): 0=선택, 1=보통, 2=중요, 3=핵심. 핵심 사건은 반드시 진행해야 합니다.
+- 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
 - 필수인물 조건: "모두"는 해당 캐릭터 전원 등장 시 발생, "하나 이상"은 1명 이상 등장 시 발생.
 
 [선택지 규칙]
@@ -91,16 +91,17 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
         "relationship_delta": {
           "주인공이름": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
-        "purpose": null,
-        "values": null,
+        "goals": null,
+        "plans": null,
+        "tasks": null,
         "reveal_secret": null
       }
     },
     "event_updates": {
-      "evt_001": {"stage_delta": 1}
+      "evt_002": {"activate": true}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
-    "current_place": "현재 장소"
+    "current_site": {"region": "현재 지역", "place": "현재 장소"}
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
   "ai_understood": "AI가 이해한 유저 행동 요약"
@@ -112,130 +113,136 @@ class ContextBuilder:
 
     def build_game_prompt(
         self,
-        context: str,
         characters: list[dict],
         background: dict,
         is_adult: bool,
         layer2_state: dict,
-        character_relationships: list[dict] | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
-        rag_chunks: list[dict] | None = None,
         scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
+        game_rules: str = "",
+        scenes_meta: list[dict] | None = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
+        chars_to_show = self._resolve_active_characters(
+            characters, events or [], active_event_ids, scenes_meta
+        )
         system = self._build_system(
-            context, characters, background, is_adult,
-            character_relationships or [], events or [],
-            rag_chunks=rag_chunks,
+            chars_to_show, background, is_adult, events or [],
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
+            game_rules=game_rules,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
+            chars_to_show=chars_to_show,
             memory_summary=memory_summary,
         )
         return system, user_msg
 
+    def _resolve_active_characters(
+        self,
+        characters: list[dict],
+        events: list[dict],
+        active_event_ids: set,
+        scenes_meta: list[dict] | None,
+    ) -> list[dict]:
+        if scenes_meta:
+            canon_names: set[str] = {
+                name
+                for s in scenes_meta
+                if s.get("event_id") in active_event_ids
+                for name in (s.get("canonical_characters") or [])
+            }
+        else:
+            canon_names = set()
+            for e in events:
+                if e.get("event_id") in active_event_ids:
+                    canon_names.update((e.get("character_actions") or {}).keys())
+
+        return [
+            c for c in characters
+            if c.get("is_protagonist")
+            or (c.get("static", {}).get("name", "") in canon_names)
+        ] or characters
+
     def _build_system(
         self,
-        context: str,
-        characters: list[dict],
+        chars_to_show: list[dict],
         background: dict,
         is_adult: bool,
-        character_relationships: list[dict],
         events: list[dict],
-        rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
+        game_rules: str = "",
     ) -> str:
-        if rag_chunks is not None:
-            world_text = context
-            retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
-            # 진행 중인 사건(active)은 RAG 필터와 무관하게 항상 포함
-            must_include = (active_event_ids or set()) | retrieved_event_ids
-            events_to_use = [e for e in events if e.get("event_id") in must_include] or events
-        else:
-            world_text = context
-            events_to_use = events
+        events_to_use = [
+            e for e in events
+            if e.get("event_id") in (active_event_ids or set())
+        ] or events
 
         char_descriptions = []
-        for char in characters:
-            static = char.get("static") or char.get("external", {})
+        for char in chars_to_show:
+            static = char.get("static") or {}
             behavioral = char.get("behavioral") or {}
+            name = static.get("name", "")
 
-            goals = behavioral.get("goals") or behavioral.get("purpose") or ""
-            values = behavioral.get("values") or ""
-            forbidden = static.get("forbidden") or ""
-            hidden = static.get("hidden") or ""
-            job = static.get("job", "")
-            secret = static.get("secret", "")
-            appearance = static.get("appearance") or ""
-            body_type = static.get("body_type", "")
-            hair = ""
-            outfit = ""
+            # ── 고정정보 ───────────────────────────────────────────────────
+            lines = [f"\n[캐릭터: {name} / ID: {char.get('character_id')}]"]
+            lines.append(
+                f"- [고정] 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
+                + (f"({static['age_group']})" if static.get("age_group") else "")
+            )
+            if static.get("personality"):
+                lines.append(f"- [고정] 성격: {static['personality']}")
+            if static.get("speech_style"):
+                lines.append(f"- [고정] 말투: {static['speech_style']}")
+            if static.get("job"):
+                lines.append(f"- [고정] 직업: {static['job']}")
+            if static.get("talent"):
+                lines.append(f"- [고정] 재능: {static['talent']}")
 
-            joy = 50
-            anger = 0
-            sadness = 0
-            pleasure = 50
-            stamina = dynamic.get("stamina", 100)
-            fatigue = dynamic.get("fatigue", 0)
-            injury = dynamic.get("injury", 0)
-            mood_str = f"희={joy}/노={anger}/애={sadness}/락={pleasure}"
-            phys_str = f"체력={stamina}/피로={fatigue}/부상={injury}"
+            app_parts = [p for p in [
+                static.get("appearance") or "",
+                f"얼굴:{static['face']}" if static.get("face") else "",
+                f"체형:{static['body_type']}" if static.get("body_type") else "",
+                f"피부:{static['skin_tone']}" if static.get("skin_tone") else "",
+                f"분위기:{static['atmosphere']}" if static.get("atmosphere") else "",
+            ] if p]
+            if app_parts:
+                lines.append(f"- [고정] 외모: {' | '.join(app_parts)}")
 
-            lines = [
-                f"\n[캐릭터: {static.get('name')} / ID: {char.get('character_id')}] ── 캐릭터 카드 ──",
-                f"- 종족: {static.get('race', 'human')} | 성별: {static.get('gender')} | 나이: {static.get('age')}세",
-                f"- 성격: {static.get('personality', '')}",
-                f"- 말투: {static.get('speech_style', '')}",
-            ]
-            if job:
-                lines.append(f"- 직업/역할: {job}")
-            if goals:
-                lines.append(f"- 목적: {goals}")
-            if values:
-                lines.append(f"- 가치관: {values}")
-            if forbidden:
-                lines.append(f"- 절대금지: {forbidden}")
-            talent = static.get("talent", "")
-            if talent:
-                lines.append(f"- 재능: {talent}")
-            abilities = behavioral.get("abilities", "")
-            if abilities:
-                lines.append(f"- 능력: {abilities}")
-            lines.extend([
-                f"- 외모: {appearance} | 체형: {body_type}",
-                f"- 헤어: {hair} | 의상: {outfit}",
-                f"- 현 상태: 기분={mood_str} | 신체={phys_str}",
-            ])
-            if secret:
-                lines.append(f"- 비밀 (게임 중 드러날 수 있음): {secret}")
-            if hidden:
-                lines.append(f"- 내부정보 (AI만 인지, 절대 직접 발설 금지): {hidden}")
+            # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
+            if behavioral.get("background"):
+                lines.append(f"- [행동] 배경: {behavioral['background']}")
+            if behavioral.get("goals"):
+                lines.append(f"- [행동] 목적: {behavioral['goals']}")
+            if behavioral.get("values"):
+                lines.append(f"- [행동] 가치관: {behavioral['values']}")
+            if behavioral.get("restrictions"):
+                lines.append(f"- [행동] 제약: {behavioral['restrictions']}")
+            if behavioral.get("desires"):
+                lines.append(f"- [행동] 욕망: {behavioral['desires']}")
+            if behavioral.get("abilities"):
+                lines.append(f"- [행동] 능력: {behavioral['abilities']}")
+            if behavioral.get("trauma"):
+                lines.append(f"- [행동] 트라우마: {behavioral['trauma']}")
+            if static.get("forbidden"):
+                lines.append(f"- [행동] 절대금지: {static['forbidden']}")
+
+            # ── 비밀 정보 ──────────────────────────────────────────────────
+            if static.get("secret"):
+                lines.append(f"- 비밀 (게임 중 드러날 수 있음): {static['secret']}")
+            if static.get("hidden"):
+                lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
+
             char_descriptions.append("\n".join(lines))
-
-        rel_section = ""
-        if character_relationships:
-            rel_lines = ["\n[인물관계]"]
-            for r in character_relationships:
-                affection = r.get("affection", 0)
-                trust = r.get("trust", 0)
-                fear = r.get("fear", 0)
-                subject = r.get("subject_name") or r.get("char_a", "")
-                target = r.get("target_name") or r.get("char_b", "")
-                rel_lines.append(
-                    f"- {subject} → {target}: "
-                    f"호의={affection}, 악의={r.get('hostility', 0)}, 신뢰={trust}, 두려움={fear}"
-                )
-            rel_section = "\n".join(rel_lines)
 
         event_section = ""
         if events_to_use:
-            label = "[사건 (관련 사건만 표시)]" if rag_chunks else "[사건 목록 (발생 가능한 이야기 사건들)]"
+            label = "[진행 중인 사건]"
             ev_lines = [f"\n{label}"]
             for e in events_to_use:
                 priority = e.get("priority", 1)
@@ -276,10 +283,21 @@ class ContextBuilder:
 
         bg = background or {}
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
+        rules_section = f"\n[게임 규칙]\n{game_rules}" if game_rules else ""
 
         scene_section = ""
         if scene_chunks:
             lines = ["\n[관련 씬 원문 (서사 참고)]"]
+            # 호칭→정규화 실명 매핑 (씬 텍스트 내 호칭 해석용)
+            alias_pairs = []
+            for char in chars_to_show:
+                static = char.get("static") or {}
+                cname = static.get("name", "")
+                for title in (static.get("titles") or []):
+                    if title != cname:
+                        alias_pairs.append(f"{title}→{cname}")
+            if alias_pairs:
+                lines.append(f"※ 호칭 매핑: {', '.join(alias_pairs)}")
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
@@ -288,17 +306,13 @@ class ContextBuilder:
             scene_section = "\n".join(lines)
 
         return f"""{SYSTEM_PROMPT}
-
-[세계관 설정]
-{world_text}
-
+{rules_section}
 [배경]
-시대: {bg.get('era')} | 시간대: {bg.get('time_of_day')} | 특이점: {bg.get('special')}
+시대: {bg.get('era', '')}
 {bg.get('description', '')}
 
 [등장인물]
 {''.join(char_descriptions)}
-{rel_section}
 {event_section}{scene_section}{adult_note}
 """
 
@@ -307,13 +321,20 @@ class ContextBuilder:
         layer2_state: dict,
         events: list[dict],
         choice_text: Optional[str],
+        chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
         char_states = layer2_state.get("char_states", {})
         world_state = layer2_state.get("world_state", {})
-        consecutive = layer2_state.get("consecutive", {})
+
+        active_char_names: set[str] | None = None
+        if chars_to_show:
+            active_char_names = {
+                c.get("static", {}).get("name", "")
+                for c in chars_to_show
+            }
 
         if memory_summary:
             recent = history[-2:] if len(history) > 2 else history
@@ -330,16 +351,21 @@ class ContextBuilder:
             date = ct.get("date", "")
             dow = ct.get("day_of_week", "")
             tp = ct.get("time_period", "")
-            time_str = " ".join(filter(None, [year, date, dow, tp])) or "미설정"
         else:
-            time_str = str(ct) if ct else "미설정"
+            year = date = dow = tp = ""
+        time_str = " ".join(filter(None, [year, date, dow, tp])) or "미설정"
 
-        current_place = world_state.get("current_place", "")
+        current_site = world_state.get("current_site", {})
+        current_region = current_site.get("region", "") if isinstance(current_site, dict) else ""
+        current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
+        location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
         char_text = ""
         if char_states:
             char_text = "\n[등장인물 현재 상태]"
             for name, s in char_states.items():
+                if active_char_names is not None and name not in active_char_names:
+                    continue
                 emotion = s.get("emotion", {})
                 if isinstance(emotion, dict):
                     emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
@@ -382,72 +408,40 @@ class ContextBuilder:
                 if app_parts:
                     char_text += f", 외관=({', '.join(app_parts)})"
                 char_text += f", 관계=({rel_str})"
-                if s.get("purpose"):
-                    char_text += f", 목적={s['purpose']}"
+                for key, label in [("goals", "목적"), ("plans", "계획"), ("tasks", "할일")]:
+                    if s.get(key):
+                        char_text += f", {label}={s[key]}"
 
         event_text = ""
         events_state = world_state.get("events", {})
         active_ids = set(world_state.get("active_event_ids", []))
-        finished_ids = set(world_state.get("finished_event_ids", []))
         possible_ids = set(world_state.get("possible_event_ids", []))
 
         if events and events_state:
             event_text = "\n[사건 진행 현황]"
             events_map = {e.get("event_id", ""): e for e in events}
             for eid, ev_state in events_state.items():
-                stage = ev_state.get("stage", 0)
-                stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+                stage = ev_state.get("stage", 0.0)
+                stage_idx = int(stage)
+                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
                 name = events_map.get(eid, {}).get("name", eid)
                 summaries = ev_state.get("stage_summaries", [])
                 last_summary = f" (요약: {summaries[-1][:80]})" if summaries else ""
-                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage}){last_summary}"
+                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage:.1f}){last_summary}"
 
             if possible_ids:
                 possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
                 event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
 
-            # v2.5: 활성 사건의 캐릭터 행동맥락 (character_actions 필드가 있는 경우)
-            action_lines: list[str] = []
-            for eid in active_ids:
-                event_def = events_map.get(eid, {})
-                char_actions = event_def.get("character_actions") or {}
-                if not char_actions:
-                    continue
-                action_lines.append(f"\n  [{eid}] {event_def.get('name', eid)} 캐릭터 행동맥락:")
-                for char_name, acts in char_actions.items():
-                    if not isinstance(acts, dict):
-                        continue
-                    parts = []
-                    for key in ("background", "values", "restrictions", "desires", "abilities", "trauma"):
-                        val = acts.get(key, "")
-                        if val:
-                            parts.append(f"{key}={str(val)[:50]}")
-                    if parts:
-                        action_lines.append(f"    {char_name}: {', '.join(parts)}")
-            if action_lines:
-                event_text += "\n[진행 중 사건 캐릭터 행동맥락]" + "".join(action_lines)
-
-        consecutive_text = ""
-        last_type = consecutive.get("last_type")
-        count = consecutive.get("count", 0)
-        if last_type and count > 1:
-            risk_mod = consecutive.get("risk_modifier", 1.0)
-            change_mod = consecutive.get("change_modifier", 1.0)
-            consecutive_text = (
-                f"\n[연속 선택 보정] {last_type} {count}회 연속 "
-                f"→ risk_modifier={risk_mod:.1f}, change_modifier={change_mod:.1f}"
-            )
-
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
 [현재 상태]
-- 시간: {time_str} | 위치: {current_place}
+- 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
 {memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
 {char_text}
 {event_text}
-{consecutive_text}
 """
 
         if choice_text:
@@ -497,37 +491,3 @@ class ContextBuilder:
 """
         return system, f'선택지: "{choice.get("text", "")}"'
 
-    def build_chat_prompt(
-        self,
-        character: dict,
-        context: str,
-        message: str,
-        layer2_state: dict,
-    ) -> tuple[str, str]:
-        static = character.get("static") or character.get("external", {})
-        behavioral = character.get("behavioral") or {}
-        forbidden = static.get("forbidden") or ""
-        forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""
-        values = behavioral.get("values") or ""
-        appearance = static.get("appearance") or ""
-        joy = 50
-        anger = 0
-        mood_str = f"희={joy}/노={anger}"
-
-        system = f"""당신은 {static.get('name')}입니다.
-성격과 말투를 유지하며 유저와 대화하세요.
-
-[캐릭터 설정]
-- 성격: {static.get('personality', '')}
-- 말투: {static.get('speech_style', '')}
-- 가치관: {values}
-- 외모: {appearance}
-- 기분: {mood_str}
-{forbidden_line}
-
-[세계관]
-{context[:500]}
-
-반드시 JSON으로 응답: {{"reply": "대사", "mood": "감정상태"}}
-"""
-        return system, message

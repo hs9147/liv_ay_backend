@@ -23,18 +23,6 @@ class EventStage(IntEnum):
     종료 = 6
 
 
-class Era(str, Enum):
-    ANCIENT = "ancient"
-    MEDIEVAL = "medieval"
-    MODERN = "modern"
-    CONTEMPORARY = "contemporary"
-    NEAR_FUTURE = "near_future"
-    FUTURE = "future"
-    ERA_80S = "80s"
-    ERA_90S = "90s"
-    CHINA_THREE_KINGDOMS = "china_three_kingdoms"
-    KOREA_THREE_KINGDOMS = "korea_three_kingdoms"
-
 
 class TimeOfDay(str, Enum):
     DAWN = "dawn"
@@ -66,10 +54,11 @@ class RequiredCharsCondition(str, Enum):
 # ── 사건 발생조건 ────────────────────────────────────────────────
 
 class TriggerEventStage(BaseModel):
-    """다른 사건이 특정 단계에 있어야 하는 조건 (서버 사이드 판단)"""
+    """다른 사건이 특정 단계 범위에 있어야 하는 조건 (서버 사이드 판단)"""
     event_id: str
     event_name: str = ""
-    stage: int = 0
+    min_stage: int = 0
+    max_stage: int = 6
 
 
 class TriggerEventResult(BaseModel):
@@ -196,6 +185,7 @@ class AudioSettings(BaseModel):
 class CharacterStatic(BaseModel):
     """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부색, 분위기), 기본 이미지"""
     name: str
+    titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
     age: Optional[int] = None
     height: Optional[int] = None
@@ -300,7 +290,7 @@ class Event(BaseModel):
 # ── 배경 ─────────────────────────────────────────────────────────
 
 class Background(BaseModel):
-    era: Era
+    era: str
     time_of_day: TimeOfDay
     special: SpecialSetting = SpecialSetting.NONE
     description: str
@@ -388,7 +378,7 @@ class CharacterCreateRequest(BaseModel):
 
 
 class BackgroundCreateRequest(BaseModel):
-    era: Era
+    era: str
     time_of_day: TimeOfDay
     special: SpecialSetting = SpecialSetting.NONE
     description: str
@@ -454,7 +444,8 @@ class SceneInfo(BaseModel):
     scene_id: str
     text: str
     summary: str
-    characters: list[str] = Field(default_factory=list)
+    characters: list[str] = Field(default_factory=list)            # Phase 2 raw (호칭 포함)
+    canonical_characters: list[str] = Field(default_factory=list)  # Phase 4 정규화 실명
     event_id: str = ""
     event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)
@@ -488,6 +479,7 @@ class SceneExtractedEvent(BaseModel):
     character_states: list[dict] = Field(default_factory=list)
     character_relations: list[dict] = Field(default_factory=list)
     character_actions: dict[str, dict] = Field(default_factory=dict)
+    world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
 
 
 class SceneExtractedCharacter(BaseModel):

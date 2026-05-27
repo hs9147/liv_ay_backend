@@ -435,7 +435,6 @@ class PartyService:
         now = _now()
 
         layer2_state = {
-            "unlocked_characters": [],
             "choices_history": [],
             "turn_count": 0,
             "session_started_at": now,
@@ -647,7 +646,7 @@ class PartyService:
         layer2_state = room.layer2_state.copy() if isinstance(room.layer2_state, dict) else {}
         if not layer2_state:
             layer2_state = {
-                "unlocked_characters": [], "choices_history": [], "turn_count": 0,
+                "choices_history": [], "turn_count": 0,
                 "temp_char_cache": {}, "char_states": {}, "world_state": {},
                 "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
             }

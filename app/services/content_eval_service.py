@@ -66,7 +66,7 @@ class ContentEvalService:
         """평가용 콘텐츠 요약 텍스트 생성"""
         char_lines = []
         for char in characters:
-            static = char.get("static") or char.get("external", {})
+            static = char.get("static") or {}
             dynamic = char.get("dynamic") or char.get("internal", {})
             appearance = static.get("appearance") or dynamic.get("appearance", "")
             joy = dynamic.get("joy", 50)
