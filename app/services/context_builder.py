@@ -126,12 +126,14 @@ class ContextBuilder:
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
+        char_states = layer2_state.get("char_states", {})
         system = self._build_system(
             context, characters, background, is_adult,
             character_relationships or [], events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
+            char_states=char_states,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -150,6 +152,7 @@ class ContextBuilder:
         rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
+        char_states: dict | None = None,
     ) -> str:
         if rag_chunks is not None:
             world_text = context
@@ -165,57 +168,67 @@ class ContextBuilder:
         for char in characters:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
+            name = static.get("name", "")
 
-            goals = behavioral.get("goals") or behavioral.get("purpose") or ""
-            values = behavioral.get("values") or ""
-            forbidden = static.get("forbidden") or ""
-            hidden = static.get("hidden") or ""
-            job = static.get("job", "")
-            secret = static.get("secret", "")
-            appearance = static.get("appearance") or ""
-            body_type = static.get("body_type", "")
-            hair = ""
-            outfit = ""
+            # 현재 변경정보: char_states에서 현재 외관 읽기
+            cur = (char_states or {}).get(name, {})
+            cur_appearance = cur.get("appearance", {})
 
-            joy = 50
-            anger = 0
-            sadness = 0
-            pleasure = 50
-            stamina = dynamic.get("stamina", 100)
-            fatigue = dynamic.get("fatigue", 0)
-            injury = dynamic.get("injury", 0)
-            mood_str = f"희={joy}/노={anger}/애={sadness}/락={pleasure}"
-            phys_str = f"체력={stamina}/피로={fatigue}/부상={injury}"
+            # ── 고정정보 ───────────────────────────────────────────────────
+            lines = [f"\n[캐릭터: {name} / ID: {char.get('character_id')}]"]
+            lines.append(
+                f"- [고정] 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
+                + (f"({static['age_group']})" if static.get("age_group") else "")
+            )
+            if static.get("personality"):
+                lines.append(f"- [고정] 성격: {static['personality']}")
+            if static.get("speech_style"):
+                lines.append(f"- [고정] 말투: {static['speech_style']}")
+            if static.get("job"):
+                lines.append(f"- [고정] 직업: {static['job']}")
+            if static.get("talent"):
+                lines.append(f"- [고정] 재능: {static['talent']}")
 
-            lines = [
-                f"\n[캐릭터: {static.get('name')} / ID: {char.get('character_id')}] ── 캐릭터 카드 ──",
-                f"- 종족: {static.get('race', 'human')} | 성별: {static.get('gender')} | 나이: {static.get('age')}세",
-                f"- 성격: {static.get('personality', '')}",
-                f"- 말투: {static.get('speech_style', '')}",
-            ]
-            if job:
-                lines.append(f"- 직업/역할: {job}")
-            if goals:
-                lines.append(f"- 목적: {goals}")
-            if values:
-                lines.append(f"- 가치관: {values}")
-            if forbidden:
-                lines.append(f"- 절대금지: {forbidden}")
-            talent = static.get("talent", "")
-            if talent:
-                lines.append(f"- 재능: {talent}")
-            abilities = behavioral.get("abilities", "")
-            if abilities:
-                lines.append(f"- 능력: {abilities}")
-            lines.extend([
-                f"- 외모: {appearance} | 체형: {body_type}",
-                f"- 헤어: {hair} | 의상: {outfit}",
-                f"- 현 상태: 기분={mood_str} | 신체={phys_str}",
-            ])
-            if secret:
-                lines.append(f"- 비밀 (게임 중 드러날 수 있음): {secret}")
-            if hidden:
-                lines.append(f"- 내부정보 (AI만 인지, 절대 직접 발설 금지): {hidden}")
+            app_parts = [p for p in [
+                static.get("appearance") or "",
+                f"얼굴:{static['face']}" if static.get("face") else "",
+                f"체형:{static['body_type']}" if static.get("body_type") else "",
+                f"피부:{static['skin_tone']}" if static.get("skin_tone") else "",
+                f"분위기:{static['atmosphere']}" if static.get("atmosphere") else "",
+            ] if p]
+            if app_parts:
+                lines.append(f"- [고정] 외모: {' | '.join(app_parts)}")
+
+            # ── 변경정보 — 현재 외관 (게임 중 변함) ────────────────────────
+            cur_outfit = cur_appearance.get("outfit", "")
+            cur_hair = cur_appearance.get("hair", "")
+            if cur_outfit or cur_hair:
+                lines.append(f"- [현재] 헤어:{cur_hair} | 의상:{cur_outfit}")
+
+            # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
+            if behavioral.get("background"):
+                lines.append(f"- [행동] 배경: {behavioral['background']}")
+            if behavioral.get("goals") or behavioral.get("purpose"):
+                lines.append(f"- [행동] 목적: {behavioral.get('goals') or behavioral.get('purpose')}")
+            if behavioral.get("values"):
+                lines.append(f"- [행동] 가치관: {behavioral['values']}")
+            if behavioral.get("restrictions"):
+                lines.append(f"- [행동] 제약: {behavioral['restrictions']}")
+            if behavioral.get("desires"):
+                lines.append(f"- [행동] 욕망: {behavioral['desires']}")
+            if behavioral.get("abilities"):
+                lines.append(f"- [행동] 능력: {behavioral['abilities']}")
+            if behavioral.get("trauma"):
+                lines.append(f"- [행동] 트라우마: {behavioral['trauma']}")
+            if static.get("forbidden"):
+                lines.append(f"- [행동] 절대금지: {static['forbidden']}")
+
+            # ── 비밀 정보 ──────────────────────────────────────────────────
+            if static.get("secret"):
+                lines.append(f"- 비밀 (게임 중 드러날 수 있음): {static['secret']}")
+            if static.get("hidden"):
+                lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
+
             char_descriptions.append("\n".join(lines))
 
         rel_section = ""
