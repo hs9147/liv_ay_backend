@@ -169,9 +169,9 @@ class StoryManager:
         }
         iw = initial_world or {}
         return {
+            "era": iw.get("era", ""),
+            "period": iw.get("period", ""),
             "current_time": {
-                "era": iw.get("era", ""),
-                "period": iw.get("period", ""),
                 "year": "",
                 "date": iw.get("date", ""),
                 "day_of_week": "",
@@ -311,6 +311,7 @@ class StoryManager:
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
+            "era": "", "period": "",
             "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
             "current_site": {"region": "", "place": ""},
             "events": {},

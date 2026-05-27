@@ -352,17 +352,17 @@ class ContextBuilder:
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
 
+        era = world_state.get("era", "")
+        period = world_state.get("period", "")
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
-            era = ct.get("era", "")
-            period = ct.get("period", "")
             year = ct.get("year", "")
             date = ct.get("date", "")
             dow = ct.get("day_of_week", "")
             tp = ct.get("time_period", "")
-            time_str = " ".join(filter(None, [era, period, year, date, dow, tp])) or "미설정"
         else:
-            time_str = str(ct) if ct else "미설정"
+            year = date = dow = tp = ""
+        time_str = " ".join(filter(None, [era, period, year, date, dow, tp])) or "미설정"
 
         current_site = world_state.get("current_site", {})
         current_region = current_site.get("region", "") if isinstance(current_site, dict) else ""
