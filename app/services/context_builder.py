@@ -130,17 +130,12 @@ class ContextBuilder:
         chars_to_show = self._resolve_active_characters(
             characters, events or [], active_event_ids, scenes_meta
         )
-        ws_era = world_state.get("era", "")
-        ws_period = world_state.get("period", "")
-
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             game_rules=game_rules,
-            era=ws_era,
-            period=ws_period,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -185,8 +180,6 @@ class ContextBuilder:
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
-        era: str = "",
-        period: str = "",
     ) -> str:
         if rag_chunks is not None:
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
@@ -317,11 +310,10 @@ class ContextBuilder:
                 lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
             scene_section = "\n".join(lines)
 
-        era_str = " ".join(filter(None, [era, period])) or bg.get('era', '')
         return f"""{SYSTEM_PROMPT}
 {rules_section}
 [배경]
-시대: {era_str}
+시대: {bg.get('era', '')}
 {bg.get('description', '')}
 
 [등장인물]
@@ -359,8 +351,6 @@ class ContextBuilder:
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
 
-        era = world_state.get("era", "")
-        period = world_state.get("period", "")
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
             year = ct.get("year", "")
@@ -369,7 +359,7 @@ class ContextBuilder:
             tp = ct.get("time_period", "")
         else:
             year = date = dow = tp = ""
-        time_str = " ".join(filter(None, [era, period, year, date, dow, tp])) or "미설정"
+        time_str = " ".join(filter(None, [year, date, dow, tp])) or "미설정"
 
         current_site = world_state.get("current_site", {})
         current_region = current_site.get("region", "") if isinstance(current_site, dict) else ""
