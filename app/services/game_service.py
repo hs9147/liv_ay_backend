@@ -791,6 +791,7 @@ class GameService:
             rag_chunks=rag_chunks,
             scene_chunks=scene_chunks,
             memory_summary=memory_summary,
+            game_rules=priv_data.get("game_rules", ""),
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

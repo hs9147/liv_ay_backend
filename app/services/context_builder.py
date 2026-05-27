@@ -124,6 +124,7 @@ class ContextBuilder:
         rag_chunks: list[dict] | None = None,
         scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
+        game_rules: str = "",
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
@@ -135,6 +136,7 @@ class ContextBuilder:
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             char_states=char_states,
+            game_rules=game_rules,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -154,6 +156,7 @@ class ContextBuilder:
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
         char_states: dict | None = None,
+        game_rules: str = "",
     ) -> str:
         if rag_chunks is not None:
             world_text = context
@@ -290,6 +293,7 @@ class ContextBuilder:
 
         bg = background or {}
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
+        rules_section = f"\n[게임 규칙]\n{game_rules}" if game_rules else ""
 
         scene_section = ""
         if scene_chunks:
@@ -302,7 +306,7 @@ class ContextBuilder:
             scene_section = "\n".join(lines)
 
         return f"""{SYSTEM_PROMPT}
-
+{rules_section}
 [세계관 설정]
 {world_text}
 
