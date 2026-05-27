@@ -127,7 +127,7 @@ async def _ai_judge_match_rates(
         if summaries or ev_state.get("stage", 0) > 0:
             event_results_ctx[eid] = {
                 "stage": ev_state.get("stage", 0),
-                "last_summary": summaries[-1][:100] if summaries else "",
+                "last_summary": summaries[-1][:200] if summaries else "",
             }
 
     system = (
