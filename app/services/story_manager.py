@@ -461,28 +461,32 @@ class StoryManager:
                     active_event_ids.append(event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
-        # ── 사건 단계 진행: estimated_change / 100 누적 ─────────
+        # ── 사건 단계 진행: priority 최소(긴급 우선) 단일 사건만 진행 ──
         stage_inc = estimated_change / 100.0
-        for event_id in list(active_event_ids):
-            ev = events_state.get(event_id)
-            if ev is None:
-                continue
-            current = ev.get("stage", 1.0)
-            new = round(min(6.0, current + stage_inc), 4)
-            prev_int, new_int = int(current), int(new)
-            ev["stage"] = new
-            if new_int > prev_int:
-                for crossed in range(prev_int + 1, new_int + 1):
-                    stage_advances.append((event_id, crossed - 1, crossed))
-                if new_int >= 6:
-                    active_event_ids.remove(event_id)
-                    if (event_map.get(event_id) or {}).get("allow_repeat", False):
-                        ev["stage"] = 0.0
-                        if event_id not in possible_event_ids:
-                            possible_event_ids.append(event_id)
-                    else:
-                        if event_id not in finished_event_ids:
-                            finished_event_ids.append(event_id)
+        primary_id = min(
+            active_event_ids,
+            key=lambda eid: (event_map.get(eid) or {}).get("priority", 1),
+            default=None,
+        )
+        if primary_id is not None:
+            ev = events_state.get(primary_id)
+            if ev is not None:
+                current = ev.get("stage", 1.0)
+                new = round(min(6.0, current + stage_inc), 4)
+                prev_int, new_int = int(current), int(new)
+                ev["stage"] = new
+                if new_int > prev_int:
+                    for crossed in range(prev_int + 1, new_int + 1):
+                        stage_advances.append((primary_id, crossed - 1, crossed))
+                    if new_int >= 6:
+                        active_event_ids.remove(primary_id)
+                        if (event_map.get(primary_id) or {}).get("allow_repeat", False):
+                            ev["stage"] = 0.0
+                            if primary_id not in possible_event_ids:
+                                possible_event_ids.append(primary_id)
+                        else:
+                            if primary_id not in finished_event_ids:
+                                finished_event_ids.append(primary_id)
 
         # ── 시간/장소 ────────────────────────────────────────────
         ct = state_changes.get("current_time")
