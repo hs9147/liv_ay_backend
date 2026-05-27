@@ -22,7 +22,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [원작 해석]
 원작 콘텐츠는 확정된 시계열이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합입니다.
-실제 스토리는 기본설정·등장인물·인물관계·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
+실제 스토리는 기본설정·등장인물·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
 
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
@@ -237,8 +237,8 @@ class ContextBuilder:
             # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
             if behavioral.get("background"):
                 lines.append(f"- [행동] 배경: {behavioral['background']}")
-            if behavioral.get("goals") or behavioral.get("purpose"):
-                lines.append(f"- [행동] 목적: {behavioral.get('goals') or behavioral.get('purpose')}")
+            if behavioral.get("goals"):
+                lines.append(f"- [행동] 목적: {behavioral['goals']}")
             if behavioral.get("values"):
                 lines.append(f"- [행동] 가치관: {behavioral['values']}")
             if behavioral.get("restrictions"):
@@ -437,7 +437,6 @@ class ContextBuilder:
         event_text = ""
         events_state = world_state.get("events", {})
         active_ids = set(world_state.get("active_event_ids", []))
-        finished_ids = set(world_state.get("finished_event_ids", []))
         possible_ids = set(world_state.get("possible_event_ids", []))
 
         if events and events_state:
