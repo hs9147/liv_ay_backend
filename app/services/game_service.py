@@ -794,7 +794,6 @@ class GameService:
             layer2_state=layer2_state,
             events=priv_data.get("events", []),
             choice_text=choice_text,
-            rag_chunks=rag_chunks,
             scene_chunks=scene_chunks,
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),

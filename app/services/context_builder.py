@@ -119,7 +119,6 @@ class ContextBuilder:
         layer2_state: dict,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
-        rag_chunks: list[dict] | None = None,
         scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
         game_rules: str = "",
@@ -132,7 +131,6 @@ class ContextBuilder:
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
-            rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             game_rules=game_rules,
@@ -176,17 +174,14 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         events: list[dict],
-        rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
     ) -> str:
-        if rag_chunks is not None:
-            retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
-            must_include = (active_event_ids or set()) | retrieved_event_ids
-            events_to_use = [e for e in events if e.get("event_id") in must_include] or events
-        else:
-            events_to_use = events
+        events_to_use = [
+            e for e in events
+            if e.get("event_id") in (active_event_ids or set())
+        ] or events
 
         char_descriptions = []
         for char in chars_to_show:
@@ -247,7 +242,7 @@ class ContextBuilder:
 
         event_section = ""
         if events_to_use:
-            label = "[사건 (관련 사건만 표시)]" if rag_chunks else "[사건 목록 (발생 가능한 이야기 사건들)]"
+            label = "[진행 중인 사건]"
             ev_lines = [f"\n{label}"]
             for e in events_to_use:
                 priority = e.get("priority", 1)
