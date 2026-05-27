@@ -117,7 +117,6 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         layer2_state: dict,
-        character_relationships: list[dict] | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         rag_chunks: list[dict] | None = None,
@@ -130,8 +129,7 @@ class ContextBuilder:
         active_event_ids = set(world_state.get("active_event_ids", []))
         char_states = layer2_state.get("char_states", {})
         system = self._build_system(
-            characters, background, is_adult,
-            character_relationships or [], events or [],
+            characters, background, is_adult, events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
@@ -150,7 +148,6 @@ class ContextBuilder:
         characters: list[dict],
         background: dict,
         is_adult: bool,
-        character_relationships: list[dict],
         events: list[dict],
         rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
@@ -254,21 +251,6 @@ class ContextBuilder:
 
             char_descriptions.append("\n".join(lines))
 
-        rel_section = ""
-        if character_relationships:
-            rel_lines = ["\n[인물관계]"]
-            for r in character_relationships:
-                affection = r.get("affection", 0)
-                trust = r.get("trust", 0)
-                fear = r.get("fear", 0)
-                subject = r.get("subject_name") or r.get("char_a", "")
-                target = r.get("target_name") or r.get("char_b", "")
-                rel_lines.append(
-                    f"- {subject} → {target}: "
-                    f"호의={affection}, 악의={r.get('hostility', 0)}, 신뢰={trust}, 두려움={fear}"
-                )
-            rel_section = "\n".join(rel_lines)
-
         event_section = ""
         if events_to_use:
             label = "[사건 (관련 사건만 표시)]" if rag_chunks else "[사건 목록 (발생 가능한 이야기 사건들)]"
@@ -342,7 +324,6 @@ class ContextBuilder:
 
 [등장인물]
 {''.join(char_descriptions)}
-{rel_section}
 {event_section}{scene_section}{adult_note}
 """
 

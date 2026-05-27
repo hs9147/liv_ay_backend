@@ -792,7 +792,6 @@ class GameService:
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),
             layer2_state=layer2_state,
-            character_relationships=priv_data.get("character_relationships", []),
             events=priv_data.get("events", []),
             choice_text=choice_text,
             rag_chunks=rag_chunks,
