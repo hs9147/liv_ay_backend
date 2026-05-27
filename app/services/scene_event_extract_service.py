@@ -75,15 +75,22 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
 규칙:
 - name: 사건명 20자 이내
 - summary: 사건 전체 요약 100자 이내 (최대 150자)
-- first_occurrence_condition.time: 사건 시작 시점의 시간/계절 정보 (텍스트에 없으면 빈 문자열)
+- first_occurrence_condition.time: 사건 시작 시점의 시간/계절 정보 (없으면 빈 문자열)
 - first_occurrence_condition.character_changes: 사건 시작 시점의 주요 캐릭터 상태 변화 {이름: 변화내용}
 - stage_range: [최초 씬의 서사 단계명, 최종 씬의 서사 단계명]
 - scene_stages: 각 씬의 서사 단계 목록 {scene_id: [단계명, ...]}
   서사 단계명 예시: 발단 갈등 고조 위기 절정 반전 해소 결말
+- required_characters: 사건 발생에 반드시 필요한 인물 이름 목록 (없으면 [])
+- forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
+- character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
+- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}]
+  stat 값: joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
+- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}]
+  relation 값: affection|hostility|trust|fear
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}]}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -93,15 +100,17 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보를 추출하는 AI입니다.
 
 주어진 씬 원문에서 해당 캐릭터의 고정 정보만 추출합니다.
-고정 정보: 변하지 않는 신체적 특징, 성격, 나이/연령대, 직업/역할
 
 규칙:
 - 명시된 정보만 기재한다. 추론하지 않는다.
-- 텍스트에 없으면 빈 문자열.
+- 텍스트에 없으면 빈 문자열 또는 null.
+- gender: "male" | "female" | "unknown"
+- age: 정수 또는 null (연령대만 언급된 경우 null)
+- age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" | null
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"gender": string, "age": string, "appearance": string, "personality": string, "occupation": string}"""
+{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -487,6 +496,11 @@ class SceneEventExtractService:
                 "character_changes": dict(focc.get("character_changes") or {}),
             },
             "second_occurrence_condition": {"event_stages": [], "event_results": []},
+            "required_characters": list(data.get("required_characters") or []),
+            "forbidden_characters": list(data.get("forbidden_characters") or []),
+            "character_locations": list(data.get("character_locations") or []),
+            "character_states": list(data.get("character_states") or []),
+            "character_relations": list(data.get("character_relations") or []),
             "character_actions": {},
         }
 
@@ -571,6 +585,11 @@ class SceneEventExtractService:
                     character_changes=focc_raw.get("character_changes") or {},
                 ),
                 second_occurrence_condition=socc,
+                required_characters=e.get("required_characters") or [],
+                forbidden_characters=e.get("forbidden_characters") or [],
+                character_locations=e.get("character_locations") or [],
+                character_states=e.get("character_states") or [],
+                character_relations=e.get("character_relations") or [],
                 character_actions={
                     name: acts
                     for name in _collect_characters_for_event(e, scenes)
@@ -610,12 +629,13 @@ class SceneEventExtractService:
 
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
+            char_data = char_static_map.get(name) or {}
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=sorted(char_titles.get(name) or []),
-                static_info=char_static_map.get(name) or "",
-                actions={
-                    k: v
+                static=char_data,
+                behavioral={
+                    k: char_data.get(k) or v
                     for k, v in (char_actions_map.get(name) or {}).items()
                     if k in {"background", "values", "restrictions", "desires", "abilities", "trauma"}
                 },
@@ -628,33 +648,30 @@ class SceneEventExtractService:
         name: str,
         scenes: list[dict],
         context: str,
-    ) -> str:
+    ) -> dict:
         """캐릭터 등장 씬 원문(최대 3개)으로 고정정보 추출."""
         if not scenes:
-            return ""
+            return {}
         texts = []
         for s in scenes[:3]:
             off, sz = s.get("offset", 0), s.get("size", 0)
             texts.append(context[off: off + sz] if sz > 0 else s.get("text", ""))
         combined = "\n\n---\n\n".join(t[:500] for t in texts if t)
         if not combined:
-            return ""
+            return {}
         user = f"캐릭터명: {name}\n\n씬 원문:\n{combined}"
         try:
-            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=256)
+            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=512)
             d = _parse_json(raw)
-            parts = [
-                f"{label}: {d.get(key, '').strip()}"
-                for key, label in [
-                    ("gender", "성별"), ("age", "나이"),
-                    ("appearance", "외모"), ("personality", "성격"), ("occupation", "직업"),
-                ]
-                if d.get(key, "").strip()
-            ]
-            return "\n".join(parts)
+            age = d.get("age")
+            try:
+                d["age"] = int(age) if age is not None else None
+            except (ValueError, TypeError):
+                d["age"] = None
+            return d
         except Exception as e:
             logger.warning(f"Char static extraction failed for {name}: {e}")
-            return ""
+            return {}
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 

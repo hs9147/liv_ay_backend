@@ -315,8 +315,6 @@ class ContentService:
                 "description": e.get("summary", ""),
                 "priority": e.get("priority", 1),
                 "allow_repeat": False,
-                "required_characters": list((e.get("character_actions") or {}).keys()),
-                "required_chars_condition": "and",
                 "scene_ids": e.get("scene_ids", []),
                 "stage_range": e.get("stage_range", []),
                 "scene_stages": e.get("scene_stages", {}),
@@ -326,11 +324,11 @@ class ContentService:
                     "current_time": focc.get("time") or None,
                     "event_stages": socc.get("event_stages", []),
                     "event_results": socc.get("event_results", []),
-                    "character_locations": [],
-                    "character_states": [],
-                    "character_relations": [],
-                    "required_characters": [],
-                    "forbidden_characters": [],
+                    "required_characters": e.get("required_characters", []),
+                    "forbidden_characters": e.get("forbidden_characters", []),
+                    "character_locations": e.get("character_locations", []),
+                    "character_states": e.get("character_states", []),
+                    "character_relations": e.get("character_relations", []),
                 },
             }
 
@@ -345,6 +343,49 @@ class ContentService:
             c.model_dump() if hasattr(c, "model_dump") else c
             for c in raw_chars
         ]
+
+        def _to_character_dict(c: dict) -> dict:
+            s = c.get("static") or {}
+            b = c.get("behavioral") or {}
+            return {
+                "character_id": _new_char_id(),
+                "static": {
+                    "name": c.get("name", ""),
+                    "gender": s.get("gender") or "unknown",
+                    "age": s.get("age"),
+                    "age_group": s.get("age_group"),
+                    "personality": s.get("personality", ""),
+                    "job": s.get("job", ""),
+                    "appearance": s.get("appearance", ""),
+                    "face": s.get("face", ""),
+                    "body_type": s.get("body_type", ""),
+                    "skin_tone": s.get("skin_tone", ""),
+                    "atmosphere": s.get("atmosphere", ""),
+                    "speech_style": s.get("speech_style", ""),
+                    "talent": s.get("talent", ""),
+                    "secret": "",
+                    "hidden": "",
+                    "forbidden": "",
+                    "race": "human",
+                    "required_appearance": False,
+                    "is_playable": True,
+                },
+                "behavioral": {
+                    "background": b.get("background") or s.get("background", ""),
+                    "goals": "",
+                    "plans": "",
+                    "tasks": "",
+                    "values": b.get("values", ""),
+                    "restrictions": b.get("restrictions", ""),
+                    "desires": b.get("desires", ""),
+                    "abilities": b.get("abilities", ""),
+                    "trauma": b.get("trauma", ""),
+                },
+                "relationships": {},
+                "is_protagonist": False,
+            }
+
+        characters = [_to_character_dict(c) for c in extracted_characters]
 
         raw_scenes = extraction_result.get("scenes", [])
         scenes_meta = [
@@ -382,8 +423,8 @@ class ContentService:
             "author_uid": uid,
             "context_storage_url": context_url,
             "events": events,
-            "characters": [],                        # 사용자가 추출 결과 검토 후 채움
-            "extracted_characters": extracted_characters,  # 추출 원본 보존
+            "characters": characters,
+            "extracted_characters": extracted_characters,
             "scenes": scenes_meta,
             "character_relationships": [],
             "background": {},

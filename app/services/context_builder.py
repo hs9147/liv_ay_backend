@@ -165,23 +165,22 @@ class ContextBuilder:
         for char in characters:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
-            dynamic = char.get("dynamic") or char.get("internal", {})
 
-            goals = behavioral.get("goals") or dynamic.get("purpose", "")
-            values = behavioral.get("values") or dynamic.get("values", "")
-            forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
-            hidden = static.get("hidden") or dynamic.get("hidden", "")
+            goals = behavioral.get("goals") or behavioral.get("purpose") or ""
+            values = behavioral.get("values") or ""
+            forbidden = static.get("forbidden") or ""
+            hidden = static.get("hidden") or ""
             job = static.get("job", "")
             secret = static.get("secret", "")
-            appearance = static.get("appearance") or dynamic.get("appearance", "")
+            appearance = static.get("appearance") or ""
             body_type = static.get("body_type", "")
-            hair = dynamic.get("hair", "")
-            outfit = dynamic.get("outfit", "")
+            hair = ""
+            outfit = ""
 
-            joy = dynamic.get("joy", 50)
-            anger = dynamic.get("anger", 0)
-            sadness = dynamic.get("sadness", 0)
-            pleasure = dynamic.get("pleasure", 50)
+            joy = 50
+            anger = 0
+            sadness = 0
+            pleasure = 50
             stamina = dynamic.get("stamina", 100)
             fatigue = dynamic.get("fatigue", 0)
             injury = dynamic.get("injury", 0)
@@ -507,13 +506,12 @@ class ContextBuilder:
     ) -> tuple[str, str]:
         static = character.get("static") or character.get("external", {})
         behavioral = character.get("behavioral") or {}
-        dynamic = character.get("dynamic") or character.get("internal", {})
-        forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
+        forbidden = static.get("forbidden") or ""
         forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""
-        values = behavioral.get("values") or dynamic.get("values", "")
-        appearance = static.get("appearance") or dynamic.get("appearance", "")
-        joy = dynamic.get("joy", 50)
-        anger = dynamic.get("anger", 0)
+        values = behavioral.get("values") or ""
+        appearance = static.get("appearance") or ""
+        joy = 50
+        anger = 0
         mood_str = f"희={joy}/노={anger}"
 
         system = f"""당신은 {static.get('name')}입니다.
