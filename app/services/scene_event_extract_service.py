@@ -43,11 +43,10 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
 - characters: 씬에 등장하거나 언급되는 인물 이름 목록
 - character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀")
-- character_static_info: 각 인물의 외모·성격·나이·직업 등 고정 정보 텍스트. 명시된 경우에만 기재, 없으면 빈 문자열
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static_info": {string: string}}"""
+{"summary": string, "characters": [string], "character_titles": {string: [string]}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -90,6 +89,19 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
 추가 필드:
 - compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
+
+CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보를 추출하는 AI입니다.
+
+주어진 씬 원문에서 해당 캐릭터의 고정 정보만 추출합니다.
+고정 정보: 변하지 않는 신체적 특징, 성격, 나이/연령대, 직업/역할
+
+규칙:
+- 명시된 정보만 기재한다. 추론하지 않는다.
+- 텍스트에 없으면 빈 문자열.
+
+반드시 JSON만 반환합니다.
+JSON Schema:
+{"gender": string, "age": string, "appearance": string, "personality": string, "occupation": string}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -255,7 +267,7 @@ class SceneEventExtractService:
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters = await self._second_pass(events_raw, summarized)
+        events, characters = await self._second_pass(events_raw, summarized, context)
 
         # 씬에 event_id / stage_labels 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events)
@@ -309,7 +321,6 @@ class SceneEventExtractService:
                     "summary": str(data.get("summary") or scene["text"][:100]),
                     "characters": [str(c) for c in data.get("characters") or []],
                     "character_titles": data.get("character_titles") or {},
-                    "character_static_info": data.get("character_static_info") or {},
                 }
 
         results = await asyncio.gather(*[_one(s) for s in scenes])
@@ -510,8 +521,9 @@ class SceneEventExtractService:
         self,
         events_raw: list[dict],
         scenes: list[dict],
+        context: str = "",
     ) -> tuple[list, list]:
-        """2차 분석: 사건 관계 + 캐릭터 행동정보 추출."""
+        """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
             SceneExtractedEvent, SceneExtractedCharacter,
             SceneEventFirstCondition, SceneEventSecondCondition,
@@ -566,26 +578,29 @@ class SceneEventExtractService:
                 },
             ))
 
-        # 캐릭터 모델 구성 (씬 누적 정보 기반)
-        char_static: dict[str, list[str]] = {}
+        # 캐릭터별 등장 씬 수집 (Phase 2 characters 필드 기반 정확 매칭)
+        char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
         for scene in scenes:
-            for name, info in (scene.get("character_static_info") or {}).items():
-                if info:
-                    char_static.setdefault(name, []).append(info)
+            for name in (scene.get("characters") or []):
+                char_scenes.setdefault(name, []).append(scene)
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
 
-        all_names = set(char_static) | set(char_titles) | set(char_actions_map)
+        # 캐릭터 고정정보 병렬 추출
+        all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
+        static_infos = await asyncio.gather(*[
+            self._extract_char_static(name, char_scenes.get(name) or [], context)
+            for name in all_names
+        ])
+        char_static_map = dict(zip(all_names, static_infos))
+
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
-            if not name:
-                continue
-            infos = char_static.get(name) or []
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=sorted(char_titles.get(name) or []),
-                static_info="\n".join(infos)[:1000],
+                static_info=char_static_map.get(name) or "",
                 actions={
                     k: v
                     for k, v in (char_actions_map.get(name) or {}).items()
@@ -594,6 +609,39 @@ class SceneEventExtractService:
             ))
 
         return events, characters
+
+    async def _extract_char_static(
+        self,
+        name: str,
+        scenes: list[dict],
+        context: str,
+    ) -> str:
+        """캐릭터 등장 씬 원문(최대 3개)으로 고정정보 추출."""
+        if not scenes:
+            return ""
+        texts = []
+        for s in scenes[:3]:
+            off, sz = s.get("offset", 0), s.get("size", 0)
+            texts.append(context[off: off + sz] if sz > 0 else s.get("text", ""))
+        combined = "\n\n---\n\n".join(t[:500] for t in texts if t)
+        if not combined:
+            return ""
+        user = f"캐릭터명: {name}\n\n씬 원문:\n{combined}"
+        try:
+            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=256)
+            d = _parse_json(raw)
+            parts = [
+                f"{label}: {d.get(key, '').strip()}"
+                for key, label in [
+                    ("gender", "성별"), ("age", "나이"),
+                    ("appearance", "외모"), ("personality", "성격"), ("occupation", "직업"),
+                ]
+                if d.get(key, "").strip()
+            ]
+            return "\n".join(parts)
+        except Exception as e:
+            logger.warning(f"Char static extraction failed for {name}: {e}")
+            return ""
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 
