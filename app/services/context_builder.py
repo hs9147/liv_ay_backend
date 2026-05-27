@@ -421,12 +421,13 @@ class ContextBuilder:
             event_text = "\n[사건 진행 현황]"
             events_map = {e.get("event_id", ""): e for e in events}
             for eid, ev_state in events_state.items():
-                stage = ev_state.get("stage", 0)
-                stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+                stage = ev_state.get("stage", 0.0)
+                stage_idx = int(stage)
+                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
                 name = events_map.get(eid, {}).get("name", eid)
                 summaries = ev_state.get("stage_summaries", [])
                 last_summary = f" (요약: {summaries[-1][:80]})" if summaries else ""
-                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage}){last_summary}"
+                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage:.1f}){last_summary}"
 
             if possible_ids:
                 possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]

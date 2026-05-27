@@ -161,8 +161,7 @@ class StoryManager:
         intro_id = events[0]["event_id"] if events else None
         events_state = {
             e["event_id"]: {
-                "stage": 1 if e["event_id"] == intro_id else 0,
-                "stage_progress": 0.0,
+                "stage": 1.0 if e["event_id"] == intro_id else 0.0,
                 "stage_summaries": [],
                 "similarity": 0.0,
             }
@@ -218,7 +217,7 @@ class StoryManager:
             # 이미 진행중이거나 완료된 사건은 제외 (allow_repeat은 stage=0 리셋으로 처리됨)
             if eid in active_ids or eid in finished_ids:
                 continue
-            if ev_state.get("stage", 0) != 0:
+            if ev_state.get("stage", 0.0) >= 1.0:
                 continue
 
             triggers = event.get("triggers", {})
@@ -411,13 +410,12 @@ class StoryManager:
             if updates.get("activate") and event_id in possible_event_ids:
                 if event_id not in events_state:
                     events_state[event_id] = {
-                        "stage": 0, "stage_progress": 0.0,
+                        "stage": 0.0,
                         "stage_summaries": [], "similarity": 0.0,
                     }
                 ev = events_state[event_id]
-                prev_stage = ev.get("stage", 0)
-                ev["stage"] = 1
-                ev["stage_progress"] = 0.0
+                prev_stage = int(ev.get("stage", 0.0))
+                ev["stage"] = 1.0
                 possible_event_ids.remove(event_id)
                 if event_id not in active_event_ids:
                     active_event_ids.append(event_id)
@@ -429,25 +427,22 @@ class StoryManager:
             ev = events_state.get(event_id)
             if ev is None:
                 continue
-            progress = ev.get("stage_progress", 0.0) + stage_inc
-            if progress >= 1.0:
-                prev_stage = ev.get("stage", 1)
-                new_stage = min(6, prev_stage + 1)
-                ev["stage"] = new_stage
-                ev["stage_progress"] = progress - 1.0
-                stage_advances.append((event_id, prev_stage, new_stage))
-                if new_stage == 6:
+            current = ev.get("stage", 1.0)
+            new = round(min(6.0, current + stage_inc), 4)
+            prev_int, new_int = int(current), int(new)
+            ev["stage"] = new
+            if new_int > prev_int:
+                for crossed in range(prev_int + 1, new_int + 1):
+                    stage_advances.append((event_id, crossed - 1, crossed))
+                if new_int >= 6:
                     active_event_ids.remove(event_id)
                     if (event_map.get(event_id) or {}).get("allow_repeat", False):
-                        ev["stage"] = 0
-                        ev["stage_progress"] = 0.0
+                        ev["stage"] = 0.0
                         if event_id not in possible_event_ids:
                             possible_event_ids.append(event_id)
                     else:
                         if event_id not in finished_event_ids:
                             finished_event_ids.append(event_id)
-            else:
-                ev["stage_progress"] = progress
 
         # ── 시간/장소 ────────────────────────────────────────────
         ct = state_changes.get("current_time")
