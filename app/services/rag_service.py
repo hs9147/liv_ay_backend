@@ -103,8 +103,7 @@ async def _ai_judge_match_rates(
     AI가 현재 상태와의 일치율(0.0-1.0)을 판단."""
     events_state = world_state.get("events", {})
     current_time = world_state.get("current_time", {})
-    current_site = world_state.get("current_site", {})
-    current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
+    current_site = world_state.get("current_site", {}) if isinstance(world_state.get("current_site"), dict) else {}
 
     eval_items = []
     for event in possible_events:
@@ -137,10 +136,16 @@ async def _ai_judge_match_rates(
         "조건이 없으면 1.0, 완전 불일치면 0.0, 부분 일치는 중간값. "
         "반드시 JSON만 반환하세요."
     )
+    char_locations = {
+        name: s.get("location", {})
+        for name, s in char_states.items()
+        if s.get("location")
+    }
     user = (
         f"현재 상태:\n"
         f"- 시간: {current_time}\n"
-        f"- 장소: {current_place}\n"
+        f"- 현재 위치: {current_site}\n"
+        f"- 캐릭터 위치: {char_locations}\n"
         f"- 사건 진행 결과: {event_results_ctx}\n\n"
         f"판단할 사건 목록:\n{eval_items}\n\n"
         f'JSON 응답 형식: {{"evt_001": 0.8, "evt_002": 0.3}}'

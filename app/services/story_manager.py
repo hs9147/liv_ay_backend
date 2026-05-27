@@ -47,7 +47,7 @@ def _check_trigger_conditions(
     triggers: dict,
     events_state: dict,
     char_states: dict,
-    unlocked: set,
+    active_chars: set,
 ) -> bool:
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
@@ -83,11 +83,11 @@ def _check_trigger_conditions(
             return False
 
     for char_name in triggers.get("required_characters", []):
-        if char_name not in unlocked:
+        if char_name not in active_chars:
             return False
 
     for char_name in triggers.get("forbidden_characters", []):
-        if char_name in unlocked:
+        if char_name in active_chars:
             return False
 
     return True
@@ -188,7 +188,6 @@ class StoryManager:
         events: list[dict],
         world_state: dict,
         char_states: dict,
-        unlocked_characters: list | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -200,7 +199,12 @@ class StoryManager:
         events_state = world_state.get("events", {})
         active_ids = set(world_state.get("active_event_ids", []))
         finished_ids = set(world_state.get("finished_event_ids", []))
-        unlocked = set(unlocked_characters or [])
+
+        event_map = {e.get("event_id", ""): e for e in events}
+        active_chars: set[str] = set()
+        for eid in active_ids:
+            ev = event_map.get(eid, {})
+            active_chars.update((ev.get("character_actions") or {}).keys())
 
         possible = []
         for event in events:
@@ -215,11 +219,9 @@ class StoryManager:
                 continue
 
             triggers = event.get("triggers", {})
-            if not _check_trigger_conditions(triggers, events_state, char_states, unlocked):
+            if not _check_trigger_conditions(triggers, events_state, char_states, active_chars):
                 continue
             possible.append(eid)
-
-        event_map = {e.get("event_id", ""): e for e in events}
 
         def _sort_key(eid: str) -> tuple:
             e = event_map.get(eid, {})
@@ -471,9 +473,8 @@ class StoryManager:
                         if eff_site.get("place"):
                             site["place"] = eff_site["place"]
 
-            unlocked = layer2.get("unlocked_characters", [])
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states, unlocked
+                events, world_state, char_states
             )
 
         world_state["possible_event_ids"] = possible_event_ids
