@@ -135,39 +135,13 @@ def _check_trigger_conditions(
     return True
 
 
-def _count_satisfied_conditions(
-    triggers: dict,
-    events_state: dict,
-    char_states: dict,
-    active_chars: set,
-) -> int:
-    """현재 시점에서 충족되는 트리거 조건 수를 반환."""
-    count = 0
-    for cond in triggers.get("event_stages", []):
-        actual = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
-        if cond.get("min_stage", 0) <= actual <= cond.get("max_stage", 6):
-            count += 1
-    for cond in triggers.get("character_states", []):
-        char = char_states.get(cond.get("character_name", ""), {})
-        actual = _get_stat_value(char, cond.get("stat", ""))
-        if actual is None:
-            continue
-        min_v, max_v = cond.get("min_value"), cond.get("max_value")
-        if (min_v is None or actual >= min_v) and (max_v is None or actual <= max_v):
-            count += 1
-    for cond in triggers.get("character_relations", []):
-        rel = char_states.get(cond.get("char_a", ""), {}).get("relationships", {}).get(cond.get("char_b", ""), {})
-        actual = rel.get(cond.get("relation", "호의"), 0) if isinstance(rel, dict) else 0
-        min_v, max_v = cond.get("min_value"), cond.get("max_value")
-        if (min_v is None or actual >= min_v) and (max_v is None or actual <= max_v):
-            count += 1
-    for char_name in triggers.get("required_characters", []):
-        if char_name in active_chars:
-            count += 1
-    for char_name in triggers.get("forbidden_characters", []):
-        if char_name not in active_chars:
-            count += 1
-    return count
+
+def _trigger_condition_count(triggers: dict) -> int:
+    return sum(
+        len(triggers.get(k, []))
+        for k in ("event_stages", "character_states", "character_relations",
+                  "required_characters", "forbidden_characters")
+    )
 
 
 class StoryManager:
@@ -300,19 +274,10 @@ class StoryManager:
                 continue
             possible.append(eid)
 
-        def _sort_key(eid: str) -> tuple:
-            e = event_map.get(eid, {})
-            t = e.get("triggers", {})
-            condition_count = (
-                len(t.get("event_stages", []))
-                + len(t.get("character_states", []))
-                + len(t.get("character_relations", []))
-                + len(t.get("required_characters", []))
-                + len(t.get("forbidden_characters", []))
-            )
-            return (e.get("priority", 1), -condition_count)
-
-        possible.sort(key=_sort_key)
+        possible.sort(key=lambda eid: (
+            (event_map.get(eid) or {}).get("priority", 1),
+            -_trigger_condition_count((event_map.get(eid) or {}).get("triggers", {})),
+        ))
         return possible
 
     # ── 연속 선택 보정 ────────────────────────────
@@ -479,9 +444,6 @@ class StoryManager:
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
-        active_chars: set[str] = set()
-        for eid in active_event_ids:
-            active_chars.update(((event_map.get(eid) or {}).get("character_actions") or {}).keys())
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         for event_id, updates in state_changes.get("event_updates", {}).items():
@@ -505,10 +467,7 @@ class StoryManager:
             active_event_ids,
             key=lambda eid: (
                 (event_map.get(eid) or {}).get("priority", 1),
-                -_count_satisfied_conditions(
-                    (event_map.get(eid) or {}).get("triggers", {}),
-                    events_state, char_states, active_chars,
-                ),
+                -_trigger_condition_count((event_map.get(eid) or {}).get("triggers", {})),
             ),
             default=None,
         )
