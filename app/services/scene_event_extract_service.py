@@ -95,13 +95,12 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
 - completion_effects: 이 사건 진행단계 변화 시 자동 적용할 세계 상태 변화 (없으면 null)
-  - time_of_day: 새로운 시간대 (변화 없으면 null)
-  - region: 새로운 지역 (변화 없으면 null)
-  - place: 새로운 장소 (변화 없으면 null)
+  - current_time: {year, date, day_of_week, time_period} — 변화하는 필드만 포함 (없으면 null)
+  - current_site: {region, place} — 변화하는 필드만 포함 (없으면 null)
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "completion_effects": {"time_of_day": string|null, "region": string|null, "place": string|null}|null}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "completion_effects": {"current_time": {"year": string|null, "date": string|null, "day_of_week": string|null, "time_period": string|null}|null, "current_site": {"region": string|null, "place": string|null}|null}|null}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -537,9 +536,12 @@ class SceneEventExtractService:
             },
             "completion_effects": {
                 k: v for k, v in {
-                    "time_of_day": ce.get("time_of_day") or None,
-                    "region": ce.get("region") or None,
-                    "place": ce.get("place") or None,
+                    "current_time": {
+                        k2: v2 for k2, v2 in (ce.get("current_time") or {}).items() if v2
+                    } or None,
+                    "current_site": {
+                        k2: v2 for k2, v2 in (ce.get("current_site") or {}).items() if v2
+                    } or None,
                 }.items() if v
             },
         }

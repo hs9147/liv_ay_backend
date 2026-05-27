@@ -130,6 +130,8 @@ class ContextBuilder:
         chars_to_show = self._resolve_active_characters(
             characters, events or [], active_event_ids, scenes_meta
         )
+        ws_era = world_state.get("era", "")
+        ws_period = world_state.get("period", "")
 
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -137,6 +139,8 @@ class ContextBuilder:
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             game_rules=game_rules,
+            era=ws_era,
+            period=ws_period,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -181,6 +185,8 @@ class ContextBuilder:
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
+        era: str = "",
+        period: str = "",
     ) -> str:
         if rag_chunks is not None:
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
@@ -311,10 +317,11 @@ class ContextBuilder:
                 lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
             scene_section = "\n".join(lines)
 
+        era_str = " ".join(filter(None, [era, period])) or bg.get('era', '')
         return f"""{SYSTEM_PROMPT}
 {rules_section}
 [배경]
-시대: {bg.get('era')}
+시대: {era_str}
 {bg.get('description', '')}
 
 [등장인물]

@@ -463,15 +463,19 @@ class StoryManager:
             for adv_event_id, _prev, _new in stage_advances:
                 effects = (event_map.get(adv_event_id) or {}).get("completion_effects") or {}
                 if effects:
-                    ct = world_state.setdefault("current_time", {})
-                    if effects.get("time_of_day"):
-                        ct["time_period"] = effects["time_of_day"]
-                    if effects.get("region") or effects.get("place"):
+                    eff_time = effects.get("current_time") or {}
+                    if eff_time:
+                        ct = world_state.setdefault("current_time", {})
+                        for k in ("year", "date", "day_of_week", "time_period"):
+                            if eff_time.get(k):
+                                ct[k] = eff_time[k]
+                    eff_site = effects.get("current_site") or {}
+                    if eff_site:
                         site = world_state.setdefault("current_site", {})
-                        if effects.get("region"):
-                            site["region"] = effects["region"]
-                        if effects.get("place"):
-                            site["place"] = effects["place"]
+                        if eff_site.get("region"):
+                            site["region"] = eff_site["region"]
+                        if eff_site.get("place"):
+                            site["place"] = eff_site["place"]
 
             unlocked = layer2.get("unlocked_characters", [])
             possible_event_ids = self.compute_possible_events(
