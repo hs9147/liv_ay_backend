@@ -22,7 +22,6 @@ async def get_shop_items(
 
     items = [doc.to_dict() for doc in ref.stream()]
 
-    # 사용자 보유 아이템 확인
     owned_refs = db.collection("users").document(current_user.uid)\
                    .collection("owned_items").stream()
     owned_ids = {doc.id for doc in owned_refs}
@@ -31,6 +30,25 @@ async def get_shop_items(
         item["owned"] = item.get("item_id") in owned_ids
 
     return {"items": items}
+
+
+@router.get("/items/{item_id}")
+async def get_shop_item(
+    item_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """상점 아이템 상세 조회"""
+    db = get_db()
+    item_doc = db.collection("shop_items").document(item_id).get()
+    if not item_doc.exists:
+        raise HTTPException(status_code=404, detail="아이템을 찾을 수 없습니다.")
+    item = item_doc.to_dict() or {}
+
+    owned_ref = db.collection("users").document(current_user.uid)\
+                  .collection("owned_items").document(item_id)
+    item["owned"] = owned_ref.get().exists
+
+    return item
 
 
 @router.post("/purchase")
@@ -48,7 +66,6 @@ async def purchase_shop_item(
     if not item.get("is_available", True):
         raise HTTPException(status_code=400, detail="현재 판매하지 않는 아이템입니다.")
 
-    # 이미 보유 중 확인
     owned_ref = db.collection("users").document(current_user.uid)\
                   .collection("owned_items").document(body.item_id)
     if owned_ref.get().exists:
@@ -67,9 +84,7 @@ async def purchase_shop_item(
         raise HTTPException(status_code=402, detail=str(e))
 
     now = datetime.now(timezone.utc)
-    # 보유 아이템 등록
     owned_ref.set({"item_id": body.item_id, "purchased_at": now})
-    # 포함된 카탈로그 트랙 등록
     catalog_base = db.collection("users").document(current_user.uid)\
                      .collection("owned_catalog_items")
     for cid in item.get("catalog_items", []):

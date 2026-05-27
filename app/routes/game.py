@@ -77,7 +77,6 @@ async def next_scene(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-
 # ── 힌트 (1코인) ───────────────────────────────────────────────
 
 @router.post("/hint")
