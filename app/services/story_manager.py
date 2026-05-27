@@ -135,6 +135,41 @@ def _check_trigger_conditions(
     return True
 
 
+def _count_satisfied_conditions(
+    triggers: dict,
+    events_state: dict,
+    char_states: dict,
+    active_chars: set,
+) -> int:
+    """현재 시점에서 충족되는 트리거 조건 수를 반환."""
+    count = 0
+    for cond in triggers.get("event_stages", []):
+        actual = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
+        if cond.get("min_stage", 0) <= actual <= cond.get("max_stage", 6):
+            count += 1
+    for cond in triggers.get("character_states", []):
+        char = char_states.get(cond.get("character_name", ""), {})
+        actual = _get_stat_value(char, cond.get("stat", ""))
+        if actual is None:
+            continue
+        min_v, max_v = cond.get("min_value"), cond.get("max_value")
+        if (min_v is None or actual >= min_v) and (max_v is None or actual <= max_v):
+            count += 1
+    for cond in triggers.get("character_relations", []):
+        rel = char_states.get(cond.get("char_a", ""), {}).get("relationships", {}).get(cond.get("char_b", ""), {})
+        actual = rel.get(cond.get("relation", "호의"), 0) if isinstance(rel, dict) else 0
+        min_v, max_v = cond.get("min_value"), cond.get("max_value")
+        if (min_v is None or actual >= min_v) and (max_v is None or actual <= max_v):
+            count += 1
+    for char_name in triggers.get("required_characters", []):
+        if char_name in active_chars:
+            count += 1
+    for char_name in triggers.get("forbidden_characters", []):
+        if char_name not in active_chars:
+            count += 1
+    return count
+
+
 class StoryManager:
 
     # ── 초기화 ──────────────────────────────────
@@ -444,6 +479,9 @@ class StoryManager:
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
+        active_chars: set[str] = set()
+        for eid in active_event_ids:
+            active_chars.update(((event_map.get(eid) or {}).get("character_actions") or {}).keys())
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         for event_id, updates in state_changes.get("event_updates", {}).items():
@@ -461,11 +499,17 @@ class StoryManager:
                     active_event_ids.append(event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
-        # ── 사건 단계 진행: priority 최소(긴급 우선) 단일 사건만 진행 ──
+        # ── 사건 단계 진행: priority 최소, 동률 시 현재 충족 조건 수 많은 사건 진행 ──
         stage_inc = estimated_change / 100.0
         primary_id = min(
             active_event_ids,
-            key=lambda eid: (event_map.get(eid) or {}).get("priority", 1),
+            key=lambda eid: (
+                (event_map.get(eid) or {}).get("priority", 1),
+                -_count_satisfied_conditions(
+                    (event_map.get(eid) or {}).get("triggers", {}),
+                    events_state, char_states, active_chars,
+                ),
+            ),
             default=None,
         )
         if primary_id is not None:
