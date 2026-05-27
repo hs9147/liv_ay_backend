@@ -505,8 +505,10 @@ class StoryManager:
         world_state["active_event_ids"] = active_event_ids
         world_state["finished_event_ids"] = finished_event_ids
 
-        # 매턴 재계산: 시간/장소/캐릭터 상태 변화가 possible 조건에 영향
-        if events is not None:
+        # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
+        time_changed = bool(state_changes.get("current_time"))
+        site_changed = bool(state_changes.get("current_site"))
+        if events is not None and (stage_advances or time_changed or site_changed):
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states
             )
