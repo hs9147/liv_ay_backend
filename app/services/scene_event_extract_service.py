@@ -587,6 +587,19 @@ class SceneEventExtractService:
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
 
+        # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
+        for name, titles in char_titles.items():
+            seen = {s["scene_id"] for s in char_scenes.get(name, [])}
+            for title in titles:
+                for s in char_scenes.get(title, []):
+                    if s["scene_id"] not in seen:
+                        char_scenes.setdefault(name, []).append(s)
+                        seen.add(s["scene_id"])
+
+        # 호칭 전용 항목 제거 (실명으로 흡수된 것)
+        all_titles = {t for ts in char_titles.values() for t in ts}
+        char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
+
         # 캐릭터 고정정보 병렬 추출
         all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
         static_infos = await asyncio.gather(*[
