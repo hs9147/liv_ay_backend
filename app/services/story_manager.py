@@ -9,6 +9,46 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
+def _merge_time(current: dict, new: dict) -> dict:
+    """시간 계층 병합. 상위 필드 변경 시 하위 필드 초기화.
+    year 변경 → date/day_of_week/time_period 초기화
+    date 변경 → day_of_week/time_period 초기화
+    """
+    result = dict(current)
+    new_year = new.get("year") or ""
+    new_date = new.get("date") or ""
+    if new_year and new_year != result.get("year", ""):
+        result["year"] = new_year
+        result["date"] = new_date
+        result["day_of_week"] = new.get("day_of_week") or ""
+        result["time_period"] = new.get("time_period") or ""
+    elif new_date and new_date != result.get("date", ""):
+        result["date"] = new_date
+        result["day_of_week"] = new.get("day_of_week") or ""
+        result["time_period"] = new.get("time_period") or ""
+    else:
+        for k in ("year", "date", "day_of_week", "time_period"):
+            if new.get(k):
+                result[k] = new[k]
+    return result
+
+
+def _merge_site(current: dict, new: dict) -> dict:
+    """장소 계층 병합. region 변경 시 place 초기화."""
+    result = dict(current)
+    new_region = new.get("region") or ""
+    new_place = new.get("place") or ""
+    if new_region and new_region != result.get("region", ""):
+        result["region"] = new_region
+        result["place"] = new_place
+    else:
+        if new_region:
+            result["region"] = new_region
+        if new_place:
+            result["place"] = new_place
+    return result
+
 RISK_MODIFIER_CAP = 3.0
 RISK_MODIFIER_FACTOR = 1.5
 CHANGE_MODIFIER_FLOOR = 0.34
@@ -449,20 +489,17 @@ class StoryManager:
         if ct:
             if isinstance(ct, dict):
                 cur = world_state.get("current_time", {})
-                if not isinstance(cur, dict):
-                    cur = {}
-                cur.update({k: v for k, v in ct.items() if k in ("year", "date", "day_of_week", "time_period")})
-                world_state["current_time"] = cur
+                world_state["current_time"] = _merge_time(
+                    cur if isinstance(cur, dict) else {}, ct
+                )
             elif isinstance(ct, str):
                 world_state["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
 
         cs = state_changes.get("current_site")
         if isinstance(cs, dict):
-            site = world_state.setdefault("current_site", {})
-            if cs.get("region"):
-                site["region"] = cs["region"]
-            if cs.get("place"):
-                site["place"] = cs["place"]
+            world_state["current_site"] = _merge_site(
+                world_state.get("current_site") or {}, cs
+            )
 
         world_state["events"] = events_state
         world_state["active_event_ids"] = active_event_ids
@@ -475,17 +512,14 @@ class StoryManager:
                 if effects:
                     eff_time = effects.get("current_time") or {}
                     if eff_time:
-                        ct = world_state.setdefault("current_time", {})
-                        for k in ("year", "date", "day_of_week", "time_period"):
-                            if eff_time.get(k):
-                                ct[k] = eff_time[k]
+                        world_state["current_time"] = _merge_time(
+                            world_state.get("current_time") or {}, eff_time
+                        )
                     eff_site = effects.get("current_site") or {}
                     if eff_site:
-                        site = world_state.setdefault("current_site", {})
-                        if eff_site.get("region"):
-                            site["region"] = eff_site["region"]
-                        if eff_site.get("place"):
-                            site["place"] = eff_site["place"]
+                        world_state["current_site"] = _merge_site(
+                            world_state.get("current_site") or {}, eff_site
+                        )
 
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states
