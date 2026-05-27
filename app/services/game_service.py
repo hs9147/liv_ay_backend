@@ -257,6 +257,7 @@ class GameService:
         coin_tx = None
         coin_spent = 0
 
+        selected_estimated_change: int = 10
         if _resolved.choice_id is not None:
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
@@ -264,6 +265,9 @@ class GameService:
                     is_custom = c.get("is_custom", False)
                     choice_text = c.get("text")
                     selected_choice_type = c.get("choice_type")
+                    selected_estimated_change = c.get("estimated_change") or (
+                        0 if c.get("choice_type") == "move" else 10
+                    )
                     break
 
         choice_text = _resolved.custom_text if is_custom else choice_text
@@ -325,6 +329,7 @@ class GameService:
                     layer2, state_changes,
                     events=priv_data.get("events", []),
                     title_to_canonical=title_to_canonical,
+                    estimated_change=selected_estimated_change,
                 )
 
             if stage_advances:

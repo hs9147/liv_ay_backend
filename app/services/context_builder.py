@@ -27,9 +27,9 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
+- 단계는 서버가 유저 선택 누적으로 자동 진행합니다. stage_delta 불필요.
+- 가능한 사건(possible)을 지금 시작할 경우 event_updates에 activate: true를 반환하세요.
 - stage 6인 사건 중 [반복가능] 표시가 없는 사건은 절대 다시 발생시키지 마세요.
-- [반복가능] 사건은 stage 6 도달 후 자동으로 stage 0으로 리셋되어 재발생 가능합니다.
-- stage_delta로 단계를 진행시키세요 (보통 1씩). 여러 단계 건너뛰기는 절정·결말에만 허용.
 - 우선도(priority): 0=선택, 1=보통, 2=중요, 3=핵심. 핵심 사건은 반드시 진행해야 합니다.
 - 필수인물 조건: "모두"는 해당 캐릭터 전원 등장 시 발생, "하나 이상"은 1명 이상 등장 시 발생.
 
@@ -98,7 +98,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       }
     },
     "event_updates": {
-      "evt_001": {"stage_delta": 1}
+      "evt_002": {"activate": true}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
@@ -335,7 +335,6 @@ class ContextBuilder:
                 c.get("static", {}).get("name", "")
                 for c in chars_to_show
             }
-        consecutive = layer2_state.get("consecutive", {})
 
         if memory_summary:
             recent = history[-2:] if len(history) > 2 else history
@@ -433,17 +432,6 @@ class ContextBuilder:
                 possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
                 event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
 
-        consecutive_text = ""
-        last_type = consecutive.get("last_type")
-        count = consecutive.get("count", 0)
-        if last_type and count > 1:
-            risk_mod = consecutive.get("risk_modifier", 1.0)
-            change_mod = consecutive.get("change_modifier", 1.0)
-            consecutive_text = (
-                f"\n[연속 선택 보정] {last_type} {count}회 연속 "
-                f"→ risk_modifier={risk_mod:.1f}, change_modifier={change_mod:.1f}"
-            )
-
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
@@ -453,7 +441,6 @@ class ContextBuilder:
 {memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
 {char_text}
 {event_text}
-{consecutive_text}
 """
 
         if choice_text:

@@ -162,6 +162,7 @@ class StoryManager:
         events_state = {
             e["event_id"]: {
                 "stage": 1 if e["event_id"] == intro_id else 0,
+                "stage_progress": 0.0,
                 "stage_summaries": [],
                 "similarity": 0.0,
             }
@@ -282,6 +283,7 @@ class StoryManager:
         state_changes: dict,
         events: list[dict] | None = None,
         title_to_canonical: dict | None = None,
+        estimated_change: int = 10,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -319,6 +321,10 @@ class StoryManager:
             "possible_event_ids": [],
         })
 
+        # ── 선택 강도 보정 ──────────────────────────────────────
+        change_modifier = layer2.get("consecutive", {}).get("change_modifier", 1.0)
+        multiplier = (estimated_change / 100.0) * change_modifier
+
         # ── 캐릭터 상태 ────────────────────────────────────────
         for name, changes in state_changes.get("char_states", {}).items():
             if name not in char_states:
@@ -335,7 +341,7 @@ class StoryManager:
                 emotion = state.get("emotion", {k: 50 for k in EMOTION_KEYS})
                 for key in EMOTION_KEYS:
                     if key in emotion_delta:
-                        emotion[key] = max(0, min(100, emotion.get(key, 50) + emotion_delta[key]))
+                        emotion[key] = max(0, min(100, emotion.get(key, 50) + round(emotion_delta[key] * multiplier)))
                 state["emotion"] = emotion
 
             mental_delta = changes.get("mental_delta", {})
@@ -343,7 +349,7 @@ class StoryManager:
                 mental = state.get("mental", {"평온": 50, "이성": 100, "의지": 100})
                 for key in MENTAL_KEYS:
                     if key in mental_delta:
-                        mental[key] = max(0, min(100, mental.get(key, 50) + mental_delta[key]))
+                        mental[key] = max(0, min(100, mental.get(key, 50) + round(mental_delta[key] * multiplier)))
                 state["mental"] = mental
 
             physical_delta = changes.get("physical_delta", {})
@@ -351,7 +357,7 @@ class StoryManager:
                 physical = state.get("physical", {"체력": 100, "피로": 100, "부상": 100})
                 for key in PHYSICAL_KEYS:
                     if key in physical_delta:
-                        physical[key] = max(0, min(100, physical.get(key, 100) + physical_delta[key]))
+                        physical[key] = max(0, min(100, physical.get(key, 100) + round(physical_delta[key] * multiplier)))
                 state["physical"] = physical
 
             location = changes.get("location", {})
@@ -379,7 +385,7 @@ class StoryManager:
                     current = rels.get(other_name, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
-                            current[key] = max(0, min(100, current.get(key, 0) + delta[key]))
+                            current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
                     rels[other_name] = current
                 state["relationships"] = rels
 
@@ -400,37 +406,48 @@ class StoryManager:
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
+        # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         for event_id, updates in state_changes.get("event_updates", {}).items():
-            if event_id not in events_state:
-                events_state[event_id] = {
-                    "stage": 0, "stage_summaries": [], "similarity": 0.0,
-                }
-            ev = events_state[event_id]
-            stage_delta = updates.get("stage_delta", 0)
-            if stage_delta:
+            if updates.get("activate") and event_id in possible_event_ids:
+                if event_id not in events_state:
+                    events_state[event_id] = {
+                        "stage": 0, "stage_progress": 0.0,
+                        "stage_summaries": [], "similarity": 0.0,
+                    }
+                ev = events_state[event_id]
                 prev_stage = ev.get("stage", 0)
-                new_stage = max(0, min(6, prev_stage + stage_delta))
-                if new_stage != prev_stage:
-                    ev["stage"] = new_stage
-                    stage_advances.append((event_id, prev_stage, new_stage))
+                ev["stage"] = 1
+                ev["stage_progress"] = 0.0
+                possible_event_ids.remove(event_id)
+                if event_id not in active_event_ids:
+                    active_event_ids.append(event_id)
+                stage_advances.append((event_id, prev_stage, 1))
 
-                    if new_stage >= 1 and new_stage < 6:
-                        if event_id not in active_event_ids:
-                            active_event_ids.append(event_id)
-                        if event_id in possible_event_ids:
-                            possible_event_ids.remove(event_id)
-                    elif new_stage == 6:
-                        if event_id in active_event_ids:
-                            active_event_ids.remove(event_id)
-                        if event_id in possible_event_ids:
-                            possible_event_ids.remove(event_id)
-                        if (event_map.get(event_id) or {}).get("allow_repeat", False):
-                            ev["stage"] = 0
-                            if event_id not in possible_event_ids:
-                                possible_event_ids.append(event_id)
-                        else:
-                            if event_id not in finished_event_ids:
-                                finished_event_ids.append(event_id)
+        # ── 사건 단계 진행: estimated_change / 100 누적 ─────────
+        stage_inc = estimated_change / 100.0
+        for event_id in list(active_event_ids):
+            ev = events_state.get(event_id)
+            if ev is None:
+                continue
+            progress = ev.get("stage_progress", 0.0) + stage_inc
+            if progress >= 1.0:
+                prev_stage = ev.get("stage", 1)
+                new_stage = min(6, prev_stage + 1)
+                ev["stage"] = new_stage
+                ev["stage_progress"] = progress - 1.0
+                stage_advances.append((event_id, prev_stage, new_stage))
+                if new_stage == 6:
+                    active_event_ids.remove(event_id)
+                    if (event_map.get(event_id) or {}).get("allow_repeat", False):
+                        ev["stage"] = 0
+                        ev["stage_progress"] = 0.0
+                        if event_id not in possible_event_ids:
+                            possible_event_ids.append(event_id)
+                    else:
+                        if event_id not in finished_event_ids:
+                            finished_event_ids.append(event_id)
+            else:
+                ev["stage_progress"] = progress
 
         # ── 시간/장소 ────────────────────────────────────────────
         ct = state_changes.get("current_time")
