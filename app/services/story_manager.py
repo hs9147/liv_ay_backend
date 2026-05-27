@@ -282,6 +282,7 @@ class StoryManager:
         state_changes: dict,
         events: list[dict] | None = None,
         title_to_canonical: dict | None = None,
+        scene_density: float = 1.0,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -320,7 +321,7 @@ class StoryManager:
         })
 
         # ── 캐릭터 상태 ────────────────────────────────────────
-        density = max(0.1, min(1.0, float(state_changes.get("scene_density") or 1.0)))
+        density = max(0.1, min(1.0, float(scene_density)))
 
         for name, changes in state_changes.get("char_states", {}).items():
             if name not in char_states:

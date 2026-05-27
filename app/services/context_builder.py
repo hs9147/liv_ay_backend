@@ -48,7 +48,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
-- scene_density: 이 장면의 감정·관계 변화 강도 (0.1=잔잔한 일상, 1.0=극적 충격·절정). 모든 delta에 곱해짐
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
 
@@ -82,7 +81,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
     {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move"}
   ],
   "state_changes": {
-    "scene_density": 0.5,
     "char_states": {
       "캐릭터이름": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
