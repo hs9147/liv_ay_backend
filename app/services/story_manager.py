@@ -52,7 +52,9 @@ def _check_trigger_conditions(
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
         actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
-        if actual_stage not in cond.get("stage", []):
+        min_s = cond.get("min_stage", 0)
+        max_s = cond.get("max_stage", 6)
+        if not (min_s <= actual_stage <= max_s):
             return False
 
     for cond in triggers.get("character_states", []):

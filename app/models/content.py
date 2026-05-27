@@ -54,10 +54,11 @@ class RequiredCharsCondition(str, Enum):
 # ── 사건 발생조건 ────────────────────────────────────────────────
 
 class TriggerEventStage(BaseModel):
-    """다른 사건이 특정 단계에 있어야 하는 조건 (서버 사이드 판단)"""
+    """다른 사건이 특정 단계 범위에 있어야 하는 조건 (서버 사이드 판단)"""
     event_id: str
     event_name: str = ""
-    stage: int = 0
+    min_stage: int = 0
+    max_stage: int = 6
 
 
 class TriggerEventResult(BaseModel):

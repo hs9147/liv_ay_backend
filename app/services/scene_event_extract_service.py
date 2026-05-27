@@ -132,7 +132,7 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
 
 규칙:
 - event_dependencies: 각 사건의 2차 발생조건
-  - event_stages: 다른 사건이 특정 진행단계에 있어야 발생 [{event_id, event_name, stage}]
+  - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
   - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
   - 독립 발생 사건은 빈 객체 {}
 - character_actions: 캐릭터 행동정보 및 비밀 (목적·계획·할일 제외)
