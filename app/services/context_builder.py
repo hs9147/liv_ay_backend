@@ -328,7 +328,7 @@ class ContextBuilder:
         return f"""{SYSTEM_PROMPT}
 {rules_section}
 [배경]
-시대: {bg.get('era')} | 시간대: {bg.get('time_of_day')} | 특이점: {bg.get('special')}
+시대: {bg.get('era')}
 {bg.get('description', '')}
 
 [등장인물]
