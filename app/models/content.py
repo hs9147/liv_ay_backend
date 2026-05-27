@@ -480,7 +480,6 @@ class SceneExtractedEvent(BaseModel):
     character_relations: list[dict] = Field(default_factory=list)
     character_actions: dict[str, dict] = Field(default_factory=dict)
     world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
-    completion_effects: dict = Field(default_factory=dict)  # {time_of_day, region, place} — stage 변화 시 적용
 
 
 class SceneExtractedCharacter(BaseModel):

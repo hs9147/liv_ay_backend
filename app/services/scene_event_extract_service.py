@@ -94,13 +94,10 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
-- completion_effects: 이 사건 진행단계 변화 시 자동 적용할 세계 상태 변화 (없으면 null)
-  - current_time: {year, date, day_of_week, time_period} — 변화하는 필드만 포함 (없으면 null)
-  - current_site: {region, place} — 변화하는 필드만 포함 (없으면 null)
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "completion_effects": {"current_time": {"year": string|null, "date": string|null, "day_of_week": string|null, "time_period": string|null}|null, "current_site": {"region": string|null, "place": string|null}|null}|null}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -503,9 +500,6 @@ class SceneEventExtractService:
         ws = data.get("world_state") or {}
         if not isinstance(ws, dict):
             ws = {}
-        ce = data.get("completion_effects") or {}
-        if not isinstance(ce, dict):
-            ce = {}
 
         return {
             "event_id": event_id,
@@ -533,16 +527,6 @@ class SceneEventExtractService:
                 "time_of_day": str(ws.get("time_of_day") or ""),
                 "region": str(ws.get("region") or ""),
                 "place": str(ws.get("place") or ""),
-            },
-            "completion_effects": {
-                k: v for k, v in {
-                    "current_time": {
-                        k2: v2 for k2, v2 in (ce.get("current_time") or {}).items() if v2
-                    } or None,
-                    "current_site": {
-                        k2: v2 for k2, v2 in (ce.get("current_site") or {}).items() if v2
-                    } or None,
-                }.items() if v
             },
         }
 
@@ -641,7 +625,6 @@ class SceneEventExtractService:
                     if (acts := char_actions_map.get(name))
                 },
                 world_state=e.get("world_state") or {},
-                completion_effects=e.get("completion_effects") or {},
             ))
 
         # 캐릭터별 등장 씬 수집 (Phase 2 characters 필드 기반 정확 매칭)

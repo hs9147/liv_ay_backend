@@ -505,22 +505,8 @@ class StoryManager:
         world_state["active_event_ids"] = active_event_ids
         world_state["finished_event_ids"] = finished_event_ids
 
-        # 단계 변경이 있었으면 completion_effects 적용 후 possible_event_ids 재계산
+        # 단계 변경이 있었으면 possible_event_ids 재계산
         if stage_advances and events is not None:
-            for adv_event_id, _prev, _new in stage_advances:
-                effects = (event_map.get(adv_event_id) or {}).get("completion_effects") or {}
-                if effects:
-                    eff_time = effects.get("current_time") or {}
-                    if eff_time:
-                        world_state["current_time"] = _merge_time(
-                            world_state.get("current_time") or {}, eff_time
-                        )
-                    eff_site = effects.get("current_site") or {}
-                    if eff_site:
-                        world_state["current_site"] = _merge_site(
-                            world_state.get("current_site") or {}, eff_site
-                        )
-
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states
             )
