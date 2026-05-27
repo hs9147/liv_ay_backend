@@ -128,24 +128,55 @@ class ContextBuilder:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
         char_states = layer2_state.get("char_states", {})
+
+        chars_to_show = self._resolve_active_characters(
+            characters, events or [], active_event_ids, scenes_meta
+        )
+
         system = self._build_system(
-            characters, background, is_adult, events or [],
+            chars_to_show, background, is_adult, events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             char_states=char_states,
             game_rules=game_rules,
-            scenes_meta=scenes_meta,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
+            chars_to_show=chars_to_show,
             memory_summary=memory_summary,
         )
         return system, user_msg
 
-    def _build_system(
+    def _resolve_active_characters(
         self,
         characters: list[dict],
+        events: list[dict],
+        active_event_ids: set,
+        scenes_meta: list[dict] | None,
+    ) -> list[dict]:
+        if scenes_meta:
+            canon_names: set[str] = {
+                name
+                for s in scenes_meta
+                if s.get("event_id") in active_event_ids
+                for name in (s.get("canonical_characters") or [])
+            }
+        else:
+            canon_names = set()
+            for e in events:
+                if e.get("event_id") in active_event_ids:
+                    canon_names.update((e.get("character_actions") or {}).keys())
+
+        return [
+            c for c in characters
+            if c.get("is_protagonist")
+            or ((c.get("static") or c.get("external", {})).get("name", "") in canon_names)
+        ] or characters
+
+    def _build_system(
+        self,
+        chars_to_show: list[dict],
         background: dict,
         is_adult: bool,
         events: list[dict],
@@ -154,35 +185,13 @@ class ContextBuilder:
         scene_chunks: list[dict] | None = None,
         char_states: dict | None = None,
         game_rules: str = "",
-        scenes_meta: list[dict] | None = None,
     ) -> str:
         if rag_chunks is not None:
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
-            # 진행 중인 사건(active)은 RAG 필터와 무관하게 항상 포함
             must_include = (active_event_ids or set()) | retrieved_event_ids
             events_to_use = [e for e in events if e.get("event_id") in must_include] or events
         else:
             events_to_use = events
-
-        # 진행 중인 사건의 씬에 등장하는 정규화된 캐릭터만 포함; 주인공은 항상 포함
-        if scenes_meta:
-            canon_names: set[str] = {
-                name
-                for s in scenes_meta
-                if s.get("event_id") in (active_event_ids or set())
-                for name in (s.get("canonical_characters") or [])
-            }
-        else:
-            # fallback: character_actions 키 기반
-            canon_names = set()
-            for e in events_to_use:
-                canon_names.update((e.get("character_actions") or {}).keys())
-
-        chars_to_show = [
-            c for c in characters
-            if c.get("is_protagonist")
-            or ((c.get("static") or c.get("external", {})).get("name", "") in canon_names)
-        ] or characters
 
         char_descriptions = []
         for char in chars_to_show:
@@ -332,12 +341,20 @@ class ContextBuilder:
         layer2_state: dict,
         events: list[dict],
         choice_text: Optional[str],
+        chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
         char_states = layer2_state.get("char_states", {})
         world_state = layer2_state.get("world_state", {})
+
+        active_char_names: set[str] | None = None
+        if chars_to_show:
+            active_char_names = {
+                (c.get("static") or c.get("external", {})).get("name", "")
+                for c in chars_to_show
+            }
         consecutive = layer2_state.get("consecutive", {})
 
         if memory_summary:
@@ -369,6 +386,8 @@ class ContextBuilder:
         if char_states:
             char_text = "\n[등장인물 현재 상태]"
             for name, s in char_states.items():
+                if active_char_names is not None and name not in active_char_names:
+                    continue
                 emotion = s.get("emotion", {})
                 if isinstance(emotion, dict):
                     emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
