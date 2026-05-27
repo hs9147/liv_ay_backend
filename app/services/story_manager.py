@@ -110,16 +110,12 @@ class StoryManager:
         for char in characters:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
-            dynamic = char.get("dynamic") or char.get("internal", {})
             name = static.get("name") or char.get("character_id", "unknown")
             char_states[name] = {
-                "purpose": behavioral.get("goals") or behavioral.get("purpose") or dynamic.get("purpose", ""),
-                "values": behavioral.get("values") or dynamic.get("values", ""),
+                "purpose": behavioral.get("goals") or behavioral.get("purpose") or "",
+                "values": behavioral.get("values") or "",
                 "location": {"region": "", "place": ""},
-                "appearance": {
-                    "outfit": dynamic.get("outfit", ""),
-                    "hair": dynamic.get("hair", ""),
-                },
+                "appearance": {"outfit": "", "hair": ""},
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "mental": {"평온": 50, "이성": 100, "의지": 100},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},

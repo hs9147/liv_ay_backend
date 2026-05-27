@@ -121,6 +121,7 @@ class ContextBuilder:
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         rag_chunks: list[dict] | None = None,
+        scene_chunks: list[dict] | None = None,
         memory_summary: Optional[str] = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
@@ -130,6 +131,7 @@ class ContextBuilder:
             character_relationships or [], events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
+            scene_chunks=scene_chunks,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -147,6 +149,7 @@ class ContextBuilder:
         events: list[dict],
         rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
+        scene_chunks: list[dict] | None = None,
     ) -> str:
         if rag_chunks is not None:
             world_text = context
@@ -162,23 +165,22 @@ class ContextBuilder:
         for char in characters:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
-            dynamic = char.get("dynamic") or char.get("internal", {})
 
-            goals = behavioral.get("goals") or dynamic.get("purpose", "")
-            values = behavioral.get("values") or dynamic.get("values", "")
-            forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
-            hidden = static.get("hidden") or dynamic.get("hidden", "")
+            goals = behavioral.get("goals") or behavioral.get("purpose") or ""
+            values = behavioral.get("values") or ""
+            forbidden = static.get("forbidden") or ""
+            hidden = static.get("hidden") or ""
             job = static.get("job", "")
             secret = static.get("secret", "")
-            appearance = static.get("appearance") or dynamic.get("appearance", "")
+            appearance = static.get("appearance") or ""
             body_type = static.get("body_type", "")
-            hair = dynamic.get("hair", "")
-            outfit = dynamic.get("outfit", "")
+            hair = ""
+            outfit = ""
 
-            joy = dynamic.get("joy", 50)
-            anger = dynamic.get("anger", 0)
-            sadness = dynamic.get("sadness", 0)
-            pleasure = dynamic.get("pleasure", 50)
+            joy = 50
+            anger = 0
+            sadness = 0
+            pleasure = 50
             stamina = dynamic.get("stamina", 100)
             fatigue = dynamic.get("fatigue", 0)
             injury = dynamic.get("injury", 0)
@@ -275,6 +277,16 @@ class ContextBuilder:
         bg = background or {}
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
 
+        scene_section = ""
+        if scene_chunks:
+            lines = ["\n[관련 씬 원문 (서사 참고)]"]
+            for c in scene_chunks:
+                eid = c.get("event_id", "")
+                estage = c.get("event_stage", 0.0)
+                text = (c.get("text") or "")[:500]
+                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
+            scene_section = "\n".join(lines)
+
         return f"""{SYSTEM_PROMPT}
 
 [세계관 설정]
@@ -287,7 +299,7 @@ class ContextBuilder:
 [등장인물]
 {''.join(char_descriptions)}
 {rel_section}
-{event_section}{adult_note}
+{event_section}{scene_section}{adult_note}
 """
 
     def _build_user_message(
@@ -494,13 +506,12 @@ class ContextBuilder:
     ) -> tuple[str, str]:
         static = character.get("static") or character.get("external", {})
         behavioral = character.get("behavioral") or {}
-        dynamic = character.get("dynamic") or character.get("internal", {})
-        forbidden = static.get("forbidden") or dynamic.get("forbidden", "")
+        forbidden = static.get("forbidden") or ""
         forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""
-        values = behavioral.get("values") or dynamic.get("values", "")
-        appearance = static.get("appearance") or dynamic.get("appearance", "")
-        joy = dynamic.get("joy", 50)
-        anger = dynamic.get("anger", 0)
+        values = behavioral.get("values") or ""
+        appearance = static.get("appearance") or ""
+        joy = 50
+        anger = 0
         mood_str = f"희={joy}/노={anger}"
 
         system = f"""당신은 {static.get('name')}입니다.

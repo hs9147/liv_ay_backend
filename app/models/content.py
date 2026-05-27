@@ -242,29 +242,10 @@ class CharacterBehavioral(BaseModel):
     trauma: str = ""
 
 
-class CharacterDynamic(BaseModel):
-    """캐릭터 변경정보: 위치, 외관, 감정(희노애락 0-100), 정신(스트레스·광기·무기력 0-100), 신체(체력·피로·부상)"""
-    region: str = ""
-    place: str = ""
-    outfit: str = ""
-    hair: str = ""
-    joy: int = Field(default=50, ge=0, le=100)
-    anger: int = Field(default=0, ge=0, le=100)
-    sadness: int = Field(default=0, ge=0, le=100)
-    pleasure: int = Field(default=50, ge=0, le=100)
-    stress: int = Field(default=0, ge=0, le=100)
-    madness: int = Field(default=0, ge=0, le=100)
-    lethargy: int = Field(default=0, ge=0, le=100)
-    stamina: int = Field(default=100, ge=0, le=100)
-    fatigue: int = Field(default=0, ge=0, le=100)
-    injury: int = Field(default=0, ge=0, le=100)
-
-
 class Character(BaseModel):
     character_id: str
     static: CharacterStatic
     behavioral: CharacterBehavioral
-    dynamic: CharacterDynamic
     relationships: dict = Field(default_factory=dict)
     is_protagonist: bool = False
 
@@ -402,7 +383,6 @@ class ContentPrivate(BaseModel):
 class CharacterCreateRequest(BaseModel):
     static: CharacterStatic
     behavioral: CharacterBehavioral = Field(default_factory=CharacterBehavioral)
-    dynamic: CharacterDynamic = Field(default_factory=CharacterDynamic)
     relationships: dict = Field(default_factory=dict)
     is_protagonist: bool = False
 
@@ -476,7 +456,10 @@ class SceneInfo(BaseModel):
     summary: str
     characters: list[str] = Field(default_factory=list)
     event_id: str = ""
+    event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)
+    offset: int = 0                   # 원본 context 내 시작 위치
+    size: int = 0                     # 원본 context 내 길이
 
 
 class SceneEventFirstCondition(BaseModel):
@@ -499,14 +482,19 @@ class SceneExtractedEvent(BaseModel):
     stage_range: list[str] = Field(default_factory=list)
     first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
     second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
+    required_characters: list[str] = Field(default_factory=list)
+    forbidden_characters: list[str] = Field(default_factory=list)
+    character_locations: list[dict] = Field(default_factory=list)
+    character_states: list[dict] = Field(default_factory=list)
+    character_relations: list[dict] = Field(default_factory=list)
     character_actions: dict[str, dict] = Field(default_factory=dict)
 
 
 class SceneExtractedCharacter(BaseModel):
     name: str
     titles: list[str] = Field(default_factory=list)
-    static_info: str = ""
-    actions: dict[str, str] = Field(default_factory=dict)
+    static: dict = Field(default_factory=dict)
+    behavioral: dict = Field(default_factory=dict)
 
 
 class SceneStructureExtractResponse(BaseModel):

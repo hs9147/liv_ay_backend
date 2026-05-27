@@ -283,6 +283,159 @@ class ContentService:
         logger.info(f"Content created: {content_id} by {author_uid}")
         return content_id
 
+    def auto_save_extraction(
+        self,
+        uid: str,
+        title: str,
+        synopsis: str,
+        context: str,
+        extraction_result: dict,
+    ) -> str:
+        """
+        v2.5 씬 추출 완료 후 자동 저장.
+        - contents_public: draft 상태로 생성
+        - contents_private: scenes[], events[], extracted_characters[] 저장
+        - context: GCS 업로드
+        반환: content_id
+        """
+        now = _now()
+        content_id = _new_content_id()
+
+        context_url = self._upload_context_to_storage(
+            f"contents/{uid}/{content_id}/context.txt", context
+        )
+
+        # SceneExtractedEvent → 게임 호환 Event dict 변환
+        def _to_event_dict(e: dict) -> dict:
+            socc = e.get("second_occurrence_condition") or {}
+            focc = e.get("first_occurrence_condition") or {}
+            return {
+                "event_id": e["event_id"],
+                "name": e["name"],
+                "description": e.get("summary", ""),
+                "priority": e.get("priority", 1),
+                "allow_repeat": False,
+                "scene_ids": e.get("scene_ids", []),
+                "stage_range": e.get("stage_range", []),
+                "scene_stages": e.get("scene_stages", {}),
+                "first_occurrence_condition": focc or None,
+                "character_actions": e.get("character_actions") or {},
+                "triggers": {
+                    "current_time": focc.get("time") or None,
+                    "event_stages": socc.get("event_stages", []),
+                    "event_results": socc.get("event_results", []),
+                    "required_characters": e.get("required_characters", []),
+                    "forbidden_characters": e.get("forbidden_characters", []),
+                    "character_locations": e.get("character_locations", []),
+                    "character_states": e.get("character_states", []),
+                    "character_relations": e.get("character_relations", []),
+                },
+            }
+
+        raw_events = extraction_result.get("events", [])
+        events = [
+            _to_event_dict(e.model_dump() if hasattr(e, "model_dump") else e)
+            for e in raw_events
+        ]
+
+        raw_chars = extraction_result.get("characters", [])
+        extracted_characters = [
+            c.model_dump() if hasattr(c, "model_dump") else c
+            for c in raw_chars
+        ]
+
+        def _to_character_dict(c: dict) -> dict:
+            s = c.get("static") or {}
+            b = c.get("behavioral") or {}
+            return {
+                "character_id": _new_char_id(),
+                "static": {
+                    "name": c.get("name", ""),
+                    "gender": s.get("gender") or "unknown",
+                    "age": s.get("age"),
+                    "age_group": s.get("age_group"),
+                    "personality": s.get("personality", ""),
+                    "job": s.get("job", ""),
+                    "appearance": s.get("appearance", ""),
+                    "face": s.get("face", ""),
+                    "body_type": s.get("body_type", ""),
+                    "skin_tone": s.get("skin_tone", ""),
+                    "atmosphere": s.get("atmosphere", ""),
+                    "speech_style": s.get("speech_style", ""),
+                    "talent": s.get("talent", ""),
+                    "secret": "",
+                    "hidden": "",
+                    "forbidden": "",
+                    "race": "human",
+                    "required_appearance": False,
+                    "is_playable": True,
+                },
+                "behavioral": {
+                    "background": b.get("background", ""),
+                    "goals": "",
+                    "plans": "",
+                    "tasks": "",
+                    "values": b.get("values", ""),
+                    "restrictions": b.get("restrictions", ""),
+                    "desires": b.get("desires", ""),
+                    "abilities": b.get("abilities", ""),
+                    "trauma": b.get("trauma", ""),
+                },
+                "relationships": {},
+                "is_protagonist": False,
+            }
+
+        characters = [_to_character_dict(c) for c in extracted_characters]
+
+        raw_scenes = extraction_result.get("scenes", [])
+        scenes_meta = [
+            {
+                "scene_id": s.scene_id if hasattr(s, "scene_id") else s.get("scene_id"),
+                "event_id": s.event_id if hasattr(s, "event_id") else s.get("event_id"),
+                "event_stage": s.event_stage if hasattr(s, "event_stage") else s.get("event_stage", 0.0),
+                "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
+                "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
+                "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
+                "size": s.size if hasattr(s, "size") else s.get("size", 0),
+            }
+            for s in raw_scenes
+        ]
+
+        pub_data = {
+            "content_id": content_id,
+            "author_uid": uid,
+            "title": title or "",
+            "synopsis": synopsis or "",
+            "status": "draft",
+            "is_published": False,
+            "is_registered": False,
+            "is_hidden": False,
+            "eval_score": 0,
+            "avg_rating": 0.0,
+            "rating_count": 0,
+            "play_count": 0,
+            "unique_user_count": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+        priv_data = {
+            "content_id": content_id,
+            "author_uid": uid,
+            "context_storage_url": context_url,
+            "events": events,
+            "characters": characters,
+            "extracted_characters": extracted_characters,
+            "scenes": scenes_meta,
+            "character_relationships": [],
+            "background": {},
+            "created_at": now,
+            "updated_at": now,
+        }
+        self._pub_ref(content_id).set(pub_data)
+        self._priv_ref(content_id).set(priv_data)
+        logger.info(f"Auto-saved extraction: {content_id} by {uid}")
+        return content_id
+
     def save_draft_content(
         self,
         author_uid: str,

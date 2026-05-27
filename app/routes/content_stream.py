@@ -68,6 +68,8 @@ async def extract_structure_stream(
 
     async def _run() -> None:
         from app.services.scene_event_extract_service import SceneEventExtractService
+        from app.services.content_service import ContentService
+        from app.services.rag_service import RagService
         svc = SceneEventExtractService()
         success = False
         try:
@@ -77,6 +79,24 @@ async def extract_structure_stream(
                 synopsis=body.synopsis or "",
                 progress_queue=progress_queue,
             )
+
+            # 추출 완료 후 자동 저장 (Firestore draft + GCS context)
+            content_svc = ContentService(db)
+            content_id = content_svc.auto_save_extraction(
+                uid=current_user.uid,
+                title=body.title or "",
+                synopsis=body.synopsis or "",
+                context=body.context,
+                extraction_result=result,
+            )
+
+            # 씬 청크 Supabase 인덱싱 (실패해도 결과는 반환)
+            try:
+                rag_svc = RagService(db)
+                await rag_svc.index_scene_chunks(content_id, result.get("scenes", []))
+            except Exception as ie:
+                logger.warning(f"Scene chunk indexing failed (non-fatal): {ie}")
+
             result["type"] = "result"
             success = True
 
