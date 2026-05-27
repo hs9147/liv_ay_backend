@@ -103,7 +103,8 @@ async def _ai_judge_match_rates(
     AI가 현재 상태와의 일치율(0.0-1.0)을 판단."""
     events_state = world_state.get("events", {})
     current_time = world_state.get("current_time", {})
-    current_place = world_state.get("current_place", "")
+    current_site = world_state.get("current_site", {})
+    current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
 
     eval_items = []
     for event in possible_events:

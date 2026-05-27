@@ -177,8 +177,10 @@ class StoryManager:
                 "day_of_week": "",
                 "time_period": iw.get("time_of_day", ""),
             },
-            "current_region": iw.get("region", ""),
-            "current_place": iw.get("place", ""),
+            "current_site": {
+                "region": iw.get("region", ""),
+                "place": iw.get("place", ""),
+            },
             "events": events_state,
             "active_event_ids": [intro_id] if intro_id else [],
             "finished_event_ids": [],
@@ -310,7 +312,7 @@ class StoryManager:
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
             "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
-            "current_place": "",
+            "current_site": {"region": "", "place": ""},
             "events": {},
             "active_event_ids": [],
             "finished_event_ids": [],
@@ -442,8 +444,16 @@ class StoryManager:
             elif isinstance(ct, str):
                 world_state["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
 
-        if state_changes.get("current_place"):
-            world_state["current_place"] = state_changes["current_place"]
+        cs = state_changes.get("current_site")
+        if isinstance(cs, dict):
+            site = world_state.setdefault("current_site", {})
+            if cs.get("region"):
+                site["region"] = cs["region"]
+            if cs.get("place"):
+                site["place"] = cs["place"]
+        elif state_changes.get("current_place"):
+            site = world_state.setdefault("current_site", {})
+            site["place"] = state_changes["current_place"]
 
         world_state["events"] = events_state
         world_state["active_event_ids"] = active_event_ids
@@ -458,10 +468,12 @@ class StoryManager:
                     ct = world_state.setdefault("current_time", {})
                     if effects.get("time_of_day"):
                         ct["time_period"] = effects["time_of_day"]
-                    if effects.get("region"):
-                        world_state["current_region"] = effects["region"]
-                    if effects.get("place"):
-                        world_state["current_place"] = effects["place"]
+                    if effects.get("region") or effects.get("place"):
+                        site = world_state.setdefault("current_site", {})
+                        if effects.get("region"):
+                            site["region"] = effects["region"]
+                        if effects.get("place"):
+                            site["place"] = effects["place"]
 
             unlocked = layer2.get("unlocked_characters", [])
             possible_event_ids = self.compute_possible_events(

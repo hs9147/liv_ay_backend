@@ -101,7 +101,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "evt_001": {"stage_delta": 1}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
-    "current_place": "현재 장소"
+    "current_site": {"region": "현재 지역", "place": "현재 장소"}
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
   "ai_understood": "AI가 이해한 유저 행동 요약"
@@ -378,9 +378,10 @@ class ContextBuilder:
         else:
             time_str = str(ct) if ct else "미설정"
 
-        current_region = world_state.get("current_region", "")
-        current_place = world_state.get("current_place", "")
-        location_str = " ".join(filter(None, [current_region, current_place])) or current_place or "미설정"
+        current_site = world_state.get("current_site", {})
+        current_region = current_site.get("region", "") if isinstance(current_site, dict) else ""
+        current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
+        location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
         char_text = ""
         if char_states:

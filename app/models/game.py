@@ -74,7 +74,7 @@ class Layer2State(BaseModel):
     # 세계 상태
     world_state: dict = Field(default_factory=lambda: {
         "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
-        "current_place": "",
+        "current_site": {"region": "", "place": ""},
         "events": {},
         "active_event_ids": [],
         "finished_event_ids": [],
