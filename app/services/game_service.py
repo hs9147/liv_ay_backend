@@ -168,7 +168,8 @@ class GameService:
         char_states = self.story_manager.init_char_states(
             characters, priv_data.get("character_relationships", [])
         )
-        world_state = self.story_manager.init_world_state(events)
+        intro_world = events[0].get("world_state") if events else None
+        world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
         session_doc = {
             "session_id": session_id,

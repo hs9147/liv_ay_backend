@@ -87,19 +87,30 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   stat 값: joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
 - character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}]
   relation 값: affection|hostility|trust|fear
+- world_state: 사건 시작 시점의 세계 상태 (없으면 빈 문자열)
+  - era: 시대 (예: 중세, 근대, 현대, 미래 / 없으면 빈 문자열)
+  - period: 연대/세기 (예: 14세기, 1900년대 / 없으면 빈 문자열)
+  - date: 일자/계절 (예: 봄, 3월 15일 / 없으면 빈 문자열)
+  - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
+  - region: 주요 지역 (없으면 빈 문자열)
+  - place: 주요 장소 (없으면 빈 문자열)
+- completion_effects: 이 사건 진행단계 변화 시 자동 적용할 세계 상태 변화 (없으면 null)
+  - time_of_day: 새로운 시간대 (변화 없으면 null)
+  - region: 새로운 지역 (변화 없으면 null)
+  - place: 새로운 장소 (변화 없으면 null)
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}]}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "completion_effects": {"time_of_day": string|null, "region": string|null, "place": string|null}|null}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
 추가 필드:
 - compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
 
-CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보를 추출하는 AI입니다.
+CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보와 첫 등장 상태를 추출하는 AI입니다.
 
-주어진 씬 원문에서 해당 캐릭터의 고정 정보만 추출합니다.
+주어진 씬 원문(최대 3개)에서 해당 캐릭터의 정보만 추출합니다.
 
 규칙:
 - 명시된 정보만 기재한다. 추론하지 않는다.
@@ -107,10 +118,14 @@ CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 
 - gender: "male" | "female" | "unknown"
 - age: 정수 또는 null (연령대만 언급된 경우 null)
 - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" | null
+- initial_outfit: 첫 등장 씬의 의상/복장 (명시된 경우만, 없으면 null)
+- initial_hair: 첫 등장 씬의 헤어스타일 (명시된 경우만, 없으면 null)
+- initial_region: 첫 등장 씬의 지역 (명시된 경우만, 없으면 null)
+- initial_place: 첫 등장 씬의 장소 (명시된 경우만, 없으면 null)
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string}"""
+{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "initial_outfit": string|null, "initial_hair": string|null, "initial_region": string|null, "initial_place": string|null}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -486,6 +501,13 @@ class SceneEventExtractService:
         if not isinstance(focc, dict):
             focc = {}
 
+        ws = data.get("world_state") or {}
+        if not isinstance(ws, dict):
+            ws = {}
+        ce = data.get("completion_effects") or {}
+        if not isinstance(ce, dict):
+            ce = {}
+
         return {
             "event_id": event_id,
             "name": str(data.get("name") or f"사건 {event_id}")[:20],
@@ -505,6 +527,21 @@ class SceneEventExtractService:
             "character_states": list(data.get("character_states") or []),
             "character_relations": list(data.get("character_relations") or []),
             "character_actions": {},
+            "world_state": {
+                "era": str(ws.get("era") or ""),
+                "period": str(ws.get("period") or ""),
+                "date": str(ws.get("date") or ""),
+                "time_of_day": str(ws.get("time_of_day") or ""),
+                "region": str(ws.get("region") or ""),
+                "place": str(ws.get("place") or ""),
+            },
+            "completion_effects": {
+                k: v for k, v in {
+                    "time_of_day": ce.get("time_of_day") or None,
+                    "region": ce.get("region") or None,
+                    "place": ce.get("place") or None,
+                }.items() if v
+            },
         }
 
     async def _compress_event(
@@ -601,6 +638,8 @@ class SceneEventExtractService:
                     for name in _collect_characters_for_event(e, scenes)
                     if (acts := char_actions_map.get(name))
                 },
+                world_state=e.get("world_state") or {},
+                completion_effects=e.get("completion_effects") or {},
             ))
 
         # 캐릭터별 등장 씬 수집 (Phase 2 characters 필드 기반 정확 매칭)

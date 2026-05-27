@@ -330,6 +330,8 @@ class ContentService:
                     "character_states": e.get("character_states", []),
                     "character_relations": e.get("character_relations", []),
                 },
+                "world_state": e.get("world_state") or {},
+                "completion_effects": e.get("completion_effects") or {},
             }
 
         raw_events = extraction_result.get("events", [])
@@ -363,9 +365,9 @@ class ContentService:
                     "atmosphere": s.get("atmosphere", ""),
                     "speech_style": s.get("speech_style", ""),
                     "talent": s.get("talent", ""),
-                    "secret": "",
-                    "hidden": "",
-                    "forbidden": "",
+                    "secret": s.get("secret", ""),
+                    "hidden": s.get("hidden", ""),
+                    "forbidden": s.get("forbidden", ""),
                     "race": "human",
                     "required_appearance": False,
                     "is_playable": True,
@@ -380,6 +382,12 @@ class ContentService:
                     "desires": b.get("desires", ""),
                     "abilities": b.get("abilities", ""),
                     "trauma": b.get("trauma", ""),
+                },
+                "initial_state": {
+                    "outfit": s.get("initial_outfit") or "",
+                    "hair": s.get("initial_hair") or "",
+                    "region": s.get("initial_region") or "",
+                    "place": s.get("initial_place") or "",
                 },
                 "relationships": {},
                 "is_protagonist": False,

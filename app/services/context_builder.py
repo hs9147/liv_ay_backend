@@ -340,15 +340,19 @@ class ContextBuilder:
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
+            era = ct.get("era", "")
+            period = ct.get("period", "")
             year = ct.get("year", "")
             date = ct.get("date", "")
             dow = ct.get("day_of_week", "")
             tp = ct.get("time_period", "")
-            time_str = " ".join(filter(None, [year, date, dow, tp])) or "미설정"
+            time_str = " ".join(filter(None, [era, period, year, date, dow, tp])) or "미설정"
         else:
             time_str = str(ct) if ct else "미설정"
 
+        current_region = world_state.get("current_region", "")
         current_place = world_state.get("current_place", "")
+        location_str = " ".join(filter(None, [current_region, current_place])) or current_place or "미설정"
 
         char_text = ""
         if char_states:
@@ -457,7 +461,7 @@ class ContextBuilder:
 
         state_text = f"""
 [현재 상태]
-- 시간: {time_str} | 위치: {current_place}
+- 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
 {memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
 {char_text}

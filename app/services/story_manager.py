@@ -111,14 +111,21 @@ class StoryManager:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
             name = static.get("name") or char.get("character_id", "unknown")
+            init = char.get("initial_state") or {}
             char_states[name] = {
                 # 동적 행동 (게임 중 AI가 생성/갱신)
                 "goals": "",
                 "plans": "",
                 "tasks": "",
-                # 변경정보
-                "location": {"region": "", "place": ""},
-                "appearance": {"outfit": "", "hair": ""},
+                # 변경정보 — initial_state 추출값이 있으면 사용, 없으면 기본값
+                "location": {
+                    "region": init.get("region") or "",
+                    "place": init.get("place") or "",
+                },
+                "appearance": {
+                    "outfit": init.get("outfit") or "",
+                    "hair": init.get("hair") or "",
+                },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "mental": {"평온": 50, "이성": 100, "의지": 100},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
@@ -144,8 +151,11 @@ class StoryManager:
 
         return char_states
 
-    def init_world_state(self, events: list[dict]) -> dict:
-        """사건 목록을 기반으로 월드 상태 초기화. 도입부(첫 번째 사건)는 stage 1로 즉시 활성화."""
+    def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
+        """사건 목록을 기반으로 월드 상태 초기화. 도입부(첫 번째 사건)는 stage 1로 즉시 활성화.
+
+        initial_world: evt_001의 world_state (era/period/date/time_of_day/region/place)를 초기값으로 사용.
+        """
         intro_id = events[0]["event_id"] if events else None
         events_state = {
             e["event_id"]: {
@@ -157,9 +167,18 @@ class StoryManager:
             }
             for e in events
         }
+        iw = initial_world or {}
         return {
-            "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
-            "current_place": "",
+            "current_time": {
+                "era": iw.get("era", ""),
+                "period": iw.get("period", ""),
+                "year": "",
+                "date": iw.get("date", ""),
+                "day_of_week": "",
+                "time_period": iw.get("time_of_day", ""),
+            },
+            "current_region": iw.get("region", ""),
+            "current_place": iw.get("place", ""),
             "events": events_state,
             "active_event_ids": [intro_id] if intro_id else [],
             "finished_event_ids": [],
@@ -420,8 +439,20 @@ class StoryManager:
         world_state["active_event_ids"] = active_event_ids
         world_state["finished_event_ids"] = finished_event_ids
 
-        # 단계 변경이 있었으면 possible_event_ids를 서버 사이드로 재계산
+        # 단계 변경이 있었으면 completion_effects 적용 후 possible_event_ids 재계산
         if stage_advances and events is not None:
+            event_map = {e.get("event_id", ""): e for e in events}
+            for adv_event_id, _prev, _new in stage_advances:
+                effects = (event_map.get(adv_event_id) or {}).get("completion_effects") or {}
+                if effects:
+                    ct = world_state.setdefault("current_time", {})
+                    if effects.get("time_of_day"):
+                        ct["time_period"] = effects["time_of_day"]
+                    if effects.get("region"):
+                        world_state["current_region"] = effects["region"]
+                    if effects.get("place"):
+                        world_state["current_place"] = effects["place"]
+
             unlocked = layer2.get("unlocked_characters", [])
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, unlocked
