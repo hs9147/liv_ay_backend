@@ -2,13 +2,11 @@
 RAG (Retrieval-Augmented Generation) 서비스
 - 사건(event)을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 저장
 - 벡터 저장: Supabase (pgvector)
-- 검색: 가능한 사건 목록 기반 AI 일치율 가중치 (pgvector 코사인 검색 대체)
+- 검색: 가능한 사건 목록 기반 가중치 (서버 사이드 조건 통과 기준)
 - 임베딩: Vertex AI text-multilingual-embedding-002
 """
 import asyncio
-import json
 import logging
-import re
 from functools import partial
 from google.cloud.firestore import Client
 
@@ -94,75 +92,6 @@ def _build_chunks(priv_data: dict) -> list[dict]:
     return chunks
 
 
-async def _ai_judge_match_rates(
-    possible_events: list[dict],
-    world_state: dict,
-    char_states: dict,
-) -> dict[str, float]:
-    """가능한 사건의 event_results/character_locations/current_time 조건에 대해
-    AI가 현재 상태와의 일치율(0.0-1.0)을 판단."""
-    events_state = world_state.get("events", {})
-    current_time = world_state.get("current_time", {})
-    current_site = world_state.get("current_site", {}) if isinstance(world_state.get("current_site"), dict) else {}
-
-    eval_items = []
-    for event in possible_events:
-        triggers = event.get("triggers", {})
-        conditions: dict = {}
-        if triggers.get("event_results"):
-            conditions["event_results"] = triggers["event_results"]
-        if triggers.get("character_locations"):
-            conditions["character_locations"] = triggers["character_locations"]
-        if triggers.get("current_time"):
-            conditions["required_time"] = triggers["current_time"]
-        if conditions:
-            eval_items.append({"event_id": event["event_id"], "conditions": conditions})
-
-    if not eval_items:
-        return {e["event_id"]: 1.0 for e in possible_events}
-
-    event_results_ctx = {}
-    for eid, ev_state in events_state.items():
-        summaries = ev_state.get("stage_summaries", [])
-        if summaries or ev_state.get("stage", 0) > 0:
-            event_results_ctx[eid] = {
-                "stage": ev_state.get("stage", 0),
-                "last_summary": summaries[-1][:200] if summaries else "",
-            }
-
-    system = (
-        "당신은 게임 엔진입니다. 사건 발생조건과 현재 게임 상태를 비교하여 "
-        "일치율을 0.0-1.0으로 판단합니다. "
-        "조건이 없으면 1.0, 완전 불일치면 0.0, 부분 일치는 중간값. "
-        "반드시 JSON만 반환하세요."
-    )
-    char_locations = {
-        name: s.get("location", {})
-        for name, s in char_states.items()
-        if s.get("location")
-    }
-    user = (
-        f"현재 상태:\n"
-        f"- 시간: {current_time}\n"
-        f"- 현재 위치: {current_site}\n"
-        f"- 캐릭터 위치: {char_locations}\n"
-        f"- 사건 진행 결과: {event_results_ctx}\n\n"
-        f"판단할 사건 목록:\n{eval_items}\n\n"
-        f'JSON 응답 형식: {{"evt_001": 0.8, "evt_002": 0.3}}'
-    )
-
-    try:
-        from app.services.vertex_ai_service import VertexAIService
-        ai = VertexAIService()
-        raw = await ai.generate_summary(system + "\n\n" + user)
-        m = re.search(r'\{[^{}]+\}', raw, re.DOTALL)
-        if m:
-            rates = json.loads(m.group())
-            return {k: max(0.0, min(1.0, float(v))) for k, v in rates.items()}
-    except Exception as e:
-        logger.warning(f"AI match rate judgment failed: {e}")
-
-    return {e["event_id"]: 1.0 for e in possible_events}
 
 
 # ── 서비스 ────────────────────────────────────────────────────
@@ -340,7 +269,7 @@ class RagService:
                 })
                 accumulated += weight
 
-        # 2. 가능한 사건: AI 일치율 판단
+        # 2. 가능한 사건: 서버 사이드 통과 기준 weight=1.0
         if not possible_event_ids or accumulated >= 1.0:
             return result
 
@@ -348,27 +277,12 @@ class RagService:
         if not possible_events:
             return result
 
-        needs_ai = any(
-            e.get("triggers", {}).get("event_results")
-            or e.get("triggers", {}).get("character_locations")
-            or e.get("triggers", {}).get("current_time")
-            for e in possible_events
-        )
-
-        if needs_ai:
-            match_rates = await _ai_judge_match_rates(possible_events, world_state, char_states)
-        else:
-            match_rates = {e["event_id"]: 1.0 for e in possible_events}
-
         for event in possible_events:
             eid = event["event_id"]
-            rate = match_rates.get(eid, 0.0)
-            if rate < 0.2:
-                continue
             remaining = 1.0 - accumulated
             if remaining <= 0:
                 break
-            weight = min(rate, remaining)
+            weight = min(1.0, remaining)
             result.append({
                 "event_id": eid,
                 "type": "event",

@@ -195,7 +195,7 @@ class StoryManager:
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
         체크 대상: event_stages, character_states, character_relations,
                   required_characters, forbidden_characters
-        체크 제외(AI 판단): event_results, character_locations, current_time
+        미사용: event_results, character_locations, current_time (서버 사이드 미지원)
         정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
         """
         events_state = world_state.get("events", {})
