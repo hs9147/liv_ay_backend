@@ -121,12 +121,15 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - event_stages: 다른 사건이 특정 진행단계에 있어야 발생 [{event_id, event_name, stage}]
   - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
   - 독립 발생 사건은 빈 객체 {}
-- character_actions: 캐릭터 행동정보 (목적·계획·할일 제외)
-  - 추출 항목: background, values, restrictions, desires, abilities, trauma
+- character_actions: 캐릭터 행동정보 및 비밀 (목적·계획·할일 제외)
+  - 행동정보: background, values, restrictions, desires, abilities, trauma
+  - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
+  - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
+  - forbidden: 절대 금지 행동 (없으면 빈 문자열)
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string}}}"""
+{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}}"""
 
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
@@ -562,6 +565,9 @@ class SceneEventExtractService:
         deps = data.get("event_dependencies") or {}
         char_actions_map: dict[str, dict] = data.get("character_actions") or {}
 
+        _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
+        _SECRET_KEYS = {"secret", "hidden", "forbidden"}
+
         # 사건 모델 구성
         events: list[SceneExtractedEvent] = []
         for e in events_raw:
@@ -591,7 +597,7 @@ class SceneEventExtractService:
                 character_states=e.get("character_states") or [],
                 character_relations=e.get("character_relations") or [],
                 character_actions={
-                    name: acts
+                    name: {k: v for k, v in acts.items() if k in _BEHAVIORAL_KEYS}
                     for name in _collect_characters_for_event(e, scenes)
                     if (acts := char_actions_map.get(name))
                 },
@@ -627,6 +633,13 @@ class SceneEventExtractService:
         ])
         char_static_map = dict(zip(all_names, static_infos))
 
+        # secret/hidden/forbidden을 2차 추출에서 static으로 병합
+        for name in all_names:
+            acts = char_actions_map.get(name) or {}
+            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS}
+            if secrets:
+                char_static_map.setdefault(name, {}).update(secrets)
+
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
             characters.append(SceneExtractedCharacter(
@@ -636,7 +649,7 @@ class SceneEventExtractService:
                 behavioral={
                     k: v
                     for k, v in (char_actions_map.get(name) or {}).items()
-                    if k in {"background", "values", "restrictions", "desires", "abilities", "trauma"}
+                    if k in _BEHAVIORAL_KEYS
                 },
             ))
 
