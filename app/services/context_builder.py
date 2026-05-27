@@ -490,37 +490,3 @@ class ContextBuilder:
 """
         return system, f'선택지: "{choice.get("text", "")}"'
 
-    def build_chat_prompt(
-        self,
-        character: dict,
-        context: str,
-        message: str,
-        layer2_state: dict,
-    ) -> tuple[str, str]:
-        static = character.get("static") or {}
-        behavioral = character.get("behavioral") or {}
-        forbidden = static.get("forbidden") or ""
-        forbidden_line = f"- 절대금지: {forbidden}" if forbidden else ""
-        values = behavioral.get("values") or ""
-        appearance = static.get("appearance") or ""
-        joy = 50
-        anger = 0
-        mood_str = f"희={joy}/노={anger}"
-
-        system = f"""당신은 {static.get('name')}입니다.
-성격과 말투를 유지하며 유저와 대화하세요.
-
-[캐릭터 설정]
-- 성격: {static.get('personality', '')}
-- 말투: {static.get('speech_style', '')}
-- 가치관: {values}
-- 외모: {appearance}
-- 기분: {mood_str}
-{forbidden_line}
-
-[세계관]
-{context[:500]}
-
-반드시 JSON으로 응답: {{"reply": "대사", "mood": "감정상태"}}
-"""
-        return system, message

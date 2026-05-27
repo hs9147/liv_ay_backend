@@ -17,7 +17,7 @@ import logging
 from google.cloud.firestore import Client, Increment
 
 from app.models.game import (
-    GameStartRequest, GameNextRequest, GameChatRequest,
+    GameStartRequest, GameNextRequest,
     HintRequest, EndGameRequest,
     GameScene, Layer2State, SceneStatus,
     GameSession, PlayerAction, SessionType,
@@ -147,8 +147,7 @@ class GameService:
                 "slot": session_data["slot"],
                 "is_new": False,
                 "first_scene": session_data.get("current_scene"),
-                "unlocked_characters": layer2_resume.get("unlocked_characters", []),
-                "debug": {
+                    "debug": {
                     "world_state": layer2_resume.get("world_state", {}),
                     "char_states": layer2_resume.get("char_states", {}),
                 },
@@ -183,7 +182,6 @@ class GameService:
             "slot": req.slot,
             "current_scene": {"status": SceneStatus.PROCESSING.value},
             "layer2_state": {
-                "unlocked_characters": [],
                 "choices_history": [],
                 "turn_count": 0,
                 "session_started_at": now,
@@ -219,7 +217,6 @@ class GameService:
             "slot": req.slot,
             "is_new": True,
             "first_scene": first_scene,
-            "unlocked_characters": layer2_after.get("unlocked_characters", []),
             "debug": {
                 "world_state": layer2_after.get("world_state", {}),
                 "char_states": layer2_after.get("char_states", {}),
@@ -378,11 +375,7 @@ class GameService:
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(
-                layer2.get("unlocked_characters", []),
-                stage_advances,
-                _resolved.custom_text,
-            )
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
             debug_world = layer2.get("world_state", {})
@@ -392,7 +385,6 @@ class GameService:
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
-                "unlocked_characters": layer2.get("unlocked_characters", []),
                 "bgm_hint": bgm_hint,
                 "sfx_hints": sfx_hints,
                 "tts_configs": tts_configs,
@@ -422,36 +414,6 @@ class GameService:
             })
             raise
 
-    # ── 1:1 캐릭터 체팅 ────────────────────────────────────────────
-    async def chat_with_character(
-        self, uid: str, content_id: str, character_id: str, req: GameChatRequest
-    ) -> dict:
-        session_ref = self._session_ref(uid, content_id)
-        session_data = session_ref.get().to_dict() or {}
-        unlocked = session_data.get("layer2_state", {}).get("unlocked_characters", [])
-        if character_id not in unlocked:
-            raise PermissionError("Character not unlocked yet")
-
-        _, priv_data = self._load_content(content_id)
-        character = next(
-            (c for c in priv_data.get("characters", []) if c["character_id"] == character_id),
-            None,
-        )
-        if not character:
-            raise ValueError("Character not found")
-
-        system_prompt, user_msg = self.context_builder.build_chat_prompt(
-            character=character,
-            context=priv_data.get("context", ""),
-            message=req.message,
-            layer2_state=session_data.get("layer2_state", {}),
-        )
-        result = await self.ai_service.generate_chat_reply(system_prompt, user_msg)
-        return {
-            "character_id": character_id,
-            "reply": result.get("reply", ""),
-            "character_mood": result.get("mood", "neutral"),
-        }
 
     # ── 힌트 (1코인) ────────────────────────────────────────────
     async def request_hint(self, uid: str, req: HintRequest) -> dict:
@@ -667,13 +629,10 @@ class GameService:
 
     def _compute_sfx_hints(
         self,
-        unlocked_characters: list,
         stage_advances: list,
         custom_text: str | None,
     ) -> list[str]:
         hints = []
-        if unlocked_characters:
-            hints.append("appear")
         for _, _, curr_stage in stage_advances:
             if curr_stage == 6:
                 hints.append("success")
