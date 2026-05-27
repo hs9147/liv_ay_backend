@@ -780,7 +780,6 @@ class GameService:
                     chunk["text"] = context_text[off:off + sz]
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
-            context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),

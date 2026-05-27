@@ -113,7 +113,6 @@ class ContextBuilder:
 
     def build_game_prompt(
         self,
-        context: str,
         characters: list[dict],
         background: dict,
         is_adult: bool,
@@ -130,7 +129,7 @@ class ContextBuilder:
         active_event_ids = set(world_state.get("active_event_ids", []))
         char_states = layer2_state.get("char_states", {})
         system = self._build_system(
-            context, characters, background, is_adult,
+            characters, background, is_adult,
             character_relationships or [], events or [],
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
@@ -146,7 +145,6 @@ class ContextBuilder:
 
     def _build_system(
         self,
-        context: str,
         characters: list[dict],
         background: dict,
         is_adult: bool,
@@ -159,13 +157,11 @@ class ContextBuilder:
         game_rules: str = "",
     ) -> str:
         if rag_chunks is not None:
-            world_text = context
             retrieved_event_ids = {c.get("event_id") or c.get("id") for c in rag_chunks if c.get("event_id") or c.get("id")}
             # 진행 중인 사건(active)은 RAG 필터와 무관하게 항상 포함
             must_include = (active_event_ids or set()) | retrieved_event_ids
             events_to_use = [e for e in events if e.get("event_id") in must_include] or events
         else:
-            world_text = context
             events_to_use = events
 
         char_descriptions = []
@@ -307,9 +303,6 @@ class ContextBuilder:
 
         return f"""{SYSTEM_PROMPT}
 {rules_section}
-[세계관 설정]
-{world_text}
-
 [배경]
 시대: {bg.get('era')} | 시간대: {bg.get('time_of_day')} | 특이점: {bg.get('special')}
 {bg.get('description', '')}
