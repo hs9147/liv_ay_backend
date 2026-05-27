@@ -23,18 +23,6 @@ class EventStage(IntEnum):
     종료 = 6
 
 
-class Era(str, Enum):
-    ANCIENT = "ancient"
-    MEDIEVAL = "medieval"
-    MODERN = "modern"
-    CONTEMPORARY = "contemporary"
-    NEAR_FUTURE = "near_future"
-    FUTURE = "future"
-    ERA_80S = "80s"
-    ERA_90S = "90s"
-    CHINA_THREE_KINGDOMS = "china_three_kingdoms"
-    KOREA_THREE_KINGDOMS = "korea_three_kingdoms"
-
 
 class TimeOfDay(str, Enum):
     DAWN = "dawn"
@@ -301,7 +289,7 @@ class Event(BaseModel):
 # ── 배경 ─────────────────────────────────────────────────────────
 
 class Background(BaseModel):
-    era: Era
+    era: str
     time_of_day: TimeOfDay
     special: SpecialSetting = SpecialSetting.NONE
     description: str
@@ -389,7 +377,7 @@ class CharacterCreateRequest(BaseModel):
 
 
 class BackgroundCreateRequest(BaseModel):
-    era: Era
+    era: str
     time_of_day: TimeOfDay
     special: SpecialSetting = SpecialSetting.NONE
     description: str
