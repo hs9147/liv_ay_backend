@@ -91,8 +91,9 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
         "relationship_delta": {
           "주인공이름": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
-        "purpose": null,
-        "values": null,
+        "goals": null,
+        "plans": null,
+        "tasks": null,
         "reveal_secret": null
       }
     },
@@ -395,8 +396,9 @@ class ContextBuilder:
                 if app_parts:
                     char_text += f", 외관=({', '.join(app_parts)})"
                 char_text += f", 관계=({rel_str})"
-                if s.get("purpose"):
-                    char_text += f", 목적={s['purpose']}"
+                for key, label in [("goals", "목적"), ("plans", "계획"), ("tasks", "할일")]:
+                    if s.get(key):
+                        char_text += f", {label}={s[key]}"
 
         event_text = ""
         events_state = world_state.get("events", {})

@@ -112,8 +112,11 @@ class StoryManager:
             behavioral = char.get("behavioral") or {}
             name = static.get("name") or char.get("character_id", "unknown")
             char_states[name] = {
-                "purpose": behavioral.get("goals") or behavioral.get("purpose") or "",
-                "values": behavioral.get("values") or "",
+                # 동적 행동 (게임 중 AI가 생성/갱신)
+                "goals": "",
+                "plans": "",
+                "tasks": "",
+                # 변경정보
                 "location": {"region": "", "place": ""},
                 "appearance": {"outfit": "", "hair": ""},
                 "emotion": {k: 50 for k in EMOTION_KEYS},
@@ -349,10 +352,9 @@ class StoryManager:
                     rels[other_name] = current
                 state["relationships"] = rels
 
-            if changes.get("purpose"):
-                state["purpose"] = changes["purpose"]
-            if changes.get("values"):
-                state["values"] = changes["values"]
+            for key in ("goals", "plans", "tasks"):
+                if changes.get(key):
+                    state[key] = changes[key]
             if changes.get("reveal_secret"):
                 secret = changes["reveal_secret"]
                 if secret not in state["revealed_secrets"]:
