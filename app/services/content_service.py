@@ -371,7 +371,7 @@ class ContentService:
                     "is_playable": True,
                 },
                 "behavioral": {
-                    "background": b.get("background") or s.get("background", ""),
+                    "background": b.get("background", ""),
                     "goals": "",
                     "plans": "",
                     "tasks": "",

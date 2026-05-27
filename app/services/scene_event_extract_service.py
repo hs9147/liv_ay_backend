@@ -110,7 +110,7 @@ CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string}"""
+{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -629,13 +629,12 @@ class SceneEventExtractService:
 
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
-            char_data = char_static_map.get(name) or {}
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=sorted(char_titles.get(name) or []),
-                static=char_data,
+                static=char_static_map.get(name) or {},
                 behavioral={
-                    k: char_data.get(k) or v
+                    k: v
                     for k, v in (char_actions_map.get(name) or {}).items()
                     if k in {"background", "values", "restrictions", "desires", "abilities", "trauma"}
                 },
