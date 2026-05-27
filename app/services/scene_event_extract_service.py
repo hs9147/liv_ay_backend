@@ -359,7 +359,8 @@ class SceneEventExtractService:
                 scene_event_map[sid] = current_event_id
             else:
                 # 동일 사건 판단
-                is_same = await self._judge_same_event(accumulated_summary, summary)
+                prev_event_summary = finished_events[-1]["summary"] if finished_events else ""
+                is_same = await self._judge_same_event(accumulated_summary, summary, prev_event_summary)
 
                 if is_same:
                     accumulated_summary += "\n" + summary
@@ -407,12 +408,14 @@ class SceneEventExtractService:
 
         return finished_events, scene_event_map
 
-    async def _judge_same_event(self, accumulated: str, new_summary: str) -> bool:
+    async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> bool:
         """누적 요약과 새 씬 요약을 비교해 동일 사건 여부를 반환."""
         if not accumulated:
             return False
+        prev_section = f"[직전 완성 사건 요약]\n{prev_event_summary}\n\n" if prev_event_summary else ""
         user = (
-            f"[누적 사건 요약]\n{accumulated}\n\n"
+            f"{prev_section}"
+            f"[현재 누적 사건 요약]\n{accumulated}\n\n"
             f"[새 Scene 요약]\n{new_summary}"
         )
         try:
