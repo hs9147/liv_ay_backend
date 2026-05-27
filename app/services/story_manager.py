@@ -461,16 +461,17 @@ class StoryManager:
                     active_event_ids.append(event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
-        # ── 사건 단계 진행: priority 최소, 동률 시 현재 충족 조건 수 많은 사건 진행 ──
+        # ── 사건 단계 진행: priority → 조건 수 → 활성화 순서 기준 primary 선정 ──
         stage_inc = estimated_change / 100.0
         primary_id = min(
-            active_event_ids,
-            key=lambda eid: (
-                (event_map.get(eid) or {}).get("priority", 1),
-                -_trigger_condition_count((event_map.get(eid) or {}).get("triggers", {})),
+            enumerate(active_event_ids),
+            key=lambda idx_eid: (
+                (event_map.get(idx_eid[1]) or {}).get("priority", 1),
+                -_trigger_condition_count((event_map.get(idx_eid[1]) or {}).get("triggers", {})),
+                idx_eid[0],  # 활성화 순서 (먼저 activate된 사건 우선)
             ),
-            default=None,
-        )
+            default=(0, None),
+        )[1]
         if primary_id is not None:
             ev = events_state.get(primary_id)
             if ev is not None:
