@@ -383,7 +383,6 @@ class ContentPrivate(BaseModel):
 class CharacterCreateRequest(BaseModel):
     static: CharacterStatic
     behavioral: CharacterBehavioral = Field(default_factory=CharacterBehavioral)
-    dynamic: CharacterDynamic = Field(default_factory=CharacterDynamic)
     relationships: dict = Field(default_factory=dict)
     is_protagonist: bool = False
 
