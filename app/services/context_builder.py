@@ -164,8 +164,19 @@ class ContextBuilder:
         else:
             events_to_use = events
 
+        # 현재 사건(events_to_use) 관련 캐릭터만 포함; 주인공은 항상 포함
+        relevant_names: set[str] = set()
+        for e in events_to_use:
+            relevant_names.update(e.get("required_characters") or [])
+            relevant_names.update((e.get("character_actions") or {}).keys())
+        chars_to_show = [
+            c for c in characters
+            if c.get("is_protagonist")
+            or ((c.get("static") or c.get("external", {})).get("name", "") in relevant_names)
+        ] or characters  # 결과 없으면 전원 fallback
+
         char_descriptions = []
-        for char in characters:
+        for char in chars_to_show:
             static = char.get("static") or char.get("external", {})
             behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
