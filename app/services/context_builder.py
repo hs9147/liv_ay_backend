@@ -127,8 +127,6 @@ class ContextBuilder:
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
-        char_states = layer2_state.get("char_states", {})
-
         chars_to_show = self._resolve_active_characters(
             characters, events or [], active_event_ids, scenes_meta
         )
@@ -138,7 +136,6 @@ class ContextBuilder:
             rag_chunks=rag_chunks,
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
-            char_states=char_states,
             game_rules=game_rules,
         )
         user_msg = self._build_user_message(
@@ -183,7 +180,6 @@ class ContextBuilder:
         rag_chunks: list[dict] | None = None,
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
-        char_states: dict | None = None,
         game_rules: str = "",
     ) -> str:
         if rag_chunks is not None:
@@ -198,10 +194,6 @@ class ContextBuilder:
             static = char.get("static") or {}
             behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
-
-            # 현재 변경정보: char_states에서 현재 외관 읽기
-            cur = (char_states or {}).get(name, {})
-            cur_appearance = cur.get("appearance", {})
 
             # ── 고정정보 ───────────────────────────────────────────────────
             lines = [f"\n[캐릭터: {name} / ID: {char.get('character_id')}]"]
@@ -227,12 +219,6 @@ class ContextBuilder:
             ] if p]
             if app_parts:
                 lines.append(f"- [고정] 외모: {' | '.join(app_parts)}")
-
-            # ── 변경정보 — 현재 외관 (게임 중 변함) ────────────────────────
-            cur_outfit = cur_appearance.get("outfit", "")
-            cur_hair = cur_appearance.get("hair", "")
-            if cur_outfit or cur_hair:
-                lines.append(f"- [현재] 헤어:{cur_hair} | 의상:{cur_outfit}")
 
             # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
             if behavioral.get("background"):
