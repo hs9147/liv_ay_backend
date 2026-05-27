@@ -217,9 +217,9 @@ class GameService:
             "slot": req.slot,
             "is_new": True,
             "first_scene": first_scene,
+            "char_states": layer2_after.get("char_states", {}),
             "debug": {
                 "world_state": layer2_after.get("world_state", {}),
-                "char_states": layer2_after.get("char_states", {}),
             },
         }
 
@@ -385,15 +385,12 @@ class GameService:
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
+                "char_states": layer2.get("char_states", {}),
                 "bgm_hint": bgm_hint,
                 "sfx_hints": sfx_hints,
                 "tts_configs": tts_configs,
                 "debug": {
                     "world_state": debug_world,
-                    "char_states": layer2.get("char_states", {}),
-                    "bgm_hint": bgm_hint,
-                    "sfx_hints": sfx_hints,
-                    "tts_configs": tts_configs,
                 },
             }
 
