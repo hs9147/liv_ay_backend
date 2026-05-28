@@ -32,7 +32,7 @@ def _calc_event_stage(scene_idx: int, total: int, stage_range: list[str]) -> flo
 MAX_ACCUMULATED = 1500
 COMPRESSED_LEN = 500
 SAME_EVENT_THRESHOLD = 0.6
-MAX_PARALLEL = 8  # 동시 AI 호출 제한
+MAX_PARALLEL = 3  # 동시 AI 호출 제한
 
 # ── 프롬프트 ────────────────────────────────────────────────────
 
