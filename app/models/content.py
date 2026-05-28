@@ -545,16 +545,16 @@ class ContentSummary(BaseModel):
     title: str
     synopsis: str
     status: ContentStatus = ContentStatus.SAVED
-    thumbnail_url: Optional[str]
-    eval_score: int
-    avg_rating: float
-    rating_count: int
-    is_adult: bool
-    is_featured: bool
-    is_trending: bool
-    play_count: int
-    max_players: int
-    created_at: Optional[datetime]
+    thumbnail_url: Optional[str] = None
+    eval_score: int = 0
+    avg_rating: float = 0.0
+    rating_count: int = 0
+    is_adult: bool = False
+    is_featured: bool = False
+    is_trending: bool = False
+    play_count: int = 0
+    max_players: int = 1
+    created_at: Optional[datetime] = None
 
 
 class ContentDetail(BaseModel):
