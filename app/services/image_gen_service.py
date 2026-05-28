@@ -93,6 +93,7 @@ class ImageGenService:
             gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
 
             try:
+                self._expire_previous_in_use(uid, "character", content_id, character_id or "")
                 await self._save_media_metadata(
                     uid=uid,
                     media_type="character",
@@ -100,8 +101,8 @@ class ImageGenService:
                     scene_id="",
                     content_id=content_id,
                     context_path="",
-                    expires_hours=365 * 24,
                     character_id=character_id or "",
+                    in_use=True,
                 )
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
@@ -170,6 +171,7 @@ class ImageGenService:
             self.db.collection("contents_private").document(content_id).update({"thumbnail_url": gs_url})
 
             try:
+                self._expire_previous_in_use(uid, "cover", content_id)
                 await self._save_media_metadata(
                     uid=uid,
                     media_type="cover",
@@ -177,7 +179,7 @@ class ImageGenService:
                     scene_id="",
                     content_id=content_id,
                     context_path="",
-                    expires_hours=365 * 24,
+                    in_use=True,
                 )
             except Exception as _me:
                 logger.warning(f"Failed to save cover image to media library: {_me}")
@@ -416,7 +418,9 @@ class ImageGenService:
         context_path: str,
         expires_hours: int = 24,
         character_id: str = "",
+        in_use: bool = False,
     ) -> str:
+        """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료."""
         media_id = uuid.uuid4().hex
         now = _now()
         self.db.collection("media_library").document(media_id).set({
@@ -428,9 +432,30 @@ class ImageGenService:
             "character_id": character_id,
             "context_path": context_path,
             "created_at": now,
-            "expires_at": now + timedelta(hours=expires_hours),
+            "expires_at": None if in_use else now + timedelta(hours=expires_hours),
         })
         return media_id
+
+    def _expire_previous_in_use(
+        self,
+        uid: str,
+        media_type: str,
+        content_id: str,
+        character_id: str = "",
+    ) -> None:
+        """현재 사용 중(expires_at=None)인 동일 콘텐츠/캐릭터의 이전 이미지를 24시간 후 만료로 전환."""
+        query = (
+            self.db.collection("media_library")
+            .where("uid", "==", uid)
+            .where("type", "==", media_type)
+            .where("content_id", "==", content_id)
+            .where("expires_at", "==", None)
+        )
+        if character_id:
+            query = query.where("character_id", "==", character_id)
+        deadline = _now() + timedelta(hours=24)
+        for doc in query.stream():
+            doc.reference.update({"expires_at": deadline})
 
     # ── 프롬프트 빌드 (캐릭터) ───────────────────────────
     async def _build_prompt(
