@@ -61,10 +61,10 @@ SYSTEM_PROMPT = """
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
-- triggers.event_stages: 다른 사건이 특정 단계(0:비발생, 1:도입, 2:전개, 3:위기, 4:절정, 5:결말, 6:종료)에 있어야 발생하는 조건입니다.
+- triggers.event_stages: 다른 사건이 특정 단계 범위(min_stage~max_stage, 0~6)에 있어야 발생하는 조건입니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
-- triggers.character_relations: relation은 "호의", "악의", "신뢰", "두려움" 중 하나입니다.
+- triggers.character_relations: relation은 "affection"(호의), "hostility"(악의), "trust"(신뢰), "fear"(두려움) 중 하나입니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
 - triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
@@ -144,10 +144,10 @@ USER_PROMPT_TEMPLATE = """
       "name": "사건명",
       "description": "사건 설명",
       "triggers": {{
-        "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 3}}],
+        "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "min_stage": 1, "max_stage": 3}}],
         "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
         "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
-        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "호의|악의|신뢰|두려움 중 하나", "min_value": 80}}],
+        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "affection|hostility|trust|fear 중 하나", "min_value": 80}}],
         "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
         "current_time": "밤",
         "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
@@ -292,6 +292,9 @@ class ContentStructureExtractService:
                     "atmosphere": str(static.get("atmosphere") or "")[:300],
                     "speech_style": str(static.get("speech_style") or "")[:200],
                     "talent": str(static.get("talent") or "")[:300],
+                    "secret": str(static.get("secret") or "")[:500],
+                    "hidden": str(static.get("hidden") or "")[:500],
+                    "forbidden": str(static.get("forbidden") or "")[:500],
                 },
                 "behavioral": {
                     "background": str(behavioral.get("background") or "")[:500],
@@ -300,9 +303,6 @@ class ContentStructureExtractService:
                     "desires": str(behavioral.get("desires") or "")[:300],
                     "abilities": str(behavioral.get("abilities") or "")[:300],
                     "trauma": str(behavioral.get("trauma") or "")[:300],
-                    "secret": str(static.get("secret") or "")[:500],
-                    "hidden": str(static.get("hidden") or "")[:500],
-                    "forbidden": str(static.get("forbidden") or "")[:500],
                 },
             })
 
@@ -338,7 +338,10 @@ class ContentStructureExtractService:
                         {
                             "event_id": str(s.get("event_id") or ""),
                             "event_name": str(s.get("event_name") or "")[:60],
-                            "stage": self._clamp_int(s.get("stage"), 0, 6, 0),
+                            "min_stage": self._clamp_int(
+                                s.get("min_stage", s.get("stage")), 0, 6, 0),
+                            "max_stage": self._clamp_int(
+                                s.get("max_stage", s.get("stage", 6)), 0, 6, 6),
                         }
                         for s in self._as_list(t.get("event_stages"))
                         if str(s.get("event_id") or "").strip()

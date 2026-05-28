@@ -258,8 +258,12 @@ class ContextBuilder:
                 repeat_str = " [반복가능]" if allow_repeat else ""
                 trigger_parts = []
                 for es in triggers.get("event_stages", []):
-                    stages = es.get("stage", [])
-                    stage_str = "{" + ",".join(str(s) for s in stages) + "}"
+                    if "min_stage" in es or "max_stage" in es:
+                        min_s, max_s = es.get("min_stage", 0), es.get("max_stage", 6)
+                        stage_str = f"{min_s}~{max_s}" if min_s != max_s else str(min_s)
+                    else:
+                        stage_val = es.get("stage")
+                        stage_str = str(stage_val) if stage_val is not None else "?"
                     trigger_parts.append(
                         f"단계[{es.get('event_name') or es.get('event_id')}∈{stage_str}]"
                     )
