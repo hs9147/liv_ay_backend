@@ -346,17 +346,9 @@ async def register_content(
     from app.services.content_service import _download_context_from_storage, CONTEXT_GEM_THRESHOLD
     context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
 
-    async def _rag_index():
-        p = db.collection("contents_private").document(content_id).get()
-        if p.exists:
-            from app.services.rag_service import RagService
-            rag = RagService(db)
-            await rag.index_content(content_id, p.to_dict())
-
     if len(context) >= CONTEXT_GEM_THRESHOLD:
         try:
             result = await svc.register_with_gem(current_user.uid, content_id)
-            background_tasks.add_task(_rag_index)
             return result
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))
@@ -365,7 +357,6 @@ async def register_content(
     else:
         try:
             result = svc.register_content(content_id, current_user.uid)
-            background_tasks.add_task(_rag_index)
             return result
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))

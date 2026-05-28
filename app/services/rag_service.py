@@ -1,37 +1,15 @@
 """
 RAG (Retrieval-Augmented Generation) 서비스
-- 사건(event)을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 저장
-- 저장: Supabase
-- 검색: 가능한 사건 목록 기반 가중치 (서버 사이드 조건 통과 기준)
+- scene_chunks: Firestore 저장/조회
+- compute_event_weights: active/possible 사건 가중치 계산
 """
 import logging
 from google.cloud.firestore import Client
 
 logger = logging.getLogger(__name__)
 
-TOP_K = 5
-
-
-def _get_supabase():
-    try:
-        from supabase import create_client
-        from app.core.config import get_settings
-        settings = get_settings()
-        if not settings.supabase_url or not settings.supabase_key:
-            return None
-        return create_client(settings.supabase_url, settings.supabase_key)
-    except ImportError:
-        logger.warning("supabase package not installed")
-        return None
-    except Exception as e:
-        logger.warning(f"Supabase client init failed: {e}")
-        return None
-
-
-# ── 청크 빌더 ───────────────────────────────────────────
 
 def _event_to_chunk_text(event: dict) -> str:
-    """사건 정보를 청크 텍스트로 변환."""
     name = event.get("name", "")
     desc = event.get("description", "")
     triggers = event.get("triggers", {})
@@ -55,65 +33,44 @@ def _event_to_chunk_text(event: dict) -> str:
     return "\n".join(parts)
 
 
-def _build_chunks(priv_data: dict) -> list[dict]:
-    chunks: list[dict] = []
-    for event in priv_data.get("events", []):
-        event_id = event.get("event_id", "")
-        if not event_id:
-            continue
-        chunks.append({
-            "id": event_id,
-            "type": "event",
-            "event_id": event_id,
-            "text": _event_to_chunk_text(event),
-        })
-    return chunks
-
-
-# ── 서비스 ────────────────────────────────────────────────────
-
 class RagService:
     def __init__(self, db: Client):
         self.db = db
 
-    # ── scene_chunks (v2.51) ─────────────────────────────────────────────
-    # Supabase DDL (한 번만 실행):
-    # CREATE TABLE scene_chunks (
-    #   content_id TEXT, scene_id TEXT, event_id TEXT,
-    #   event_stage FLOAT DEFAULT 0.0,
-    #   offset INT DEFAULT 0, size INT DEFAULT 0,
-    #   PRIMARY KEY (content_id, scene_id)
-    # );
-    # CREATE INDEX ON scene_chunks(content_id, event_id);
+    # ── scene_chunks (Firestore) ──────────────────────────────────────────
+    # Collection: scene_chunks
+    # Document ID: {content_id}__{scene_id}
+    # Fields: content_id, scene_id, event_id, event_stage, offset, size
 
     async def index_scene_chunks(self, content_id: str, scenes: list) -> None:
-        """씬 메타데이터를 Supabase scene_chunks에 upsert."""
+        """씬 메타데이터를 Firestore scene_chunks 컬렉션에 upsert."""
         if not scenes:
             return
-        supabase = _get_supabase()
-        if supabase is None:
-            logger.warning(f"Scene chunk index skipped (Supabase unavailable) for {content_id}")
-            return
-        try:
-            rows = []
-            for scene in scenes:
-                sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
-                eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
-                estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
-                offset = scene.offset if hasattr(scene, "offset") else scene.get("offset", 0)
-                size = scene.size if hasattr(scene, "size") else scene.get("size", 0)
-                rows.append({
-                    "content_id": content_id,
-                    "scene_id": sid,
-                    "event_id": eid,
-                    "event_stage": estage,
-                    "offset": offset,
-                    "size": size,
-                })
-            supabase.table("scene_chunks").upsert(rows, on_conflict="content_id,scene_id").execute()
-            logger.info(f"RAG (Supabase): {len(rows)} scene chunks indexed for {content_id}")
-        except Exception as e:
-            logger.error(f"Supabase scene_chunks index failed: {e}")
+        col = self.db.collection("scene_chunks")
+        batch = self.db.batch()
+        count = 0
+        for scene in scenes:
+            sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
+            eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
+            estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
+            offset = scene.offset if hasattr(scene, "offset") else scene.get("offset", 0)
+            size = scene.size if hasattr(scene, "size") else scene.get("size", 0)
+            doc_id = f"{content_id}__{sid}"
+            batch.set(col.document(doc_id), {
+                "content_id": content_id,
+                "scene_id": sid,
+                "event_id": eid,
+                "event_stage": estage,
+                "offset": offset,
+                "size": size,
+            })
+            count += 1
+            if count % 500 == 0:
+                batch.commit()
+                batch = self.db.batch()
+        if count % 500 != 0:
+            batch.commit()
+        logger.info(f"RAG (Firestore): {count} scene chunks indexed for {content_id}")
 
     async def fetch_scene_chunks(
         self,
@@ -128,21 +85,21 @@ class RagService:
         """
         if not event_ids or not content_id:
             return []
-        supabase = _get_supabase()
-        if supabase is None:
-            return []
         try:
-            resp = (
-                supabase.table("scene_chunks")
-                .select("scene_id,event_id,event_stage,offset,size")
-                .eq("content_id", content_id)
-                .in_("event_id", event_ids)
-                .limit(len(event_ids) * top_k * 4)
-                .execute()
-            )
-            rows = resp.data or []
+            rows = []
+            # Firestore in 쿼리 최대 30개 → 청크 처리
+            for i in range(0, len(event_ids), 30):
+                chunk_ids = event_ids[i:i + 30]
+                docs = (
+                    self.db.collection("scene_chunks")
+                    .where("content_id", "==", content_id)
+                    .where("event_id", "in", chunk_ids)
+                    .stream()
+                )
+                for doc in docs:
+                    rows.append(doc.to_dict())
         except Exception as e:
-            logger.warning(f"Supabase fetch_scene_chunks failed: {e}")
+            logger.warning(f"Firestore fetch_scene_chunks failed: {e}")
             return []
 
         from collections import defaultdict
@@ -162,31 +119,6 @@ class RagService:
                 })
         return result
 
-    async def index_content(self, content_id: str, priv_data: dict) -> None:
-        """사건 청크를 Supabase rag_chunks에 저장."""
-        chunks = _build_chunks(priv_data)
-        if not chunks:
-            return
-        supabase = _get_supabase()
-        if supabase is None:
-            logger.warning(f"RAG index skipped (Supabase unavailable) for {content_id}")
-            return
-        try:
-            rows = [
-                {
-                    "content_id": content_id,
-                    "chunk_id": c["id"],
-                    "chunk_type": c["type"],
-                    "event_id": c["event_id"],
-                    "text": c["text"],
-                }
-                for c in chunks
-            ]
-            supabase.table("rag_chunks").upsert(rows, on_conflict="content_id,chunk_id").execute()
-            logger.info(f"RAG (Supabase): {len(chunks)} event chunks indexed for {content_id}")
-        except Exception as e:
-            logger.error(f"Supabase RAG index failed: {e}")
-
     async def compute_event_weights(
         self,
         possible_event_ids: list[str],
@@ -196,16 +128,13 @@ class RagService:
         active_event_ids: list[str] | None = None,
     ) -> list[dict]:
         """
-        활성 사건(weight=1.0 우선) → 가능한 사건(서버 사이드 통과 기준) 순으로
+        활성 사건(weight=1.0 우선) → 가능한 사건 순으로
         가중치(총합≤1.0)가 적용된 사건 청크 목록을 반환.
-
-        세션 초기값: active_event_ids=[intro_id], possible_event_ids=[] → 도입부 1.0.
         """
         event_map = {e.get("event_id", ""): e for e in events}
         result: list[dict] = []
         accumulated = 0.0
 
-        # 1. 활성 사건: priority 오름차순, weight=1.0 (budget 내)
         if active_event_ids:
             active_events = sorted(
                 [event_map[eid] for eid in active_event_ids if eid in event_map],
@@ -224,22 +153,17 @@ class RagService:
                 })
                 accumulated += weight
 
-        # 2. 가능한 사건: 서버 사이드 통과 기준 weight=1.0
         if not possible_event_ids or accumulated >= 1.0:
             return result
 
         possible_events = [event_map[eid] for eid in possible_event_ids if eid in event_map]
-        if not possible_events:
-            return result
-
         for event in possible_events:
-            eid = event["event_id"]
             remaining = 1.0 - accumulated
             if remaining <= 0:
                 break
             weight = min(1.0, remaining)
             result.append({
-                "event_id": eid,
+                "event_id": event["event_id"],
                 "type": "event",
                 "weight": round(weight, 3),
                 "text": _event_to_chunk_text(event),
