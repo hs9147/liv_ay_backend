@@ -250,8 +250,13 @@ class ContentStructureExtractService:
         return data
 
     def _normalize(self, data: dict, max_characters: int, max_events: int, context_text: str = "") -> dict:
+        from app.models.content import (
+            SceneInfo, SceneExtractedEvent, SceneExtractedCharacter,
+            SceneEventFirstCondition, SceneEventSecondCondition,
+        )
+
         # ── 캐릭터 ────────────────────────────────────────────────
-        characters = []
+        characters: list[SceneExtractedCharacter] = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
         valid_char_ages = {"아동", "청소년", "청년", "성인", "중년", "고령"}
@@ -276,10 +281,10 @@ class ContentStructureExtractService:
             if age_group_val not in valid_char_ages:
                 age_group_val = "성인"
 
-            characters.append({
-                "name": name,
-                "titles": [],
-                "static": {
+            characters.append(SceneExtractedCharacter(
+                name=name,
+                titles=[],
+                static={
                     "gender": self._gender(static.get("gender")),
                     "age": self._optional_int(static.get("age")),
                     "age_group": age_group_val,
@@ -296,7 +301,7 @@ class ContentStructureExtractService:
                     "hidden": str(static.get("hidden") or "")[:500],
                     "forbidden": str(static.get("forbidden") or "")[:500],
                 },
-                "behavioral": {
+                behavioral={
                     "background": str(behavioral.get("background") or "")[:500],
                     "values": str(behavioral.get("values") or "")[:300],
                     "restrictions": str(behavioral.get("restrictions") or behavioral.get("forbidden") or "")[:300],
@@ -304,10 +309,10 @@ class ContentStructureExtractService:
                     "abilities": str(behavioral.get("abilities") or "")[:300],
                     "trauma": str(behavioral.get("trauma") or "")[:300],
                 },
-            })
+            ))
 
         # ── 사건 ──────────────────────────────────────────────────
-        events = []
+        events: list[SceneExtractedEvent] = []
         anchors: list[str] = []
         raw_events = self._as_list(data.get("events"))
         for i, item in enumerate(raw_events[:max_events], start=1):
@@ -321,20 +326,20 @@ class ContentStructureExtractService:
                 event_id = f"evt_{i:03d}"
 
             t = self._as_dict(event.get("triggers"))
-            events.append({
-                "event_id": event_id,
-                "name": name[:20],
-                "summary": description[:150],
-                "priority": self._clamp_int(event.get("priority"), 0, 3, 1),
-                "scene_ids": [f"scene_{i:03d}"],
-                "scene_stages": {},
-                "stage_range": [],
-                "first_occurrence_condition": {
-                    "time": str(t.get("current_time") or "")[:40],
-                    "character_changes": {},
-                },
-                "second_occurrence_condition": {
-                    "event_stages": [
+            events.append(SceneExtractedEvent(
+                event_id=event_id,
+                name=name[:20],
+                summary=description[:150],
+                priority=self._clamp_int(event.get("priority"), 0, 3, 1),
+                scene_ids=[f"scene_{i:03d}"],
+                scene_stages={},
+                stage_range=[],
+                first_occurrence_condition=SceneEventFirstCondition(
+                    time=str(t.get("current_time") or "")[:40],
+                    character_changes={},
+                ),
+                second_occurrence_condition=SceneEventSecondCondition(
+                    event_stages=[
                         {
                             "event_id": str(s.get("event_id") or ""),
                             "event_name": str(s.get("event_name") or "")[:60],
@@ -346,7 +351,7 @@ class ContentStructureExtractService:
                         for s in self._as_list(t.get("event_stages"))
                         if str(s.get("event_id") or "").strip()
                     ],
-                    "event_results": [
+                    event_results=[
                         {
                             "event_id": str(r.get("event_id") or ""),
                             "event_name": str(r.get("event_name") or "")[:60],
@@ -356,27 +361,27 @@ class ContentStructureExtractService:
                         for r in self._as_list(t.get("event_results"))
                         if str(r.get("event_id") or "").strip()
                     ],
-                },
-                "required_characters": [str(c)[:40] for c in self._as_list(t.get("required_characters"))][:10],
-                "forbidden_characters": [str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))][:10],
-                "character_locations": [
+                ),
+                required_characters=[str(c)[:40] for c in self._as_list(t.get("required_characters"))][:10],
+                forbidden_characters=[str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))][:10],
+                character_locations=[
                     {"character_name": str(loc.get("character_name") or "")[:40], "location_keyword": str(loc.get("location_keyword") or "")[:60]}
                     for loc in self._as_list(t.get("character_locations"))
                     if str(loc.get("character_name") or "").strip()
                 ],
-                "character_states": [
+                character_states=[
                     {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._optional_int(s.get("min_value")), "max_value": self._optional_int(s.get("max_value"))}
                     for s in self._as_list(t.get("character_states"))
                     if str(s.get("character_name") or "").strip()
                 ],
-                "character_relations": [
+                character_relations=[
                     {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._optional_int(r.get("min_value")), "max_value": self._optional_int(r.get("max_value"))}
                     for r in self._as_list(t.get("character_relations"))
                     if str(r.get("char_a") or "").strip()
                 ],
-                "character_actions": {},
-                "world_state": {"era": "", "period": "", "date": "", "time_of_day": "", "region": "", "place": ""},
-            })
+                character_actions={},
+                world_state={"era": "", "period": "", "date": "", "time_of_day": "", "region": "", "place": ""},
+            ))
             anchors.append(str(event.get("start_anchor") or "")[:20])
 
         # ── 경고 ──────────────────────────────────────────────────
@@ -388,14 +393,13 @@ class ContentStructureExtractService:
             warnings.append("사건을 추출하지 못했습니다. 발생 가능한 사건이나 갈등을 조금 더 명확히 적어 주세요.")
 
         # ── 씬 (이벤트 당 1개, anchor 기반 offset) ───────────────
-        char_names = [c["name"] for c in characters]
+        char_names = [c.name for c in characters]
         n = len(events)
-        scenes = []
+        scenes: list[SceneInfo] = []
         if n > 0 and context_text:
             ctx_len = len(context_text)
             slice_size = max(ctx_len // n, 1)
 
-            # anchor로 각 이벤트 시작 offset 결정
             offsets: list[int] = []
             prev = 0
             for i, anchor in enumerate(anchors):
@@ -408,23 +412,23 @@ class ContentStructureExtractService:
                 off = offsets[i]
                 sz = (offsets[i + 1] - off) if i < n - 1 else (ctx_len - off)
                 sz = max(sz, 1)
-                scenes.append({
-                    "scene_id": f"scene_{i + 1:03d}",
-                    "text": context_text[off:off + sz],
-                    "summary": context_text[off:off + 100],
-                    "characters": char_names,
-                    "canonical_characters": char_names,
-                    "event_id": ev["event_id"],
-                    "event_stage": 1.0,
-                    "event_stage_labels": [],
-                    "offset": off,
-                    "size": sz,
-                })
+                scenes.append(SceneInfo(
+                    scene_id=f"scene_{i + 1:03d}",
+                    text=context_text[off:off + sz],
+                    summary=context_text[off:off + 100],
+                    characters=char_names,
+                    canonical_characters=char_names,
+                    event_id=ev.event_id,
+                    event_stage=1.0,
+                    event_stage_labels=[],
+                    offset=off,
+                    size=sz,
+                ))
 
         return {
-            "scenes": scenes,
-            "events": events,
-            "characters": characters,
+            "scenes": [s.model_dump() for s in scenes],
+            "events": [e.model_dump() for e in events],
+            "characters": [c.model_dump() for c in characters],
             "scene_count": len(scenes),
             "event_count": n,
             "warnings": warnings,
