@@ -82,6 +82,25 @@ async def get_character_images(
     return {"items": items}
 
 
+# ── 이전 이미지 적용 ─────────────────────────────────────────────
+@router.post("/{media_id}/apply")
+async def apply_media(
+    media_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """보관함의 이전 이미지를 콘텐츠에 적용.
+    - cover: 콘텐츠 표지(thumbnail_url) 변경
+    - character: 캐릭터 이미지(base_image_url) 변경
+    """
+    from app.services.image_gen_service import ImageGenService
+    svc = ImageGenService(get_db())
+    try:
+        return svc.apply_media(current_user.uid, media_id)
+    except ValueError as e:
+        status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
+
+
 # ── 미디어 삭제 ──────────────────────────────────────────────────
 @router.delete("/{media_id}")
 async def delete_media(

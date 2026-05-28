@@ -35,6 +35,7 @@
 | `GET /api/v1/media/library?type=` | 전체 보관함 (탭 필터) |
 | `GET /api/v1/media/content/{content_id}/cover` | 콘텐츠 표지 이미지 목록 |
 | `GET /api/v1/media/content/{content_id}/character/{character_id}` | 캐릭터 이미지 목록 |
+| `POST /api/v1/media/{media_id}/apply` | 이전 이미지 콘텐츠에 적용 |
 
 ### 2-3. 기타
 
@@ -95,8 +96,8 @@ Authorization: Bearer {token}
             ├─ 해당 콘텐츠의 표지 이미지 목록 표시
             ├─ expires_at=null → "사용 중" 뱃지 (현재 표지)
             ├─ expires_at=날짜 → "N시간 후 삭제" 뱃지
-            └─ 이미지 클릭 → [이 이미지로 변경] → thumbnail_url 업데이트 API 호출
-                             (별도 apply 엔드포인트 필요 — 섹션 7 참고)
+            └─ 이미지 클릭 → [이 이미지로 변경]
+                             POST /api/v1/media/{media_id}/apply
 ```
 
 > **주의:** 새 이미지 생성 시 기존 "사용 중" 표지는 자동으로 24시간 만료 처리된다.
@@ -158,7 +159,8 @@ Authorization: Bearer {token}
             ├─ 해당 캐릭터의 이미지 목록 표시
             ├─ expires_at=null → "사용 중" 뱃지
             ├─ expires_at=날짜 → "N시간 후 삭제" 뱃지
-            └─ 이미지 클릭 → [이 이미지로 변경] → base_image_url 업데이트 API 호출
+            └─ 이미지 클릭 → [이 이미지로 변경]
+                             POST /api/v1/media/{media_id}/apply
 ```
 
 ---
@@ -210,7 +212,40 @@ Authorization: Bearer {token}
 
 ---
 
-## 6. 공통 응답 형식 (`MediaLibraryResponse`)
+## 6. 이전 이미지 적용 (`apply`)
+
+```
+POST /api/v1/media/{media_id}/apply
+Authorization: Bearer {token}
+```
+
+body 없음. `media_id`만으로 타입(cover/character)과 대상을 자동 판별한다.
+
+**응답:**
+```ts
+interface ApplyMediaResponse {
+  media_id: string;
+  type: 'cover' | 'character';
+  url: string;   // 적용된 이미지 URL
+}
+```
+
+**동작:**
+- `type=cover` → 콘텐츠 `thumbnail_url` 갱신
+- `type=character` → 해당 캐릭터 `base_image_url` 갱신
+- 기존 "사용 중(`expires_at=null`)" 이미지는 24시간 후 만료로 자동 전환
+- 적용된 이미지의 `expires_at`은 `null`로 설정
+
+| 에러 | 상태코드 |
+|---|---|
+| 미디어 없음 | 404 |
+| 권한 없음 | 403 |
+| 잘못된 타입 (image/video) | 400 |
+
+---
+
+## 7. 공통 응답 형식 (`MediaLibraryResponse`)
+
 
 ```ts
 interface MediaItem {
