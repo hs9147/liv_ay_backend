@@ -326,10 +326,10 @@ async def evaluate_content(
 @router.post("/{content_id}/register")
 async def register_content(
     content_id: str,
-    background_tasks: BackgroundTasks,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """5000자 미만: 평가 점수 60점 이상 등록. 5000자 이상: 1보석 소모하여 추출·평가·등록."""
+    """평가 점수 60점 이상 등록."""
     svc = get_content_service()
     db = get_db()
 
@@ -362,6 +362,21 @@ async def register_content(
             raise HTTPException(status_code=403, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+    async def _rag_index():
+        p = db.collection("contents_private").document(content_id).get()
+        if p.exists:
+            from app.services.rag_service import RagService
+            rag = RagService(db)
+            await rag.index_content(content_id, p.to_dict())
+
+    try:
+        result = svc.register_content(content_id, current_user.uid)
+        background_tasks.add_task(_rag_index)
+        return result
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/{content_id}/publish")

@@ -19,6 +19,10 @@ from pathlib import Path
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud import storage
+
+import urllib.parse
+import uuid
 
 from app.core.config import get_settings
 from app.models.image import (
@@ -796,12 +800,7 @@ class ImageGenService:
         if content_type is None:
             content_type = f"image/{fmt}"
         try:
-            from google.cloud import storage
-            from app.core.config import get_settings
-
-            import urllib.parse
-            import uuid
-            
+           
             bucket_name = get_settings().gcs_bucket_name
             client = storage.Client()
             bucket = client.bucket(bucket_name)
