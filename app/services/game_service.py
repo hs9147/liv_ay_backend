@@ -735,7 +735,7 @@ class GameService:
             default=1,
         ))
         scene_chunks = await self.rag_service.fetch_scene_chunks(
-            content_id=req.content_id,
+            content_id=content_id,
             event_ids=active_event_ids_rag + possible_event_ids_rag,
             current_stage=current_stage,
         )

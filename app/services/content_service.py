@@ -124,7 +124,6 @@ class ContentService:
         for char_req in characters:
             static_data = char_req.static.model_dump(mode="json")
             behavioral_data = char_req.behavioral.model_dump(mode="json")
-            dynamic_data = char_req.dynamic.model_dump(mode="json")
             name = static_data.get("name")
             existing = existing_by_name.pop(name, None) if name else None
 
@@ -138,7 +137,6 @@ class ContentService:
                 "character_id": char_id,
                 "static": static_data,
                 "behavioral": behavioral_data,
-                "dynamic": dynamic_data,
                 "relationships": char_req.relationships,
                 "is_protagonist": char_req.is_protagonist,
             })
