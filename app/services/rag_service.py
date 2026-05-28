@@ -1,36 +1,15 @@
 """
 RAG (Retrieval-Augmented Generation) 서비스
 - 사건(event)을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 저장
-- 벡터 저장: Supabase (pgvector)
+- 저장: Supabase
 - 검색: 가능한 사건 목록 기반 가중치 (서버 사이드 조건 통과 기준)
-- 임베딩: Vertex AI text-multilingual-embedding-002
 """
-import asyncio
 import logging
-from functools import partial
 from google.cloud.firestore import Client
 
 logger = logging.getLogger(__name__)
 
-EMBEDDING_MODEL = "text-multilingual-embedding-002"
 TOP_K = 5
-
-
-async def _embed(texts: list[str]) -> list[list[float]] | None:
-    try:
-        from vertexai.language_models import TextEmbeddingModel
-        from app.services.vertex_ai_service import _ensure_vertexai_init
-        _ensure_vertexai_init()
-        loop = asyncio.get_event_loop()
-        model = TextEmbeddingModel.from_pretrained(EMBEDDING_MODEL)
-        results = await loop.run_in_executor(
-            None,
-            partial(model.get_embeddings, [t[:2000] for t in texts]),
-        )
-        return [r.values for r in results]
-    except Exception as e:
-        logger.warning(f"RAG embedding failed ({type(e).__name__}): {e}")
-        return None
 
 
 def _get_supabase():
@@ -50,7 +29,6 @@ def _get_supabase():
 
 
 # ── 청크 빌더 ───────────────────────────────────────────
-# RAG는 사건을 ID Key로, 사건을 이루는 Context를 Chunk 단위로 한다.
 
 def _event_to_chunk_text(event: dict) -> str:
     """사건 정보를 청크 텍스트로 변환."""
@@ -92,8 +70,6 @@ def _build_chunks(priv_data: dict) -> list[dict]:
     return chunks
 
 
-
-
 # ── 서비스 ────────────────────────────────────────────────────
 
 class RagService:
@@ -106,22 +82,13 @@ class RagService:
     #   content_id TEXT, scene_id TEXT, event_id TEXT,
     #   event_stage FLOAT DEFAULT 0.0,
     #   offset INT DEFAULT 0, size INT DEFAULT 0,
-    #   embedding VECTOR(768),
     #   PRIMARY KEY (content_id, scene_id)
     # );
     # CREATE INDEX ON scene_chunks(content_id, event_id);
 
     async def index_scene_chunks(self, content_id: str, scenes: list) -> None:
-        """씬 원문 임베딩 생성 후 Supabase scene_chunks upsert."""
+        """씬 메타데이터를 Supabase scene_chunks에 upsert."""
         if not scenes:
-            return
-        texts = [
-            (s.text if hasattr(s, "text") else s.get("text", ""))[:2000]
-            for s in scenes
-        ]
-        embeddings = await _embed(texts)
-        if embeddings is None:
-            logger.warning(f"Scene chunk embedding failed for {content_id}")
             return
         supabase = _get_supabase()
         if supabase is None:
@@ -129,7 +96,7 @@ class RagService:
             return
         try:
             rows = []
-            for scene, emb in zip(scenes, embeddings):
+            for scene in scenes:
                 sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
                 eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
                 estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
@@ -142,7 +109,6 @@ class RagService:
                     "event_stage": estage,
                     "offset": offset,
                     "size": size,
-                    "embedding": emb,
                 })
             supabase.table("scene_chunks").upsert(rows, on_conflict="content_id,scene_id").execute()
             logger.info(f"RAG (Supabase): {len(rows)} scene chunks indexed for {content_id}")
@@ -158,7 +124,7 @@ class RagService:
     ) -> list[dict]:
         """
         active/possible 사건의 씬 청크를 현재 stage와 근접한 순으로 반환.
-        event_id별 top_k개, 전체 합산 최대 event_ids × top_k개.
+        event_id별 top_k개.
         """
         if not event_ids or not content_id:
             return []
@@ -171,7 +137,7 @@ class RagService:
                 .select("scene_id,event_id,event_stage,offset,size")
                 .eq("content_id", content_id)
                 .in_("event_id", event_ids)
-                .limit(len(event_ids) * top_k * 4)  # 충분히 가져온 후 Python에서 top-k
+                .limit(len(event_ids) * top_k * 4)
                 .execute()
             )
             rows = resp.data or []
@@ -179,7 +145,6 @@ class RagService:
             logger.warning(f"Supabase fetch_scene_chunks failed: {e}")
             return []
 
-        # event_id별로 stage 거리 기준 상위 top_k 선택
         from collections import defaultdict
         grouped: dict[str, list] = defaultdict(list)
         for r in rows:
@@ -198,23 +163,14 @@ class RagService:
         return result
 
     async def index_content(self, content_id: str, priv_data: dict) -> None:
-        """사건 청크 임베딩 생성 후 Supabase 저장."""
+        """사건 청크를 Supabase rag_chunks에 저장."""
         chunks = _build_chunks(priv_data)
         if not chunks:
             return
-
-        embeddings = await _embed([c["text"] for c in chunks])
-        if embeddings is None:
-            return
-
-        for chunk, emb in zip(chunks, embeddings):
-            chunk["embedding"] = emb
-
         supabase = _get_supabase()
         if supabase is None:
             logger.warning(f"RAG index skipped (Supabase unavailable) for {content_id}")
             return
-
         try:
             rows = [
                 {
@@ -223,7 +179,6 @@ class RagService:
                     "chunk_type": c["type"],
                     "event_id": c["event_id"],
                     "text": c["text"],
-                    "embedding": c["embedding"],
                 }
                 for c in chunks
             ]
@@ -241,7 +196,7 @@ class RagService:
         active_event_ids: list[str] | None = None,
     ) -> list[dict]:
         """
-        활성 사건(weight=1.0 우선) → 가능한 사건(AI 일치율, 임계값≥0.2) 순으로
+        활성 사건(weight=1.0 우선) → 가능한 사건(서버 사이드 통과 기준) 순으로
         가중치(총합≤1.0)가 적용된 사건 청크 목록을 반환.
 
         세션 초기값: active_event_ids=[intro_id], possible_event_ids=[] → 도입부 1.0.
