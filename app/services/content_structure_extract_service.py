@@ -61,7 +61,6 @@ SYSTEM_PROMPT = """
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
-- triggers.event_stages: 다른 사건이 특정 단계 범위(min_stage~max_stage, 0~6)에 있어야 발생하는 조건입니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
 - triggers.character_relations: relation은 "affection"(호의), "hostility"(악의), "trust"(신뢰), "fear"(두려움) 중 하나입니다.
@@ -113,30 +112,14 @@ USER_PROMPT_TEMPLATE = """
       }},
       "behavioral": {{
         "background": "배경",
-        "goals": "목표/목적",
-        "plans": "계획",
-        "tasks": "할일",
         "values": "가치관",
         "restrictions": "제한/금기",
         "desires": "욕망",
         "abilities": "능력/스킬",
         "trauma": "트라우마"
       }},
-      "dynamic": {{
-        "region": "",
-        "place": "",
-        "outfit": "의상",
-        "hair": "헤어",
-        "joy": 50, "anger": 0, "sadness": 0, "pleasure": 50,
-        "stress": 0, "madness": 0, "lethargy": 0,
-        "stamina": 100, "fatigue": 0, "injury": 0
-      }},
-      "relationships": {{}},
       "is_protagonist": false
     }}
-  ],
-  "character_relationships": [
-    {{"char_a": "인물A", "char_b": "인물B", "affection": 50, "hostility": 0, "trust": 0, "fear": 0}}
   ],
   "events": [
     {{
@@ -144,20 +127,13 @@ USER_PROMPT_TEMPLATE = """
       "name": "사건명",
       "description": "사건 설명",
       "triggers": {{
-        "event_stages": [{{"event_id": "evt_000", "event_name": "선행사건명", "min_stage": 1, "max_stage": 3}}],
-        "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "결과 단문"}}],
-        "character_states": [{{"character_name": "이름", "stat": "joy", "min_value": 70, "max_value": 100}}],
-        "character_relations": [{{"char_a": "A", "char_b": "B", "relation": "affection|hostility|trust|fear 중 하나", "min_value": 80}}],
+        "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "선행사건 완료 시 발생하는 결과"}}],
         "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
-        "current_time": "밤",
-        "required_characters": ["발생조건: 이 캐릭터가 언락된 경우에만"],
-        "forbidden_characters": ["발생조건: 이 캐릭터가 없어야 함"]
+        "current_time": "밤"
       }},
       "priority": 1,
       "required_characters": ["씬에 반드시 등장해야 하는 캐릭터"],
-      "required_chars_condition": "and",
-      "allow_repeat": false,
-      "start_anchor": "사건 시작 원문 앞 20자"
+      "start_anchor": "사건 시작 원문 앞 10자"
     }}
   ],
   "character_age_groups": {{
@@ -165,9 +141,6 @@ USER_PROMPT_TEMPLATE = """
   }},
   "character_voice_tones": {{
     "캐릭터이름": "활발|냉정|다정|병약|차분|거침|고상|신비"
-  }},
-  "character_voice_age_groups": {{
-    "캐릭터이름": "소년|청년|성인|고령"
   }},
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
 }}
@@ -223,7 +196,7 @@ class ContentStructureExtractService:
                     prompt,
                     generation_config={
                         "temperature": 0.0,
-                        "max_output_tokens": 4096,
+                        "max_output_tokens": 8192,
                         "response_mime_type": "application/json",
                     },
                 ),
@@ -259,14 +232,6 @@ class ContentStructureExtractService:
         characters: list[SceneExtractedCharacter] = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
-        valid_char_ages = {"아동", "청소년", "청년", "성인", "중년", "고령"}
-        raw_char_ages = self._as_dict(data.get("character_age_groups"))
-        if not raw_char_ages:
-            voice_to_char = {"소년": "아동", "청년": "청년", "성인": "성인", "고령": "고령"}
-            raw_char_ages = {
-                k: voice_to_char.get(v, "성인")
-                for k, v in self._as_dict(data.get("character_voice_age_groups")).items()
-            }
 
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
@@ -277,17 +242,12 @@ class ContentStructureExtractService:
                 continue
             seen_names.add(name)
 
-            age_group_val = str(raw_char_ages.get(name, "성인"))
-            if age_group_val not in valid_char_ages:
-                age_group_val = "성인"
-
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=[],
                 static={
                     "gender": self._gender(static.get("gender")),
-                    "age": self._optional_int(static.get("age")),
-                    "age_group": age_group_val,
+                    "age_group": self._as_dict(static.get("character_age_groups")),
                     "personality": str(static.get("personality") or "")[:500],
                     "job": str(static.get("job") or "")[:200],
                     "appearance": str(static.get("appearance") or "")[:500],
@@ -341,29 +301,25 @@ class ContentStructureExtractService:
                 second_occurrence_condition=SceneEventSecondCondition(
                     event_stages=[
                         {
-                            "event_id": str(s.get("event_id") or ""),
-                            "event_name": str(s.get("event_name") or "")[:60],
-                            "min_stage": self._clamp_int(
-                                s.get("min_stage", s.get("stage")), 0, 6, 0),
-                            "max_stage": self._clamp_int(
-                                s.get("max_stage", s.get("stage", 6)), 0, 6, 6),
+                            "event_id": "",
+                            "event_name": "",
+                            "min_stage": 1,
+                            "max_stage": 5,
                         }
-                        for s in self._as_list(t.get("event_stages"))
-                        if str(s.get("event_id") or "").strip()
                     ],
                     event_results=[
                         {
                             "event_id": str(r.get("event_id") or ""),
                             "event_name": str(r.get("event_name") or "")[:60],
-                            "stage": self._clamp_int(r.get("stage"), 0, 6, 6),
-                            "result": str(r.get("result") or "")[:200],
+                            "stage": 6,
+                            "result": "",
                         }
                         for r in self._as_list(t.get("event_results"))
                         if str(r.get("event_id") or "").strip()
                     ],
                 ),
-                required_characters=[str(c)[:40] for c in self._as_list(t.get("required_characters"))][:10],
-                forbidden_characters=[str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))][:10],
+                required_characters=[],
+                forbidden_characters=[],
                 character_locations=[
                     {"character_name": str(loc.get("character_name") or "")[:40], "location_keyword": str(loc.get("location_keyword") or "")[:60]}
                     for loc in self._as_list(t.get("character_locations"))
@@ -432,56 +388,6 @@ class ContentStructureExtractService:
             "scene_count": len(scenes),
             "event_count": n,
             "warnings": warnings,
-        }
-
-    def _mock_extract(self, context: str) -> dict:
-        sample = context.strip().splitlines()[0][:80] if context.strip() else "Context 기반 사건"
-        return {
-            "characters": [
-                {
-                    "static": {
-                        "name": "주인공", "gender": "unknown", "age": None,
-                        "height": None, "weight": None, "race": "human",
-                        "personality": "", "job": "", "secret": "",
-                        "hidden": "", "forbidden": "", "talent": "",
-                        "appearance": "", "face": "", "body_type": "",
-                        "skin_tone": "", "atmosphere": "", "speech_style": "",
-                        "base_image_url": None,
-                    },
-                    "behavioral": {
-                        "background": "", "goals": "", "plans": "", "tasks": "",
-                        "values": "", "restrictions": "", "desires": "",
-                        "abilities": "", "trauma": "",
-                    },
-                    "dynamic": {
-                        "region": "", "place": "", "outfit": "", "hair": "",
-                        "joy": 50, "anger": 0, "sadness": 0, "pleasure": 50,
-                        "stress": 0, "madness": 0, "lethargy": 0,
-                        "stamina": 100, "fatigue": 0, "injury": 0,
-                    },
-                    "relationships": {},
-                    "is_protagonist": True,
-                }
-            ],
-            "character_relationships": [],
-            "events": [
-                {
-                    "event_id": "evt_001",
-                    "name": "도입 사건",
-                    "description": sample,
-                    "triggers": {
-                        "event_stages": [], "event_results": [],
-                        "character_states": [], "character_relations": [],
-                        "character_locations": [], "current_time": "",
-                        "required_characters": [], "forbidden_characters": [],
-                    },
-                    "priority": 3,
-                    "required_characters": [],
-                    "required_chars_condition": "and",
-                    "allow_repeat": False,
-                }
-            ],
-            "warnings": ["개발 Mock 응답입니다. Vertex AI 설정 후 실제 추출 결과가 반환됩니다."],
         }
 
     def _as_dict(self, value: Any) -> dict:

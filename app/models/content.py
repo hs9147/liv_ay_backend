@@ -209,15 +209,6 @@ class CharacterStatic(BaseModel):
     required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
     is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부
 
-    @model_validator(mode='before')
-    @classmethod
-    def _normalize_age_group(cls, data):
-        if isinstance(data, dict):
-            ag = data.get('age_group')
-            if ag == '소년':
-                data = {**data, 'age_group': '아동'}
-        return data
-
 
 class CharacterBehavioral(BaseModel):
     """캐릭터 행동정보: 배경, 목표, 계획, 할일, 가치관, 제한, 욕망, 능력, 트라우마"""
