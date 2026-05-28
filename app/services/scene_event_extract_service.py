@@ -312,42 +312,42 @@ class SceneEventExtractService:
         total_chars: int,
         push: Callable,
     ) -> list[dict]:
-        semaphore = asyncio.Semaphore(MAX_PARALLEL)
+        # # 병렬 처리 (동시 MAX_PARALLEL=3개)
+        # semaphore = asyncio.Semaphore(MAX_PARALLEL)
+        # async def _one(scene): ...
+        # results = await asyncio.gather(*[_one(s) for s in scenes])
+
         accumulated_chars = 0
+        results = []
+        for scene in scenes:
+            try:
+                raw = await _call_ai(
+                    SCENE_SUMMARY_SYSTEM,
+                    scene["text"],
+                    max_tokens=512,
+                )
+                data = _parse_json(raw)
+            except Exception as e:
+                logger.warning(f"Scene summary failed for {scene['scene_id']}: {e}")
+                data = {}
 
-        async def _one(scene: dict) -> dict:
-            nonlocal accumulated_chars
-            async with semaphore:
-                try:
-                    raw = await _call_ai(
-                        SCENE_SUMMARY_SYSTEM,
-                        scene["text"],
-                        max_tokens=512,
-                    )
-                    data = _parse_json(raw)
-                except Exception as e:
-                    logger.warning(f"Scene summary failed for {scene['scene_id']}: {e}")
-                    data = {}
-
-                accumulated_chars += len(scene["text"])
-                await push({
-                    "type": "progress",
-                    "stage": "scene_extraction",
-                    "accumulated_chars": min(accumulated_chars, total_chars),
-                    "total_chars": total_chars,
-                })
-                return {
-                    "scene_id": scene["scene_id"],
-                    "text": scene["text"],
-                    "offset": scene.get("offset", 0),
-                    "size": scene.get("size", 0),
-                    "summary": str(data.get("summary") or scene["text"][:100]),
-                    "characters": [str(c) for c in data.get("characters") or []],
-                    "character_titles": data.get("character_titles") or {},
-                }
-
-        results = await asyncio.gather(*[_one(s) for s in scenes])
-        return list(results)
+            accumulated_chars += len(scene["text"])
+            await push({
+                "type": "progress",
+                "stage": "scene_extraction",
+                "accumulated_chars": min(accumulated_chars, total_chars),
+                "total_chars": total_chars,
+            })
+            results.append({
+                "scene_id": scene["scene_id"],
+                "text": scene["text"],
+                "offset": scene.get("offset", 0),
+                "size": scene.get("size", 0),
+                "summary": str(data.get("summary") or scene["text"][:100]),
+                "characters": [str(c) for c in data.get("characters") or []],
+                "character_titles": data.get("character_titles") or {},
+            })
+        return results
 
     # ── Phase 3 ───────────────────────────────────────────────
 
