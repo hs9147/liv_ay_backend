@@ -153,25 +153,19 @@ class ContentStructureExtractService:
         synopsis: str | None = None,
         max_characters: int = 3,
         max_events: int = 9,
-        shop_items: list[dict] | None = None,
     ) -> dict:
-
+        truncated = context[:5000]
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
-            context=context[:10000],
+            context=truncated,
             max_characters=max_characters,
             max_events=max_events,
         )
 
         raw = await self._call_vertex_ai(prompt)
         data = self._parse_json(raw)
-
-        result = self._normalize(data, max_characters=max_characters, max_events=max_events)
-        result["audio_recommendations"] = self._build_audio_recommendations(
-            data, result["characters"], shop_items or []
-        )
-        return result
+        return self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
 
     async def _call_vertex_ai(self, prompt: str) -> str:
         try:
@@ -223,7 +217,8 @@ class ContentStructureExtractService:
             raise ContentStructureExtractionError("AI 구조 추출 응답이 객체 형식이 아닙니다.")
         return data
 
-    def _normalize(self, data: dict, max_characters: int, max_events: int) -> dict:
+    def _normalize(self, data: dict, max_characters: int, max_events: int, context_text: str = "") -> dict:
+        # ── 캐릭터 ────────────────────────────────────────────────
         characters = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
@@ -235,33 +230,29 @@ class ContentStructureExtractService:
                 k: voice_to_char.get(v, "성인")
                 for k, v in self._as_dict(data.get("character_voice_age_groups")).items()
             }
+
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
             static = self._as_dict(item.get("static"))
             behavioral = self._as_dict(item.get("behavioral"))
-            dynamic = self._as_dict(item.get("dynamic"))
             name = str(static.get("name") or "").strip()
             if not name or name in seen_names:
                 continue
             seen_names.add(name)
 
-            age = self._optional_int(static.get("age"))
             age_group_val = str(raw_char_ages.get(name, "성인"))
             if age_group_val not in valid_char_ages:
                 age_group_val = "성인"
+
             characters.append({
+                "name": name,
+                "titles": [],
                 "static": {
-                    "name": name[:40],
                     "gender": self._gender(static.get("gender")),
-                    "age": age if age and age > 0 else None,
-                    "height": self._optional_int(static.get("height")),
-                    "weight": self._optional_int(static.get("weight")),
-                    "race": str(static.get("race") or "human")[:40],
+                    "age": self._optional_int(static.get("age")),
+                    "age_group": age_group_val,
                     "personality": str(static.get("personality") or "")[:500],
                     "job": str(static.get("job") or "")[:200],
-                    "secret": str(static.get("secret") or "")[:500],
-                    "hidden": str(static.get("hidden") or "")[:500],
-                    "forbidden": str(static.get("forbidden") or "")[:500],
                     "appearance": str(static.get("appearance") or "")[:500],
                     "face": str(static.get("face") or "")[:300],
                     "body_type": str(static.get("body_type") or "")[:120],
@@ -269,239 +260,118 @@ class ContentStructureExtractService:
                     "atmosphere": str(static.get("atmosphere") or "")[:300],
                     "speech_style": str(static.get("speech_style") or "")[:200],
                     "talent": str(static.get("talent") or "")[:300],
-                    "age_group": age_group_val,
-                    "base_image_url": None,
                 },
                 "behavioral": {
                     "background": str(behavioral.get("background") or "")[:500],
-                    "goals": str(behavioral.get("goals") or "")[:300],
-                    "plans": str(behavioral.get("plans") or "")[:300],
-                    "tasks": str(behavioral.get("tasks") or "")[:300],
                     "values": str(behavioral.get("values") or "")[:300],
                     "restrictions": str(behavioral.get("restrictions") or behavioral.get("forbidden") or "")[:300],
                     "desires": str(behavioral.get("desires") or "")[:300],
                     "abilities": str(behavioral.get("abilities") or "")[:300],
                     "trauma": str(behavioral.get("trauma") or "")[:300],
+                    "secret": str(static.get("secret") or "")[:500],
+                    "hidden": str(static.get("hidden") or "")[:500],
+                    "forbidden": str(static.get("forbidden") or "")[:500],
                 },
-                "dynamic": {
-                    "region": str(dynamic.get("region") or "")[:120],
-                    "place": str(dynamic.get("place") or "")[:120],
-                    "outfit": str(dynamic.get("outfit") or "")[:200],
-                    "hair": str(dynamic.get("hair") or "")[:120],
-                    "joy": self._clamp_int(dynamic.get("joy"), 0, 100, 50),
-                    "anger": self._clamp_int(dynamic.get("anger"), 0, 100, 0),
-                    "sadness": self._clamp_int(dynamic.get("sadness"), 0, 100, 0),
-                    "pleasure": self._clamp_int(dynamic.get("pleasure"), 0, 100, 50),
-                    "stress": self._clamp_int(dynamic.get("stress"), 0, 100, 0),
-                    "madness": self._clamp_int(dynamic.get("madness"), 0, 100, 0),
-                    "lethargy": self._clamp_int(dynamic.get("lethargy"), 0, 100, 0),
-                    "stamina": self._clamp_int(dynamic.get("stamina"), 0, 100, 100),
-                    "fatigue": self._clamp_int(dynamic.get("fatigue"), 0, 100, 0),
-                    "injury": self._clamp_int(dynamic.get("injury"), 0, 100, 0),
-                },
-                "relationships": self._as_dict(item.get("relationships")),
-                "is_protagonist": bool(item.get("is_protagonist")),
             })
 
-        valid_names = {c["static"]["name"] for c in characters}
-        relationships = []
-        seen_pairs: set[tuple[str, str]] = set()
-        raw_relationships = self._as_list(data.get("character_relationships"))
-        for item in raw_relationships:
-            rel = self._as_dict(item)
-            char_a = str(rel.get("char_a") or "").strip()
-            char_b = str(rel.get("char_b") or "").strip()
-            if char_a not in valid_names or char_b not in valid_names or char_a == char_b:
-                continue
-            pair = tuple(sorted([char_a, char_b]))
-            if pair in seen_pairs:
-                continue
-            seen_pairs.add(pair)
-            relationships.append({
-                "char_a": char_a,
-                "char_b": char_b,
-                "subject_name": char_a,
-                "target_name": char_b,
-                "affection": self._clamp_int(rel.get("affection"), 0, 100, 0),
-                "hostility": self._clamp_int(rel.get("hostility"), 0, 100, 0),
-                "trust": self._clamp_int(rel.get("trust"), 0, 100, 0),
-                "fear": self._clamp_int(rel.get("fear"), 0, 100, 0),
-            })
-
+        # ── 사건 ──────────────────────────────────────────────────
         events = []
         raw_events = self._as_list(data.get("events"))
         for i, item in enumerate(raw_events[:max_events], start=1):
             event = self._as_dict(item)
             name = str(event.get("name") or "").strip()
             description = str(event.get("description") or "").strip()
-            if not name or not description:
+            if not name:
                 continue
             event_id = str(event.get("event_id") or f"evt_{i:03d}").strip()
             if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", event_id):
                 event_id = f"evt_{i:03d}"
-            raw_priority = event.get("priority")
-            raw_condition = event.get("required_chars_condition", "and")
-            triggers = self._normalize_triggers(event.get("triggers"))
+
+            t = self._as_dict(event.get("triggers"))
             events.append({
                 "event_id": event_id,
-                "name": name[:80],
-                "description": description[:700],
-                "triggers": triggers,
-                "priority": self._clamp_int(raw_priority, 0, 3, 1),
-                "required_characters": [
-                    str(c)[:40] for c in self._as_list(event.get("required_characters"))
-                ][:10],
-                "required_chars_condition": "and" if raw_condition != "or" else "or",
-                "allow_repeat": bool(event.get("allow_repeat", False)),
+                "name": name[:20],
+                "summary": description[:150],
+                "priority": self._clamp_int(event.get("priority"), 0, 3, 1),
+                "scene_ids": ["scene_001"],
+                "scene_stages": {},
+                "stage_range": [],
+                "first_occurrence_condition": {
+                    "time": str(t.get("current_time") or "")[:40],
+                    "character_changes": {},
+                },
+                "second_occurrence_condition": {
+                    "event_stages": [
+                        {
+                            "event_id": str(s.get("event_id") or ""),
+                            "event_name": str(s.get("event_name") or "")[:60],
+                            "stage": self._clamp_int(s.get("stage"), 0, 6, 0),
+                        }
+                        for s in self._as_list(t.get("event_stages"))
+                        if str(s.get("event_id") or "").strip()
+                    ],
+                    "event_results": [
+                        {
+                            "event_id": str(r.get("event_id") or ""),
+                            "event_name": str(r.get("event_name") or "")[:60],
+                            "stage": self._clamp_int(r.get("stage"), 0, 6, 6),
+                            "result": str(r.get("result") or "")[:200],
+                        }
+                        for r in self._as_list(t.get("event_results"))
+                        if str(r.get("event_id") or "").strip()
+                    ],
+                },
+                "required_characters": [str(c)[:40] for c in self._as_list(t.get("required_characters"))][:10],
+                "forbidden_characters": [str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))][:10],
+                "character_locations": [
+                    {"character_name": str(loc.get("character_name") or "")[:40], "location_keyword": str(loc.get("location_keyword") or "")[:60]}
+                    for loc in self._as_list(t.get("character_locations"))
+                    if str(loc.get("character_name") or "").strip()
+                ],
+                "character_states": [
+                    {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._optional_int(s.get("min_value")), "max_value": self._optional_int(s.get("max_value"))}
+                    for s in self._as_list(t.get("character_states"))
+                    if str(s.get("character_name") or "").strip()
+                ],
+                "character_relations": [
+                    {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._optional_int(r.get("min_value")), "max_value": self._optional_int(r.get("max_value"))}
+                    for r in self._as_list(t.get("character_relations"))
+                    if str(r.get("char_a") or "").strip()
+                ],
+                "character_actions": {},
+                "world_state": {"era": "", "period": "", "date": "", "time_of_day": "", "region": "", "place": ""},
             })
 
+        # ── 경고 ──────────────────────────────────────────────────
         raw_warnings = self._as_list(data.get("warnings"))
-        warnings = [
-            str(w)[:200] for w in raw_warnings
-            if isinstance(w, (str, int, float)) and str(w).strip()
-        ][:5]
-
+        warnings = [str(w)[:200] for w in raw_warnings if isinstance(w, (str, int, float)) and str(w).strip()][:5]
         if not characters:
             warnings.append("캐릭터를 추출하지 못했습니다. Context에 인물 이름과 역할을 조금 더 명확히 적어 주세요.")
         if not events:
             warnings.append("사건을 추출하지 못했습니다. 발생 가능한 사건이나 갈등을 조금 더 명확히 적어 주세요.")
 
+        # ── 씬 (단일) ─────────────────────────────────────────────
+        char_names = [c["name"] for c in characters]
+        scene = {
+            "scene_id": "scene_001",
+            "text": context_text,
+            "summary": context_text[:100],
+            "characters": char_names,
+            "canonical_characters": char_names,
+            "event_id": events[0]["event_id"] if events else "",
+            "event_stage": 1.0,
+            "event_stage_labels": [],
+            "offset": 0,
+            "size": len(context_text),
+        }
+
         return {
-            "characters": characters,
-            "character_relationships": relationships,
+            "scenes": [scene],
             "events": events,
+            "characters": characters,
+            "scene_count": 1,
+            "event_count": len(events),
             "warnings": warnings,
-        }
-
-    def _build_audio_recommendations(
-        self, raw_data: dict, characters: list[dict], shop_items: list[dict]
-    ) -> dict:
-        mood_keywords: list[str] = [
-            str(k)[:30] for k in self._as_list(raw_data.get("mood_keywords"))
-        ][:3]
-        valid_tones = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
-        raw_tones = self._as_dict(raw_data.get("character_voice_tones"))
-        char_voice_tones: dict[str, dict[str, str]] = {}
-        for char in characters:
-            name = char.get("static", {}).get("name", "")
-            tone = str(raw_tones.get(name, "활발"))
-            char_voice_tones[name] = {
-                "tone": tone if tone in valid_tones else "활발",
-            }
-
-        def _match(category: str) -> str | None:
-            candidates = [i for i in shop_items if i.get("category") == category]
-            if not candidates:
-                return None
-            if not mood_keywords:
-                return candidates[0].get("item_id")
-            for item in candidates:
-                haystack = (
-                    (item.get("name") or "") + " " + (item.get("description") or "")
-                ).lower()
-                if any(kw.lower() in haystack for kw in mood_keywords):
-                    return item.get("item_id")
-            return candidates[0].get("item_id")
-
-        return {
-            "theme_bgm_item_id": _match("bgm_set"),
-            "sfx_set_item_id": _match("sfx_set"),
-            "ui_set_item_id": _match("ui_set"),
-            "character_voices": char_voice_tones,
-            "mood_keywords": mood_keywords,
-        }
-
-    def _normalize_triggers(self, raw_triggers: Any) -> dict:
-        t = self._as_dict(raw_triggers)
-        _valid_stats = {
-            "joy", "anger", "sadness", "pleasure",
-            "stress", "madness", "lethargy", "stamina", "fatigue", "injury",
-        }
-        _valid_relations = {"호의", "악의", "신뢰", "두려움"}
-
-        event_stages = []
-        for s in self._as_list(t.get("event_stages")):
-            s = self._as_dict(s)
-            eid = str(s.get("event_id") or "").strip()
-            if not eid:
-                continue
-            event_stages.append({
-                "event_id": eid,
-                "event_name": str(s.get("event_name") or "")[:60],
-                "stage": self._clamp_int(s.get("stage"), 0, 6, 0),
-            })
-
-        event_results = []
-        for r in self._as_list(t.get("event_results")):
-            r = self._as_dict(r)
-            eid = str(r.get("event_id") or "").strip()
-            if not eid:
-                continue
-            event_results.append({
-                "event_id": eid,
-                "event_name": str(r.get("event_name") or "")[:60],
-                "stage": self._clamp_int(r.get("stage"), 0, 6, 6),
-                "result": str(r.get("result") or "")[:200],
-            })
-        character_states = []
-        for s in self._as_list(t.get("character_states")):
-            s = self._as_dict(s)
-            name = str(s.get("character_name") or "").strip()
-            stat = str(s.get("stat") or "").lower().strip()
-            if not name or stat not in _valid_stats:
-                continue
-            character_states.append({
-                "character_name": name[:40],
-                "stat": stat,
-                "min_value": self._optional_int(s.get("min_value")),
-                "max_value": self._optional_int(s.get("max_value")),
-            })
-
-        character_relations = []
-        for r in self._as_list(t.get("character_relations")):
-            r = self._as_dict(r)
-            char_a = str(r.get("char_a") or "").strip()
-            char_b = str(r.get("char_b") or "").strip()
-            relation = str(r.get("relation") or "").strip()
-            if not char_a or not char_b or relation not in _valid_relations:
-                continue
-            character_relations.append({
-                "char_a": char_a[:40],
-                "char_b": char_b[:40],
-                "relation": relation,
-                "min_value": self._optional_int(r.get("min_value")),
-                "max_value": self._optional_int(r.get("max_value")),
-            })
-
-        character_locations = []
-        for loc in self._as_list(t.get("character_locations")):
-            loc = self._as_dict(loc)
-            name = str(loc.get("character_name") or "").strip()
-            kw = str(loc.get("location_keyword") or "").strip()
-            if not name or not kw:
-                continue
-            character_locations.append({
-                "character_name": name[:40],
-                "location_keyword": kw[:60],
-            })
-
-        current_time = str(t.get("current_time") or "").strip()[:40]
-        required_characters = [
-            str(c)[:40] for c in self._as_list(t.get("required_characters"))
-        ][:10]
-        forbidden_characters = [
-            str(c)[:40] for c in self._as_list(t.get("forbidden_characters"))
-        ][:10]
-
-        return {
-            "event_stages": event_stages,
-            "event_results": event_results,
-            "character_states": character_states,
-            "character_relations": character_relations,
-            "character_locations": character_locations,
-            "current_time": current_time,
-            "required_characters": required_characters,
-            "forbidden_characters": forbidden_characters,
         }
 
     def _mock_extract(self, context: str) -> dict:

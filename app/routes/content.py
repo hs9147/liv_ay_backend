@@ -7,8 +7,8 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
-    ContentStructureExtractResponse, ContentDetail, ContentUpdateRequest,
-    RatingRequest, ReportRequest,
+    ContentDetail, ContentUpdateRequest,
+    RatingRequest, ReportRequest, SceneStructureExtractResponse,
 )
 from app.services.content_service import ContentService, _get_tier_limits, check_and_upgrade_creator_grade
 
@@ -21,12 +21,12 @@ def get_content_service() -> ContentService:
 
 # ── Context 구조 추출 ───────────────────────────────────
 
-@router.post("/extract-structure", response_model=ContentStructureExtractResponse)
+@router.post("/extract-structure", response_model=SceneStructureExtractResponse)
 async def extract_content_structure(
     body: ContentStructureExtractRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Context에서 캐릭터·인물관계·사건을 AI로 추출하고 오디오/UI 아이템을 추천."""
+    """Context에서 캐릭터·사건을 AI로 추출."""
     db = get_db()
 
     from app.models.monitor import RequestType
@@ -43,18 +43,6 @@ async def extract_content_structure(
     max_chars = min(body.max_characters, limits["max_characters"])
     max_events_allowed = min(body.max_events, limits["max_events"])
 
-    shop_items = [
-        doc.to_dict()
-        for doc in db.collection("shop_items").where("is_available", "==", True).stream()
-    ]
-    owned_ids = {
-        doc.id
-        for doc in db.collection("users").document(current_user.uid)
-                     .collection("owned_items").stream()
-    }
-    for item in shop_items:
-        item["owned"] = item.get("item_id") in owned_ids
-
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
         ContentStructureExtractService,
@@ -69,7 +57,6 @@ async def extract_content_structure(
             synopsis=body.synopsis,
             max_characters=max_chars,
             max_events=max_events_allowed,
-            shop_items=shop_items,
         )
         success = True
         return result
