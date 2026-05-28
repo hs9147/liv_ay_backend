@@ -12,6 +12,36 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _find_anchor(text: str, anchor: str, start: int) -> int:
+    """text[start:] 에서 anchor를 3단계로 검색해 절대 위치 반환.
+
+    1. 정확 일치  → 해당 위치
+    2. 슬라이딩 윈도우 유사 (문자 일치율 ≥ 50%)  → 가장 유사한 위치
+    3. 미발견  → -1
+    """
+    if not anchor or not text:
+        return -1
+    alen = len(anchor)
+    sub = text[start:]
+
+    # 1. 정확
+    idx = sub.find(anchor)
+    if idx != -1:
+        return start + idx
+
+    # 2. 유사
+    if len(sub) < alen:
+        return -1
+    best_pos, best_score = -1, 0
+    for i in range(len(sub) - alen + 1):
+        score = sum(a == b for a, b in zip(sub[i:i + alen], anchor))
+        if score > best_score:
+            best_score, best_pos = score, i
+    if best_score >= alen * 0.5:
+        return start + best_pos
+    return -1
+
+
 class ContentStructureExtractionError(RuntimeError):
     """Raised when Vertex AI returns no usable structure."""
 
@@ -27,6 +57,7 @@ SYSTEM_PROMPT = """
 - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
 - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
+- start_anchor: 해당 사건이 Context에서 시작되는 위치의 원문 텍스트 앞 20자를 그대로 복사합니다. 첫 사건은 Context 첫 문자부터입니다.
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
 - required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
@@ -125,7 +156,8 @@ USER_PROMPT_TEMPLATE = """
       "priority": 1,
       "required_characters": ["씬에 반드시 등장해야 하는 캐릭터"],
       "required_chars_condition": "and",
-      "allow_repeat": false
+      "allow_repeat": false,
+      "start_anchor": "사건 시작 원문 앞 20자"
     }}
   ],
   "character_age_groups": {{
@@ -276,6 +308,7 @@ class ContentStructureExtractService:
 
         # ── 사건 ──────────────────────────────────────────────────
         events = []
+        anchors: list[str] = []
         raw_events = self._as_list(data.get("events"))
         for i, item in enumerate(raw_events[:max_events], start=1):
             event = self._as_dict(item)
@@ -341,6 +374,7 @@ class ContentStructureExtractService:
                 "character_actions": {},
                 "world_state": {"era": "", "period": "", "date": "", "time_of_day": "", "region": "", "place": ""},
             })
+            anchors.append(str(event.get("start_anchor") or "")[:20])
 
         # ── 경고 ──────────────────────────────────────────────────
         raw_warnings = self._as_list(data.get("warnings"))
@@ -350,15 +384,27 @@ class ContentStructureExtractService:
         if not events:
             warnings.append("사건을 추출하지 못했습니다. 발생 가능한 사건이나 갈등을 조금 더 명확히 적어 주세요.")
 
-        # ── 씬 (이벤트 당 1개) ────────────────────────────────────
+        # ── 씬 (이벤트 당 1개, anchor 기반 offset) ───────────────
         char_names = [c["name"] for c in characters]
         n = len(events)
         scenes = []
         if n > 0 and context_text:
-            slice_size = max(len(context_text) // n, 1)
+            ctx_len = len(context_text)
+            slice_size = max(ctx_len // n, 1)
+
+            # anchor로 각 이벤트 시작 offset 결정
+            offsets: list[int] = []
+            prev = 0
+            for i, anchor in enumerate(anchors):
+                pos = _find_anchor(context_text, anchor, prev)
+                off = pos if pos != -1 else max(i * slice_size, prev)
+                offsets.append(off)
+                prev = off + 1
+
             for i, ev in enumerate(events):
-                off = i * slice_size
-                sz = len(context_text) - off if i == n - 1 else slice_size
+                off = offsets[i]
+                sz = (offsets[i + 1] - off) if i < n - 1 else (ctx_len - off)
+                sz = max(sz, 1)
                 scenes.append({
                     "scene_id": f"scene_{i + 1:03d}",
                     "text": context_text[off:off + sz],
