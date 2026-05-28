@@ -272,6 +272,7 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection.value if hasattr(req.character_selection, 'value') else req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "scenes": req.scenes,
             "created_at": existing_priv_data.get("created_at", now),
             "updated_at": now,
         }

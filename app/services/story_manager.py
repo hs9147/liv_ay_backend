@@ -111,10 +111,12 @@ def _check_trigger_conditions(
         if max_v is not None and actual > max_v:
             return False
 
+    _REL_EN_KO = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
     for cond in triggers.get("character_relations", []):
         char_a = cond.get("char_a", "")
         char_b = cond.get("char_b", "")
         relation = cond.get("relation", "호의")
+        relation = _REL_EN_KO.get(relation, relation)  # 영어→한국어, 이미 한국어면 그대로
         rel = char_states.get(char_a, {}).get("relationships", {}).get(char_b, {})
         actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
         min_v = cond.get("min_value")
