@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db, get_bucket
@@ -6,36 +7,82 @@ from app.core.firebase import get_db, get_bucket
 router = APIRouter(prefix="/media", tags=["media"])
 
 
+def _format_item(doc_id: str, data: dict) -> dict:
+    return {
+        "id": doc_id,
+        "type": data.get("type", "image"),
+        "url": data.get("url", ""),
+        "scene_id": data.get("scene_id"),
+        "content_id": data.get("content_id"),
+        "character_id": data.get("character_id"),
+        "context_path": data.get("context_path"),
+        "created_at": str(data.get("created_at", "")),
+        "expires_at": str(data.get("expires_at", "")),
+    }
+
+
+# ── 미디어 보관함 (전체, 탭 필터) ────────────────────────────────
 @router.get("/library")
 async def get_media_library(
+    type: Optional[str] = Query(default=None, description="cover | character | image | video"),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """사용자의 생성된 미디어(이미지/동영상) 목록 조회"""
+    """사용자의 생성된 미디어 목록 조회. type 파라미터로 탭 필터링."""
     db = get_db()
-    docs = list(
-        db.collection("media_library")
-        .where("uid", "==", current_user.uid)
-        .limit(100)
-        .stream()
-    )
-    items = []
-    for doc in docs:
-        data = doc.to_dict() or {}
-        items.append({
-            "id": doc.id,
-            "type": data.get("type", "image"),
-            "url": data.get("url", ""),
-            "scene_id": data.get("scene_id"),
-            "content_id": data.get("content_id"),
-            "storage_path": data.get("storage_path"),
-            "context_path": data.get("context_path"),
-            "created_at": str(data.get("created_at", "")),
-            "expires_at": str(data.get("expires_at", "")),
-        })
+    query = db.collection("media_library").where("uid", "==", current_user.uid)
+    if type:
+        query = query.where("type", "==", type)
+    docs = list(query.limit(100).stream())
+    items = [_format_item(doc.id, doc.to_dict() or {}) for doc in docs]
     items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return {"items": items}
 
 
+# ── 콘텐츠 표지 이미지 목록 ───────────────────────────────────────
+@router.get("/content/{content_id}/cover")
+async def get_cover_images(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """특정 콘텐츠의 표지 이미지 목록 조회."""
+    db = get_db()
+    docs = list(
+        db.collection("media_library")
+        .where("uid", "==", current_user.uid)
+        .where("content_id", "==", content_id)
+        .where("type", "==", "cover")
+        .limit(50)
+        .stream()
+    )
+    items = [_format_item(doc.id, doc.to_dict() or {}) for doc in docs]
+    items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    return {"items": items}
+
+
+# ── 캐릭터 이미지 목록 ────────────────────────────────────────────
+@router.get("/content/{content_id}/character/{character_id}")
+async def get_character_images(
+    content_id: str,
+    character_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """특정 콘텐츠의 특정 캐릭터 이미지 목록 조회."""
+    db = get_db()
+    docs = list(
+        db.collection("media_library")
+        .where("uid", "==", current_user.uid)
+        .where("content_id", "==", content_id)
+        .where("character_id", "==", character_id)
+        .where("type", "==", "character")
+        .limit(50)
+        .stream()
+    )
+    items = [_format_item(doc.id, doc.to_dict() or {}) for doc in docs]
+    items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    return {"items": items}
+
+
+# ── 미디어 삭제 ──────────────────────────────────────────────────
 @router.delete("/{media_id}")
 async def delete_media(
     media_id: str,

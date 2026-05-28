@@ -101,6 +101,7 @@ class ImageGenService:
                     content_id=content_id,
                     context_path="",
                     expires_hours=365 * 24,
+                    character_id=character_id or "",
                 )
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
@@ -167,6 +168,19 @@ class ImageGenService:
            
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
             self.db.collection("contents_private").document(content_id).update({"thumbnail_url": gs_url})
+
+            try:
+                await self._save_media_metadata(
+                    uid=uid,
+                    media_type="cover",
+                    url=gs_url,
+                    scene_id="",
+                    content_id=content_id,
+                    context_path="",
+                    expires_hours=365 * 24,
+                )
+            except Exception as _me:
+                logger.warning(f"Failed to save cover image to media library: {_me}")
 
             logger.info(f"Cover image generated: {gs_url}")
             return {"thumbnail_url": gs_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
@@ -401,6 +415,7 @@ class ImageGenService:
         content_id: str,
         context_path: str,
         expires_hours: int = 24,
+        character_id: str = "",
     ) -> str:
         media_id = uuid.uuid4().hex
         now = _now()
@@ -410,6 +425,7 @@ class ImageGenService:
             "url": url,
             "scene_id": scene_id,
             "content_id": content_id,
+            "character_id": character_id,
             "context_path": context_path,
             "created_at": now,
             "expires_at": now + timedelta(hours=expires_hours),
