@@ -420,7 +420,7 @@ class ImageGenService:
         character_id: str = "",
         in_use: bool = False,
     ) -> str:
-        """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료."""
+        """in_use=True이면 expires_at="using"(만료 없음), False이면 expires_hours 후 만료."""
         media_id = uuid.uuid4().hex
         now = _now()
         self.db.collection("media_library").document(media_id).set({
@@ -432,7 +432,7 @@ class ImageGenService:
             "character_id": character_id,
             "context_path": context_path,
             "created_at": now,
-            "expires_at": None if in_use else now + timedelta(hours=expires_hours),
+            "expires_at": "using" if in_use else now + timedelta(hours=expires_hours),
         })
         return media_id
 
@@ -449,7 +449,7 @@ class ImageGenService:
             .where("uid", "==", uid)
             .where("type", "==", media_type)
             .where("content_id", "==", content_id)
-            .where("expires_at", "==", None)
+            .where("expires_at", "==", "using")
         )
         if character_id:
             query = query.where("character_id", "==", character_id)
