@@ -93,6 +93,7 @@ class ImageGenService:
             gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
 
             try:
+                self._expire_previous_in_use(uid, "character", content_id, character_id or "")
                 await self._save_media_metadata(
                     uid=uid,
                     media_type="character",
@@ -100,7 +101,8 @@ class ImageGenService:
                     scene_id="",
                     content_id=content_id,
                     context_path="",
-                    expires_hours=365 * 24,
+                    character_id=character_id or "",
+                    in_use=True,
                 )
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
@@ -141,7 +143,7 @@ class ImageGenService:
         """
         콘텐츠 표지 이미지 생성.
         character_ids 있으면 캐릭터 외형 설명 반영, 없으면 배경/분위기 위주 프롬프트.
-        생성 후 contents_public/private thumbnail_url 갱신.
+        생성 후 contents_public.thumbnail_url 갱신.
         """
         try:
             tx = self.credit.apply_gem(
@@ -166,7 +168,20 @@ class ImageGenService:
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
            
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
-            self.db.collection("contents_private").document(content_id).update({"thumbnail_url": gs_url})
+
+            try:
+                self._expire_previous_in_use(uid, "cover", content_id)
+                await self._save_media_metadata(
+                    uid=uid,
+                    media_type="cover",
+                    url=gs_url,
+                    scene_id="",
+                    content_id=content_id,
+                    context_path="",
+                    in_use=True,
+                )
+            except Exception as _me:
+                logger.warning(f"Failed to save cover image to media library: {_me}")
 
             logger.info(f"Cover image generated: {gs_url}")
             return {"thumbnail_url": gs_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
@@ -401,7 +416,10 @@ class ImageGenService:
         content_id: str,
         context_path: str,
         expires_hours: int = 24,
+        character_id: str = "",
+        in_use: bool = False,
     ) -> str:
+        """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료."""
         media_id = uuid.uuid4().hex
         now = _now()
         self.db.collection("media_library").document(media_id).set({
@@ -410,11 +428,81 @@ class ImageGenService:
             "url": url,
             "scene_id": scene_id,
             "content_id": content_id,
+            "character_id": character_id,
             "context_path": context_path,
             "created_at": now,
-            "expires_at": now + timedelta(hours=expires_hours),
+            "expires_at": None if in_use else now + timedelta(hours=expires_hours),
         })
         return media_id
+
+    def _expire_previous_in_use(
+        self,
+        uid: str,
+        media_type: str,
+        content_id: str,
+        character_id: str = "",
+    ) -> None:
+        """현재 사용 중(expires_at=None)인 동일 콘텐츠/캐릭터의 이전 이미지를 24시간 후 만료로 전환."""
+        query = (
+            self.db.collection("media_library")
+            .where("uid", "==", uid)
+            .where("type", "==", media_type)
+            .where("content_id", "==", content_id)
+            .where("expires_at", "==", None)
+        )
+        if character_id:
+            query = query.where("character_id", "==", character_id)
+        deadline = _now() + timedelta(hours=24)
+        for doc in query.stream():
+            doc.reference.update({"expires_at": deadline})
+
+    # ── 이전 이미지 적용 ──────────────────────────────────
+    def apply_media(self, uid: str, media_id: str) -> dict:
+        """media_library 항목을 콘텐츠에 적용.
+        - cover: contents_public.thumbnail_url 갱신
+        - character: characters[].static.base_image_url 갱신
+        기존 사용 중 이미지는 24시간 만료로 전환, 이 항목은 expires_at=None으로 설정.
+        """
+        doc_ref = self.db.collection("media_library").document(media_id)
+        doc = doc_ref.get()
+        if not doc.exists:
+            raise ValueError("미디어를 찾을 수 없습니다.")
+        data = doc.to_dict() or {}
+        if data.get("uid") != uid:
+            raise ValueError("접근 권한이 없습니다.")
+
+        media_type = data.get("type")
+        content_id = data.get("content_id", "")
+        character_id = data.get("character_id", "")
+        url = data.get("url", "")
+
+        if media_type == "cover":
+            self._expire_previous_in_use(uid, "cover", content_id)
+            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": url})
+
+        elif media_type == "character":
+            if not character_id:
+                raise ValueError("character_id가 없는 미디어입니다.")
+            self._expire_previous_in_use(uid, "character", content_id, character_id)
+            priv_doc = self.db.collection("contents_private").document(content_id).get()
+            if not priv_doc.exists:
+                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            characters = (priv_doc.to_dict() or {}).get("characters", [])
+            updated = False
+            for char in characters:
+                if char.get("character_id") == character_id:
+                    char.setdefault("static", {})["base_image_url"] = url
+                    updated = True
+                    break
+            if not updated:
+                raise ValueError("캐릭터를 찾을 수 없습니다.")
+            self.db.collection("contents_private").document(content_id).update({"characters": characters})
+
+        else:
+            raise ValueError(f"적용할 수 없는 미디어 타입입니다: {media_type}")
+
+        doc_ref.update({"expires_at": None})
+        return {"media_id": media_id, "type": media_type, "url": url}
 
     # ── 프롬프트 빌드 (캐릭터) ───────────────────────────
     async def _build_prompt(
