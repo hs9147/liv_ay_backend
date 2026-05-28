@@ -115,21 +115,14 @@ class RagService:
         """씬 원문 임베딩 생성 후 Supabase scene_chunks upsert."""
         if not scenes:
             return
-        texts = [
-            (s.text if hasattr(s, "text") else s.get("text", ""))[:2000]
-            for s in scenes
-        ]
-        embeddings = await _embed(texts)
-        if embeddings is None:
-            logger.warning(f"Scene chunk embedding failed for {content_id}")
-            return
+
         supabase = _get_supabase()
         if supabase is None:
             logger.warning(f"Scene chunk index skipped (Supabase unavailable) for {content_id}")
             return
         try:
             rows = []
-            for scene, emb in zip(scenes, embeddings):
+            for scene in zip(scenes):
                 sid = scene.scene_id if hasattr(scene, "scene_id") else scene.get("scene_id", "")
                 eid = scene.event_id if hasattr(scene, "event_id") else scene.get("event_id", "")
                 estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
@@ -142,7 +135,6 @@ class RagService:
                     "event_stage": estage,
                     "offset": offset,
                     "size": size,
-                    "embedding": emb,
                 })
             supabase.table("scene_chunks").upsert(rows, on_conflict="content_id,scene_id").execute()
             logger.info(f"RAG (Supabase): {len(rows)} scene chunks indexed for {content_id}")
@@ -157,7 +149,7 @@ class RagService:
         top_k: int = 3,
     ) -> list[dict]:
         """
-        active/possible 사건의 씬 청크를 현재 stage와 근접한 순으로 반환.
+        possible 사건의 씬 청크를 현재 stage와 근접한 순으로 반환.
         event_id별 top_k개, 전체 합산 최대 event_ids × top_k개.
         """
         if not event_ids or not content_id:

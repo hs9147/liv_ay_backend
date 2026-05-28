@@ -374,9 +374,6 @@ class ContentService:
                 },
                 "behavioral": {
                     "background": b.get("background", ""),
-                    "goals": "",
-                    "plans": "",
-                    "tasks": "",
                     "values": b.get("values", ""),
                     "restrictions": b.get("restrictions", ""),
                     "desires": b.get("desires", ""),
@@ -823,7 +820,7 @@ class ContentService:
         }
 
     async def register_with_gem(self, author_uid: str, content_id: str) -> dict:
-        """1보석 소모하여 추출·평가·등록 (점수 무관, 글자수 무관)"""
+        """1보석 소모하여 추출·평가·저장 (글자수 무관)"""
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
