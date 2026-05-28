@@ -225,6 +225,7 @@ async def get_content(
 @router.post("", status_code=201)
 async def create_content(
     body: ContentCreateRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 생성"""
@@ -238,11 +239,20 @@ async def create_content(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
+    if body.scenes:
+        background_tasks.add_task(_index_scene_chunks_bg, db, content_id, body.scenes)
+
     return {
         "content_id": content_id,
         "status": "saved",
         "message": "콘텐츠가 저장되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
     }
+
+
+async def _index_scene_chunks_bg(db, content_id: str, scenes: list[dict]) -> None:
+    from app.services.rag_service import RagService
+    rag_svc = RagService(db)
+    await rag_svc.index_scene_chunks(content_id, scenes)
 
 
 # ── 수정 ────────────────────────────────────────────────

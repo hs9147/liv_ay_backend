@@ -293,7 +293,7 @@ class ContentStructureExtractService:
                 "name": name[:20],
                 "summary": description[:150],
                 "priority": self._clamp_int(event.get("priority"), 0, 3, 1),
-                "scene_ids": ["scene_001"],
+                "scene_ids": [f"scene_{i:03d}"],
                 "scene_stages": {},
                 "stage_range": [],
                 "first_occurrence_condition": {
@@ -350,27 +350,34 @@ class ContentStructureExtractService:
         if not events:
             warnings.append("사건을 추출하지 못했습니다. 발생 가능한 사건이나 갈등을 조금 더 명확히 적어 주세요.")
 
-        # ── 씬 (단일) ─────────────────────────────────────────────
+        # ── 씬 (이벤트 당 1개) ────────────────────────────────────
         char_names = [c["name"] for c in characters]
-        scene = {
-            "scene_id": "scene_001",
-            "text": context_text,
-            "summary": context_text[:100],
-            "characters": char_names,
-            "canonical_characters": char_names,
-            "event_id": events[0]["event_id"] if events else "",
-            "event_stage": 1.0,
-            "event_stage_labels": [],
-            "offset": 0,
-            "size": len(context_text),
-        }
+        n = len(events)
+        scenes = []
+        if n > 0 and context_text:
+            slice_size = max(len(context_text) // n, 1)
+            for i, ev in enumerate(events):
+                off = i * slice_size
+                sz = len(context_text) - off if i == n - 1 else slice_size
+                scenes.append({
+                    "scene_id": f"scene_{i + 1:03d}",
+                    "text": context_text[off:off + sz],
+                    "summary": context_text[off:off + 100],
+                    "characters": char_names,
+                    "canonical_characters": char_names,
+                    "event_id": ev["event_id"],
+                    "event_stage": 1.0,
+                    "event_stage_labels": [],
+                    "offset": off,
+                    "size": sz,
+                })
 
         return {
-            "scenes": [scene],
+            "scenes": scenes,
             "events": events,
             "characters": characters,
-            "scene_count": 1,
-            "event_count": len(events),
+            "scene_count": len(scenes),
+            "event_count": n,
             "warnings": warnings,
         }
 

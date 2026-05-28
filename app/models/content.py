@@ -394,6 +394,7 @@ class ContentCreateRequest(BaseModel):
     is_adult: bool = False
     character_relationships: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    scenes: list[dict] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: GameMode = GameMode.SYNC
