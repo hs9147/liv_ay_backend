@@ -47,8 +47,8 @@ async def extract_structure_stream(
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
-    # max_events는 사건 수 상한으로 참고용 (pipeline이 자동 결정)
-    _ = min(body.max_events, limits["max_events"])
+    max_characters = min(body.max_characters, limits["max_characters"])
+    max_events = min(body.max_events, limits["max_events"])
 
     # 보석 1개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.services.credit_engine import CreditEngine
@@ -77,6 +77,8 @@ async def extract_structure_stream(
                 context=body.context,
                 title=body.title or "",
                 synopsis=body.synopsis or "",
+                max_characters=max_characters,
+                max_events=max_events,
                 progress_queue=progress_queue,
             )
 
