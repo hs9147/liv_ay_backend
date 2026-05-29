@@ -257,6 +257,8 @@ class SceneEventExtractService:
         context: str,
         title: str = "",
         synopsis: str = "",
+        max_characters: int = 3,
+        max_events: int = 9,
         progress_queue: asyncio.Queue | None = None,
     ) -> dict:
         total_chars = len(context)
@@ -291,6 +293,10 @@ class SceneEventExtractService:
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
         events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, context)
+
+        # max 제한 적용 (우선도 낮은 사건부터 제거)
+        events = sorted(events, key=lambda e: e.priority)[:max_events]
+        characters = characters[:max_characters]
 
         # 씬에 event_id / stage_labels / canonical_characters 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map)
