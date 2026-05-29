@@ -71,6 +71,8 @@ def _build_memory_summary(layer2_state: dict) -> str:
         parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
     return "\n".join(parts)
+
+
 _CHAT_COLLECTION = "instanceChats"
 
 
@@ -82,12 +84,148 @@ def _generate_room_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
 
 
+def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None) -> str | None:
+    if req.custom_text is not None:
+        return req.custom_text
+    if req.choice_id is not None and current_scene:
+        for c in current_scene.get("choices", []):
+            if c.get("id") == req.choice_id:
+                return c.get("text")
+    return None
+
+
+def _init_party_state(world_state: dict) -> dict:
+    return {
+        "active_event_ids": list(world_state.get("active_event_ids", [])),
+        "possible_event_ids": list(world_state.get("possible_event_ids", [])),
+        "current_time": dict(world_state.get("current_time", {})),
+        "current_site": dict(world_state.get("current_site", {})),
+    }
+
+
+def _build_actor_layer2(layer2_state: dict, actor_id: str) -> dict:
+    """individual_activity_allowed 환경에서 actor 전용 world_state를 포함한 layer2 반환."""
+    party_states = layer2_state.get("party_states", {})
+    actor_state = party_states.get(actor_id)
+    if actor_state is None:
+        return layer2_state
+    import copy
+    actor_layer2 = copy.copy(layer2_state)
+    base_world = dict(layer2_state.get("world_state", {}))
+    base_world["active_event_ids"] = list(actor_state.get("active_event_ids", []))
+    base_world["possible_event_ids"] = list(actor_state.get("possible_event_ids", []))
+    base_world["current_time"] = dict(actor_state.get("current_time", {}))
+    base_world["current_site"] = dict(actor_state.get("current_site", {}))
+    actor_layer2["world_state"] = base_world
+    return actor_layer2
+
+
+def _load_layer2(room: "MultiInstance") -> dict:
+    layer2 = room.layer2_state if isinstance(room.layer2_state, dict) else {}
+    if not layer2:
+        return {
+            "choices_history": [], "turn_count": 0, "temp_char_cache": {},
+            "char_states": {}, "world_state": {},
+            "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
+        }
+    return layer2
+
+
+async def _fetch_scene_chunks(rag_service, content_id: str, layer2_state: dict) -> list[dict]:
+    world_state = layer2_state.get("world_state", {})
+    active_ids = world_state.get("active_event_ids", [])
+    possible_ids = world_state.get("possible_event_ids", [])
+    events_state = world_state.get("events", {})
+    current_stage = float(max(
+        (events_state.get(eid, {}).get("stage", 1) for eid in active_ids), default=1,
+    ))
+    return await rag_service.fetch_scene_chunks(
+        content_id=content_id,
+        event_ids=active_ids + possible_ids,
+        current_stage=current_stage,
+    )
+
+
+def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
+    if not context_text:
+        return
+    for chunk in scene_chunks:
+        off, sz = chunk.get("offset", 0), chunk.get("size", 0)
+        if sz > 0:
+            chunk["text"] = context_text[off:off + sz]
+
+
+def _char_name(characters: list[dict], character_id: str | None) -> str:
+    if not character_id:
+        return ""
+    for c in characters:
+        if c.get("character_id") == character_id:
+            return c.get("static", {}).get("name", "")
+    return ""
+
+
+def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> None:
+    from app.services.credit_engine import CreditEngine
+    from app.models.transaction import TransactionType
+    credit = CreditEngine(db)
+    is_custom = choice_text is not None and not choice_text.startswith("[")
+    coin_cost = 10 if is_custom else 2
+    try:
+        credit.apply_coin(
+            uid=uid, amount=-coin_cost,
+            tx_type=TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT,
+            content_id=content_id,
+        )
+    except ValueError:
+        raise ValueError("Insufficient coin balance")
+
+
+def _enqueue(room_ref, item: dict) -> None:
+    from google.cloud.firestore import ArrayUnion
+    room_ref.update({"turn_queue": ArrayUnion([item])})
+
+
+
+
 class PartyService:
     def __init__(self, db: Client):
         self.db = db
         self.story_manager = StoryManager()
 
     # ── 내부 헬퍼 ─────────────────────────────────────────────
+
+    def _commit_party_turn(
+        self, instance_id: str, party_id: str, party: "Party",
+        layer2_state: dict, scene: dict, choice_text: str | None, priv_data: dict,
+    ) -> dict:
+        turn = layer2_state.get("turn_count", 0) + 1
+        history = layer2_state.get("choices_history", [])
+        history.append({
+            "turn": turn,
+            "situation": scene.get("situation", ""),
+            "user_action": choice_text or "",
+            "ai_understood": scene.get("ai_understood", ""),
+        })
+        layer2_state["turn_count"] = turn
+        layer2_state["choices_history"] = history[-20:]
+        vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, party_id)
+        now2 = _now()
+        update_payload: dict = {
+            "layer2_state": layer2_state,
+            f"parties.{party_id}.turn_count": turn,
+            f"parties.{party_id}.consecutive_no_response": 0,
+            f"parties.{party_id}.timer_state": {
+                "is_paused": False, "turn_started_at": now2,
+                "elapsed_before_pause": 0.0, "paused_at": None,
+            },
+            "updated_at": now2,
+            **vote_expiry_updates,
+        }
+        for member_uid in party.members:
+            update_payload[f"parties.{party_id}.members.{member_uid}.action_submitted"] = False
+            update_payload[f"parties.{party_id}.members.{member_uid}.submitted_action"] = None
+        self._room_ref(instance_id).update(update_payload)
+        return {**scene, "turn_count": turn, "waiting": False}
 
     def _room_ref(self, instance_id: str):
         return self.db.collection(_COLLECTION).document(instance_id)
@@ -150,6 +288,9 @@ class PartyService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": False,
+            "temp_solo_allowed": False,
+            "turn_queue": [],
             "layer2_state": {},
             "room_players": {
                 uid: {
@@ -370,7 +511,7 @@ class PartyService:
 
     def toggle_solo(self, uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
-        if not room.allow_party_change:
+        if not room.temp_solo_allowed:
             raise ValueError("Solo action not allowed in this content")
         if party_id not in room.parties:
             raise ValueError("Party not found")
@@ -386,10 +527,35 @@ class PartyService:
         else:
             raise ValueError("Cannot toggle solo in current status")
 
-        self._room_ref(instance_id).update({
+        update_payload: dict = {
             f"parties.{party_id}.members.{uid}.status": new_status.value,
             "updated_at": _now(),
-        })
+        }
+
+        if room.individual_activity_allowed:
+            layer2_state = room.layer2_state if isinstance(room.layer2_state, dict) else {}
+            if new_status == MemberStatus.SOLO:
+                # 파티 상태를 복사해 솔로 전용 actor_state 생성
+                # 파티의 active 사건을 제외한 possible_events만 선정
+                party_state = layer2_state.get("party_states", {}).get(party_id, {})
+                party_active = set(party_state.get("active_event_ids", []))
+                solo_possible = [
+                    e for e in party_state.get("possible_event_ids", [])
+                    if e not in party_active
+                ]
+                update_payload[f"layer2_state.party_states.{uid}"] = {
+                    "active_event_ids": [],
+                    "possible_event_ids": solo_possible,
+                    "current_time": dict(party_state.get("current_time", {})),
+                    "current_site": dict(party_state.get("current_site", {})),
+                }
+            else:
+                # 솔로 복귀: 솔로 actor_state 삭제
+                # Firestore에서 중첩 필드를 삭제하려면 별도 update 필요
+                from google.cloud.firestore import DELETE_FIELD
+                update_payload[f"layer2_state.party_states.{uid}"] = DELETE_FIELD
+
+        self._room_ref(instance_id).update(update_payload)
         return {"status": new_status.value}
 
     # ── 캐릭터 선택 ──────────────────────────────────────────
@@ -428,13 +594,16 @@ class PartyService:
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
 
+        individual_activity_allowed = priv_data.get("individual_activity_allowed", False)
+        temp_solo_allowed = priv_data.get("temp_solo_allowed", False)
+
         char_states = self.story_manager.init_char_states(
             characters, priv_data.get("character_relationships", [])
         )
         world_state = self.story_manager.init_world_state(events)
         now = _now()
 
-        layer2_state = {
+        layer2_state: dict = {
             "choices_history": [],
             "turn_count": 0,
             "session_started_at": now,
@@ -446,6 +615,13 @@ class PartyService:
                 "risk_modifier": 1.0, "change_modifier": 1.0,
             },
         }
+
+        # individual_activity_allowed: 파티별 독립 시간/장소/사건 상태 초기화
+        if individual_activity_allowed:
+            layer2_state["party_states"] = {
+                pid: _init_party_state(world_state)
+                for pid in room.parties
+            }
 
         # 랜덤 배정 모드: 파티별 캐릭터 자동 배정
         party_updates: dict = {}
@@ -484,6 +660,9 @@ class PartyService:
         self._room_ref(instance_id).update({
             "status": InstanceStatus.ACTIVE.value,
             "layer2_state": layer2_state,
+            "individual_activity_allowed": individual_activity_allowed,
+            "temp_solo_allowed": temp_solo_allowed,
+            "turn_queue": [],
             "updated_at": now,
             **party_updates,
         })
@@ -501,7 +680,7 @@ class PartyService:
                     pub_data=pub_data,
                     priv_data=priv_data,
                     layer2_state=layer2_state,
-                    choice_text=None,
+                    members_actions=[],
                     is_first=True,
                 )
             except Exception as e:
@@ -523,10 +702,14 @@ class PartyService:
         pub_data: dict,
         priv_data: dict,
         layer2_state: dict,
-        choice_text: Optional[str],
+        members_actions: list[dict],
         is_first: bool = False,
     ) -> dict:
-        """파티 전용 AI 장면 생성 → Firestore parties.{party_id}.current_scene 업데이트"""
+        """파티 전용 AI 장면 생성 → Firestore parties.{party_id}.current_scene 업데이트.
+
+        members_actions: [{"uid", "character_id", "choice_text"}, ...]
+        동기 모드에서는 파티 전원의 행동이 묶여 들어옴.
+        """
         from app.services.context_builder import ContextBuilder
         from app.services.vertex_ai_service import VertexAIService
         from app.services.rag_service import RagService
@@ -537,44 +720,53 @@ class PartyService:
         rag_service = RagService(self.db)
         temp_char_svc = TempCharService(self.db)
 
-        world_state = layer2_state.get("world_state", {})
-        rag_chunks = await rag_service.compute_event_weights(
-            possible_event_ids=world_state.get("possible_event_ids", []),
-            events=priv_data.get("events", []),
-            world_state=world_state,
-            char_states=layer2_state.get("char_states", {}),
-            active_event_ids=world_state.get("active_event_ids", []),
-        )
+        # individual_activity_allowed 환경에서는 파티별 actor_state 사용
+        actor_layer2 = _build_actor_layer2(layer2_state, party_id)
 
-        memory_summary = None
+        scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
+        _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
+
+        # 멤버 행동 텍스트 결합 (여러 명이면 각자 캐릭터+행동 형태로)
+        choice_text: str | None = None
+        if members_actions:
+            if len(members_actions) == 1:
+                choice_text = members_actions[0].get("choice_text")
+            else:
+                parts = []
+                for ma in members_actions:
+                    cname = _char_name(priv_data.get("characters", []), ma.get("character_id"))
+                    action = ma.get("choice_text") or ""
+                    parts.append(f"[{cname}] {action}" if cname else action)
+                choice_text = "\n".join(parts)
+
+        memory_summary: str | None = None
         if not is_first:
             summary = _build_memory_summary(layer2_state)
             if summary.strip():
                 memory_summary = summary
 
         system_prompt, user_msg = context_builder.build_game_prompt(
-            context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),
-            layer2_state=layer2_state,
-            character_relationships=priv_data.get("character_relationships", []),
+            layer2_state=actor_layer2,
             events=priv_data.get("events", []),
             choice_text=choice_text,
-            rag_chunks=rag_chunks,
+            scene_chunks=scene_chunks,
             memory_summary=memory_summary,
+            game_rules=priv_data.get("game_rules", ""),
+            scenes_meta=priv_data.get("scenes", []),
         )
 
         scene_data = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
 
-        temp_cache = layer2_state.get("temp_char_cache", {})
         content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
         scene_data = temp_char_svc.resolve_scene_characters(
             scene_data=scene_data,
             content_character_ids=content_char_ids,
-            session_temp_cache=temp_cache,
+            session_temp_cache=layer2_state.get("temp_char_cache", {}),
         )
 
         state_changes = scene_data.pop("state_changes", {})
@@ -601,10 +793,13 @@ class PartyService:
             raise ValueError("Not in this party")
 
         member = party.members[uid]
+
+        # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
-            return await self._submit_solo_action(uid, instance_id, party_id, party, room, req)
+            return await self._process_solo_turn(uid, instance_id, party_id, party, room, req)
 
         # 행동 기록
+        choice_text = _resolve_choice_text(req, party.current_scene)
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.action_submitted": True,
             f"parties.{party_id}.members.{uid}.submitted_action": {
@@ -615,14 +810,10 @@ class PartyService:
         })
 
         if room.game_mode == "async":
-            return await self._process_party_turn(uid, instance_id, party_id, req)
+            # ── 비동기: 개별 즉시 큐 적재 후 처리 ───────────────
+            return await self._process_async_turn(uid, instance_id, party_id, room, choice_text)
 
-        # sync 모드: 모든 ACTIVE 멤버 제출 확인
-        active_members = [
-            m for m in party.members.values()
-            if m.status == MemberStatus.ACTIVE and m.uid != uid
-        ]
-        # 방금 업데이트 후 재확인
+        # ── 동기: 파티 전원 제출 대기 ────────────────────────────
         refreshed = self._get_room(instance_id)
         refreshed_party = refreshed.parties[party_id]
         all_submitted = all(
@@ -633,25 +824,44 @@ class PartyService:
         if not all_submitted:
             return {"waiting": True, "message": "다른 파티원의 행동을 기다리는 중..."}
 
-        return await self._process_party_turn(uid, instance_id, party_id, req)
-
-    async def _process_party_turn(
-        self, uid: str, instance_id: str, party_id: str,
-        req: ActionSubmitRequest
-    ) -> dict:
-        """파티 공유 장면 처리"""
-        room = self._get_room(instance_id)
-        party = room.parties[party_id]
-        pub_data, priv_data = self._load_content(room.content_id)
-        layer2_state = room.layer2_state.copy() if isinstance(room.layer2_state, dict) else {}
-        if not layer2_state:
-            layer2_state = {
-                "choices_history": [], "turn_count": 0,
-                "temp_char_cache": {}, "char_states": {}, "world_state": {},
-                "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
+        # 파티 전원 제출 완료 → 큐에 파티 단위 항목 적재
+        members_actions = [
+            {
+                "uid": m.uid,
+                "character_id": m.character_id,
+                "choice_text": _resolve_choice_text(
+                    ActionSubmitRequest(**(m.submitted_action or {})),
+                    refreshed_party.current_scene,
+                ) if m.submitted_action else None,
             }
+            for m in refreshed_party.members.values()
+            if m.status == MemberStatus.ACTIVE
+        ]
+        _enqueue(self._room_ref(instance_id), {
+            "actor_id": party_id,
+            "actor_type": "party",
+            "submitted_at": _now().isoformat(),
+            "members_actions": members_actions,
+        })
 
-        # 타이머 정지 (AI 처리 중)
+        # 모든 파티/솔로 큐 적재 완료 여부 확인
+        return await self._maybe_trigger_sync(instance_id, party_id)
+
+    async def _process_async_turn(
+        self, uid: str, instance_id: str, party_id: str,
+        room: "MultiInstance", choice_text: str | None,
+    ) -> dict:
+        """비동기 모드: 개별 멤버 큐 적재 → 즉시 처리"""
+        pub_data, priv_data = self._load_content(room.content_id)
+        layer2_state = _load_layer2(room)
+
+        party = self._get_room(instance_id).parties[party_id]
+        member = party.members[uid]
+
+        # 코인 차감
+        _charge_coin(self.db, uid, choice_text, room.content_id)
+
+        # 타이머 정지
         now = _now()
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": {"status": SceneStatus.PROCESSING.value},
@@ -659,30 +869,6 @@ class PartyService:
             f"parties.{party_id}.timer_state.paused_at": now,
             "updated_at": now,
         })
-
-        # 제출된 행동 결합 (sync에서는 첫 번째 행동 기준, async는 uid 행동)
-        choice_text = req.custom_text
-        if req.choice_id is not None and party.current_scene:
-            scene = party.current_scene or {}
-            for c in scene.get("choices", []):
-                if c.get("id") == req.choice_id:
-                    choice_text = c.get("text")
-                    break
-
-        # 코인 차감 (제출자 uid 기준)
-        from app.services.credit_engine import CreditEngine
-        from app.models.transaction import TransactionType
-        credit = CreditEngine(self.db)
-        is_custom = req.custom_text is not None
-        coin_cost = 10 if is_custom else 2
-        try:
-            credit.apply_coin(
-                uid=uid, amount=-coin_cost,
-                tx_type=TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT,
-                content_id=room.content_id,
-            )
-        except ValueError:
-            raise ValueError("Insufficient coin balance")
 
         try:
             result = await self._generate_party_scene(
@@ -692,7 +878,7 @@ class PartyService:
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2_state,
-                choice_text=choice_text,
+                members_actions=[{"uid": uid, "character_id": member.character_id, "choice_text": choice_text}],
             )
         except Exception:
             self._room_ref(instance_id).update({
@@ -700,88 +886,77 @@ class PartyService:
             })
             raise
 
-        state_changes = result.get("state_changes", {})
+        scene, state_changes = result["scene"], result.get("state_changes", {})
         if state_changes:
             self.story_manager.apply_state_changes(
                 layer2_state, state_changes, events=priv_data.get("events", [])
             )
 
-        turn = layer2_state.get("turn_count", 0) + 1
-        history = layer2_state.get("choices_history", [])
-        scene = result.get("scene", {})
-        history.append({
-            "turn": turn,
-            "situation": scene.get("situation", ""),
-            "user_action": choice_text or "",
-            "ai_understood": scene.get("ai_understood", ""),
-        })
-        layer2_state["turn_count"] = turn
-        layer2_state["choices_history"] = history[-20:]
+        return self._commit_party_turn(instance_id, party_id, party, layer2_state, scene, choice_text, priv_data)
 
-        vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, party_id)
-
-        now2 = _now()
-        update_payload: dict = {
-            "layer2_state": layer2_state,
-            f"parties.{party_id}.turn_count": turn,
-            f"parties.{party_id}.consecutive_no_response": 0,
-            f"parties.{party_id}.timer_state": {
-                "is_paused": False,
-                "turn_started_at": now2,
-                "elapsed_before_pause": 0.0,
-                "paused_at": None,
-            },
-            "updated_at": now2,
-            **vote_expiry_updates,
-        }
-        # 모든 멤버 action_submitted 초기화
-        for member_uid in party.members:
-            update_payload[f"parties.{party_id}.members.{member_uid}.action_submitted"] = False
-            update_payload[f"parties.{party_id}.members.{member_uid}.submitted_action"] = None
-
-        self._room_ref(instance_id).update(update_payload)
-        return {**scene, "turn_count": turn, "waiting": False}
-
-    async def _submit_solo_action(
+    async def _process_solo_turn(
         self, uid: str, instance_id: str, party_id: str,
-        party: "Party", room: "MultiInstance", req: ActionSubmitRequest
+        party: "Party", room: "MultiInstance", req: ActionSubmitRequest,
     ) -> dict:
-        """개인행동(SOLO) 시 파티 공유 장면과 분리된 solo_scene 생성"""
+        """솔로 행동: 개별 씬 생성, char_states/사건 stage는 공유 world에 반영, 시간/장소는 solo actor_state에 반영"""
         pub_data, priv_data = self._load_content(room.content_id)
-        layer2_state = room.layer2_state if isinstance(room.layer2_state, dict) else {}
+        layer2_state = _load_layer2(room)
+        choice_text = _resolve_choice_text(req, party.current_scene)
 
-        choice_text = req.custom_text
-        if req.choice_id is not None and party.current_scene:
-            for c in (party.current_scene or {}).get("choices", []):
-                if c.get("id") == req.choice_id:
-                    choice_text = c.get("text")
-                    break
+        _charge_coin(self.db, uid, choice_text, room.content_id)
+
+        member = party.members[uid]
+        actor_layer2 = _build_actor_layer2(layer2_state, uid)
 
         from app.services.context_builder import ContextBuilder
         from app.services.vertex_ai_service import VertexAIService
+        from app.services.rag_service import RagService
+        from app.services.temp_char_service import TempCharService
 
         context_builder = ContextBuilder()
         ai_service = VertexAIService()
+        rag_service = RagService(self.db)
+        temp_char_svc = TempCharService(self.db)
+
+        scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
+        _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
 
         system_prompt, user_msg = context_builder.build_game_prompt(
-            context=priv_data.get("context", ""),
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),
-            layer2_state=layer2_state,
-            character_relationships=priv_data.get("character_relationships", []),
+            layer2_state=actor_layer2,
             events=priv_data.get("events", []),
             choice_text=choice_text,
-            rag_chunks=[],
-            memory_summary=None,
+            scene_chunks=scene_chunks,
+            memory_summary=_build_memory_summary(layer2_state),
+            game_rules=priv_data.get("game_rules", ""),
+            scenes_meta=priv_data.get("scenes", []),
         )
 
         scene_data = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
-        scene_data.pop("state_changes", None)
+        scene_data = temp_char_svc.resolve_scene_characters(
+            scene_data=scene_data,
+            content_character_ids=[c.get("character_id", "") for c in priv_data.get("characters", [])],
+            session_temp_cache=layer2_state.get("temp_char_cache", {}),
+        )
 
-        # solo_scene을 별도 sub-collection에 저장
+        state_changes = scene_data.pop("state_changes", {})
+        # char_states, event stage → 공유 world 반영
+        # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
+        if state_changes:
+            self.story_manager.apply_state_changes(
+                layer2_state, state_changes,
+                events=priv_data.get("events", []),
+                actor_id=uid,
+            )
+            self._room_ref(instance_id).update({
+                "layer2_state": layer2_state,
+                "updated_at": _now(),
+            })
+
         self.db.collection(_COLLECTION).document(instance_id)\
             .collection("solo_scenes").document(uid).set({
                 "uid": uid,
@@ -791,6 +966,105 @@ class PartyService:
             })
 
         return {**scene_data, "is_solo": True}
+
+    async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
+        """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리"""
+        room = self._get_room(instance_id)
+        queue = room.turn_queue or []
+        queued_ids = {item["actor_id"] for item in queue}
+
+        # 활성 파티 수 (솔로 제외 — 솔로는 별도 처리)
+        active_party_ids = {
+            pid for pid, p in room.parties.items()
+            if any(m.status == MemberStatus.ACTIVE for m in p.members.values())
+        }
+        if not active_party_ids.issubset(queued_ids):
+            return {"waiting": True, "message": "다른 파티의 행동을 기다리는 중..."}
+
+        pub_data, priv_data = self._load_content(room.content_id)
+        layer2_state = _load_layer2(room)
+
+        # 스냅샷 기준 모든 파티 씬 병렬 생성
+        import asyncio, copy
+        snapshot = copy.deepcopy(layer2_state)
+
+        async def gen_one(item: dict):
+            pid = item["actor_id"]
+            party = room.parties.get(pid)
+            try:
+                result = await self._generate_party_scene(
+                    instance_id=instance_id,
+                    party_id=pid,
+                    content_id=room.content_id,
+                    pub_data=pub_data,
+                    priv_data=priv_data,
+                    layer2_state=copy.deepcopy(snapshot),
+                    members_actions=item.get("members_actions", []),
+                )
+                return pid, party, result, None
+            except Exception as e:
+                return pid, party, None, e
+
+        results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
+
+        # 큐 순서대로 state_changes 순차 반영
+        for pid, party, result, err in results:
+            if err or result is None:
+                self._room_ref(instance_id).update({
+                    f"parties.{pid}.current_scene": {"status": SceneStatus.ERROR.value},
+                })
+                continue
+            sc = result.get("state_changes", {})
+            if sc:
+                self.story_manager.apply_state_changes(
+                    layer2_state, sc, events=priv_data.get("events", [])
+                )
+
+        # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화
+        turn = layer2_state.get("turn_count", 0) + 1
+        layer2_state["turn_count"] = turn
+        history = layer2_state.get("choices_history", [])
+        now2 = _now()
+        update_payload: dict = {"layer2_state": layer2_state, "turn_queue": [], "updated_at": now2}
+
+        for pid, party, result, err in results:
+            if result is None:
+                continue
+            scene = result["scene"]
+            choice_text = " / ".join(
+                a.get("choice_text") or "" for a in next(
+                    (item["members_actions"] for item in queue if item["actor_id"] == pid), []
+                )
+            )
+            history.append({
+                "turn": turn,
+                "situation": scene.get("situation", ""),
+                "user_action": choice_text,
+                "ai_understood": scene.get("ai_understood", ""),
+            })
+            vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
+            update_payload.update({
+                f"parties.{pid}.turn_count": turn,
+                f"parties.{pid}.consecutive_no_response": 0,
+                f"parties.{pid}.timer_state": {
+                    "is_paused": False, "turn_started_at": now2,
+                    "elapsed_before_pause": 0.0, "paused_at": None,
+                },
+                **vote_expiry_updates,
+            })
+            for member_uid in party.members:
+                update_payload[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
+                update_payload[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+
+        layer2_state["choices_history"] = history[-20:]
+        update_payload["layer2_state"] = layer2_state
+        self._room_ref(instance_id).update(update_payload)
+
+        # 요청한 파티의 씬만 반환
+        for pid, party, result, err in results:
+            if pid == party_id and result:
+                return {**result["scene"], "turn_count": turn, "waiting": False}
+        return {"turn_count": turn, "waiting": False}
 
     # ── 타임아웃 처리 ─────────────────────────────────────────
 
@@ -805,11 +1079,13 @@ class PartyService:
         # 이미 다른 플레이어가 제출한 게 있는지 확인
         submitted = [m for m in party.members.values() if m.action_submitted]
         if submitted:
-            # 누군가 제출했으면 그 행동으로 처리
             first = submitted[0]
             action = first.submitted_action or {}
             req = ActionSubmitRequest(**action)
-            return await self._process_party_turn(first.uid, instance_id, party_id, req)
+            choice_text = _resolve_choice_text(req, party.current_scene)
+            if room.game_mode == "async":
+                return await self._process_async_turn(first.uid, instance_id, party_id, room, choice_text)
+            return await self._maybe_trigger_sync(instance_id, party_id)
 
         # 전원 미응답
         consecutive = party.consecutive_no_response + 1
@@ -836,7 +1112,7 @@ class PartyService:
 
         if room.timeout_change != "none":
             pub_data, priv_data = self._load_content(room.content_id)
-            layer2_state = room.layer2_state if isinstance(room.layer2_state, dict) else {}
+            layer2_state = _load_layer2(room)
             timeout_hint = f"[타임아웃: {room.timeout_change} 수준의 세계 변화 발생]"
             await self._generate_party_scene(
                 instance_id=instance_id,
@@ -845,7 +1121,7 @@ class PartyService:
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2_state,
-                choice_text=timeout_hint,
+                members_actions=[{"uid": "", "character_id": None, "choice_text": timeout_hint}],
             )
         return {"consecutive_no_response": consecutive, "paused": False}
 

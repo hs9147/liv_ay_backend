@@ -325,6 +325,7 @@ class StoryManager:
         events: list[dict] | None = None,
         title_to_canonical: dict | None = None,
         estimated_change: int = 10,
+        actor_id: str | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -439,10 +440,17 @@ class StoryManager:
                     state["revealed_secrets"].append(secret)
 
         # ── 사건 단계 ───────────────────────────────────────────
-        events_state = world_state.get("events", {})
-        active_event_ids: list = world_state.get("active_event_ids", [])
-        finished_event_ids: list = world_state.get("finished_event_ids", [])
-        possible_event_ids: list = world_state.get("possible_event_ids", [])
+        # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
+        _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
+        events_state = world_state.get("events", {})  # stage는 항상 공유
+        if _actor_state is not None:
+            active_event_ids: list = list(_actor_state.get("active_event_ids", []))
+            finished_event_ids: list = world_state.get("finished_event_ids", [])
+            possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
+        else:
+            active_event_ids = world_state.get("active_event_ids", [])
+            finished_event_ids = world_state.get("finished_event_ids", [])
+            possible_event_ids = world_state.get("possible_event_ids", [])
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
@@ -495,24 +503,28 @@ class StoryManager:
                                 finished_event_ids.append(primary_id)
 
         # ── 시간/장소 ────────────────────────────────────────────
+        # actor_id가 있고 party_states가 있으면 해당 actor 전용 상태에 반영
+        _time_target = world_state
+        if actor_id and layer2.get("party_states", {}).get(actor_id) is not None:
+            _time_target = layer2["party_states"][actor_id]
+
         ct = state_changes.get("current_time")
         if ct:
             if isinstance(ct, dict):
-                cur = world_state.get("current_time", {})
-                world_state["current_time"] = _merge_time(
+                cur = _time_target.get("current_time", {})
+                _time_target["current_time"] = _merge_time(
                     cur if isinstance(cur, dict) else {}, ct
                 )
             elif isinstance(ct, str):
-                world_state["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
+                _time_target["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
 
         cs = state_changes.get("current_site")
         if isinstance(cs, dict):
-            world_state["current_site"] = _merge_site(
-                world_state.get("current_site") or {}, cs
+            _time_target["current_site"] = _merge_site(
+                _time_target.get("current_site") or {}, cs
             )
 
         world_state["events"] = events_state
-        world_state["active_event_ids"] = active_event_ids
         world_state["finished_event_ids"] = finished_event_ids
 
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
@@ -523,7 +535,14 @@ class StoryManager:
                 events, world_state, char_states
             )
 
-        world_state["possible_event_ids"] = possible_event_ids
+        if _actor_state is not None:
+            # individual_activity_allowed: actor별 active/possible 업데이트
+            _actor_state["active_event_ids"] = active_event_ids
+            _actor_state["possible_event_ids"] = possible_event_ids
+        else:
+            world_state["active_event_ids"] = active_event_ids
+            world_state["possible_event_ids"] = possible_event_ids
+
         layer2["char_states"] = char_states
         layer2["world_state"] = world_state
 
