@@ -138,6 +138,19 @@ class ImageGenService:
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
 
+            if character_id and target == ImageTarget.CHARACTER:
+                try:
+                    priv_doc = self.db.collection("contents_private").document(content_id).get()
+                    if priv_doc.exists:
+                        characters = (priv_doc.to_dict() or {}).get("characters", [])
+                        for char in characters:
+                            if char.get("character_id") == character_id:
+                                char.setdefault("static", {})["base_image_url"] = gs_url
+                                break
+                        self.db.collection("contents_private").document(content_id).update({"characters": characters})
+                except Exception as _ue:
+                    logger.warning(f"Failed to update character base_image_url: {_ue}")
+
             logger.info(f"Character image generated: {gs_url}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {
