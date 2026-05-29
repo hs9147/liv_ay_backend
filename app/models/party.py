@@ -110,6 +110,9 @@ class MultiInstance(BaseModel):
     layer2_state: dict = Field(default_factory=dict)
     room_players: dict[str, RoomPlayer] = Field(default_factory=dict)
     parties: dict[str, Party] = Field(default_factory=dict)
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
+    turn_queue: list[dict] = Field(default_factory=list)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

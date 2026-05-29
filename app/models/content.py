@@ -353,6 +353,8 @@ class ContentPrivate(BaseModel):
     allow_late_join: bool = False
     party_size_limit: int = 1   # 1=개인플레이, 2~5=파티 허용
     allow_party_change: bool = False
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
     character_selection: str = "player"  # player | random
     character_selection_public: bool = True
     created_at: Optional[datetime] = None
@@ -395,6 +397,8 @@ class ContentCreateRequest(BaseModel):
     allow_late_join: bool = False
     party_size_limit: int = Field(default=1, ge=1, le=5)
     allow_party_change: bool = False
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
     character_selection: CharacterSelection = CharacterSelection.PLAYER
     character_selection_public: bool = True
 
@@ -418,6 +422,8 @@ class ContentDraftRequest(BaseModel):
     allow_late_join: bool = False
     party_size_limit: int = Field(default=1, ge=1, le=5)
     allow_party_change: bool = False
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
     character_selection: str = "player"
     character_selection_public: bool = True
 
@@ -526,6 +532,8 @@ class ContentUpdateRequest(BaseModel):
     allow_late_join: Optional[bool] = None
     party_size_limit: Optional[int] = Field(default=None, ge=1, le=5)
     allow_party_change: Optional[bool] = None
+    individual_activity_allowed: Optional[bool] = None
+    temp_solo_allowed: Optional[bool] = None
     character_selection: Optional[CharacterSelection] = None
     character_selection_public: Optional[bool] = None
 
@@ -572,6 +580,8 @@ class ContentDetail(BaseModel):
     allow_late_join: bool = False
     party_size_limit: int = 1
     allow_party_change: bool = False
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
     character_selection: str = "player"
     character_selection_public: bool = True
 
