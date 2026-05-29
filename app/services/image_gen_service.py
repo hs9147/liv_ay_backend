@@ -174,7 +174,7 @@ class ImageGenService:
                 )
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Image generation failed. Gem has been refunded.")
+            raise ValueError(f"Image generation failed ({e}). Gem has been refunded.")
 
     # ── 표지 이미지 생성 (content creation, 1보석) ────────────
     async def generate_cover(
@@ -581,7 +581,7 @@ class ImageGenService:
             if not character_id:
                 raise ValueError("character_id required for character image")
             char = next(
-                (c for c in priv_data.get("characters", []) if c["character_id"] == character_id),
+                (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
                 None,
             )
             if not char:
