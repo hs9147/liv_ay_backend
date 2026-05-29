@@ -143,6 +143,7 @@ class ImageGenService:
         content_id: str,
         character_ids: list[str],
         style: ImageStyle = ImageStyle.ANIME,
+        prompt_override: Optional[str] = None,
     ) -> dict:
         """
         콘텐츠 표지 이미지 생성.
@@ -167,7 +168,7 @@ class ImageGenService:
                 raise ValueError("Content not found")
             priv_data = priv_doc.to_dict()
 
-            positive, negative = self._build_cover_prompt(priv_data, character_ids, style)
+            positive, negative = self._build_cover_prompt(priv_data, character_ids, style, prompt_override)
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
            
@@ -205,10 +206,14 @@ class ImageGenService:
             raise ValueError("Cover image generation failed. Gem has been refunded.")
 
     def _build_cover_prompt(
-        self, priv_data: dict, character_ids: list[str], style: ImageStyle
+        self, priv_data: dict, character_ids: list[str], style: ImageStyle,
+        prompt_override: Optional[str] = None,
     ) -> tuple[str, str]:
         style_tag = STYLE_PROMPT_MAP.get(style, "")
         neg = STYLE_NEGATIVE_MAP.get(style, "")
+
+        if prompt_override:
+            return f"{style_tag}, {prompt_override}", neg
 
         if character_ids:
             chars = [
