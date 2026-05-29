@@ -113,7 +113,7 @@ CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 
 - 텍스트에 없으면 빈 문자열 또는 null.
 - gender: "male" | "female" | "unknown"
 - age: 정수 또는 null (연령대만 언급된 경우 null)
-- age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" | null
+- age_group: "불명" | "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
 - initial_outfit: 첫 등장 씬의 의상/복장 (명시된 경우만, 없으면 null)
 - initial_hair: 첫 등장 씬의 헤어스타일 (명시된 경우만, 없으면 null)
 - initial_region: 첫 등장 씬의 지역 (명시된 경우만, 없으면 null)

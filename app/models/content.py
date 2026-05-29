@@ -149,6 +149,7 @@ class AgeGroup(str, Enum):
 
 
 class CharacterAgeGroup(str, Enum):
+    불명 = "불명"
     아동 = "아동"
     청소년 = "청소년"
     청년 = "청년"
@@ -204,7 +205,7 @@ class CharacterStatic(BaseModel):
     atmosphere: str = ""
     speech_style: str = ""
     talent: str = ""
-    age_group: Optional[CharacterAgeGroup] = None
+    age_group: CharacterAgeGroup = CharacterAgeGroup.불명
     voice_profile: Optional["VoiceProfile"] = None
     required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
     is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부
