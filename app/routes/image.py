@@ -4,7 +4,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.image import (
     ImageGenerateRequest, ImageGenerateResponse,
-    STYLE_LIST,
+    ImageTarget, STYLE_LIST,
 )
 from app.services.image_gen_service import ImageGenService
 
@@ -32,6 +32,9 @@ async def generate_character(
     - 캐릭터: 배경 투명, 세로형 (832×1216)
     - 결과: WebP URL
     """
+    if body.target == ImageTarget.CHARACTER and not body.character_id:
+        raise HTTPException(status_code=400, detail="character_id is required")
+
     svc = get_image_service()
     try:
         result = await svc._generate_character(
