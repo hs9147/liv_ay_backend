@@ -54,6 +54,33 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _cover_count_tag(chars: list[dict]) -> str:
+    genders = [(c.get("static") or {}).get("gender", "") for c in chars]
+    n = len(chars)
+    male = genders.count("male")
+    female = genders.count("female")
+    if n == 1:
+        return "1girl" if female else "1boy" if male else "1person"
+    if n == 2:
+        if female == 2: return "2girls"
+        if male == 2: return "2boys"
+        return "1boy, 1girl"
+    # n == 3
+    if female == 3: return "3girls"
+    if male == 3: return "3boys"
+    if female == 2: return "2girls, 1boy"
+    return "1girl, 2boys"
+
+
+def _cover_char_desc(static: dict) -> str:
+    parts = []
+    for key in ("appearance", "face", "initial_hair", "initial_outfit"):
+        val = static.get(key, "")
+        if val:
+            parts.append(val[:50])
+    return ", ".join(parts)
+
+
 class ImageGenService:
     def __init__(self, db: Client):
         self.db = db
@@ -215,22 +242,27 @@ class ImageGenService:
         if prompt_override:
             return f"{style_tag}, {prompt_override}", neg
 
-        if character_ids:
-            chars = [
-                c for c in priv_data.get("characters", [])
-                if c.get("character_id") in character_ids
-            ]
-            if chars:
-                char = chars[0]
-                static = char.get("static") or {}
-                behavioral = char.get("behavioral") or {}
-                dynamic = char.get("dynamic") or char.get("internal", {})
-                combined = {**static, **behavioral, **dynamic}
-                pos, neg_char = self.prompt_builder.build_character_prompt(combined, static, style)
-                cover_pos = f"{pos}, book cover, story illustration, dramatic composition"
-                return cover_pos, neg_char
+        # 최대 3명, 입력 순서 유지
+        selected_ids = character_ids[:3] if character_ids else []
+        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+        chars = [char_map[cid] for cid in selected_ids if cid in char_map]
 
-        # 캐릭터 없음 — 분위기/배경 위주
+        if chars:
+            count_tag = _cover_count_tag(chars)
+            char_descs = [_cover_char_desc(c.get("static") or {}) for c in chars]
+            char_descs = [d for d in char_descs if d]
+            synopsis = priv_data.get("synopsis", "")[:100]
+            parts = [
+                style_tag,
+                "book cover art", "story illustration", "dramatic composition",
+                count_tag,
+                *char_descs,
+                synopsis,
+            ]
+            positive = ", ".join(p for p in parts if p)
+            return positive, neg
+
+        # 캐릭터 없음 — 배경/분위기 위주
         synopsis = priv_data.get("synopsis", "")[:200]
         bg = priv_data.get("background", {})
         era = bg.get("era", "modern")
