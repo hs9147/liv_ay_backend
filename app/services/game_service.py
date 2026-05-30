@@ -213,6 +213,24 @@ class GameService:
             raise PermissionError("Not your session")
         content_id = session_data["content_id"]
 
+        # choice_id, custom_text 모두 없으면 AI 호출 없이 현재 장면 재반환
+        if req.choice_id is None and not req.custom_text:
+            layer2 = session_data.get("layer2_state", {})
+            current_scene = session_data.get("current_scene") or {}
+            return {
+                **current_scene,
+                "background_image_url": current_scene.get("background_image_url"),
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+                "should_show_rating": False,
+                "turn_count": layer2.get("turn_count", 0),
+                "char_states": layer2.get("char_states", {}),
+                "bgm_hint": None,
+                "sfx_hints": [],
+                "tts_configs": [],
+                "debug": {"world_state": layer2.get("world_state", {})},
+            }
+
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
         _action = PlayerAction(
             uid=uid,
