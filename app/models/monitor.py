@@ -63,11 +63,15 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
 
 
 def get_user_tier(subscription_plan: str, creator_grade: str) -> str:
-    """subscription plan + creator grade → tier name"""
-    is_pro = subscription_plan == "pro"
-    if is_pro and creator_grade == "pro_creator":
+    """
+    pro_creator: grade=pro_creator (plan 무관)
+    pro_user: plan=pro (grade가 pro_creator가 아닌 경우, creator 포함)
+    creator: grade=creator + plan=free
+    user: 그 외
+    """
+    if creator_grade == "pro_creator":
         return "pro_creator"
-    if is_pro:
+    if subscription_plan == "pro":
         return "pro_user"
     if creator_grade == "creator":
         return "creator"
