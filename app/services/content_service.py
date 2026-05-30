@@ -70,8 +70,6 @@ TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
 TRENDING_MIN_NEW_USERS = 5
 TRENDING_MIN_PLAYS = 20
-CONTEXT_GEM_THRESHOLD = 5000   # 5000자 이상이면 보석 1개 소모하여 등록
-REGISTER_GEM_COST = 1          # 작품 등록 비용 (보석)
 
 
 def _now() -> datetime:
@@ -816,78 +814,6 @@ class ContentService:
             "message": "작품등록(비공개) 상태로 변경되었습니다.",
             "content_id": content_id,
             "status": ContentStatus.REGISTERED.value,
-            "registered_at": now.isoformat(),
-        }
-
-    async def register_with_gem(self, author_uid: str, content_id: str) -> dict:
-        """1보석 소모하여 추출·평가·저장 (글자수 무관)"""
-        pub = self._pub_ref(content_id).get()
-        if not pub.exists:
-            raise ValueError("Content not found")
-        pub_data = pub.to_dict()
-        if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
-        priv_data = self._priv_ref(content_id).get().to_dict() or {}
-        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-
-        from app.services.credit_engine import CreditEngine
-        from app.models.transaction import TransactionType
-        credit = CreditEngine(self.db)
-        try:
-            credit.apply_gem(
-                uid=author_uid,
-                amount=-REGISTER_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.CONTENT_REGISTER,
-                content_id=content_id,
-            )
-        except ValueError:
-            raise ValueError("보석이 부족합니다. (1보석 필요)")
-
-        try:
-            from app.services.content_eval_service import ContentEvalService
-            eval_svc = ContentEvalService()
-            scores = await eval_svc.evaluate(
-                context=context,
-                characters=priv_data.get("characters", []),
-            )
-            total = scores["total"]
-        except Exception as e:
-            try:
-                credit.apply_gem(
-                    uid=author_uid,
-                    amount=REGISTER_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.CONTENT_REGISTER_REFUND,
-                    content_id=content_id,
-                )
-            except Exception:
-                pass
-            raise ValueError(f"AI 평가 중 오류가 발생했습니다: {e}")
-
-        now = _now()
-        self._priv_ref(content_id).update({
-            "eval_detail": {**scores, "evaluated_at": now, "next_eval_allowed_at": now},
-            "updated_at": now,
-        })
-        pub_updates = {
-            "eval_score": total,
-            "status": ContentStatus.REGISTERED.value,
-            "is_registered": True,
-            "is_published": False,
-            "registered_at": now,
-            "updated_at": now,
-        }
-        if total >= EVAL_MIN_FEATURED:
-            pub_updates["is_featured"] = True
-            pub_updates["featured_until"] = now + timedelta(hours=FEATURED_HOURS)
-        self._pub_ref(content_id).update(pub_updates)
-        logger.info(f"Content registered with gem: {content_id} by {author_uid}, score={total}")
-        return {
-            "message": "작품이 등록되었습니다.",
-            "content_id": content_id,
-            "status": ContentStatus.REGISTERED.value,
-            "eval_score": total,
             "registered_at": now.isoformat(),
         }
 
