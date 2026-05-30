@@ -98,7 +98,7 @@ class PlayerAction(BaseModel):
 
 
 class GameSession(BaseModel):
-    """Firestore gameSessions/{uid}_{contentId}"""
+    """Firestore gameSessions/{session_id}"""
     session_id: str
     session_type: SessionType = SessionType.SINGLE
     host_uid: str = ""                         # 세션 소유자
@@ -130,26 +130,21 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=10)
-    force_new: bool = True
 
 
 class GameNextRequest(BaseModel):
     session_id: str
-    content_id: str
     choice_id: Optional[int] = None
     custom_text: Optional[str] = Field(default=None, max_length=200)
 
 
-
 class HintRequest(BaseModel):
     session_id: str
-    content_id: str
     choice_id: int
 
 
 class EndGameRequest(BaseModel):
     session_id: str
-    content_id: str
 
 
 class SessionInfo(BaseModel):

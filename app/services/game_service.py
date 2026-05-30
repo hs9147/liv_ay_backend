@@ -57,11 +57,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _session_doc_id(uid: str, content_id: str) -> str:
-    return f"{uid}_{content_id}"
-
-
-
 class GameService:
     def __init__(self, db: Client):
         self.db = db
@@ -74,10 +69,8 @@ class GameService:
         self.rag_service = RagService(db)
         self.session_manager = SessionManager(db)
 
-    def _session_ref(self, uid: str, content_id: str):
-        return self.db.collection("gameSessions").document(
-            _session_doc_id(uid, content_id)
-        )
+    def _session_ref(self, session_id: str):
+        return self.db.collection("gameSessions").document(session_id)
 
     def _content_priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
@@ -125,10 +118,14 @@ class GameService:
             for d in session_list
         ]
 
-    def delete_session(self, uid: str, content_id: str) -> None:
-        ref = self._session_ref(uid, content_id)
-        if not ref.get().exists:
+    def delete_session(self, uid: str, session_id: str) -> None:
+        ref = self._session_ref(session_id)
+        doc = ref.get()
+        if not doc.exists:
             raise ValueError("Session not found")
+        data = doc.to_dict() or {}
+        if uid not in data.get("players", []) and data.get("host_uid") != uid:
+            raise PermissionError("Not your session")
         ref.delete()
 
     # ── 게임 시작 ────────────────────────────────────────────
@@ -136,29 +133,11 @@ class GameService:
         content_id = req.content_id
         pub_data, priv_data = self._load_content(content_id)
 
-        session_ref = self._session_ref(uid, content_id)
-        existing = session_ref.get()
-
-        if existing.exists and not req.force_new:
-            session_data = existing.to_dict()
-            layer2_resume = session_data.get("layer2_state", {})
-            return {
-                "session_id": session_data["session_id"],
-                "slot": session_data["slot"],
-                "is_new": False,
-                "first_scene": session_data.get("current_scene"),
-                    "debug": {
-                    "world_state": layer2_resume.get("world_state", {}),
-                    "char_states": layer2_resume.get("char_states", {}),
-                },
-            }
-
-        if not existing.exists:
-            user_data = self.db.collection("users").document(uid).get().to_dict() or {}
-            slot_limit = _get_save_slot_limit(user_data)
-            current_sessions = self.get_sessions(uid)
-            if len(current_sessions) >= slot_limit:
-                raise ValueError(f"Session slots full ({slot_limit}).")
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        slot_limit = _get_save_slot_limit(user_data)
+        current_sessions = self.get_sessions(uid)
+        if len(current_sessions) >= slot_limit:
+            raise ValueError(f"Session slots full ({slot_limit}).")
 
         session_id = str(uuid.uuid4())
         now = _now()
@@ -195,10 +174,9 @@ class GameService:
             },
             "updated_at": now,
         }
-        session_ref.set(session_doc)
+        self._session_ref(session_id).set(session_doc)
 
         first_scene = await self._generate_scene(
-            uid=uid,
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -225,12 +203,13 @@ class GameService:
 
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
-        session_ref = self._session_ref(uid, req.content_id)
+        session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
             raise ValueError("Session not found")
-        if session_data["session_id"] != req.session_id:
-            raise ValueError("Session ID mismatch")
+        if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
+            raise PermissionError("Not your session")
+        content_id = session_data["content_id"]
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
         _action = PlayerAction(
@@ -245,7 +224,7 @@ class GameService:
         })
         _resolved = self.session_manager.apply_action(_game_session, uid, _action)
 
-        pub_data, priv_data = self._load_content(req.content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         choice_text = None
@@ -273,7 +252,7 @@ class GameService:
             try:
                 coin_tx = self.credit.apply_coin(
                     uid=uid, amount=-CUSTOM_TEXT_COIN_COST,
-                    tx_type=TransactionType.CUSTOM_TEXT, content_id=req.content_id,
+                    tx_type=TransactionType.CUSTOM_TEXT, content_id=content_id,
                 )
                 coin_spent = CUSTOM_TEXT_COIN_COST
             except ValueError:
@@ -282,7 +261,7 @@ class GameService:
             try:
                 coin_tx = self.credit.apply_coin(
                     uid=uid, amount=-TEXT_COIN_COST,
-                    tx_type=TransactionType.TEXT, content_id=req.content_id,
+                    tx_type=TransactionType.TEXT, content_id=content_id,
                 )
                 coin_spent = TEXT_COIN_COST
             except ValueError:
@@ -302,9 +281,8 @@ class GameService:
         try:
             temp_cache = layer2.get("temp_char_cache", {})
             scene = await self._generate_scene(
-                uid=uid,
                 session_id=req.session_id,
-                content_id=req.content_id,
+                content_id=content_id,
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2,
@@ -365,10 +343,10 @@ class GameService:
                 "updated_at": _now(),
             })
 
-            self._increment_play_stats(uid, req.content_id, is_new_session=False)
-            self.monitor.log_request(uid, req_type, success=True, content_id=req.content_id)
+            self._increment_play_stats(uid, content_id, is_new_session=False)
+            self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
-            should_show_rating = self._should_show_rating(uid, req.content_id, turn)
+            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn)
             coin_balance = self._get_coin_balance(uid)
 
             audio_settings = priv_data.get("audio_settings", {})
@@ -377,7 +355,7 @@ class GameService:
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
             debug_world = layer2.get("world_state", {})
-            latest_bg = self._get_latest_scene_image_url(uid, req.content_id)
+            latest_bg = self._get_latest_scene_image_url(uid, content_id)
             return {
                 **scene,
                 "background_image_url": latest_bg,
@@ -395,13 +373,13 @@ class GameService:
             }
 
         except Exception as e:
-            self.monitor.log_request(uid, req_type, success=False, content_id=req.content_id)
+            self.monitor.log_request(uid, req_type, success=False, content_id=content_id)
             if coin_tx:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,
-                        content_id=req.content_id,
+                        content_id=content_id,
                     )
                 except Exception as re:
                     logger.error(f"Coin rollback failed: {re}")
@@ -414,10 +392,13 @@ class GameService:
 
     # ── 힌트 (1코인) ────────────────────────────────────────────
     async def request_hint(self, uid: str, req: HintRequest) -> dict:
-        session_ref = self._session_ref(uid, req.content_id)
+        session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict() or {}
-        if not session_data or session_data.get("session_id") != req.session_id:
+        if not session_data:
             raise ValueError("Session not found")
+        if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
+            raise PermissionError("Not your session")
+        content_id = session_data["content_id"]
 
         current_scene = session_data.get("current_scene", {})
         target_choice = next(
@@ -432,12 +413,12 @@ class GameService:
                 uid=uid,
                 amount=-HINT_COIN_COST,
                 tx_type=TransactionType.HINT,
-                content_id=req.content_id,
+                content_id=content_id,
             )
         except ValueError:
             raise ValueError("Insufficient coin balance")
 
-        _, priv_data = self._load_content(req.content_id)
+        _, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         try:
@@ -451,7 +432,7 @@ class GameService:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
                 tx_type=TransactionType.HINT_REFUND,
-                content_id=req.content_id,
+                content_id=content_id,
             )
             raise
 
@@ -463,12 +444,15 @@ class GameService:
 
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
-        session_ref = self._session_ref(uid, req.content_id)
+        session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict() or {}
-        if not session_data or session_data.get("session_id") != req.session_id:
+        if not session_data:
             raise ValueError("Session not found")
+        if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
+            raise PermissionError("Not your session")
+        content_id = session_data["content_id"]
 
-        _, priv_data = self._load_content(req.content_id)
+        _, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -719,7 +703,6 @@ class GameService:
 
     async def _generate_scene(
         self,
-        uid: str,
         session_id: str,
         content_id: str,
         pub_data: dict,
@@ -809,11 +792,11 @@ class GameService:
 
         saved_cache = layer2_state.get("temp_char_cache", {})
         if temp_cache != saved_cache:
-            self._session_ref(uid, content_id).update({
+            self._session_ref(session_id).update({
                 "layer2_state.temp_char_cache": temp_cache,
             })
 
-        self._session_ref(uid, content_id).update({
+        self._session_ref(session_id).update({
             "current_scene": scene_data,
             "updated_at": _now(),
         })
@@ -827,7 +810,7 @@ class GameService:
         scene_data["state_changes"] = state_changes
         return scene_data
 
-    def _should_show_rating(self, uid: str, content_id: str, turn: int) -> bool:
+    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int) -> bool:
         try:
             pub_doc = self.db.collection("contents_public").document(content_id).get()
             if not pub_doc.exists or not (pub_doc.to_dict() or {}).get("ratings_enabled", False):
@@ -840,7 +823,7 @@ class GameService:
             )
             if review_ref.get().exists:
                 return False
-            session_data = self._session_ref(uid, content_id).get().to_dict() or {}
+            session_data = self._session_ref(session_id).get().to_dict() or {}
             layer2 = session_data.get("layer2_state", {})
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:
@@ -853,7 +836,7 @@ class GameService:
                     if started_at and isinstance(started_at, datetime):
                         if (_now() - started_at).total_seconds() < 60:
                             return False
-                self._session_ref(uid, content_id).update({
+                self._session_ref(session_id).update({
                     "layer2_state.rating_popup_count": popup_count + 1
                 })
                 return True
