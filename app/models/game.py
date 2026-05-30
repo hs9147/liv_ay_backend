@@ -54,7 +54,7 @@ class GameScene(BaseModel):
     coin_spent: int = 0
     outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사
     bgm_hint: Optional[BgmHint] = None
-    sfx_hints: list[str] = Field(default_factory=list)
+    sfx_hints: list[dict] = Field(default_factory=list)
     tts_configs: list[dict] = Field(default_factory=list)
 
 

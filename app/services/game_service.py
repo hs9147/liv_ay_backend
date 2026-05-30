@@ -373,12 +373,14 @@ class GameService:
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text)
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
             debug_world = layer2.get("world_state", {})
+            latest_bg = self._get_latest_scene_image_url(uid, req.content_id)
             return {
                 **scene,
+                "background_image_url": latest_bg,
                 "coin_spent": coin_spent,
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
@@ -593,6 +595,23 @@ class GameService:
             logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
         return 0.0
 
+    def _get_latest_scene_image_url(self, uid: str, content_id: str) -> str | None:
+        try:
+            docs = (
+                self.db.collection("media_library")
+                .where("uid", "==", uid)
+                .where("content_id", "==", content_id)
+                .where("type", "==", "image")
+                .order_by("created_at", direction="DESCENDING")
+                .limit(1)
+                .stream()
+            )
+            for doc in docs:
+                return doc.to_dict().get("url")
+        except Exception as e:
+            logger.warning(f"Failed to fetch latest scene image: {e}")
+        return None
+
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
         if not audio_settings:
             return None
@@ -627,16 +646,28 @@ class GameService:
         self,
         stage_advances: list,
         custom_text: str | None,
-    ) -> list[str]:
-        hints = []
+        audio_settings: dict | None = None,
+    ) -> list[dict]:
+        hint_keys = []
         for _, _, curr_stage in stage_advances:
             if curr_stage == 6:
-                hints.append("success")
+                hint_keys.append("success")
             elif curr_stage >= 3:
-                hints.append("tension")
-        if not hints:
-            hints.append("select" if not custom_text else "click")
-        return hints
+                hint_keys.append("tension")
+        if not hint_keys:
+            hint_keys.append("select" if not custom_text else "click")
+
+        overrides = (audio_settings or {}).get("sfx_overrides", {})
+        result = []
+        for key in hint_keys:
+            entry: dict = {"hint": key}
+            override = overrides.get(key)
+            if override:
+                url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
+                if url:
+                    entry["url"] = url
+            result.append(entry)
+        return result
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
