@@ -304,6 +304,8 @@ async def evaluate_content(
     """흥행 기대치 AI 평가 (60점+ 등록, 90점+ 기대작)"""
     from app.models.monitor import RequestType
     from app.services.monitor_service import MonitorService
+    from app.services.content_service import CooldownError
+    from fastapi.responses import JSONResponse
     monitor = MonitorService(get_db())
     try:
         monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EVAL)
@@ -314,9 +316,16 @@ async def evaluate_content(
     try:
         result = await svc.evaluate_content(current_user.uid, content_id)
         return result
+    except CooldownError as e:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": str(e),
+                "next_evaluation_at": e.next_allowed_at.isoformat(),
+            },
+        )
     except ValueError as e:
-        status = 429 if "not allowed" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 

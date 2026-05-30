@@ -59,6 +59,12 @@ def _get_tier_limits(user_data: dict) -> dict:
     }
 
 
+class CooldownError(Exception):
+    def __init__(self, next_allowed_at: datetime):
+        self.next_allowed_at = next_allowed_at
+        super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
+
+
 # ── 상수 ───────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
@@ -897,7 +903,7 @@ class ContentService:
         next_allowed = eval_detail.get("next_eval_allowed_at")
         if next_allowed and isinstance(next_allowed, datetime):
             if _now() < next_allowed:
-                raise ValueError(f"Re-evaluation not allowed until {next_allowed.isoformat()}")
+                raise CooldownError(next_allowed)
 
         from app.services.monitor_service import MonitorService
         from app.models.monitor import RequestType
@@ -980,7 +986,7 @@ class ContentService:
             interactivity=scores["interactivity"],
             is_published=is_published,
             is_featured=is_featured,
-            next_eval_allowed_at=next_eval,
+            next_evaluation_at=next_eval,
             message=msg,
         )
 
