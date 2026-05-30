@@ -595,7 +595,7 @@ class EvalResponse(BaseModel):
     interactivity: int
     is_published: bool
     is_featured: bool
-    next_eval_allowed_at: Optional[datetime]
+    next_evaluation_at: Optional[datetime]
     message: str
 
 

@@ -59,19 +59,28 @@ def _get_tier_limits(user_data: dict) -> dict:
     }
 
 
+class CooldownError(Exception):
+    def __init__(self, next_allowed_at: datetime):
+        self.next_allowed_at = next_allowed_at
+        super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
+
+
 # ── 상수 ───────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
-EVAL_COOLDOWN_HOURS = 1
+EVAL_COOLDOWN_MINUTES: dict[str, int] = {
+    "user": 60,
+    "creator": 10,
+    "pro_user": 0,
+    "pro_creator": 0,
+}
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
 TRENDING_MIN_NEW_USERS = 5
 TRENDING_MIN_PLAYS = 20
-CONTEXT_GEM_THRESHOLD = 5000   # 5000자 이상이면 보석 1개 소모하여 등록
-REGISTER_GEM_COST = 1          # 작품 등록 비용 (보석)
 
 
 def _now() -> datetime:
@@ -819,78 +828,6 @@ class ContentService:
             "registered_at": now.isoformat(),
         }
 
-    async def register_with_gem(self, author_uid: str, content_id: str) -> dict:
-        """1보석 소모하여 추출·평가·저장 (글자수 무관)"""
-        pub = self._pub_ref(content_id).get()
-        if not pub.exists:
-            raise ValueError("Content not found")
-        pub_data = pub.to_dict()
-        if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
-        priv_data = self._priv_ref(content_id).get().to_dict() or {}
-        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-
-        from app.services.credit_engine import CreditEngine
-        from app.models.transaction import TransactionType
-        credit = CreditEngine(self.db)
-        try:
-            credit.apply_gem(
-                uid=author_uid,
-                amount=-REGISTER_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.CONTENT_REGISTER,
-                content_id=content_id,
-            )
-        except ValueError:
-            raise ValueError("보석이 부족합니다. (1보석 필요)")
-
-        try:
-            from app.services.content_eval_service import ContentEvalService
-            eval_svc = ContentEvalService()
-            scores = await eval_svc.evaluate(
-                context=context,
-                characters=priv_data.get("characters", []),
-            )
-            total = scores["total"]
-        except Exception as e:
-            try:
-                credit.apply_gem(
-                    uid=author_uid,
-                    amount=REGISTER_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.CONTENT_REGISTER_REFUND,
-                    content_id=content_id,
-                )
-            except Exception:
-                pass
-            raise ValueError(f"AI 평가 중 오류가 발생했습니다: {e}")
-
-        now = _now()
-        self._priv_ref(content_id).update({
-            "eval_detail": {**scores, "evaluated_at": now, "next_eval_allowed_at": now},
-            "updated_at": now,
-        })
-        pub_updates = {
-            "eval_score": total,
-            "status": ContentStatus.REGISTERED.value,
-            "is_registered": True,
-            "is_published": False,
-            "registered_at": now,
-            "updated_at": now,
-        }
-        if total >= EVAL_MIN_FEATURED:
-            pub_updates["is_featured"] = True
-            pub_updates["featured_until"] = now + timedelta(hours=FEATURED_HOURS)
-        self._pub_ref(content_id).update(pub_updates)
-        logger.info(f"Content registered with gem: {content_id} by {author_uid}, score={total}")
-        return {
-            "message": "작품이 등록되었습니다.",
-            "content_id": content_id,
-            "status": ContentStatus.REGISTERED.value,
-            "eval_score": total,
-            "registered_at": now.isoformat(),
-        }
-
     # ── 콘텐츠 퍼블리시 ─────────────────────────────────────
     def publish_content(self, content_id: str, uid: str) -> dict:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
@@ -967,11 +904,20 @@ class ContentService:
 
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
 
+        from app.models.monitor import get_user_tier
+        author_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+        sub_plan = (author_data.get("subscription") or {}).get("plan", "free")
+        creator_grade_val = ((author_data.get("creator_grade") or {}).get("grade", "player")
+                             if isinstance(author_data.get("creator_grade"), dict)
+                             else str(author_data.get("creator_grade", "player")))
+        tier = get_user_tier(sub_plan, creator_grade_val)
+        cooldown_minutes = EVAL_COOLDOWN_MINUTES.get(tier, 60)
+
         eval_detail = priv_data.get("eval_detail") or {}
         next_allowed = eval_detail.get("next_eval_allowed_at")
-        if next_allowed and isinstance(next_allowed, datetime):
+        if cooldown_minutes > 0 and next_allowed and isinstance(next_allowed, datetime):
             if _now() < next_allowed:
-                raise ValueError(f"Re-evaluation not allowed until {next_allowed.isoformat()}")
+                raise CooldownError(next_allowed)
 
         from app.services.monitor_service import MonitorService
         from app.models.monitor import RequestType
@@ -990,14 +936,11 @@ class ContentService:
         )
 
         now = _now()
-        next_eval = now + timedelta(hours=EVAL_COOLDOWN_HOURS)
+        next_eval = now + timedelta(minutes=cooldown_minutes)
         total = scores["total"]
 
         is_featured = total >= EVAL_MIN_FEATURED
-        author_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
-        author_grade_info = author_data.get("creator_grade") or {}
-        author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
-        is_creator = author_grade in ("creator", "pro_creator")
+        is_creator = tier in ("creator", "pro_creator", "pro_user")
         is_published = False
         is_registered = False
 
@@ -1054,7 +997,7 @@ class ContentService:
             interactivity=scores["interactivity"],
             is_published=is_published,
             is_featured=is_featured,
-            next_eval_allowed_at=next_eval,
+            next_evaluation_at=next_eval,
             message=msg,
         )
 
