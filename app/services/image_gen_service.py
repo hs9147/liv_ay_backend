@@ -290,11 +290,11 @@ class ImageGenService:
     async def _generate_image(
         self,
         uid: str,
-        content_id: str,
+        session_id: str,
         scene_id: str,
         style: ImageStyle,
     ) -> dict:
-        scene_data = self._fetch_scene(uid, content_id)
+        scene_data, content_id = self._fetch_scene(session_id)
 
         context_path = f"media/context/{content_id}/{scene_id}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
@@ -355,11 +355,11 @@ class ImageGenService:
     async def _generate_video(
         self,
         uid: str,
-        content_id: str,
+        session_id: str,
         scene_id: str,
         style: ImageStyle,
     ) -> dict:
-        scene_data = self._fetch_scene(uid, content_id)
+        scene_data, content_id = self._fetch_scene(session_id)
 
         context_path = f"media/context/{content_id}/{scene_id}_video.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
@@ -427,12 +427,13 @@ class ImageGenService:
             raise ValueError("Scene video generation failed. Gem has been refunded.")
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────
-    def _fetch_scene(self, uid: str, content_id: str) -> dict:
-        doc_id = f"{uid}_{content_id}"
-        doc = self.db.collection("gameSessions").document(doc_id).get()
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str]:
+        doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
-        return (doc.to_dict() or {}).get("current_scene") or {}
+        data = doc.to_dict() or {}
+        content_id = data.get("content_id", "")
+        return (data.get("current_scene") or {}), content_id
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     def _build_scene_prompt(self, scene_data: dict, style: ImageStyle) -> tuple[str, str]:

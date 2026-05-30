@@ -26,7 +26,7 @@ def get_image_service() -> ImageGenService:
     return ImageGenService(get_db())
 
 class SceneMediaRequest(BaseModel):
-    content_id: str
+    session_id: str
     scene_id: str
     style: ImageStyle = ImageStyle.ANIME
 
@@ -137,7 +137,7 @@ async def generate_scene_image(
     try:
         result = await svc._generate_image(
             uid=current_user.uid,
-            content_id=body.content_id,
+            session_id=body.session_id,
             scene_id=body.scene_id,
             style=body.style,
         )
@@ -157,7 +157,7 @@ async def generate_scene_video(
     try:
         result = await svc._generate_video(
             uid=current_user.uid,
-            content_id=body.content_id,
+            session_id=body.session_id,
             scene_id=body.scene_id,
             style=body.style,
         )
