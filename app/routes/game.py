@@ -38,11 +38,13 @@ async def get_sessions(current_user: AuthenticatedUser = Depends(get_current_use
     return {"sessions": get_game_service().get_sessions(current_user.uid)}
 
 
-@router.delete("/sessions/{content_id}")
-async def delete_session(content_id: str, current_user: AuthenticatedUser = Depends(get_current_user)):
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str, current_user: AuthenticatedUser = Depends(get_current_user)):
     try:
-        get_game_service().delete_session(current_user.uid, content_id)
+        get_game_service().delete_session(current_user.uid, session_id)
         return {"message": "세션이 삭제되었습니다."}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -90,6 +92,8 @@ async def get_hint(
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 404
         raise HTTPException(status_code=status, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 게임 종료 ───────────────────────────────────────────────
@@ -104,6 +108,8 @@ async def end_game(
         return await get_game_service().end_game(current_user.uid, body)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 별점 평가 ───────────────────────────────────────────────
