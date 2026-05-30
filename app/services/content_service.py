@@ -70,7 +70,12 @@ EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
-EVAL_COOLDOWN_HOURS = 1
+EVAL_COOLDOWN_MINUTES: dict[str, int] = {
+    "user": 60,
+    "creator": 30,
+    "pro_user": 0,
+    "pro_creator": 0,
+}
 FEATURED_HOURS = 24
 TRENDING_EXTEND_HOURS = 24
 TRENDING_MAX_DAYS = 7
@@ -899,9 +904,18 @@ class ContentService:
 
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
 
+        from app.models.monitor import get_user_tier
+        author_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+        sub_plan = (author_data.get("subscription") or {}).get("plan", "free")
+        creator_grade_val = ((author_data.get("creator_grade") or {}).get("grade", "player")
+                             if isinstance(author_data.get("creator_grade"), dict)
+                             else str(author_data.get("creator_grade", "player")))
+        tier = get_user_tier(sub_plan, creator_grade_val)
+        cooldown_minutes = EVAL_COOLDOWN_MINUTES.get(tier, 60)
+
         eval_detail = priv_data.get("eval_detail") or {}
         next_allowed = eval_detail.get("next_eval_allowed_at")
-        if next_allowed and isinstance(next_allowed, datetime):
+        if cooldown_minutes > 0 and next_allowed and isinstance(next_allowed, datetime):
             if _now() < next_allowed:
                 raise CooldownError(next_allowed)
 
@@ -922,14 +936,11 @@ class ContentService:
         )
 
         now = _now()
-        next_eval = now + timedelta(hours=EVAL_COOLDOWN_HOURS)
+        next_eval = now + timedelta(minutes=cooldown_minutes)
         total = scores["total"]
 
         is_featured = total >= EVAL_MIN_FEATURED
-        author_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
-        author_grade_info = author_data.get("creator_grade") or {}
-        author_grade = author_grade_info.get("grade", "player") if isinstance(author_grade_info, dict) else str(author_grade_info)
-        is_creator = author_grade in ("creator", "pro_creator")
+        is_creator = tier in ("creator", "pro_creator", "pro_user")
         is_published = False
         is_registered = False
 
