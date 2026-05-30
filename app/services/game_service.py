@@ -189,6 +189,8 @@ class GameService:
 
         self._increment_play_stats(uid, content_id, is_new_session=True)
 
+        first_scene["background_image_url"] = pub_data.get("thumbnail_url")
+
         layer2_after = session_doc["layer2_state"]
         return {
             "session_id": session_id,
