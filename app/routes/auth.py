@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from app.services.content_service import check_and_upgrade_creator_grade
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime, timezone
@@ -70,14 +71,18 @@ async def register(
 
 @router.get("/me")
 async def get_me(
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """내 프로필 조회"""
     svc = get_user_service()
     try:
-        return svc.get_user_public(current_user.uid)
+        result = svc.get_user_public(current_user.uid)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    db = get_db()
+    background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, db)
+    return result
 
 
 @router.post("/phone-verify")
