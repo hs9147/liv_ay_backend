@@ -373,7 +373,7 @@ class GameService:
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text)
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
 
             debug_world = layer2.get("world_state", {})
@@ -627,16 +627,28 @@ class GameService:
         self,
         stage_advances: list,
         custom_text: str | None,
-    ) -> list[str]:
-        hints = []
+        audio_settings: dict | None = None,
+    ) -> list[dict]:
+        hint_keys = []
         for _, _, curr_stage in stage_advances:
             if curr_stage == 6:
-                hints.append("success")
+                hint_keys.append("success")
             elif curr_stage >= 3:
-                hints.append("tension")
-        if not hints:
-            hints.append("select" if not custom_text else "click")
-        return hints
+                hint_keys.append("tension")
+        if not hint_keys:
+            hint_keys.append("select" if not custom_text else "click")
+
+        overrides = (audio_settings or {}).get("sfx_overrides", {})
+        result = []
+        for key in hint_keys:
+            entry: dict = {"hint": key}
+            override = overrides.get(key)
+            if override:
+                url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
+                if url:
+                    entry["url"] = url
+            result.append(entry)
+        return result
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
