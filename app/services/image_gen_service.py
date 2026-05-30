@@ -328,6 +328,13 @@ class ImageGenService:
                 context_path=context_path,
             )
 
+            try:
+                self.db.collection("gameSessions").document(session_id).update({
+                    "current_scene.background_image_url": gs_url,
+                })
+            except Exception as _se:
+                logger.warning(f"Failed to update session background_image_url: {_se}")
+
             logger.info(f"Scene image generated: {gs_url}")
             return {
                 "image_url": gs_url,
