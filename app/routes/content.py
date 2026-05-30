@@ -342,18 +342,12 @@ async def register_content(
     svc = get_content_service()
     db = get_db()
 
-    try:
-        priv = db.collection("contents_private").document(content_id).get()
-        if not priv.exists:
-            raise HTTPException(status_code=404, detail="Content not found")
-        priv_data = priv.to_dict() or {}
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=404, detail="Content not found")
-
-    from app.services.content_service import _download_context_from_storage, CONTEXT_GEM_THRESHOLD
-    context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+    async def _rag_index():
+        p = db.collection("contents_private").document(content_id).get()
+        if p.exists:
+            from app.services.rag_service import RagService
+            rag = RagService(db)
+            await rag.index_scene_chunks(content_id, (p.to_dict() or {}).get("scenes", []))
 
     try:
         result = svc.register_content(content_id, current_user.uid)
