@@ -71,18 +71,14 @@ async def register(
 
 @router.get("/me")
 async def get_me(
-    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """내 프로필 조회"""
     svc = get_user_service()
     try:
-        result = svc.get_user_public(current_user.uid)
+        return svc.get_user_public(current_user.uid)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    db = get_db()
-    background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, db)
-    return result
 
 
 @router.post("/phone-verify")
@@ -253,11 +249,14 @@ async def cancel_withdraw(
 
 @router.get("/creator-status")
 async def get_creator_status(
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """크리에이터 등급 현황 및 승급 조건 진행도"""
+    db = get_db()
+    background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, db)
     from app.services.content_service import ContentService
-    svc = ContentService(get_db())
+    svc = ContentService(db)
     return svc.get_creator_grade_status(current_user.uid)
 
 
