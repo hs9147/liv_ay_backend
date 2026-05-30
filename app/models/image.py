@@ -5,8 +5,8 @@ from enum import Enum
 
 class ImageStyle(str, Enum):
     ANIME = "anime"
-    WATERCOLOR = "watercolor"
-    SKETCH = "sketch"
+    WEBTOON = "webtoon"
+    SEMI_REALISTIC = "semi_realistic"
     REALISTIC = "realistic"
 
 
@@ -26,23 +26,23 @@ class ImageTarget(str, Enum):
 # ── 화풍별 Animagine XL 프롬프트 수식어 ───────────────────
 STYLE_PROMPT_MAP = {
     ImageStyle.ANIME:      "masterpiece, best quality, anime style, vibrant colors",
-    ImageStyle.WATERCOLOR: "masterpiece, best quality, watercolor painting, soft colors, artistic",
-    ImageStyle.SKETCH:     "masterpiece, best quality, pencil sketch, monochrome, detailed linework",
+    ImageStyle.WEBTOON: "masterpiece, best quality, webtoon style, detailed, vibrant colors",
+    ImageStyle.SEMI_REALISTIC: "masterpiece, best quality, semi-realistic, detailed, cinematic lighting",
     ImageStyle.REALISTIC:  "masterpiece, best quality, photorealistic, detailed, cinematic lighting",
 }
 
 STYLE_NEGATIVE_MAP = {
     ImageStyle.ANIME:      "lowres, bad anatomy, bad hands, missing fingers, worst quality",
-    ImageStyle.WATERCOLOR: "lowres, harsh lines, digital art, worst quality",
-    ImageStyle.SKETCH:     "lowres, color, worst quality",
+    ImageStyle.WEBTOON: "lowres, harsh lines, digital art, worst quality",
+    ImageStyle.SEMI_REALISTIC: "lowres, cartoon, anime, worst quality, blurry",
     ImageStyle.REALISTIC:  "lowres, cartoon, anime, worst quality, blurry",
 }
 
 # ── 화풍별 AI 모델 매핑 (Replicate) ──────────────────────
 STYLE_MODEL_MAP = {
     ImageStyle.ANIME:      "cagliostrolab/animagine-xl-3.1",
-    ImageStyle.WATERCOLOR: "stabilityai/stable-diffusion-xl-base-1.0",
-    ImageStyle.SKETCH:     "runwayml/stable-diffusion-v1-5",
+    ImageStyle.WEBTOON: "stabilityai/stable-diffusion-xl-base-1.0",
+    ImageStyle.SEMI_REALISTIC: "stabilityai/stable-diffusion-xl-base-1.0",
     ImageStyle.REALISTIC:  "SG161222/Realistic_Vision_V5.1_noVAE",
 }
 
@@ -77,8 +77,8 @@ class StyleInfo(BaseModel):
 
 
 STYLE_LIST = [
-    StyleInfo(id=ImageStyle.ANIME,      label="애니메이션", model=STYLE_MODEL_MAP[ImageStyle.ANIME]),
-    StyleInfo(id=ImageStyle.WATERCOLOR, label="수채화",    model=STYLE_MODEL_MAP[ImageStyle.WATERCOLOR]),
-    StyleInfo(id=ImageStyle.SKETCH,     label="스케치",    model=STYLE_MODEL_MAP[ImageStyle.SKETCH]),
-    StyleInfo(id=ImageStyle.REALISTIC,  label="실사",      model=STYLE_MODEL_MAP[ImageStyle.REALISTIC]),
+    StyleInfo(id=ImageStyle.ANIME,      label="애니", model=STYLE_MODEL_MAP[ImageStyle.ANIME]),
+    StyleInfo(id=ImageStyle.WEBTOON, label="웹툰",    model=STYLE_MODEL_MAP[ImageStyle.WEBTOON]),
+    StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼",  model=STYLE_MODEL_MAP[ImageStyle.SEMI_REALISTIC]),
+    StyleInfo(id=ImageStyle.REALISTIC,  label="리얼",      model=STYLE_MODEL_MAP[ImageStyle.REALISTIC]),
 ]
