@@ -182,6 +182,15 @@ async def save_draft_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# ── 이미지 스타일 ────────────────────────────────
+
+@router.get("/image-styles")
+async def get_image_styles():
+    """지원 이미지 스타일 목록"""
+    from app.models.image import STYLE_LIST
+    return {"styles": [s.model_dump() for s in STYLE_LIST]}
+
+
 # ── 내 콘텐츠 상세 ───────────────────────────
 
 @router.get("/me/{content_id}")
@@ -435,15 +444,6 @@ async def report_content(
     """저작권 침해 / 부적절 콘텐츠 신고"""
     svc = get_content_service()
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
-
-
-# ── 이미지 스타일 ────────────────────────────────
-
-@router.get("/image-styles")
-async def get_image_styles():
-    """지원 이미지 스타일 목록"""
-    from app.models.image import STYLE_LIST
-    return {"styles": [s.model_dump() for s in STYLE_LIST]}
 
 
 from app.models.image import ImageStyle
