@@ -103,7 +103,7 @@ class VideoGenService:
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
-            keyframe_url = await self._generate_keyframe(image_positive, negative, style, ref_urls)
+            keyframe_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
             try:
@@ -114,7 +114,7 @@ class VideoGenService:
                 logger.warning(f"Failed to update background_image_url: {_e}")
 
             # 4. 키프레임 → 비디오 생성 (img2vid)
-            video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url)
+            video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url, uid=uid, content_id=content_id)
 
             async with httpx.AsyncClient(timeout=120) as client:
                 resp = await client.get(video_url)
@@ -153,6 +153,8 @@ class VideoGenService:
 
     async def _generate_keyframe(
         self,
+        uid: str,
+        content_id: str,
         positive: str,
         negative: str,
         style: ImageStyle,
@@ -175,13 +177,14 @@ class VideoGenService:
             resp.raise_for_status()
             image_bytes = resp.content
 
-        path = f"media/keyframes/{uuid.uuid4().hex}.jpg"
+        path = f"media/keyframes/{uid}/{content_id}/{uuid.uuid4().hex}.jpg"
         return await self._upload_to_storage(image_bytes, path, "image/jpeg")
 
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 
     async def _call_provider_img2vid(
-        self, prompt: str, negative: str, style: ImageStyle, image_url: str
+        self, prompt: str, negative: str, style: ImageStyle, image_url: str,
+        uid: str = "", content_id: str = "",
     ) -> str:
         provider = settings.video_provider
         if not provider:
@@ -192,7 +195,7 @@ class VideoGenService:
             return await self._call_fal_img2vid(prompt, negative, image_url)
         if provider == "veo":
             # Veo는 현재 img2vid 미지원 — 텍스트 프롬프트로 fallback
-            return await self._call_veo(prompt, negative)
+            return await self._call_veo(prompt, negative, uid, content_id)
         if provider == "kling":
             return await self._call_kling_img2vid(prompt, negative, image_url)
         if provider == "runway":
@@ -244,7 +247,7 @@ class VideoGenService:
 
     # ── Google Veo (text2vid fallback) ────────────────────────
 
-    async def _call_veo(self, positive: str, negative: str) -> str:
+    async def _call_veo(self, positive: str, negative: str, uid: str = "", content_id: str = "") -> str:
         import google.auth
         import google.auth.transport.requests as ga_requests
 
@@ -297,7 +300,7 @@ class VideoGenService:
                 if not encoded:
                     raise ValueError("Veo returned no video data")
                 video_bytes = base64.b64decode(encoded)
-                path = f"media/videos/veo_{uuid.uuid4().hex}.mp4"
+                path = f"media/videos/{uid}/{content_id}/veo_{uuid.uuid4().hex}.mp4"
                 return await self._upload_to_storage(video_bytes, path, "video/mp4")
         raise ValueError("Veo LRO timed out")
 

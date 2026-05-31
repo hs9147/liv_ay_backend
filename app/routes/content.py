@@ -456,7 +456,7 @@ class CoverGenRequest(BaseModel):
     prompt_override: Optional[str] = Field(default=None, max_length=500)
 
 
-@router.post("/{content_id}/generate-cover")
+@router.post("/{content_id}/cover/generate")
 async def generate_cover_image(
     content_id: str,
     body: CoverGenRequest,

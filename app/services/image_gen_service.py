@@ -736,11 +736,11 @@ class ImageGenService:
     ) -> str:
         timestamp = int(datetime.now().timestamp())
         if target == ImageTarget.CHARACTER:
-            path = f"generated/{uid}/{content_id}/{timestamp}_{character_id}_{style.value}.webp"
+            path = f"image/char/{uid}/{content_id}/{timestamp}_{character_id}_{style.value}.webp"
         elif target == ImageTarget.COVER:
-            path = f"generated/{uid}/{content_id}/{timestamp}_cover_{style.value}.webp"
+            path = f"image/cover/{uid}/{content_id}/{timestamp}_{style.value}.webp"
         else:
-            path = f"generated/{uid}/{content_id}/{timestamp}_scene_{style.value}.webp"
+            path = f"image/scene/{uid}/{content_id}/{timestamp}_{style.value}.webp"
 
         webp_bytes = await self._save_to_storage_with_path(raw_url, path)
         return await self._upload_bytes_to_storage(uid, webp_bytes, "webp", path)
