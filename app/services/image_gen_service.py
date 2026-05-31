@@ -43,11 +43,8 @@ settings = get_settings()
 
 IMAGE_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 2
-SCENE_VIDEO_GEM_COST = 10
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
-VIDEO_WIDTH = 832
-VIDEO_HEIGHT = 1216
 
 
 def _now() -> datetime:
@@ -358,81 +355,6 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene image generation failed. Gem has been refunded.")
 
-    # ── 장면 동영상 생성 (gameplay, 10보석) ───────────────
-    async def _generate_video(
-        self,
-        uid: str,
-        session_id: str,
-        scene_id: str,
-        style: ImageStyle,
-    ) -> dict:
-        scene_data, content_id = self._fetch_scene(session_id)
-
-        context_path = f"media/context/{content_id}/{scene_id}_video.json"
-        context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
-        await self._upload_bytes_to_storage(
-            context_bytes, "json", context_path, content_type="application/json"
-        )
-
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-SCENE_VIDEO_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.SCENE_VIDEO_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
-
-        storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style}.mp4"
-
-        try:
-            positive, negative = self._build_scene_prompt(scene_data, style)
-            video_url = await self._call_video_provider(positive, negative)
-
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.get(video_url)
-                resp.raise_for_status()
-                video_bytes = resp.content
-
-            gs_url = await self._upload_bytes_to_storage(
-                video_bytes, "mp4", storage_path, content_type="video/mp4"
-            )
-
-            media_id = await self._save_media_metadata(
-                uid=uid,
-                media_type="video",
-                url=gs_url,
-                scene_id=scene_id,
-                content_id=content_id,
-                context_path=context_path,
-            )
-
-            logger.info(f"Scene video generated: {gs_url}")
-            return {
-                "video_url": gs_url,
-                "gem_spent": SCENE_VIDEO_GEM_COST,
-                "gem_balance": gem_balance,
-                "style": style,
-                "media_id": media_id,
-            }
-
-        except Exception as e:
-            logger.error(f"Scene video generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=SCENE_VIDEO_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.SCENE_VIDEO_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Scene video generation failed. Gem has been refunded.")
-
     # ── 장면 컨텍스트 조회 ────────────────────────────────
     def _fetch_scene(self, session_id: str) -> tuple[dict, str]:
         doc = self.db.collection("gameSessions").document(session_id).get()
@@ -633,65 +555,6 @@ class ImageGenService:
             return await self._call_huggingface(positive, negative, w, h)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
-
-    # ── 동영상 제공자 라우팅 ─────────────────────────────
-    async def _call_video_provider(self, positive: str, negative: str) -> str:
-        provider = settings.video_provider
-        if not provider:
-            raise ValueError("VIDEO_PROVIDER not configured")
-        if provider == "replicate":
-            return await self._call_replicate_video(positive, negative)
-        elif provider == "fal":
-            return await self._call_fal_video(positive, negative)
-        else:
-            raise ValueError(f"Unknown video provider: {provider}")
-
-    async def _call_replicate_video(self, positive: str, negative: str) -> str:
-        if not settings.replicate_api_token:
-            raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = settings.video_model or "anotherjesse/zeroscope-v2-xl"
-        try:
-            client = replicate.Client(api_token=settings.replicate_api_token)
-            output = client.run(
-                model,
-                input={
-                    "prompt": positive,
-                    "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
-                    "num_frames": 24,
-                    "num_inference_steps": 40,
-                },
-            )
-            if isinstance(output, list):
-                if not output:
-                    raise ValueError("Replicate video returned empty output")
-                return str(output[0])
-            result = str(output)
-            if not result.startswith("http"):
-                raise ValueError(f"Invalid Replicate video output: {result}")
-            return result
-        except Exception as e:
-            logger.exception("Replicate video generation failed")
-            raise ValueError(f"Replicate video error: {str(e)}")
-
-    async def _call_fal_video(self, positive: str, negative: str) -> str:
-        if not settings.fal_api_key:
-            raise ValueError("FAL_API_KEY not configured")
-        async with httpx.AsyncClient(timeout=180) as client:
-            resp = await client.post(
-                "https://fal.run/fal-ai/fast-svd",
-                headers={"Authorization": f"Key {settings.fal_api_key}"},
-                json={
-                    "prompt": positive,
-                    "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return data["video"]["url"]
 
     async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
         upload_dir = Path("static/generated")

@@ -11,6 +11,7 @@ from app.models.image import ImageStyle
 from app.services.content_service import ContentService
 from app.services.game_service import GameService
 from app.services.image_gen_service import ImageGenService
+from app.services.video_gen_service import VideoGenService
 
 
 router = APIRouter(prefix="/game", tags=["game"])
@@ -23,6 +24,9 @@ def get_content_service() -> ContentService:
 
 def get_image_service() -> ImageGenService:
     return ImageGenService(get_db())
+
+def get_video_service() -> VideoGenService:
+    return VideoGenService(get_db())
 
 class SceneMediaRequest(BaseModel):
     session_id: str
@@ -139,9 +143,9 @@ async def generate_scene_video(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """장면 동영상 생성 (10보석)"""
-    svc = get_image_service()
+    svc = get_video_service()
     try:
-        result = await svc._generate_video(
+        result = await svc.generate(
             uid=current_user.uid,
             session_id=body.session_id,
             scene_id=body.scene_id,

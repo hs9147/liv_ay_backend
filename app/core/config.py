@@ -52,11 +52,36 @@ class Settings(BaseSettings):
         default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
     )
 
-    # Video Generation
+    # Video Generation — provider routing
     video_provider: str | None = Field(default=None, env="VIDEO_PROVIDER")
-    video_model: str | None = Field(
-        default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL"
-    )
+
+    # Video Generation — style-specific models (Replicate)
+    video_model_anime: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_ANIME")
+    video_model_webtoon: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_WEBTOON")
+    video_model_semi_realistic: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_SEMI_REALISTIC")
+    video_model_realistic: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_REALISTIC")
+
+    # Video Generation — style-specific models (fal.ai)
+    fal_video_model_anime: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_ANIME")
+    fal_video_model_webtoon: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_WEBTOON")
+    fal_video_model_semi_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_SEMI_REALISTIC")
+    fal_video_model_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_REALISTIC")
+
+    # Video Generation — Google Veo (Vertex AI)
+    veo_model: str = Field(default="veo-2.0-generate-001", env="VEO_MODEL")
+
+    # Video Generation — Kling AI
+    kling_api_key: str | None = Field(default=None, env="KLING_API_KEY")
+    kling_secret_key: str | None = Field(default=None, env="KLING_SECRET_KEY")
+    kling_model: str = Field(default="kling-v2-master", env="KLING_MODEL")
+
+    # Video Generation — Runway ML
+    runway_api_key: str | None = Field(default=None, env="RUNWAY_API_KEY")
+    runway_model: str = Field(default="gen4_turbo", env="RUNWAY_MODEL")
+
+    # Video Generation — Pika Labs
+    pika_api_key: str | None = Field(default=None, env="PIKA_API_KEY")
+    pika_model: str = Field(default="pika-2.2", env="PIKA_MODEL")
 
     # App
     app_env: str = Field(default="development", env="APP_ENV")
