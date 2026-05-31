@@ -95,16 +95,25 @@ class VideoGenService:
         storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style.value}.mp4"
 
         try:
-            # 1. 장면 이미지 확인 (img2vid의 기반 이미지)
-            keyframe_url = scene_data.get("background_image_url")
-            if not keyframe_url:
-                raise ValueError("장면 이미지를 먼저 생성해주세요.")
-
-            # 2. AI 모션 프롬프트 생성
+            # 1. AI 이미지+비디오 프롬프트 생성
             chars_info = self._get_scene_chars_info(content_id, scene_data)
-            video_prompt, negative = await self.prompt_gen.scene_motion_prompt(scene_data, chars_info)
+            image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
+                scene_data, chars_info, style
+            )
 
-            # 3. 장면 이미지 → 비디오 생성 (img2vid)
+            # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            keyframe_url = await self._generate_keyframe(image_positive, negative, style, ref_urls)
+
+            # 3. 키프레임을 장면 배경으로 저장
+            try:
+                self.db.collection("gameSessions").document(session_id).update({
+                    "current_scene.background_image_url": keyframe_url,
+                })
+            except Exception as _e:
+                logger.warning(f"Failed to update background_image_url: {_e}")
+
+            # 4. 키프레임 → 비디오 생성 (img2vid)
             video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url)
 
             async with httpx.AsyncClient(timeout=120) as client:
@@ -116,10 +125,12 @@ class VideoGenService:
             media_id = await self._save_media_metadata(
                 uid=uid, url=gs_url, scene_id=scene_id,
                 content_id=content_id, context_path=context_path,
+                thumbnail_url=keyframe_url,
             )
             logger.info(f"Scene video generated: {gs_url}")
             return {
                 "video_url": gs_url,
+                "thumbnail_url": keyframe_url,
                 "gem_spent": SCENE_VIDEO_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
@@ -137,6 +148,35 @@ class VideoGenService:
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene video generation failed. Gem has been refunded.")
+
+    # ── 키프레임 이미지 생성 ──────────────────────────────────
+
+    async def _generate_keyframe(
+        self,
+        positive: str,
+        negative: str,
+        style: ImageStyle,
+        ref_urls: list[str],
+    ) -> str:
+        """키프레임 이미지 생성 → GCS URL 반환."""
+        from app.models.image import ImageTarget
+        from app.services.image_gen_service import ImageGenService
+
+        img_svc = ImageGenService(self.db)
+        raw_url = await img_svc._call_provider(
+            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
+        )
+
+        if "firebasestorage.googleapis.com" in raw_url:
+            return raw_url
+
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.get(raw_url)
+            resp.raise_for_status()
+            image_bytes = resp.content
+
+        path = f"media/keyframes/{uuid.uuid4().hex}.jpg"
+        return await self._upload_to_storage(image_bytes, path, "image/jpeg")
 
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 
@@ -438,6 +478,7 @@ class VideoGenService:
         scene_id: str,
         content_id: str,
         context_path: str,
+        thumbnail_url: str = "",
     ) -> str:
         media_id = uuid.uuid4().hex
         now = _now()
@@ -445,6 +486,7 @@ class VideoGenService:
             "uid": uid,
             "type": "video",
             "url": url,
+            "thumbnail_url": thumbnail_url,
             "scene_id": scene_id,
             "content_id": content_id,
             "character_id": "",
