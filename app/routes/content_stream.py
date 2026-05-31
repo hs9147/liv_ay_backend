@@ -31,7 +31,7 @@ async def extract_structure_stream(
       {"type":"progress","stage":"event_determination","processed_scenes":n,"total_scenes":N}
       {"type":"progress","stage":"event_relationship"}
     완료 이벤트:
-      {"type":"events":[...],"characters":[...],"scene_count":N,"event_count":M}
+      {"type":"result","content_id":"...","scene_count":N,"event_count":M,"characters":[...]}
     오류 이벤트:
       {"type":"error","detail":"..."}
     """
@@ -99,7 +99,14 @@ async def extract_structure_stream(
             except Exception as ie:
                 logger.warning(f"Scene chunk indexing failed (non-fatal): {ie}")
 
-            result["type"] = "result"
+            # 프론트엔드가 사용하는 필드만 전송 (scenes/events 대용량 배열 제외)
+            await progress_queue.put({
+                "type": "result",
+                "content_id": content_id,
+                "scene_count": result.get("scene_count", 0),
+                "event_count": result.get("event_count", 0),
+                "characters": result.get("characters", []),
+            })
             success = True
 
         except Exception as e:
