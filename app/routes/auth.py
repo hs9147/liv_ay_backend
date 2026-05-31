@@ -31,6 +31,10 @@ class FCMTokenRequest(BaseModel):
     token: str
 
 
+class NsfwFilterRequest(BaseModel):
+    enabled: bool
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
 
@@ -204,6 +208,23 @@ async def adult_verify(
     svc = get_user_service()
     svc.mark_adult_verified(current_user.uid)
     return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
+
+
+@router.post("/nsfw-filter")
+async def set_nsfw_filter(
+    body: NsfwFilterRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """NSFW 콘텐츠 표시 여부 설정 (성인 인증 완료 유저만)"""
+    db = get_db()
+    data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    if not data.get("is_adult_verified", False):
+        raise HTTPException(status_code=403, detail="성인 인증이 필요합니다.")
+    db.collection("users").document(current_user.uid).update({
+        "nsfw_enabled": body.enabled,
+        "updated_at": datetime.now(timezone.utc),
+    })
+    return {"message": "설정이 변경되었습니다.", "nsfw_enabled": body.enabled}
 
 
 @router.post("/fcm-token")

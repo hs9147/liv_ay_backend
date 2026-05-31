@@ -140,6 +140,8 @@ class UserService:
             },
             "is_admin": False,
             "is_adult_verified": False,
+            "is_phone_verified": False,
+            "nsfw_enabled": False,
             "withdraw_requested_at": None,
             "is_withdrawn": False,
             "created_at": now,
@@ -183,6 +185,8 @@ class UserService:
                 if isinstance(ad_no_expiry, datetime) else None,
             "ad_watch_count": daily.get("ad_watch_count", 0),
             "is_adult_verified": data.get("is_adult_verified", False),
+            "is_phone_verified": data.get("is_phone_verified", False),
+            "nsfw_enabled": data.get("nsfw_enabled", False),
             "is_reward_eligible": data.get("is_reward_eligible", False),
             "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
@@ -237,7 +241,8 @@ class UserService:
         eligible = first_account and current_eligible
 
         user_ref.update({
-            "phone_number": normalized,   # 항상 E.164 저장
+            "phone_number": normalized,
+            "is_phone_verified": True,
             "is_reward_eligible": eligible,
             "updated_at": _now(),
         })
