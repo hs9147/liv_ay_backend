@@ -38,15 +38,14 @@ class RagService:
         self.db = db
 
     # ── scene_chunks (Firestore) ──────────────────────────────────────────
-    # Collection: scene_chunks
-    # Document ID: {content_id}__{scene_id}
-    # Fields: content_id, scene_id, event_id, event_stage, offset, size
+    # Collection: scene_chunks/{content_id}/scenes/{scene_id}
+    # Fields: scene_id, event_id, event_stage, offset, size
 
     async def index_scene_chunks(self, content_id: str, scenes: list) -> None:
-        """씬 메타데이터를 Firestore scene_chunks 컬렉션에 upsert."""
+        """씬 메타데이터를 Firestore scene_chunks 서브컬렉션에 upsert."""
         if not scenes:
             return
-        col = self.db.collection("scene_chunks")
+        col = self.db.collection("scene_chunks").document(content_id).collection("scenes")
         batch = self.db.batch()
         count = 0
         for scene in scenes:
@@ -55,9 +54,7 @@ class RagService:
             estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
             offset = scene.offset if hasattr(scene, "offset") else scene.get("offset", 0)
             size = scene.size if hasattr(scene, "size") else scene.get("size", 0)
-            doc_id = f"{content_id}__{sid}"
-            batch.set(col.document(doc_id), {
-                "content_id": content_id,
+            batch.set(col.document(sid), {
                 "scene_id": sid,
                 "event_id": eid,
                 "event_stage": estage,
@@ -85,17 +82,13 @@ class RagService:
         """
         if not event_ids or not content_id:
             return []
+        col = self.db.collection("scene_chunks").document(content_id).collection("scenes")
         try:
             rows = []
             # Firestore in 쿼리 최대 30개 → 청크 처리
             for i in range(0, len(event_ids), 30):
                 chunk_ids = event_ids[i:i + 30]
-                docs = (
-                    self.db.collection("scene_chunks")
-                    .where("content_id", "==", content_id)
-                    .where("event_id", "in", chunk_ids)
-                    .stream()
-                )
+                docs = col.where("event_id", "in", chunk_ids).stream()
                 for doc in docs:
                     rows.append(doc.to_dict())
         except Exception as e:
