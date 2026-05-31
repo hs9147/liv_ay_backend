@@ -479,7 +479,7 @@ class ImageGenService:
 
         if ref_urls:
             if provider == "sdwebui":
-                return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls)
+                return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
             elif provider == "fal":
@@ -487,7 +487,7 @@ class ImageGenService:
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
-            return await self._call_sd_webui(positive, negative, w, h)
+            return await self._call_sd_webui(positive, negative, w, h, style)
         elif provider == "replicate":
             return await self._call_replicate(positive, negative, w, h, style)
         elif provider == "fal":
@@ -505,8 +505,17 @@ class ImageGenService:
             resp.raise_for_status()
             return base64.b64encode(resp.content).decode()
 
+    def _sdwebui_checkpoint(self, style: ImageStyle) -> str | None:
+        return {
+            ImageStyle.ANIME:          settings.sdwebui_model_anime,
+            ImageStyle.WEBTOON:        settings.sdwebui_model_webtoon,
+            ImageStyle.SEMI_REALISTIC: settings.sdwebui_model_semi_realistic,
+            ImageStyle.REALISTIC:      settings.sdwebui_model_realistic,
+        }.get(style)
+
     async def _call_sd_webui_img2img(
-        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str]
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str],
+        style: ImageStyle = ImageStyle.ANIME,
     ) -> str:
         ref_b64 = await self._url_to_base64(ref_urls[0])
         cn_args = []
@@ -533,6 +542,9 @@ class ImageGenService:
             "steps": 20, "cfg_scale": 7.0,
             "sampler_name": "DPM++ 2M Karras",
         }
+        checkpoint = self._sdwebui_checkpoint(style)
+        if checkpoint:
+            payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
         if cn_args:
             payload["alwayson_scripts"] = {"controlnet": {"args": cn_args}}
 
@@ -623,11 +635,14 @@ class ImageGenService:
 
     # ── txt2img 제공자 ────────────────────────────────────
 
-    async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
+    async def _call_sd_webui(
+        self, positive: str, negative: str, w: int, h: int,
+        style: ImageStyle = ImageStyle.ANIME,
+    ) -> str:
         upload_dir = Path("static/generated")
         upload_dir.mkdir(parents=True, exist_ok=True)
         async with httpx.AsyncClient(timeout=60) as client:
-            payload = {
+            payload: dict = {
                 "prompt": positive,
                 "negative_prompt": negative,
                 "width": int(w),
@@ -636,6 +651,9 @@ class ImageGenService:
                 "cfg_scale": 7.0,
                 "sampler_name": "DPM++ 2M Karras",
             }
+            checkpoint = self._sdwebui_checkpoint(style)
+            if checkpoint:
+                payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
             resp = await client.post(
                 f"{settings.local_api_url}/sdapi/v1/txt2img",
                 json=payload,

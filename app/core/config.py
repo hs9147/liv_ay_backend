@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
     fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
 
+    # Image Generation — style-specific models (SD WebUI checkpoint)
+    sdwebui_model_anime: str | None = Field(default=None, env="SDWEBUI_MODEL_ANIME")
+    sdwebui_model_webtoon: str | None = Field(default=None, env="SDWEBUI_MODEL_WEBTOON")
+    sdwebui_model_semi_realistic: str | None = Field(default=None, env="SDWEBUI_MODEL_SEMI_REALISTIC")
+    sdwebui_model_realistic: str | None = Field(default=None, env="SDWEBUI_MODEL_REALISTIC")
+
     # Video Generation — img2vid 모델 (이미지→비디오)
     video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
     fal_video_img2vid_model: str = Field(default="fal-ai/stable-video", env="FAL_VIDEO_IMG2VID_MODEL")
