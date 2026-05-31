@@ -451,14 +451,13 @@ from app.services.image_gen_service import ImageGenService
 
 
 class CoverGenRequest(BaseModel):
+    content_id: str
     character_ids: list[str] = []
     style: str = "anime"
-    prompt_override: Optional[str] = Field(default=None, max_length=500)
 
 
-@router.post("/{content_id}/cover/generate")
+@router.post("/generate/cover")
 async def generate_cover_image(
-    content_id: str,
     body: CoverGenRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
@@ -469,6 +468,6 @@ async def generate_cover_image(
         style = ImageStyle.ANIME
     svc = ImageGenService(get_db())
     try:
-        return await svc.generate_cover(current_user.uid, content_id, body.character_ids, style, body.prompt_override)
+        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, style)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

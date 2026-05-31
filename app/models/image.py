@@ -58,11 +58,6 @@ class ImageGenerateRequest(BaseModel):
     target: ImageTarget = ImageTarget.SCENE
     character_id: Optional[str] = None       # target=character 시 필수
     style: ImageStyle = ImageStyle.ANIME
-    prompt_override: Optional[str] = Field(
-        default=None,
-        max_length=500,
-        description="사용자 직접 프롬프트 (없으면 캐릭터 정보로 자동 생성)",
-    )
 
 
 class ImageGenerateResponse(BaseModel):

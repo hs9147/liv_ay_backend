@@ -68,7 +68,6 @@ class ImageGenService:
         target: ImageTarget,
         style: ImageStyle,
         character_id: Optional[str] = None,
-        prompt_override: Optional[str] = None,
     ) -> dict:
 
         try:
@@ -90,7 +89,7 @@ class ImageGenService:
 
         try:
             positive, negative = await self._build_prompt(
-                content_id, target, character_id, style, prompt_override
+                content_id, target, character_id, style
             )
             raw_url = await self._call_provider(positive, negative, target, style)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
@@ -155,7 +154,6 @@ class ImageGenService:
         content_id: str,
         character_ids: list[str],
         style: ImageStyle = ImageStyle.ANIME,
-        prompt_override: Optional[str] = None,
     ) -> dict:
         """
         콘텐츠 표지 이미지 생성.
@@ -180,27 +178,21 @@ class ImageGenService:
                 raise ValueError("Content not found")
             priv_data = priv_doc.to_dict() or {}
 
-            if prompt_override:
-                style_tag = STYLE_PROMPT_MAP.get(style, "")
-                positive = f"{style_tag}, {prompt_override}"
-                negative = STYLE_NEGATIVE_MAP.get(style, "")
-                ref_urls: list[str] = []
-            else:
-                pub_doc = self.db.collection("contents_public").document(content_id).get()
-                pub_data = pub_doc.to_dict() if pub_doc.exists else {}
-                title = pub_data.get("title", "")
-                synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
+            pub_doc = self.db.collection("contents_public").document(content_id).get()
+            pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+            title = pub_data.get("title", "")
+            synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
 
-                char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-                selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
-                chars_static = [c.get("static", {}) for c in selected]
-                ref_urls = [
-                    s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-                ][:MAX_CHAR_REFS]
+            char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+            selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
+            chars_static = [c.get("static", {}) for c in selected]
+            ref_urls: list[str] = [
+                s.get("base_image_url") for s in chars_static if s.get("base_image_url")
+            ][:MAX_CHAR_REFS]
 
-                positive, negative = await self.prompt_gen.cover_prompt(
-                    title, synopsis, chars_static, style
-                )
+            positive, negative = await self.prompt_gen.cover_prompt(
+                title, synopsis, chars_static, style
+            )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
@@ -427,13 +419,7 @@ class ImageGenService:
         target: ImageTarget,
         character_id: Optional[str],
         style: ImageStyle,
-        prompt_override: Optional[str],
     ) -> tuple[str, str]:
-        if prompt_override:
-            style_tag = STYLE_PROMPT_MAP.get(style, "")
-            neg = STYLE_NEGATIVE_MAP.get(style, "")
-            return f"{style_tag}, {prompt_override}", neg
-
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             raise ValueError("Content not found")
