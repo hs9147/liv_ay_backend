@@ -608,10 +608,10 @@ class ImageGenService:
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
         mapping = {
-            ImageStyle.ANIME:      settings.image_model_anime,
-            ImageStyle.WATERCOLOR: settings.image_model_watercolor,
-            ImageStyle.SKETCH:     settings.image_model_sketch,
-            ImageStyle.REALISTIC:  settings.image_model_realistic,
+            ImageStyle.ANIME:          settings.image_model_anime,
+            ImageStyle.WEBTOON:        settings.image_model_webtoon,
+            ImageStyle.SEMI_REALISTIC: settings.image_model_semi_realistic,
+            ImageStyle.REALISTIC:      settings.image_model_realistic,
         }
         return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
 

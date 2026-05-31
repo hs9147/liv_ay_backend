@@ -39,16 +39,16 @@ class Settings(BaseSettings):
     replicate_model_id: str | None = Field(default=None, env="REPLICATE_MODEL_ID")
 
     # Image Generation — style-specific models (Replicate)
-    image_model_anime: str | None = Field(
+    image_model_anime: str = Field(
         default="cagliostrolab/animagine-xl-3.1", env="IMAGE_MODEL_ANIME"
     )
-    image_model_watercolor: str | None = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WATERCOLOR"
+    image_model_webtoon: str = Field(
+        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WEBTOON"
     )
-    image_model_sketch: str | None = Field(
-        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SKETCH"
+    image_model_semi_realistic: str = Field(
+        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SEMI_REALISTIC"
     )
-    image_model_realistic: str | None = Field(
+    image_model_realistic: str = Field(
         default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
     )
 

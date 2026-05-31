@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from enum import Enum
+from app.core.config import get_settings
 
 
 class ImageStyle(str, Enum):
@@ -76,9 +77,11 @@ class StyleInfo(BaseModel):
     preview_url: Optional[str] = None
 
 
-STYLE_LIST = [
-    StyleInfo(id=ImageStyle.ANIME,          label="애니",     model=STYLE_MODEL_MAP[ImageStyle.ANIME]),
-    StyleInfo(id=ImageStyle.WEBTOON,        label="웹툰",     model=STYLE_MODEL_MAP[ImageStyle.WEBTOON]),
-    StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=STYLE_MODEL_MAP[ImageStyle.SEMI_REALISTIC]),
-    StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=STYLE_MODEL_MAP[ImageStyle.REALISTIC]),
-]
+def get_style_list() -> list[StyleInfo]:
+    s = get_settings()
+    return [
+        StyleInfo(id=ImageStyle.ANIME,          label="애니",     model=s.image_model_anime),
+        StyleInfo(id=ImageStyle.WEBTOON,        label="웹툰",     model=s.image_model_webtoon),
+        StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
+        StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
+    ]
