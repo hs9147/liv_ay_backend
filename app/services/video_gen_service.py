@@ -73,6 +73,8 @@ class VideoGenService:
         style: ImageStyle,
     ) -> dict:
         scene_data, content_id = self._fetch_scene(session_id)
+        if not scene_data:
+            raise ValueError("Scene data is empty")
 
         context_path = f"media/context/{content_id}/{scene_id}_video.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
@@ -156,7 +158,7 @@ class VideoGenService:
         )
 
         # raw_url이 이미 GCS URL이면 그대로, 로컬 URL이면 다운로드 후 업로드
-        if raw_url.startswith("https://firebasestorage.googleapis.com"):
+        if "firebasestorage.googleapis.com" in raw_url:
             return raw_url
 
         async with httpx.AsyncClient(timeout=60) as client:

@@ -189,7 +189,10 @@ class PromptGenService:
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if not match:
             raise ValueError(f"No JSON in AI response: {text[:100]}")
-        return json.loads(match.group())
+        try:
+            return json.loads(match.group())
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Invalid JSON in AI response: {e}") from e
 
 
 def _simple_scene_prompt(scene: dict, style: ImageStyle) -> tuple[str, str]:

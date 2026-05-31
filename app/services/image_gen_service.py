@@ -22,7 +22,6 @@ from google.cloud.firestore import Client
 from google.cloud import storage
 
 import urllib.parse
-import uuid
 
 from app.core.config import get_settings
 from app.models.image import (
@@ -50,33 +49,6 @@ ANIMAGINE_HEIGHT = 1216
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _cover_count_tag(chars: list[dict]) -> str:
-    genders = [(c.get("static") or {}).get("gender", "") for c in chars]
-    n = len(chars)
-    male = genders.count("male")
-    female = genders.count("female")
-    if n == 1:
-        return "1girl" if female else "1boy" if male else "1person"
-    if n == 2:
-        if female == 2: return "2girls"
-        if male == 2: return "2boys"
-        return "1boy, 1girl"
-    # n == 3
-    if female == 3: return "3girls"
-    if male == 3: return "3boys"
-    if female == 2: return "2girls, 1boy"
-    return "1girl, 2boys"
-
-
-def _cover_char_desc(static: dict) -> str:
-    parts = []
-    for key in ("appearance", "face", "initial_hair", "initial_outfit"):
-        val = static.get(key, "")
-        if val:
-            parts.append(val[:50])
-    return ", ".join(parts)
 
 
 class ImageGenService:
@@ -205,7 +177,7 @@ class ImageGenService:
             priv_doc = self.db.collection("contents_private").document(content_id).get()
             if not priv_doc.exists:
                 raise ValueError("Content not found")
-            priv_data = priv_doc.to_dict()
+            priv_data = priv_doc.to_dict() or {}
 
             if prompt_override:
                 style_tag = STYLE_PROMPT_MAP.get(style, "")
@@ -265,47 +237,6 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Cover image generation failed. Gem has been refunded.")
 
-    def _build_cover_prompt(
-        self, priv_data: dict, character_ids: list[str], style: ImageStyle,
-        prompt_override: Optional[str] = None,
-    ) -> tuple[str, str]:
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
-        neg = STYLE_NEGATIVE_MAP.get(style, "")
-
-        if prompt_override:
-            return f"{style_tag}, {prompt_override}", neg
-
-        # 최대 3명, 입력 순서 유지
-        selected_ids = character_ids[:3] if character_ids else []
-        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-        chars = [char_map[cid] for cid in selected_ids if cid in char_map]
-
-        if chars:
-            count_tag = _cover_count_tag(chars)
-            char_descs = [_cover_char_desc(c.get("static") or {}) for c in chars]
-            char_descs = [d for d in char_descs if d]
-            synopsis = priv_data.get("synopsis", "")[:100]
-            parts = [
-                style_tag,
-                "book cover art", "story illustration", "dramatic composition",
-                count_tag,
-                *char_descs,
-                synopsis,
-            ]
-            positive = ", ".join(p for p in parts if p)
-            return positive, neg
-
-        # 캐릭터 없음 — 배경/분위기 위주
-        synopsis = priv_data.get("synopsis", "")[:200]
-        bg = priv_data.get("background", {})
-        era = bg.get("era", "modern")
-        bg_desc = bg.get("description", "")[:100]
-        pos = (
-            f"{style_tag}, book cover art, no humans, atmospheric illustration, "
-            f"{era} setting, {bg_desc}, {synopsis}, dramatic mood, detailed environment"
-        )
-        return pos.strip(", "), neg
-
     # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
     async def _generate_image(
         self,
@@ -319,7 +250,7 @@ class ImageGenService:
         context_path = f"media/context/{content_id}/{scene_id}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
         await self._upload_bytes_to_storage(
-            context_bytes, "json", context_path, content_type="application/json"
+            uid, context_bytes, "json", context_path, content_type="application/json"
         )
 
         try:
@@ -339,7 +270,7 @@ class ImageGenService:
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
             positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
-            gs_url = await self._save_to_storage(raw_url, uid,content_id, ImageTarget.SCENE, None, style)
+            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.SCENE, None, style)
 
             media_id = await self._save_media_metadata(
                 uid=uid,
@@ -390,31 +321,6 @@ class ImageGenService:
         return (data.get("current_scene") or {}), content_id
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
-    def _build_scene_prompt(self, scene_data: dict, style: ImageStyle) -> tuple[str, str]:
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
-        negative = STYLE_NEGATIVE_MAP.get(style, "")
-
-        parts = [style_tag]
-        situation = scene_data.get("situation", "")
-        if situation:
-            parts.append(situation[:200])
-
-        chars = (
-            scene_data.get("charactersOnScene")
-            or scene_data.get("characters_on_scene")
-            or []
-        )
-        char_names = [
-            c.get("characterId") or c.get("character_id", "")
-            for c in chars if isinstance(c, dict)
-        ]
-        char_names = [n for n in char_names if n]
-        if char_names:
-            parts.append(", ".join(char_names))
-
-        positive = ", ".join(p for p in parts if p)
-        return positive, negative
-
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
     async def _save_media_metadata(
         self,
@@ -530,7 +436,7 @@ class ImageGenService:
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             raise ValueError("Content not found")
-        priv_data = priv_doc.to_dict()
+        priv_data = priv_doc.to_dict() or {}
 
         if target == ImageTarget.CHARACTER:
             if not character_id:
@@ -840,22 +746,22 @@ class ImageGenService:
         return await self._upload_bytes_to_storage(uid, webp_bytes, "webp", path)
 
     async def _save_to_storage_with_path(self, raw_url: str, path: str) -> bytes:
-        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환 (실패 시 원본 URL 반환)"""
-        try:
-            if raw_url.startswith("file://"):
-                local_path = raw_url[7:]
-                with open(local_path, "rb") as f:
-                    image_bytes = f.read()
-            else:
-                async with httpx.AsyncClient(timeout=30) as client:
-                    resp = await client.get(raw_url)
-                    resp.raise_for_status()
-                    image_bytes = resp.content
+        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
+        if raw_url.startswith("file://"):
+            local_path = raw_url[7:]
+            with open(local_path, "rb") as f:
+                image_bytes = f.read()
+        else:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(raw_url)
+                resp.raise_for_status()
+                image_bytes = resp.content
 
+        try:
             return self._convert_to_webp(image_bytes)
         except Exception as e:
-            logger.warning(f"Storage save failed, returning raw URL: {e}")
-            return raw_url
+            logger.warning(f"WebP conversion failed, using original bytes: {e}")
+            return image_bytes
 
     def _convert_to_webp(self, image_bytes: bytes) -> bytes:
         try:
