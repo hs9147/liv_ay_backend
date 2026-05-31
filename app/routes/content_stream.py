@@ -104,6 +104,16 @@ async def extract_structure_stream(
 
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
+            # 추출 실패 시 선차감된 보석 1개 환불
+            try:
+                credit.apply_gem(
+                    uid=current_user.uid,
+                    amount=+1,
+                    rate=0,
+                    tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
+                )
+            except Exception as refund_err:
+                logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
             await progress_queue.put({"type": "error", "detail": str(e)})
         finally:
             monitor.log_request(current_user.uid, RequestType.CONTENT_EXTRACT, success=success)
