@@ -8,13 +8,19 @@ v2.5 씬 기반 사건 추출 서비스
   4. 전체 사건 2차 분석 (사건 관계, 캐릭터 행동정보)
 """
 import asyncio
+import hashlib
 import json
 import logging
 import re
+from collections import OrderedDict
 from functools import partial
 from typing import Callable
 
 logger = logging.getLogger(__name__)
+
+# 동일 (system, user, max_tokens) 입력에 대한 AI 응답 캐시 (프로세스 수명 동안 유지)
+_AI_CACHE: OrderedDict[str, str] = OrderedDict()
+_AI_CACHE_MAX = 500
 
 MIN_SCENE = 600
 MAX_SCENE = 1200
@@ -261,7 +267,15 @@ def _parse_json(raw: str) -> dict:
     return _repair_truncated_json(raw)
 
 
-async def _call_ai(system: str, user: str, max_tokens: int = 1024) -> str:
+async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2) -> str:
+    # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
+    cache_key = hashlib.sha256(
+        f"{system}\x00{user}\x00{max_tokens}".encode()
+    ).hexdigest()
+    if cache_key in _AI_CACHE:
+        logger.debug(f"AI cache hit (key={cache_key[:8]})")
+        return _AI_CACHE[cache_key]
+
     try:
         import vertexai
         from vertexai.generative_models import GenerativeModel
@@ -274,37 +288,57 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024) -> str:
             system_instruction=system,
         )
         loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(
-            None,
-            partial(
-                model.generate_content,
-                user,
-                generation_config={
-                    "temperature": 0.0,
-                    "max_output_tokens": max_tokens,
-                    "response_mime_type": "application/json",
-                },
-            ),
-        )
-        # 토큰 초과로 응답이 잘렸는지 감지
-        if response.candidates:
-            finish_reason = getattr(response.candidates[0], 'finish_reason', None)
-            try:
-                from vertexai.generative_models import FinishReason
-                if finish_reason == FinishReason.MAX_TOKENS:
-                    logger.warning(
-                        f"AI output truncated (max_tokens={max_tokens}, "
-                        f"response_len={len(response.text)}): {response.text[:80]}..."
-                    )
-            except (ImportError, AttributeError):
-                pass
-        return response.text
     except ImportError:
         logger.warning("vertexai not available")
         return "{}"
-    except Exception as e:
-        logger.error(f"AI call failed: {e}")
-        raise
+
+    last_exc: Exception = RuntimeError("AI call did not execute")
+    for attempt in range(retries + 1):
+        try:
+            response = await loop.run_in_executor(
+                None,
+                partial(
+                    model.generate_content,
+                    user,
+                    generation_config={
+                        "temperature": 0.0,
+                        "max_output_tokens": max_tokens,
+                        "response_mime_type": "application/json",
+                    },
+                ),
+            )
+            # 토큰 초과로 응답이 잘렸는지 감지
+            if response.candidates:
+                finish_reason = getattr(response.candidates[0], 'finish_reason', None)
+                try:
+                    from vertexai.generative_models import FinishReason
+                    if finish_reason == FinishReason.MAX_TOKENS:
+                        logger.warning(
+                            f"AI output truncated (max_tokens={max_tokens}, "
+                            f"response_len={len(response.text)}): {response.text[:80]}..."
+                        )
+                except (ImportError, AttributeError):
+                    pass
+
+            text = response.text
+            # 성공 시 캐시 저장 (FIFO, 최대 500개)
+            if len(_AI_CACHE) >= _AI_CACHE_MAX:
+                _AI_CACHE.popitem(last=False)
+            _AI_CACHE[cache_key] = text
+            return text
+
+        except Exception as e:
+            last_exc = e
+            if attempt < retries:
+                wait = 2 ** attempt  # 1s, 2s
+                logger.warning(
+                    f"AI call failed (attempt {attempt + 1}/{retries + 1}), "
+                    f"retry in {wait}s: {e}"
+                )
+                await asyncio.sleep(wait)
+
+    logger.error(f"AI call failed after {retries + 1} attempts: {last_exc}")
+    raise last_exc
 
 
 # ── 서비스 ────────────────────────────────────────────────────
@@ -468,9 +502,13 @@ class SceneEventExtractService:
 
                     # 누적 1500자 이상이면 중간 압축
                     if len(accumulated_summary) >= MAX_ACCUMULATED:
-                        partial_meta, compressed = await self._compress_event(
+                        new_meta, compressed = await self._compress_event(
                             accumulated_summary, accumulated_scene_ids, current_event_id
                         )
+                        # scene_stages 누적 병합 (연속 압축 시 이전 meta 유실 방지)
+                        merged_stages = dict(partial_meta.get("scene_stages") or {})
+                        merged_stages.update(new_meta.get("scene_stages") or {})
+                        partial_meta = {"scene_stages": merged_stages}
                         accumulated_summary = compressed
                 else:
                     # 현재 사건 완성
@@ -635,7 +673,7 @@ class SceneEventExtractService:
         )
 
         if not events_raw:
-            return [], []
+            return [], [], {}
 
         events_summary = "\n".join(
             f"[{e['event_id']}] {e['name']}: {e['summary']}"
@@ -656,7 +694,50 @@ class SceneEventExtractService:
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
         _SECRET_KEYS = {"secret", "hidden", "forbidden"}
 
-        # 사건 모델 구성
+        # ── 캐릭터별 등장 씬 수집 (사건 모델 구성 전에 먼저 실행)
+        char_scenes: dict[str, list[dict]] = {}
+        char_titles: dict[str, set[str]] = {}
+        for scene in scenes:
+            for name in (scene.get("characters") or []):
+                char_scenes.setdefault(name, []).append(scene)
+            for name, titles in (scene.get("character_titles") or {}).items():
+                char_titles.setdefault(name, set()).update(titles or [])
+
+        # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
+        for name, titles in char_titles.items():
+            seen = {s["scene_id"] for s in char_scenes.get(name, [])}
+            for title in titles:
+                for s in char_scenes.get(title, []):
+                    if s["scene_id"] not in seen:
+                        char_scenes.setdefault(name, []).append(s)
+                        seen.add(s["scene_id"])
+
+        # 호칭 전용 항목 제거 (실명으로 흡수된 것)
+        all_titles = {t for ts in char_titles.values() for t in ts}
+        char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
+
+        # 호칭 → 실명 역인덱스 구성 후 char_actions_map 정규화
+        # (AI가 "그", "선생님" 등 호칭으로 character_actions 반환할 경우 실명으로 변환)
+        title_to_canonical: dict[str, str] = {}
+        for name, titles in char_titles.items():
+            for t in titles:
+                title_to_canonical.setdefault(t, name)
+
+        normalized_actions: dict[str, dict] = {}
+        for key, val in char_actions_map.items():
+            canonical = title_to_canonical.get(key, key)
+            existing = normalized_actions.get(canonical) or {}
+            # 실명으로 이미 등록된 값 우선, 호칭 값으로 빈 필드만 보완
+            normalized_actions[canonical] = {**val, **existing}
+        char_actions_map = normalized_actions
+
+        # scene_id → 정규화된 실명 목록 역인덱스
+        scene_canonical_map: dict[str, list[str]] = {}
+        for canonical_name, scene_list in char_scenes.items():
+            for s in scene_list:
+                scene_canonical_map.setdefault(s["scene_id"], []).append(canonical_name)
+
+        # 사건 모델 구성 (정규화된 char_actions_map 사용)
         events: list[SceneExtractedEvent] = []
         for e in events_raw:
             eid = e["event_id"]
@@ -691,34 +772,6 @@ class SceneEventExtractService:
                 },
                 world_state=e.get("world_state") or {},
             ))
-
-        # 캐릭터별 등장 씬 수집 (Phase 2 characters 필드 기반 정확 매칭)
-        char_scenes: dict[str, list[dict]] = {}
-        char_titles: dict[str, set[str]] = {}
-        for scene in scenes:
-            for name in (scene.get("characters") or []):
-                char_scenes.setdefault(name, []).append(scene)
-            for name, titles in (scene.get("character_titles") or {}).items():
-                char_titles.setdefault(name, set()).update(titles or [])
-
-        # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
-        for name, titles in char_titles.items():
-            seen = {s["scene_id"] for s in char_scenes.get(name, [])}
-            for title in titles:
-                for s in char_scenes.get(title, []):
-                    if s["scene_id"] not in seen:
-                        char_scenes.setdefault(name, []).append(s)
-                        seen.add(s["scene_id"])
-
-        # 호칭 전용 항목 제거 (실명으로 흡수된 것)
-        all_titles = {t for ts in char_titles.values() for t in ts}
-        char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
-
-        # scene_id → 정규화된 실명 목록 역인덱스
-        scene_canonical_map: dict[str, list[str]] = {}
-        for canonical_name, scene_list in char_scenes.items():
-            for s in scene_list:
-                scene_canonical_map.setdefault(s["scene_id"], []).append(canonical_name)
 
         # 캐릭터 고정정보 병렬 추출
         all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]

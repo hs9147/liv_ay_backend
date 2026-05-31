@@ -249,10 +249,11 @@ class ContentService:
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
+        batch = self.db.batch()
         if existing_pub_data:
-            self._pub_ref(content_id).update(pub_data)
+            batch.update(self._pub_ref(content_id), pub_data)
         else:
-            self._pub_ref(content_id).set(pub_data)
+            batch.set(self._pub_ref(content_id), pub_data)
 
         priv_data = {
             "content_id": content_id,
@@ -284,9 +285,10 @@ class ContentService:
             "updated_at": now,
         }
         if existing_priv_data:
-            self._priv_ref(content_id).update(priv_data)
+            batch.update(self._priv_ref(content_id), priv_data)
         else:
-            self._priv_ref(content_id).set(priv_data)
+            batch.set(self._priv_ref(content_id), priv_data)
+        batch.commit()
 
         logger.info(f"Content created: {content_id} by {author_uid}")
         return content_id
@@ -301,17 +303,30 @@ class ContentService:
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
-        - contents_public: draft 상태로 생성
-        - contents_private: scenes[], events[], extracted_characters[] 저장
-        - context: GCS 업로드
+        - 기존 draft가 있으면 재사용 (슬롯 낭비 방지)
+        - contents_public / contents_private: batch로 원자적 저장
+        - extraction_raw: AI 원본 캐릭터 별도 컬렉션
+        - context: GCS 업로드 실패 시 RuntimeError 발생 (호출자에게 전달)
         반환: content_id
         """
         now = _now()
-        content_id = _new_content_id()
+
+        # 기존 draft 재사용 (Option A: 덮어쓰기)
+        existing_drafts = (
+            self.db.collection("contents_public")
+            .where("author_uid", "==", uid)
+            .where("status", "==", "draft")
+            .where("is_hidden", "==", False)
+            .limit(1)
+            .get()
+        )
+        content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
 
         context_url = self._upload_context_to_storage(
             f"contents/{uid}/{content_id}/context.txt", context
         )
+        if not context_url:
+            raise RuntimeError("컨텍스트 GCS 업로드 실패로 저장을 중단합니다.")
 
         # SceneExtractedEvent → 게임 호환 Event dict 변환
         def _to_event_dict(e: dict) -> dict:
@@ -439,15 +454,28 @@ class ContentService:
             "context_storage_url": context_url,
             "events": events,
             "characters": characters,
-            "extracted_characters": extracted_characters,
             "scenes": scenes_meta,
             "character_relationships": [],
             "background": {},
             "created_at": now,
             "updated_at": now,
         }
-        self._pub_ref(content_id).set(pub_data)
-        self._priv_ref(content_id).set(priv_data)
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(content_id), pub_data)
+        batch.set(self._priv_ref(content_id), priv_data)
+        # AI 원본 캐릭터는 별도 컬렉션에 저장 (private과 분리)
+        batch.set(
+            self.db.collection("extraction_raw").document(content_id),
+            {
+                "content_id": content_id,
+                "author_uid": uid,
+                "characters": extracted_characters,
+                "created_at": now,
+            },
+        )
+        batch.commit()
+
         logger.info(f"Auto-saved extraction: {content_id} by {uid}")
         return content_id
 
@@ -517,12 +545,13 @@ class ContentService:
             "updated_at": now,
         }
 
+        batch = self.db.batch()
         if pub_data:
             pub_payload["created_at"] = pub_data.get("created_at", now)
-            pub_ref.update(pub_payload)
+            batch.update(pub_ref, pub_payload)
         else:
             pub_payload["created_at"] = now
-            pub_ref.set(pub_payload)
+            batch.set(pub_ref, pub_payload)
 
         private_payload = {
             "content_id": content_id,
@@ -556,10 +585,11 @@ class ContentService:
         existing_priv = priv_ref.get()
         if existing_priv.exists:
             private_payload["created_at"] = existing_priv.to_dict().get("created_at", now)
-            priv_ref.update(private_payload)
+            batch.update(priv_ref, private_payload)
         else:
             private_payload["created_at"] = now
-            priv_ref.set(private_payload)
+            batch.set(priv_ref, private_payload)
+        batch.commit()
 
         logger.info(f"Draft content saved: {content_id} by {author_uid}")
         return content_id
