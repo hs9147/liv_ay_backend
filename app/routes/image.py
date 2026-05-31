@@ -4,7 +4,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.image import (
     ImageGenerateRequest, ImageGenerateResponse,
-    ImageTarget, STYLE_LIST,
+    ImageTarget, get_style_list,
 )
 from app.services.image_gen_service import ImageGenService
 
@@ -18,7 +18,7 @@ def get_image_service() -> ImageGenService:
 @router.get("/styles")
 async def get_styles():
     """지원 화풍 목록"""
-    return {"styles": [s.model_dump() for s in STYLE_LIST]}
+    return {"styles": [s.model_dump() for s in get_style_list()]}
 
 
 @router.post("/generate/character", response_model=ImageGenerateResponse)

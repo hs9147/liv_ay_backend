@@ -187,8 +187,8 @@ async def save_draft_content(
 @router.get("/image-styles")
 async def get_image_styles():
     """지원 이미지 스타일 목록"""
-    from app.models.image import STYLE_LIST
-    return {"styles": [s.model_dump() for s in STYLE_LIST]}
+    from app.models.image import get_style_list
+    return {"styles": [s.model_dump() for s in get_style_list()]}
 
 
 # ── 내 콘텐츠 상세 ───────────────────────────

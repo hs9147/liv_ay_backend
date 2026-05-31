@@ -22,7 +22,6 @@ from google.cloud.firestore import Client
 from google.cloud import storage
 
 import urllib.parse
-import uuid
 
 from app.core.config import get_settings
 from app.models.image import (
@@ -31,6 +30,7 @@ from app.models.image import (
 )
 from app.models.transaction import TransactionType
 from app.services.prompt_builder import PromptBuilder
+from app.services.prompt_gen_service import PromptGenService
 from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
@@ -43,42 +43,12 @@ settings = get_settings()
 
 IMAGE_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 2
-SCENE_VIDEO_GEM_COST = 10
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
-VIDEO_WIDTH = 832
-VIDEO_HEIGHT = 1216
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _cover_count_tag(chars: list[dict]) -> str:
-    genders = [(c.get("static") or {}).get("gender", "") for c in chars]
-    n = len(chars)
-    male = genders.count("male")
-    female = genders.count("female")
-    if n == 1:
-        return "1girl" if female else "1boy" if male else "1person"
-    if n == 2:
-        if female == 2: return "2girls"
-        if male == 2: return "2boys"
-        return "1boy, 1girl"
-    # n == 3
-    if female == 3: return "3girls"
-    if male == 3: return "3boys"
-    if female == 2: return "2girls, 1boy"
-    return "1girl, 2boys"
-
-
-def _cover_char_desc(static: dict) -> str:
-    parts = []
-    for key in ("appearance", "face", "initial_hair", "initial_outfit"):
-        val = static.get(key, "")
-        if val:
-            parts.append(val[:50])
-    return ", ".join(parts)
 
 
 class ImageGenService:
@@ -86,6 +56,7 @@ class ImageGenService:
         self.db = db
         self.credit = CreditEngine(db)
         self.prompt_builder = PromptBuilder()
+        self.prompt_gen = PromptGenService()
         self.monitor = MonitorService(db)
 
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
@@ -206,10 +177,31 @@ class ImageGenService:
             priv_doc = self.db.collection("contents_private").document(content_id).get()
             if not priv_doc.exists:
                 raise ValueError("Content not found")
-            priv_data = priv_doc.to_dict()
+            priv_data = priv_doc.to_dict() or {}
 
-            positive, negative = self._build_cover_prompt(priv_data, character_ids, style, prompt_override)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style)
+            if prompt_override:
+                style_tag = STYLE_PROMPT_MAP.get(style, "")
+                positive = f"{style_tag}, {prompt_override}"
+                negative = STYLE_NEGATIVE_MAP.get(style, "")
+                ref_urls: list[str] = []
+            else:
+                pub_doc = self.db.collection("contents_public").document(content_id).get()
+                pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+                title = pub_data.get("title", "")
+                synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
+
+                char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+                selected = [char_map[cid] for cid in character_ids[:3] if cid in char_map]
+                chars_static = [c.get("static", {}) for c in selected]
+                ref_urls = [
+                    s.get("base_image_url") for s in chars_static if s.get("base_image_url")
+                ]
+
+                positive, negative = await self.prompt_gen.cover_prompt(
+                    title, synopsis, chars_static, style
+                )
+
+            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
            
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
@@ -245,47 +237,6 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Cover image generation failed. Gem has been refunded.")
 
-    def _build_cover_prompt(
-        self, priv_data: dict, character_ids: list[str], style: ImageStyle,
-        prompt_override: Optional[str] = None,
-    ) -> tuple[str, str]:
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
-        neg = STYLE_NEGATIVE_MAP.get(style, "")
-
-        if prompt_override:
-            return f"{style_tag}, {prompt_override}", neg
-
-        # 최대 3명, 입력 순서 유지
-        selected_ids = character_ids[:3] if character_ids else []
-        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-        chars = [char_map[cid] for cid in selected_ids if cid in char_map]
-
-        if chars:
-            count_tag = _cover_count_tag(chars)
-            char_descs = [_cover_char_desc(c.get("static") or {}) for c in chars]
-            char_descs = [d for d in char_descs if d]
-            synopsis = priv_data.get("synopsis", "")[:100]
-            parts = [
-                style_tag,
-                "book cover art", "story illustration", "dramatic composition",
-                count_tag,
-                *char_descs,
-                synopsis,
-            ]
-            positive = ", ".join(p for p in parts if p)
-            return positive, neg
-
-        # 캐릭터 없음 — 배경/분위기 위주
-        synopsis = priv_data.get("synopsis", "")[:200]
-        bg = priv_data.get("background", {})
-        era = bg.get("era", "modern")
-        bg_desc = bg.get("description", "")[:100]
-        pos = (
-            f"{style_tag}, book cover art, no humans, atmospheric illustration, "
-            f"{era} setting, {bg_desc}, {synopsis}, dramatic mood, detailed environment"
-        )
-        return pos.strip(", "), neg
-
     # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
     async def _generate_image(
         self,
@@ -299,7 +250,7 @@ class ImageGenService:
         context_path = f"media/context/{content_id}/{scene_id}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
         await self._upload_bytes_to_storage(
-            context_bytes, "json", context_path, content_type="application/json"
+            uid, context_bytes, "json", context_path, content_type="application/json"
         )
 
         try:
@@ -315,9 +266,11 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            positive, negative = self._build_scene_prompt(scene_data, style)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style)
-            gs_url = await self._save_to_storage(raw_url, uid,content_id, ImageTarget.SCENE, None, style)
+            chars_info = self._get_scene_chars_info(content_id, scene_data)
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
+            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.SCENE, None, style)
 
             media_id = await self._save_media_metadata(
                 uid=uid,
@@ -358,81 +311,6 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene image generation failed. Gem has been refunded.")
 
-    # ── 장면 동영상 생성 (gameplay, 10보석) ───────────────
-    async def _generate_video(
-        self,
-        uid: str,
-        session_id: str,
-        scene_id: str,
-        style: ImageStyle,
-    ) -> dict:
-        scene_data, content_id = self._fetch_scene(session_id)
-
-        context_path = f"media/context/{content_id}/{scene_id}_video.json"
-        context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
-        await self._upload_bytes_to_storage(
-            context_bytes, "json", context_path, content_type="application/json"
-        )
-
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-SCENE_VIDEO_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.SCENE_VIDEO_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
-
-        storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style}.mp4"
-
-        try:
-            positive, negative = self._build_scene_prompt(scene_data, style)
-            video_url = await self._call_video_provider(positive, negative)
-
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.get(video_url)
-                resp.raise_for_status()
-                video_bytes = resp.content
-
-            gs_url = await self._upload_bytes_to_storage(
-                video_bytes, "mp4", storage_path, content_type="video/mp4"
-            )
-
-            media_id = await self._save_media_metadata(
-                uid=uid,
-                media_type="video",
-                url=gs_url,
-                scene_id=scene_id,
-                content_id=content_id,
-                context_path=context_path,
-            )
-
-            logger.info(f"Scene video generated: {gs_url}")
-            return {
-                "video_url": gs_url,
-                "gem_spent": SCENE_VIDEO_GEM_COST,
-                "gem_balance": gem_balance,
-                "style": style,
-                "media_id": media_id,
-            }
-
-        except Exception as e:
-            logger.error(f"Scene video generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=SCENE_VIDEO_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.SCENE_VIDEO_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Scene video generation failed. Gem has been refunded.")
-
     # ── 장면 컨텍스트 조회 ────────────────────────────────
     def _fetch_scene(self, session_id: str) -> tuple[dict, str]:
         doc = self.db.collection("gameSessions").document(session_id).get()
@@ -443,31 +321,6 @@ class ImageGenService:
         return (data.get("current_scene") or {}), content_id
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
-    def _build_scene_prompt(self, scene_data: dict, style: ImageStyle) -> tuple[str, str]:
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
-        negative = STYLE_NEGATIVE_MAP.get(style, "")
-
-        parts = [style_tag]
-        situation = scene_data.get("situation", "")
-        if situation:
-            parts.append(situation[:200])
-
-        chars = (
-            scene_data.get("charactersOnScene")
-            or scene_data.get("characters_on_scene")
-            or []
-        )
-        char_names = [
-            c.get("characterId") or c.get("character_id", "")
-            for c in chars if isinstance(c, dict)
-        ]
-        char_names = [n for n in char_names if n]
-        if char_names:
-            parts.append(", ".join(char_names))
-
-        positive = ", ".join(p for p in parts if p)
-        return positive, negative
-
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
     async def _save_media_metadata(
         self,
@@ -583,7 +436,7 @@ class ImageGenService:
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             raise ValueError("Content not found")
-        priv_data = priv_doc.to_dict()
+        priv_data = priv_doc.to_dict() or {}
 
         if target == ImageTarget.CHARACTER:
             if not character_id:
@@ -595,12 +448,7 @@ class ImageGenService:
             if not char:
                 raise ValueError("Character not found")
             static = char.get("static") or {}
-            behavioral = char.get("behavioral") or {}
-            dynamic = char.get("dynamic") or char.get("internal", {})
-            combined = {**static, **behavioral, **dynamic}
-            return self.prompt_builder.build_character_prompt(
-                combined, static, style
-            )
+            return await self.prompt_gen.character_prompt(static, style)
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
@@ -608,20 +456,34 @@ class ImageGenService:
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
         mapping = {
-            ImageStyle.ANIME:      settings.image_model_anime,
-            ImageStyle.WATERCOLOR: settings.image_model_watercolor,
-            ImageStyle.SKETCH:     settings.image_model_sketch,
-            ImageStyle.REALISTIC:  settings.image_model_realistic,
+            ImageStyle.ANIME:          settings.image_model_anime,
+            ImageStyle.WEBTOON:        settings.image_model_webtoon,
+            ImageStyle.SEMI_REALISTIC: settings.image_model_semi_realistic,
+            ImageStyle.REALISTIC:      settings.image_model_realistic,
         }
         return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
 
     # ── 이미지 제공자 라우팅 ─────────────────────────────
     async def _call_provider(
-        self, positive: str, negative: str, target: ImageTarget, style: ImageStyle = ImageStyle.ANIME
+        self,
+        positive: str,
+        negative: str,
+        target: ImageTarget,
+        style: ImageStyle = ImageStyle.ANIME,
+        ref_urls: list[str] | None = None,
     ) -> str:
         provider = settings.image_provider
         w = ANIMAGINE_WIDTH
         h = ANIMAGINE_HEIGHT
+
+        if ref_urls:
+            if provider == "sdwebui":
+                return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls)
+            elif provider == "replicate":
+                return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
+            elif provider == "fal":
+                return await self._call_fal_img2img(positive, negative, w, h, ref_urls)
+            # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
             return await self._call_sd_webui(positive, negative, w, h)
@@ -634,22 +496,63 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
-    # ── 동영상 제공자 라우팅 ─────────────────────────────
-    async def _call_video_provider(self, positive: str, negative: str) -> str:
-        provider = settings.video_provider
-        if not provider:
-            raise ValueError("VIDEO_PROVIDER not configured")
-        if provider == "replicate":
-            return await self._call_replicate_video(positive, negative)
-        elif provider == "fal":
-            return await self._call_fal_video(positive, negative)
-        else:
-            raise ValueError(f"Unknown video provider: {provider}")
+    # ── img2img (IP-Adapter + OpenPose) ──────────────────
 
-    async def _call_replicate_video(self, positive: str, negative: str) -> str:
+    async def _url_to_base64(self, url: str) -> str:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            return base64.b64encode(resp.content).decode()
+
+    async def _call_sd_webui_img2img(
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str]
+    ) -> str:
+        ref_b64 = await self._url_to_base64(ref_urls[0])
+        cn_args = []
+        if settings.sdwebui_openpose_model:
+            cn_args.append({
+                "enabled": True, "image": ref_b64,
+                "model": settings.sdwebui_openpose_model,
+                "module": "openpose_full", "weight": 0.8,
+                "resize_mode": "Just Resize",
+            })
+        if settings.sdwebui_ip_adapter_model:
+            cn_args.append({
+                "enabled": True, "image": ref_b64,
+                "model": settings.sdwebui_ip_adapter_model,
+                "module": "ip-adapter", "weight": 0.7,
+                "resize_mode": "Just Resize",
+            })
+        payload: dict = {
+            "init_images": [ref_b64],
+            "denoising_strength": 0.75,
+            "prompt": positive,
+            "negative_prompt": negative,
+            "width": int(w), "height": int(h),
+            "steps": 20, "cfg_scale": 7.0,
+            "sampler_name": "DPM++ 2M Karras",
+        }
+        if cn_args:
+            payload["alwayson_scripts"] = {"controlnet": {"args": cn_args}}
+
+        upload_dir = Path("static/generated")
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        async with httpx.AsyncClient(timeout=90) as client:
+            resp = await client.post(
+                f"{settings.local_api_url}/sdapi/v1/img2img", json=payload
+            )
+            resp.raise_for_status()
+            image_base64 = resp.json()["images"][0]
+            file_name = f"{uuid.uuid4()}.png"
+            (upload_dir / file_name).write_bytes(base64.b64decode(image_base64))
+            return f"{settings.base_url}/static/generated/{file_name}"
+
+    async def _call_replicate_img2img(
+        self, positive: str, negative: str, w: int, h: int, style: ImageStyle, ref_urls: list[str]
+    ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = settings.video_model or "anotherjesse/zeroscope-v2-xl"
+        model = settings.replicate_img2img_model or self._get_model_for_style(style)
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
@@ -657,41 +560,67 @@ class ImageGenService:
                 input={
                     "prompt": positive,
                     "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
-                    "num_frames": 24,
-                    "num_inference_steps": 40,
+                    "image": ref_urls[0],
+                    "width": int(w), "height": int(h),
+                    "num_inference_steps": 28,
+                    "guidance_scale": 7.0,
+                    "strength": 0.75,
                 },
             )
-            if isinstance(output, list):
-                if not output:
-                    raise ValueError("Replicate video returned empty output")
-                return str(output[0])
-            result = str(output)
+            result = str(output[0]) if isinstance(output, list) else str(output)
             if not result.startswith("http"):
-                raise ValueError(f"Invalid Replicate video output: {result}")
+                raise ValueError(f"Invalid Replicate output: {result}")
             return result
         except Exception as e:
-            logger.exception("Replicate video generation failed")
-            raise ValueError(f"Replicate video error: {str(e)}")
+            logger.exception("Replicate img2img failed")
+            raise ValueError(f"Replicate img2img error: {e}")
 
-    async def _call_fal_video(self, positive: str, negative: str) -> str:
+    async def _call_fal_img2img(
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str]
+    ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
-        async with httpx.AsyncClient(timeout=180) as client:
+        async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
-                "https://fal.run/fal-ai/fast-svd",
+                f"https://fal.run/{settings.fal_ip_adapter_model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": positive,
                     "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
+                    "image_url": ref_urls[0],
+                    "width": int(w), "height": int(h),
+                    "num_inference_steps": 28,
                 },
             )
             resp.raise_for_status()
-            data = resp.json()
-            return data["video"]["url"]
+            return resp.json()["images"][0]["url"]
+
+    # ── 장면 캐릭터 정보 조회 ─────────────────────────────
+
+    def _get_scene_chars_info(self, content_id: str, scene_data: dict) -> list[dict]:
+        """장면 등장 캐릭터의 static 정보(base_image_url 포함) 반환."""
+        chars_on_scene = (
+            scene_data.get("charactersOnScene")
+            or scene_data.get("characters_on_scene")
+            or []
+        )
+        char_ids = [
+            c.get("characterId") or c.get("character_id", "")
+            for c in chars_on_scene if isinstance(c, dict)
+        ]
+        char_ids = [cid for cid in char_ids if cid]
+        if not char_ids:
+            return []
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            return []
+        char_map = {
+            c.get("character_id"): c.get("static", {})
+            for c in (priv_doc.to_dict() or {}).get("characters", [])
+        }
+        return [char_map[cid] for cid in char_ids if cid in char_map]
+
+    # ── txt2img 제공자 ────────────────────────────────────
 
     async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
         upload_dir = Path("static/generated")
@@ -817,22 +746,22 @@ class ImageGenService:
         return await self._upload_bytes_to_storage(uid, webp_bytes, "webp", path)
 
     async def _save_to_storage_with_path(self, raw_url: str, path: str) -> bytes:
-        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환 (실패 시 원본 URL 반환)"""
-        try:
-            if raw_url.startswith("file://"):
-                local_path = raw_url[7:]
-                with open(local_path, "rb") as f:
-                    image_bytes = f.read()
-            else:
-                async with httpx.AsyncClient(timeout=30) as client:
-                    resp = await client.get(raw_url)
-                    resp.raise_for_status()
-                    image_bytes = resp.content
+        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
+        if raw_url.startswith("file://"):
+            local_path = raw_url[7:]
+            with open(local_path, "rb") as f:
+                image_bytes = f.read()
+        else:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(raw_url)
+                resp.raise_for_status()
+                image_bytes = resp.content
 
+        try:
             return self._convert_to_webp(image_bytes)
         except Exception as e:
-            logger.warning(f"Storage save failed, returning raw URL: {e}")
-            return raw_url
+            logger.warning(f"WebP conversion failed, using original bytes: {e}")
+            return image_bytes
 
     def _convert_to_webp(self, image_bytes: bytes) -> bytes:
         try:

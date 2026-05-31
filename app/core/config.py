@@ -39,24 +39,59 @@ class Settings(BaseSettings):
     replicate_model_id: str | None = Field(default=None, env="REPLICATE_MODEL_ID")
 
     # Image Generation — style-specific models (Replicate)
-    image_model_anime: str | None = Field(
+    image_model_anime: str = Field(
         default="cagliostrolab/animagine-xl-3.1", env="IMAGE_MODEL_ANIME"
     )
-    image_model_watercolor: str | None = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WATERCOLOR"
+    image_model_webtoon: str = Field(
+        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WEBTOON"
     )
-    image_model_sketch: str | None = Field(
-        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SKETCH"
+    image_model_semi_realistic: str = Field(
+        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SEMI_REALISTIC"
     )
-    image_model_realistic: str | None = Field(
+    image_model_realistic: str = Field(
         default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
     )
 
-    # Video Generation
+    # Image Generation — img2img / IP-Adapter (provider별)
+    sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
+    sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
+    replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
+    fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
+
+    # Video Generation — img2vid 모델 (이미지→비디오)
+    video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
+    fal_video_img2vid_model: str = Field(default="fal-ai/stable-video", env="FAL_VIDEO_IMG2VID_MODEL")
+
+    # Video Generation — provider routing
     video_provider: str | None = Field(default=None, env="VIDEO_PROVIDER")
-    video_model: str | None = Field(
-        default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL"
-    )
+
+    # Video Generation — style-specific models (Replicate)
+    video_model_anime: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_ANIME")
+    video_model_webtoon: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_WEBTOON")
+    video_model_semi_realistic: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_SEMI_REALISTIC")
+    video_model_realistic: str = Field(default="anotherjesse/zeroscope-v2-xl", env="VIDEO_MODEL_REALISTIC")
+
+    # Video Generation — style-specific models (fal.ai)
+    fal_video_model_anime: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_ANIME")
+    fal_video_model_webtoon: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_WEBTOON")
+    fal_video_model_semi_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_SEMI_REALISTIC")
+    fal_video_model_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_REALISTIC")
+
+    # Video Generation — Google Veo (Vertex AI)
+    veo_model: str = Field(default="veo-2.0-generate-001", env="VEO_MODEL")
+
+    # Video Generation — Kling AI
+    kling_api_key: str | None = Field(default=None, env="KLING_API_KEY")
+    kling_secret_key: str | None = Field(default=None, env="KLING_SECRET_KEY")
+    kling_model: str = Field(default="kling-v2-master", env="KLING_MODEL")
+
+    # Video Generation — Runway ML
+    runway_api_key: str | None = Field(default=None, env="RUNWAY_API_KEY")
+    runway_model: str = Field(default="gen4_turbo", env="RUNWAY_MODEL")
+
+    # Video Generation — Pika Labs
+    pika_api_key: str | None = Field(default=None, env="PIKA_API_KEY")
+    pika_model: str = Field(default="pika-2.2", env="PIKA_MODEL")
 
     # App
     app_env: str = Field(default="development", env="APP_ENV")
