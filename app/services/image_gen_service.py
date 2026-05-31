@@ -30,6 +30,7 @@ from app.models.image import (
     MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
+from app.services.prompt_builder import PromptBuilder
 from app.services.prompt_gen_service import PromptGenService
 from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
@@ -55,6 +56,7 @@ class ImageGenService:
     def __init__(self, db: Client):
         self.db = db
         self.credit = CreditEngine(db)
+        self.prompt_builder = PromptBuilder()
         self.prompt_gen = PromptGenService()
         self.monitor = MonitorService(db)
 
@@ -68,8 +70,6 @@ class ImageGenService:
         character_id: Optional[str] = None,
         prompt_override: Optional[str] = None,
     ) -> dict:
-        if not prompt_override:
-            raise ValueError("prompt_override is required")
 
         try:
             self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
@@ -89,7 +89,9 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            positive, negative = await self._build_prompt(target, style, prompt_override)
+            positive, negative = await self._build_prompt(
+                content_id, target, character_id, style, prompt_override
+            )
             raw_url = await self._call_provider(positive, negative, target, style)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
 
@@ -172,25 +174,33 @@ class ImageGenService:
         except ValueError:
             raise ValueError("Insufficient gem balance")
 
-        if not prompt_override:
-            raise ValueError("prompt_override is required")
-
         try:
             priv_doc = self.db.collection("contents_private").document(content_id).get()
             if not priv_doc.exists:
                 raise ValueError("Content not found")
             priv_data = priv_doc.to_dict() or {}
 
-            style_tag = STYLE_PROMPT_MAP.get(style, "")
-            positive = f"{style_tag}, {prompt_override}".strip(", ")
-            negative = STYLE_NEGATIVE_MAP.get(style, "")
+            if prompt_override:
+                style_tag = STYLE_PROMPT_MAP.get(style, "")
+                positive = f"{style_tag}, {prompt_override}"
+                negative = STYLE_NEGATIVE_MAP.get(style, "")
+                ref_urls: list[str] = []
+            else:
+                pub_doc = self.db.collection("contents_public").document(content_id).get()
+                pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+                title = pub_data.get("title", "")
+                synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
 
-            char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-            selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
-            chars_static = [c.get("static", {}) for c in selected]
-            ref_urls = [
-                s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-            ][:MAX_CHAR_REFS]
+                char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+                selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
+                chars_static = [c.get("static", {}) for c in selected]
+                ref_urls = [
+                    s.get("base_image_url") for s in chars_static if s.get("base_image_url")
+                ][:MAX_CHAR_REFS]
+
+                positive, negative = await self.prompt_gen.cover_prompt(
+                    title, synopsis, chars_static, style
+                )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
@@ -413,13 +423,36 @@ class ImageGenService:
     # ── 프롬프트 빌드 (캐릭터) ───────────────────────────
     async def _build_prompt(
         self,
+        content_id: str,
         target: ImageTarget,
+        character_id: Optional[str],
         style: ImageStyle,
-        prompt_override: str,
+        prompt_override: Optional[str],
     ) -> tuple[str, str]:
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
-        neg = STYLE_NEGATIVE_MAP.get(style, "")
-        return f"{style_tag}, {prompt_override}".strip(", "), neg
+        if prompt_override:
+            style_tag = STYLE_PROMPT_MAP.get(style, "")
+            neg = STYLE_NEGATIVE_MAP.get(style, "")
+            return f"{style_tag}, {prompt_override}", neg
+
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            raise ValueError("Content not found")
+        priv_data = priv_doc.to_dict() or {}
+
+        if target == ImageTarget.CHARACTER:
+            if not character_id:
+                raise ValueError("character_id required for character image")
+            char = next(
+                (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
+                None,
+            )
+            if not char:
+                raise ValueError("Character not found")
+            static = char.get("static") or {}
+            return await self.prompt_gen.character_prompt(static, style)
+        else:
+            bg = priv_data.get("background", {})
+            return self.prompt_builder.build_background_prompt(bg, style)
 
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
