@@ -95,17 +95,16 @@ class VideoGenService:
         storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style.value}.mp4"
 
         try:
-            # 1. AI 프롬프트 생성 (이미지 프롬프트 + 비디오 프롬프트)
+            # 1. 장면 이미지 확인 (img2vid의 기반 이미지)
+            keyframe_url = scene_data.get("background_image_url")
+            if not keyframe_url:
+                raise ValueError("장면 이미지를 먼저 생성해주세요.")
+
+            # 2. AI 모션 프롬프트 생성
             chars_info = self._get_scene_chars_info(content_id, scene_data)
-            image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
-                scene_data, chars_info, style
-            )
+            video_prompt, negative = await self.prompt_gen.scene_motion_prompt(scene_data, chars_info)
 
-            # 2. 키프레임 이미지 생성 (img2img with character references)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
-            keyframe_url = await self._generate_keyframe(image_positive, negative, style, ref_urls)
-
-            # 3. 키프레임 이미지 → 비디오 생성 (img2vid)
+            # 3. 장면 이미지 → 비디오 생성 (img2vid)
             video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url)
 
             async with httpx.AsyncClient(timeout=120) as client:
@@ -138,36 +137,6 @@ class VideoGenService:
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene video generation failed. Gem has been refunded.")
-
-    # ── 키프레임 이미지 생성 ──────────────────────────────────
-
-    async def _generate_keyframe(
-        self,
-        positive: str,
-        negative: str,
-        style: ImageStyle,
-        ref_urls: list[str],
-    ) -> str:
-        """이미지 프로바이더를 통해 키프레임 이미지 생성 → GCS URL 반환. 보석 차감 없음."""
-        from app.models.image import ImageTarget
-        from app.services.image_gen_service import ImageGenService
-
-        img_svc = ImageGenService(self.db)
-        raw_url = await img_svc._call_provider(
-            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
-        )
-
-        # raw_url이 이미 GCS URL이면 그대로, 로컬 URL이면 다운로드 후 업로드
-        if "firebasestorage.googleapis.com" in raw_url:
-            return raw_url
-
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.get(raw_url)
-            resp.raise_for_status()
-            image_bytes = resp.content
-
-        path = f"media/keyframes/{uuid.uuid4().hex}.jpg"
-        return await self._upload_to_storage(image_bytes, path, "image/jpeg")
 
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 

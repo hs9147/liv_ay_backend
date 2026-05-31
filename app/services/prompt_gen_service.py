@@ -45,13 +45,12 @@ _SYS_SCENE = (
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
 
-_SYS_VIDEO = (
+_SYS_MOTION = (
     "You are a video generation prompt engineer. "
-    "Given a scene description, write: "
-    "1. image_positive: Stable Diffusion prompt for the key frame (comma-separated tags). "
-    "2. negative: shared negative prompt. "
-    "3. video_prompt: Cinematic motion description — camera movement, character actions, atmosphere changes (plain sentences). "
-    'Respond with JSON: {{"image_positive": "<tags>", "negative": "<tags>", "video_prompt": "<sentences>"}}'
+    "Given a scene description, write a cinematic motion prompt for animating the scene: "
+    "describe camera movement, character actions, and atmosphere changes in plain sentences (max 120 words). "
+    "Also write a short negative prompt. "
+    'Respond with JSON: {{"video_prompt": "<sentences>", "negative": "<tags>"}}'
 )
 
 
@@ -129,13 +128,12 @@ class PromptGenService:
             logger.warning(f"AI scene prompt failed, using fallback: {e}")
             return _simple_scene_prompt(scene, style)
 
-    async def scene_video_prompt(
+    async def scene_motion_prompt(
         self,
         scene: dict,
         chars_info: list[dict],
-        style: ImageStyle,
-    ) -> tuple[str, str, str]:
-        """Returns (image_positive, negative, video_prompt)"""
+    ) -> tuple[str, str]:
+        """장면 이미지를 영상으로 만들기 위한 모션 프롬프트 생성. Returns (video_prompt, negative)"""
         user = json.dumps({
             "situation": scene.get("situation", "")[:300],
             "location": scene.get("location", ""),
@@ -144,20 +142,16 @@ class PromptGenService:
                  if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
                 for c in chars_info[:3]
             ],
-            "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
-            data = await self._call(_SYS_VIDEO, user, max_tokens=400)
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['image_positive']}"
+            data = await self._call(_SYS_MOTION, user, max_tokens=250)
             return (
-                pos.strip(", "),
-                data.get("negative", STYLE_NEGATIVE_MAP.get(style, "")),
                 data.get("video_prompt", scene.get("situation", "")[:200]),
+                data.get("negative", ""),
             )
         except Exception as e:
-            logger.warning(f"AI video prompt failed, using fallback: {e}")
-            img_pos, neg = _simple_scene_prompt(scene, style)
-            return img_pos, neg, scene.get("situation", "")[:200]
+            logger.warning(f"AI motion prompt failed, using fallback: {e}")
+            return scene.get("situation", "")[:200], ""
 
     # ── Vertex AI 호출 ────────────────────────────────────
 
