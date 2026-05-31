@@ -202,16 +202,63 @@ def _split_into_scenes(context: str) -> list[dict]:
     return scenes
 
 
-def _parse_json(raw: str) -> dict:
-    raw = raw.strip()
-    match = re.search(r'\{.*\}', raw, re.DOTALL)
-    if not match:
+def _repair_truncated_json(s: str) -> dict:
+    """토큰 초과로 잘린 JSON을 닫힌 구조로 복원 시도."""
+    start = s.find('{')
+    if start == -1:
         return {}
+    s = s[start:]
+    # 마지막 불완전 토큰(trailing comma 등) 제거
+    s = re.sub(r',\s*$', '', s.rstrip())
+    stack: list[str] = []
+    in_string = False
+    escape_next = False
+    for c in s:
+        if escape_next:
+            escape_next = False
+            continue
+        if c == '\\' and in_string:
+            escape_next = True
+            continue
+        if c == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if c in '{[':
+            stack.append('}' if c == '{' else ']')
+        elif c in '}]':
+            if stack and stack[-1] == c:
+                stack.pop()
+    if in_string:
+        s += '"'
+    while stack:
+        s += stack.pop()
     try:
-        result = json.loads(match.group())
+        result = json.loads(s)
         return result if isinstance(result, dict) else {}
     except json.JSONDecodeError:
         return {}
+
+
+def _parse_json(raw: str) -> dict:
+    raw = raw.strip()
+    # 정상 파싱 시도
+    try:
+        result = json.loads(raw)
+        return result if isinstance(result, dict) else {}
+    except json.JSONDecodeError:
+        pass
+    # {...} 블록 추출 후 파싱
+    match = re.search(r'\{.*\}', raw, re.DOTALL)
+    if match:
+        try:
+            result = json.loads(match.group())
+            return result if isinstance(result, dict) else {}
+        except json.JSONDecodeError:
+            pass
+    # 잘린 JSON 복원 시도
+    return _repair_truncated_json(raw)
 
 
 async def _call_ai(system: str, user: str, max_tokens: int = 1024) -> str:
@@ -239,6 +286,18 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024) -> str:
                 },
             ),
         )
+        # 토큰 초과로 응답이 잘렸는지 감지
+        if response.candidates:
+            finish_reason = getattr(response.candidates[0], 'finish_reason', None)
+            try:
+                from vertexai.generative_models import FinishReason
+                if finish_reason == FinishReason.MAX_TOKENS:
+                    logger.warning(
+                        f"AI output truncated (max_tokens={max_tokens}, "
+                        f"response_len={len(response.text)}): {response.text[:80]}..."
+                    )
+            except (ImportError, AttributeError):
+                pass
         return response.text
     except ImportError:
         logger.warning("vertexai not available")
@@ -487,7 +546,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=512)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1024)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -549,7 +608,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=768)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1024)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")
@@ -585,7 +644,7 @@ class SceneEventExtractService:
         user = f"사건 목록:\n{events_summary}"
 
         try:
-            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=2048)
+            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=3072)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Second pass analysis failed: {e}")
@@ -709,7 +768,7 @@ class SceneEventExtractService:
             return {}
         user = f"캐릭터명: {name}\n\n씬 원문:\n{combined}"
         try:
-            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=512)
+            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=768)
             d = _parse_json(raw)
             age = d.get("age")
             try:
