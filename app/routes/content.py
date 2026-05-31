@@ -19,7 +19,7 @@ def get_content_service() -> ContentService:
     return ContentService(get_db())
 
 
-# ── Context 구조 추출 ───────────────────────────────────
+# ── Context 구조 추출 ───────────────────────
 
 @router.post("/extract-structure", response_model=SceneStructureExtractResponse)
 async def extract_content_structure(
@@ -70,7 +70,7 @@ async def extract_content_structure(
         )
 
 
-# ── 목록 ────────────────────────────────────────────────
+# ── 목록 ────────────────────────────────────
 
 @router.get("/list")
 async def list_contents(
@@ -103,7 +103,7 @@ async def list_contents(
     )
 
 
-# ── 내 콘텐츠 목록 ───────────────────────────────────────
+# ── 내 콘텐츠 목록 ───────────────────────────
 
 @router.get("/me/list")
 async def my_contents(
@@ -153,7 +153,7 @@ async def my_contents(
     }
 
 
-# ── 임시저장 ───────────────────────────────────────────
+# ── 임시저장 ───────────────────────────
 
 @router.post("/draft")
 async def save_draft_content(
@@ -182,7 +182,16 @@ async def save_draft_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 내 콘텐츠 상세 ───────────────────────────────────────
+# ── 이미지 스타일 ────────────────────────────────
+
+@router.get("/image-styles")
+async def get_image_styles():
+    """지원 이미지 스타일 목록"""
+    from app.models.image import STYLE_LIST
+    return {"styles": [s.model_dump() for s in STYLE_LIST]}
+
+
+# ── 내 콘텐츠 상세 ───────────────────────────
 
 @router.get("/me/{content_id}")
 async def get_my_content(
@@ -199,7 +208,7 @@ async def get_my_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 상세 ────────────────────────────────────────────────
+# ── 상세 ────────────────────────────────────
 
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
@@ -220,7 +229,7 @@ async def get_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 생성 ────────────────────────────────────────────────
+# ── 생성 ────────────────────────────────────
 
 @router.post("", status_code=201)
 async def create_content(
@@ -255,7 +264,7 @@ async def _index_scene_chunks_bg(db, content_id: str, scenes: list[dict]) -> Non
     await rag_svc.index_scene_chunks(content_id, scenes)
 
 
-# ── 수정 ────────────────────────────────────────────────
+# ── 수정 ────────────────────────────────────
 
 @router.patch("/{content_id}")
 async def update_content(
@@ -275,7 +284,7 @@ async def update_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 삭제 ────────────────────────────────────────────────
+# ── 삭제 ────────────────────────────────────
 
 @router.delete("/{content_id}")
 async def delete_content(
@@ -293,7 +302,7 @@ async def delete_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 평가 ────────────────────────────────────────────────
+# ── 평가 ────────────────────────────────────
 
 @router.post("/{content_id}/evaluate")
 async def evaluate_content(
@@ -330,7 +339,7 @@ async def evaluate_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 작품 등록 ───────────────────────────────────────────────
+# ── 작품 등록 ──────────────────────────────────────
 
 @router.post("/{content_id}/register")
 async def register_content(
@@ -373,7 +382,7 @@ async def publish_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 언퍼블리시 ────────────────────────────────────────────
+# ── 언퍼블리시 ─────────────────────────────
 
 @router.post("/{content_id}/unpublish")
 async def unpublish_content(
@@ -390,7 +399,7 @@ async def unpublish_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 별점 평가 ───────────────────────────────────────────────
+# ── 별점 평가 ─────────────────────────────────────
 
 @router.post("/rate")
 async def rate_content(
@@ -407,7 +416,7 @@ async def rate_content(
         raise HTTPException(status_code=409, detail=str(e))
 
 
-# ── 링크 공유 ───────────────────────────────────────────────
+# ── 링크 공유 ───────────────────────────────────
 
 @router.post("/{content_id}/share")
 async def share_content(
@@ -424,7 +433,7 @@ async def share_content(
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 신고 ────────────────────────────────────────────────
+# ── 신고 ────────────────────────────────────
 
 @router.post("/{content_id}/report")
 async def report_content(

@@ -3,7 +3,6 @@ from pydantic import BaseModel
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
-from app.models.content import RatingRequest
 from app.models.game import (
     GameStartRequest, GameNextRequest,
     HintRequest, EndGameRequest,
@@ -31,7 +30,7 @@ class SceneMediaRequest(BaseModel):
     style: ImageStyle = ImageStyle.ANIME
 
 
-# ── 세션 목록 ───────────────────────────────────────────────
+# ── 세션 목록 ────────────────────────────────────────
 
 @router.get("/sessions")
 async def get_sessions(current_user: AuthenticatedUser = Depends(get_current_user)):
@@ -49,7 +48,7 @@ async def delete_session(session_id: str, current_user: AuthenticatedUser = Depe
         raise HTTPException(status_code=404, detail=str(e))
 
 
-# ── 게임 시작 ───────────────────────────────────────────────
+# ── 게임 시작 ────────────────────────────────────────
 
 @router.post("/start")
 async def start_game(
@@ -63,7 +62,7 @@ async def start_game(
         raise HTTPException(status_code=status, detail=str(e))
 
 
-# ── 다음 장면 ───────────────────────────────────────────────
+# ── 다음 장면 ────────────────────────────────────────
 
 @router.post("/next")
 async def next_scene(
@@ -79,14 +78,14 @@ async def next_scene(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 힌트 (1코인) ───────────────────────────────────────────────
+# ── 힙트 (1코인) ────────────────────────────────────────
 
 @router.post("/hint")
 async def get_hint(
     body: HintRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """선택지 힌트 요청 (1코인 자동 차감)"""
+    """선택지 힙트 요청 (1코인 자동 차감)"""
     try:
         return await get_game_service().request_hint(current_user.uid, body)
     except ValueError as e:
@@ -96,7 +95,7 @@ async def get_hint(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 게임 종료 ───────────────────────────────────────────────
+# ── 게임 종료 ────────────────────────────────────────
 
 @router.post("/end")
 async def end_game(
@@ -112,20 +111,7 @@ async def end_game(
         raise HTTPException(status_code=403, detail=str(e))
 
 
-# ── 별점 평가 ───────────────────────────────────────────────
-
-@router.post("/rate")
-async def rate_content(
-    body: RatingRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    try:
-        return get_content_service().rate_content(current_user.uid, body.content_id, body.score)
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-
-
-# ── 장면 미디어 생성 ───────────────────────────────────────
+# ── 장면 미디어 생성 ─────────────────────────
 
 @router.post("/generate/image")
 async def generate_scene_image(
