@@ -62,7 +62,7 @@ class PromptGenService:
     # ── 공개 메서드 ──────────────────────────────────────
 
     async def character_prompt(
-        self, static: dict, style: ImageStyle
+        self, static: dict, style: ImageStyle, user_prompt: str = "",
     ) -> tuple[str, str]:
         system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime"))
         user = json.dumps(
@@ -70,6 +70,8 @@ class PromptGenService:
              if k in ("gender", "appearance", "face", "body_type", "initial_hair", "initial_outfit", "hair", "outfit")},
             ensure_ascii=False,
         )
+        if user_prompt:
+            user += f"\nUser description: {user_prompt}"
         try:
             data = await self._call(system, user, max_tokens=256)
             pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['positive']}"
@@ -84,8 +86,9 @@ class PromptGenService:
         synopsis: str,
         chars_static: list[dict],
         style: ImageStyle,
+        user_prompt: str = "",
     ) -> tuple[str, str]:
-        user = json.dumps({
+        payload: dict = {
             "title": title,
             "synopsis": synopsis[:400],
             "characters": [
@@ -94,7 +97,10 @@ class PromptGenService:
                 for c in chars_static[:MAX_CHAR_REFS]
             ],
             "style": _STYLE_NAMES.get(style, "anime"),
-        }, ensure_ascii=False)
+        }
+        if user_prompt:
+            payload["user_description"] = user_prompt
+        user = json.dumps(payload, ensure_ascii=False)
         try:
             data = await self._call(_SYS_COVER, user, max_tokens=300)
             pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['positive']}"
