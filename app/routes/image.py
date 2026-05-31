@@ -43,7 +43,6 @@ async def generate_character(
             target=body.target,
             style=body.style,
             character_id=body.character_id,
-            prompt_override=body.prompt_override,
         )
         return result
     except ValueError as e:
