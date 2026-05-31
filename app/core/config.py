@@ -52,6 +52,16 @@ class Settings(BaseSettings):
         default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
     )
 
+    # Image Generation — img2img / IP-Adapter (provider별)
+    sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
+    sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
+    replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
+    fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
+
+    # Video Generation — img2vid 모델 (이미지→비디오)
+    video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
+    fal_video_img2vid_model: str = Field(default="fal-ai/stable-video", env="FAL_VIDEO_IMG2VID_MODEL")
+
     # Video Generation — provider routing
     video_provider: str | None = Field(default=None, env="VIDEO_PROVIDER")
 

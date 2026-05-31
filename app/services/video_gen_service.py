@@ -1,6 +1,7 @@
 """
 비디오 생성 서비스
 - 장면 동영상: 10보석 (gameplay)
+- 흐름: AI 프롬프트 생성 → 장면 키프레임 이미지 생성 → 이미지로 비디오 생성 (img2vid)
 - 프로바이더: replicate, fal, veo, kling, runway, pika
 - 화풍별 모델 환경변수 라우팅
 - 실패 시 10보석 환불
@@ -24,6 +25,7 @@ from app.core.config import get_settings
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
+from app.services.prompt_gen_service import PromptGenService
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -38,7 +40,6 @@ def _now() -> datetime:
 
 
 def _kling_jwt(api_key: str, secret_key: str) -> str:
-    """Kling AI HMAC-SHA256 JWT (표준 라이브러리만 사용)."""
     header = base64.urlsafe_b64encode(
         json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
     ).rstrip(b"=").decode()
@@ -60,6 +61,7 @@ class VideoGenService:
     def __init__(self, db: Client):
         self.db = db
         self.credit = CreditEngine(db)
+        self.prompt_gen = PromptGenService()
 
     # ── 공개 진입점 ──────────────────────────────────────────
 
@@ -91,8 +93,18 @@ class VideoGenService:
         storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style.value}.mp4"
 
         try:
-            positive, negative = self._build_scene_prompt(scene_data, style)
-            video_url = await self._call_provider(positive, negative, style)
+            # 1. AI 프롬프트 생성 (이미지 프롬프트 + 비디오 프롬프트)
+            chars_info = self._get_scene_chars_info(content_id, scene_data)
+            image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
+                scene_data, chars_info, style
+            )
+
+            # 2. 키프레임 이미지 생성 (img2img with character references)
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            keyframe_url = await self._generate_keyframe(image_positive, negative, style, ref_urls)
+
+            # 3. 키프레임 이미지 → 비디오 생성 (img2vid)
+            video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url)
 
             async with httpx.AsyncClient(timeout=120) as client:
                 resp = await client.get(video_url)
@@ -125,94 +137,101 @@ class VideoGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene video generation failed. Gem has been refunded.")
 
-    # ── 프로바이더 라우팅 ─────────────────────────────────────
+    # ── 키프레임 이미지 생성 ──────────────────────────────────
 
-    async def _call_provider(self, positive: str, negative: str, style: ImageStyle) -> str:
+    async def _generate_keyframe(
+        self,
+        positive: str,
+        negative: str,
+        style: ImageStyle,
+        ref_urls: list[str],
+    ) -> str:
+        """이미지 프로바이더를 통해 키프레임 이미지 생성 → GCS URL 반환. 보석 차감 없음."""
+        from app.models.image import ImageTarget
+        from app.services.image_gen_service import ImageGenService
+
+        img_svc = ImageGenService(self.db)
+        raw_url = await img_svc._call_provider(
+            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
+        )
+
+        # raw_url이 이미 GCS URL이면 그대로, 로컬 URL이면 다운로드 후 업로드
+        if raw_url.startswith("https://firebasestorage.googleapis.com"):
+            return raw_url
+
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.get(raw_url)
+            resp.raise_for_status()
+            image_bytes = resp.content
+
+        path = f"media/keyframes/{uuid.uuid4().hex}.jpg"
+        return await self._upload_to_storage(image_bytes, path, "image/jpeg")
+
+    # ── img2vid 프로바이더 라우팅 ─────────────────────────────
+
+    async def _call_provider_img2vid(
+        self, prompt: str, negative: str, style: ImageStyle, image_url: str
+    ) -> str:
         provider = settings.video_provider
         if not provider:
             raise ValueError("VIDEO_PROVIDER not configured")
         if provider == "replicate":
-            return await self._call_replicate(positive, negative, style)
+            return await self._call_replicate_img2vid(prompt, negative, image_url)
         if provider == "fal":
-            return await self._call_fal(positive, negative, style)
+            return await self._call_fal_img2vid(prompt, negative, image_url)
         if provider == "veo":
-            return await self._call_veo(positive, negative)
+            # Veo는 현재 img2vid 미지원 — 텍스트 프롬프트로 fallback
+            return await self._call_veo(prompt, negative)
         if provider == "kling":
-            return await self._call_kling(positive, negative)
+            return await self._call_kling_img2vid(prompt, negative, image_url)
         if provider == "runway":
-            return await self._call_runway(positive, negative)
+            return await self._call_runway_img2vid(prompt, negative, image_url)
         if provider == "pika":
-            return await self._call_pika(positive, negative)
+            return await self._call_pika_img2vid(prompt, negative, image_url)
         raise ValueError(f"Unknown VIDEO_PROVIDER: {provider}")
 
-    def _replicate_model(self, style: ImageStyle) -> str:
-        return {
-            ImageStyle.ANIME:          settings.video_model_anime,
-            ImageStyle.WEBTOON:        settings.video_model_webtoon,
-            ImageStyle.SEMI_REALISTIC: settings.video_model_semi_realistic,
-            ImageStyle.REALISTIC:      settings.video_model_realistic,
-        }.get(style, settings.video_model_anime)
+    # ── Replicate img2vid ──────────────────────────────────────
 
-    def _fal_model(self, style: ImageStyle) -> str:
-        return {
-            ImageStyle.ANIME:          settings.fal_video_model_anime,
-            ImageStyle.WEBTOON:        settings.fal_video_model_webtoon,
-            ImageStyle.SEMI_REALISTIC: settings.fal_video_model_semi_realistic,
-            ImageStyle.REALISTIC:      settings.fal_video_model_realistic,
-        }.get(style, settings.fal_video_model_anime)
-
-    # ── Replicate ─────────────────────────────────────────────
-
-    async def _call_replicate(self, positive: str, negative: str, style: ImageStyle) -> str:
+    async def _call_replicate_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = self._replicate_model(style)
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
-                model,
+                settings.video_img2vid_model,
                 input={
-                    "prompt": positive,
-                    "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
-                    "num_frames": 24,
-                    "num_inference_steps": 40,
+                    "input_image": image_url,
+                    "motion_bucket_id": 127,
+                    "fps": 6,
+                    "noise_aug_strength": 0.02,
                 },
             )
-            if isinstance(output, list):
-                if not output:
-                    raise ValueError("Replicate returned empty output")
-                return str(output[0])
-            result = str(output)
+            result = str(output[0]) if isinstance(output, list) else str(output)
             if not result.startswith("http"):
                 raise ValueError(f"Invalid Replicate output: {result}")
             return result
         except Exception as e:
-            logger.exception("Replicate video failed")
-            raise ValueError(f"Replicate video error: {e}")
+            raise ValueError(f"Replicate img2vid error: {e}")
 
-    # ── fal.ai ────────────────────────────────────────────────
+    # ── fal.ai img2vid ────────────────────────────────────────
 
-    async def _call_fal(self, positive: str, negative: str, style: ImageStyle) -> str:
+    async def _call_fal_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
-        model = self._fal_model(style)
         async with httpx.AsyncClient(timeout=180) as client:
             resp = await client.post(
-                f"https://fal.run/{model}",
+                f"https://fal.run/{settings.fal_video_img2vid_model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
-                    "prompt": positive,
+                    "image_url": image_url,
+                    "prompt": prompt,
                     "negative_prompt": negative,
-                    "width": VIDEO_WIDTH,
-                    "height": VIDEO_HEIGHT,
                 },
             )
             resp.raise_for_status()
             return resp.json()["video"]["url"]
 
-    # ── Google Veo (Vertex AI) ────────────────────────────────
+    # ── Google Veo (text2vid fallback) ────────────────────────
 
     async def _call_veo(self, positive: str, negative: str) -> str:
         import google.auth
@@ -271,26 +290,25 @@ class VideoGenService:
                 return await self._upload_to_storage(video_bytes, path, "video/mp4")
         raise ValueError("Veo LRO timed out")
 
-    # ── Kling AI ──────────────────────────────────────────────
+    # ── Kling img2vid ─────────────────────────────────────────
 
-    async def _call_kling(self, positive: str, negative: str) -> str:
+    async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
         if not settings.kling_api_key or not settings.kling_secret_key:
             raise ValueError("KLING_API_KEY / KLING_SECRET_KEY not configured")
-
         token = _kling_jwt(settings.kling_api_key, settings.kling_secret_key)
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
-                "https://api.klingai.com/v1/videos/text2video",
+                "https://api.klingai.com/v1/videos/image2video",
                 headers=headers,
                 json={
                     "model_name": settings.kling_model,
-                    "prompt": positive,
+                    "image_url": image_url,
+                    "prompt": prompt,
                     "negative_prompt": negative,
                     "cfg_scale": 0.5,
                     "mode": "std",
-                    "aspect_ratio": "9:16",
                     "duration": "5",
                 },
             )
@@ -302,7 +320,7 @@ class VideoGenService:
             token = _kling_jwt(settings.kling_api_key, settings.kling_secret_key)
             async with httpx.AsyncClient(timeout=30) as client:
                 r = await client.get(
-                    f"https://api.klingai.com/v1/videos/text2video/{task_id}",
+                    f"https://api.klingai.com/v1/videos/image2video/{task_id}",
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 r.raise_for_status()
@@ -310,12 +328,12 @@ class VideoGenService:
             if data["task_status"] == "succeed":
                 return data["task_result"]["videos"][0]["url"]
             if data["task_status"] == "failed":
-                raise ValueError(f"Kling task failed: {data.get('task_status_msg', '')}")
-        raise ValueError("Kling task timed out")
+                raise ValueError(f"Kling img2vid failed: {data.get('task_status_msg', '')}")
+        raise ValueError("Kling img2vid timed out")
 
-    # ── Runway ML ─────────────────────────────────────────────
+    # ── Runway img2vid ────────────────────────────────────────
 
-    async def _call_runway(self, positive: str, negative: str) -> str:
+    async def _call_runway_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
         if not settings.runway_api_key:
             raise ValueError("RUNWAY_API_KEY not configured")
         headers = {
@@ -323,14 +341,14 @@ class VideoGenService:
             "Content-Type": "application/json",
             "X-Runway-Version": "2024-11-06",
         }
-
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
-                "https://api.dev.runwayml.com/v1/text_to_video",
+                "https://api.dev.runwayml.com/v1/image_to_video",
                 headers=headers,
                 json={
                     "model": settings.runway_model,
-                    "promptText": positive,
+                    "promptImage": image_url,
+                    "promptText": prompt,
                     "ratio": "720:1280",
                     "duration": 5,
                 },
@@ -347,29 +365,28 @@ class VideoGenService:
                 )
                 r.raise_for_status()
                 data = r.json()
-            status = data.get("status", "")
-            if status == "SUCCEEDED":
+            if data.get("status") == "SUCCEEDED":
                 return data["output"][0]
-            if status == "FAILED":
-                raise ValueError(f"Runway task failed: {data.get('failure', '')}")
-        raise ValueError("Runway task timed out")
+            if data.get("status") == "FAILED":
+                raise ValueError(f"Runway img2vid failed: {data.get('failure', '')}")
+        raise ValueError("Runway img2vid timed out")
 
-    # ── Pika Labs ─────────────────────────────────────────────
+    # ── Pika img2vid ──────────────────────────────────────────
 
-    async def _call_pika(self, positive: str, negative: str) -> str:
+    async def _call_pika_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
         if not settings.pika_api_key:
             raise ValueError("PIKA_API_KEY not configured")
         headers = {
             "Authorization": f"Bearer {settings.pika_api_key}",
             "Content-Type": "application/json",
         }
-
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
-                "https://api.pika.art/v2/generate/text-to-video",
+                "https://api.pika.art/v2/generate/image-to-video",
                 headers=headers,
                 json={
-                    "promptText": positive,
+                    "image": image_url,
+                    "promptText": prompt,
                     "negativePrompt": negative,
                     "model": settings.pika_model,
                     "resolution": "720p",
@@ -395,8 +412,8 @@ class VideoGenService:
             if status in ("finished", "completed", "succeeded"):
                 return data["video"]["url"]
             if status in ("failed", "error"):
-                raise ValueError(f"Pika task failed: {data.get('message', '')}")
-        raise ValueError("Pika task timed out")
+                raise ValueError(f"Pika img2vid failed: {data.get('message', '')}")
+        raise ValueError("Pika img2vid timed out")
 
     # ── 유틸리티 ──────────────────────────────────────────────
 
@@ -407,24 +424,28 @@ class VideoGenService:
         data = doc.to_dict() or {}
         return (data.get("current_scene") or {}), data.get("content_id", "")
 
-    def _build_scene_prompt(self, scene_data: dict, style: ImageStyle) -> tuple[str, str]:
-        parts = [STYLE_PROMPT_MAP.get(style, "")]
-        situation = scene_data.get("situation", "")
-        if situation:
-            parts.append(situation[:200])
-        chars = (
+    def _get_scene_chars_info(self, content_id: str, scene_data: dict) -> list[dict]:
+        """장면 등장 캐릭터의 static 정보(base_image_url 포함) 반환."""
+        chars_on_scene = (
             scene_data.get("charactersOnScene")
             or scene_data.get("characters_on_scene")
             or []
         )
-        char_names = [
+        char_ids = [
             c.get("characterId") or c.get("character_id", "")
-            for c in chars if isinstance(c, dict)
+            for c in chars_on_scene if isinstance(c, dict)
         ]
-        char_names = [n for n in char_names if n]
-        if char_names:
-            parts.append(", ".join(char_names))
-        return ", ".join(p for p in parts if p), STYLE_NEGATIVE_MAP.get(style, "")
+        char_ids = [cid for cid in char_ids if cid]
+        if not char_ids:
+            return []
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            return []
+        char_map = {
+            c.get("character_id"): c.get("static", {})
+            for c in (priv_doc.to_dict() or {}).get("characters", [])
+        }
+        return [char_map[cid] for cid in char_ids if cid in char_map]
 
     async def _upload_to_storage(self, data: bytes, path: str, content_type: str) -> str:
         from google.cloud import storage as gcs
