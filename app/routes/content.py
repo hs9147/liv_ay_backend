@@ -471,4 +471,7 @@ async def generate_cover_image(
     try:
         return await svc.generate_cover(current_user.uid, content_id, body.character_ids, style, body.prompt_override)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        msg = str(e)
+        if "not found" in msg.lower():
+            raise HTTPException(status_code=404, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
