@@ -22,7 +22,7 @@ from datetime import datetime, timezone, timedelta
 from google.cloud.firestore import Client
 
 from app.core.config import get_settings
-from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP
+from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
@@ -102,7 +102,7 @@ class VideoGenService:
             )
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
             keyframe_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장

@@ -27,6 +27,7 @@ from app.core.config import get_settings
 from app.models.image import (
     ImageStyle, ImageTarget,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
+    MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
 from app.services.prompt_builder import PromptBuilder
@@ -191,11 +192,11 @@ class ImageGenService:
                 synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
 
                 char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-                selected = [char_map[cid] for cid in character_ids[:3] if cid in char_map]
+                selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
                 chars_static = [c.get("static", {}) for c in selected]
                 ref_urls = [
                     s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-                ]
+                ][:MAX_CHAR_REFS]
 
                 positive, negative = await self.prompt_gen.cover_prompt(
                     title, synopsis, chars_static, style
@@ -267,7 +268,7 @@ class ImageGenService:
 
         try:
             chars_info = self._get_scene_chars_info(content_id, scene_data)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
             positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
             gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.SCENE, None, style)

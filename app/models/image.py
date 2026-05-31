@@ -24,6 +24,9 @@ class ImageTarget(str, Enum):
     SCENE = "scene"
 
 
+MAX_CHAR_REFS = 3   # img2img 및 AI 프롬프트에 전달하는 최대 캐릭터 수
+
+
 # ── 화풍별 Animagine XL 프롬프트 수식어 ───────────────────
 STYLE_PROMPT_MAP = {
     ImageStyle.ANIME:          "masterpiece, best quality, anime style, vibrant colors",

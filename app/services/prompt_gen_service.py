@@ -10,7 +10,7 @@ import logging
 import re
 from functools import partial
 
-from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP
+from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 from app.services.prompt_builder import PromptBuilder
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,7 @@ class PromptGenService:
             "characters": [
                 {k: v for k, v in c.items()
                  if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_static[:3]
+                for c in chars_static[:MAX_CHAR_REFS]
             ],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
@@ -117,7 +117,7 @@ class PromptGenService:
             "characters": [
                 {k: v for k, v in c.items()
                  if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_info[:3]
+                for c in chars_info[:MAX_CHAR_REFS]
             ],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
@@ -142,7 +142,7 @@ class PromptGenService:
             "characters": [
                 {k: v for k, v in c.items()
                  if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_info[:3]
+                for c in chars_info[:MAX_CHAR_REFS]
             ],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
