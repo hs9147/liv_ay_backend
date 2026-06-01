@@ -90,6 +90,7 @@ async def extract_structure_stream(
                 synopsis=body.synopsis or "",
                 context=body.context,
                 extraction_result=result,
+                content_id=body.content_id,
             )
 
             # 씬 청크 Supabase 인덱싱 (실패해도 결과는 반환)
@@ -99,6 +100,7 @@ async def extract_structure_stream(
             except Exception as ie:
                 logger.warning(f"Scene chunk indexing failed (non-fatal): {ie}")
 
+            result["content_id"] = content_id
             result["type"] = "result"
             success = True
 
