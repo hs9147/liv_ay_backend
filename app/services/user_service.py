@@ -142,6 +142,8 @@ class UserService:
             "is_adult_verified": False,
             "is_phone_verified": False,
             "nsfw_enabled": False,
+            "ui_language": "ko",
+            "game_language": "ko",
             "withdraw_requested_at": None,
             "is_withdrawn": False,
             "created_at": now,
@@ -151,6 +153,21 @@ class UserService:
         user_ref.set(profile)
         logger.info(f"User profile created: {uid}")
         return profile
+
+    def update_language(self, uid: str, ui_language: Optional[str], game_language: Optional[str]) -> None:
+        valid = {"ko", "en", "ja", "zh"}
+        update: dict = {}
+        if ui_language is not None:
+            if ui_language not in valid:
+                raise ValueError(f"Invalid ui_language: {ui_language}")
+            update["ui_language"] = ui_language
+        if game_language is not None:
+            if game_language not in valid:
+                raise ValueError(f"Invalid game_language: {game_language}")
+            update["game_language"] = game_language
+        if not update:
+            return
+        self._user_ref(uid).update(update)
 
     # ── 프로필 조회 ─────────────────────────────────────────
     def get_user_profile(self, uid: str) -> dict:
@@ -187,6 +204,8 @@ class UserService:
             "is_adult_verified": data.get("is_adult_verified", False),
             "is_phone_verified": data.get("is_phone_verified", False),
             "nsfw_enabled": data.get("nsfw_enabled", False),
+            "ui_language": data.get("ui_language", "ko"),
+            "game_language": data.get("game_language", "ko"),
             "is_reward_eligible": data.get("is_reward_eligible", False),
             "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()

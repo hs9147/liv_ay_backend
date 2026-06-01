@@ -135,6 +135,7 @@ class GameService:
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
+        game_language = user_data.get("game_language", "ko")
         current_sessions = self.get_sessions(uid)
         if len(current_sessions) >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
@@ -159,6 +160,7 @@ class GameService:
             "action_queue": [],
             "content_id": content_id,
             "slot": req.slot,
+            "game_language": game_language,
             "current_scene": {"status": SceneStatus.PROCESSING.value},
             "layer2_state": {
                 "choices_history": [],
@@ -185,6 +187,7 @@ class GameService:
             temp_cache=session_doc["layer2_state"]["temp_char_cache"],
             is_custom=True,
             choice_text=None,
+            game_language=game_language,
         )
 
         self._increment_play_stats(uid, content_id, is_new_session=True)
@@ -314,6 +317,7 @@ class GameService:
                 temp_cache=temp_cache,
                 is_custom=is_custom,
                 choice_text=choice_text,
+                game_language=session_data.get("game_language", "ko"),
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -449,6 +453,7 @@ class GameService:
                 choice=target_choice,
                 layer2_state=layer2,
                 content_context=priv_data.get("context", ""),
+                game_language=session_data.get("game_language", "ko"),
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
         except Exception:
@@ -717,6 +722,7 @@ class GameService:
         temp_cache: dict,
         is_custom: bool,
         choice_text: Optional[str],
+        game_language: str = "ko",
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -779,6 +785,7 @@ class GameService:
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=game_language,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
