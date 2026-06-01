@@ -168,11 +168,11 @@ class ContentStructureExtractService:
             max_events=max_events,
         )
 
-        raw = await self._call_vertex_ai(prompt)
+        raw = await self._call_ai_simple(prompt)
         data = self._parse_json(raw)
         return self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
 
-    async def _call_vertex_ai(self, prompt: str) -> str:
+    async def _call_ai_simple(self, prompt: str) -> str:
         try:
             import vertexai
             from vertexai.generative_models import GenerativeModel
@@ -201,13 +201,26 @@ class ContentStructureExtractService:
                     },
                 ),
             )
+
+            if response.candidates:
+                finish_reason = getattr(response.candidates[0], "finish_reason", None)
+                try:
+                    from vertexai.generative_models import FinishReason
+                    if finish_reason == FinishReason.MAX_TOKENS:
+                        logger.warning(
+                            f"AI output truncated (max_tokens=8192, "
+                            f"response_len={len(response.text)}): {response.text[:80]}..."
+                        )
+                except (ImportError, AttributeError):
+                    pass
+
             return response.text
         except ImportError:
-            logger.warning("vertexai not installed, using mock structure extraction")
-            return json.dumps(self._mock_extract(prompt), ensure_ascii=False)
+            logger.warning("vertexai not available")
+            return "{}"
         except Exception as e:
             logger.error(f"Vertex AI structure extraction call failed: {e}")
-            raise ContentStructureExtractionError("AI 구조 추출 호출에 실패했습니다.") from e
+            raise
 
     def _parse_json(self, raw: str) -> dict:
         raw = raw.strip()
