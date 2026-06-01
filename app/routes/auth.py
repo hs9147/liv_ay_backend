@@ -35,6 +35,11 @@ class NsfwFilterRequest(BaseModel):
     enabled: bool
 
 
+class LanguageUpdateRequest(BaseModel):
+    ui_language: Optional[str] = None
+    game_language: Optional[str] = None
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
 
@@ -225,6 +230,24 @@ async def set_nsfw_filter(
         "updated_at": datetime.now(timezone.utc),
     })
     return {"message": "설정이 변경되었습니다.", "nsfw_enabled": body.enabled}
+
+
+@router.patch("/language")
+async def update_language(
+    body: LanguageUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """UI 언어 및 게임 내 언어 설정 (ko / en / ja / zh)"""
+    svc = get_user_service()
+    try:
+        svc.update_language(current_user.uid, body.ui_language, body.game_language)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "message": "언어 설정이 변경되었습니다.",
+        "ui_language": body.ui_language,
+        "game_language": body.game_language,
+    }
 
 
 @router.post("/fcm-token")

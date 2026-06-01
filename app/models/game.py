@@ -4,6 +4,13 @@ from datetime import datetime, timezone
 from enum import Enum
 
 
+class Language(str, Enum):
+    KO = "ko"
+    EN = "en"
+    JA = "ja"
+    ZH = "zh"
+
+
 class SessionType(str, Enum):
     SINGLE = "single"
     MULTI = "multi"
@@ -106,6 +113,7 @@ class GameSession(BaseModel):
     action_queue: list[PlayerAction] = Field(default_factory=list)  # 멀티 턴 큐
     content_id: str
     slot: int
+    game_language: Language = Language.KO
     current_scene: Optional[GameScene] = None
     layer2_state: Layer2State = Field(default_factory=Layer2State)
     updated_at: Optional[datetime] = None
