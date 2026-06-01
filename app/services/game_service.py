@@ -18,6 +18,7 @@ from google.cloud.firestore import Client, Increment
 
 from app.models.game import (
     GameStartRequest, GameNextRequest,
+    JoinSessionRequest, MultiReadyRequest,
     HintRequest, EndGameRequest,
     GameScene, Layer2State, SceneStatus,
     GameSession, PlayerAction, SessionType,
@@ -151,13 +152,20 @@ class GameService:
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
+        conflict_resolution = priv_data.get("conflict_resolution", "host")
+        max_players = priv_data.get("max_players", 1)
+        is_multi = req.is_multi and max_players > 1
+
         session_doc = {
             "session_id": session_id,
             "uid": uid,
             "host_uid": uid,
             "players": [uid],
-            "session_type": SessionType.SINGLE.value,
+            "session_type": SessionType.MULTI.value if is_multi else SessionType.SINGLE.value,
+            "lobby_status": "lobby" if is_multi else "playing",
             "action_queue": [],
+            "conflict_resolution": conflict_resolution,
+            "max_players": max_players,
             "content_id": content_id,
             "slot": req.slot,
             "game_language": game_language,
@@ -177,6 +185,19 @@ class GameService:
             "updated_at": now,
         }
         self._session_ref(session_id).set(session_doc)
+
+        if is_multi:
+            # 멀티: 로비 대기 — 다른 플레이어 참여 후 host가 /game/ready 호출 시 첫 장면 생성
+            return {
+                "session_id": session_id,
+                "slot": req.slot,
+                "is_new": True,
+                "lobby_status": "lobby",
+                "host_uid": uid,
+                "players": [uid],
+                "max_players": max_players,
+                "conflict_resolution": conflict_resolution,
+            }
 
         first_scene = await self._generate_scene(
             session_id=session_id,
@@ -211,6 +232,92 @@ class GameService:
             },
         }
 
+    # ── 멀티: 참여 ────────────────────────────────────────────
+    def join_game(self, uid: str, req: JoinSessionRequest) -> dict:
+        from google.cloud.firestore import ArrayUnion
+        session_ref = self._session_ref(req.session_id)
+        session_data = session_ref.get().to_dict()
+        if not session_data:
+            raise ValueError("Session not found")
+        if session_data.get("session_type") != SessionType.MULTI.value:
+            raise ValueError("싱글 세션에는 참여할 수 없습니다.")
+        if session_data.get("lobby_status") != "lobby":
+            raise ValueError("이미 시작된 세션에는 참여할 수 없습니다.")
+        if uid in session_data.get("players", []):
+            raise ValueError("이미 참여 중인 세션입니다.")
+        max_players = session_data.get("max_players", 1)
+        if len(session_data.get("players", [])) >= max_players:
+            raise ValueError(f"세션 정원({max_players}명)이 가득 찼습니다.")
+
+        session_ref.update({"players": ArrayUnion([uid]), "updated_at": _now()})
+
+        pub_data = self._content_pub_ref(session_data["content_id"]).get().to_dict() or {}
+        players_after = session_data.get("players", []) + [uid]
+        logger.info(f"Player joined multi session: uid={uid}, session={req.session_id}")
+        return {
+            "session_id": req.session_id,
+            "lobby_status": "lobby",
+            "host_uid": session_data.get("host_uid"),
+            "players": players_after,
+            "max_players": max_players,
+            "content_id": session_data["content_id"],
+            "content_title": pub_data.get("title", ""),
+            "conflict_resolution": session_data.get("conflict_resolution", "host"),
+        }
+
+    # ── 멀티: 게임 시작 (호스트) ───────────────────────────────
+    async def ready_game(self, uid: str, req: MultiReadyRequest) -> dict:
+        session_ref = self._session_ref(req.session_id)
+        session_data = session_ref.get().to_dict()
+        if not session_data:
+            raise ValueError("Session not found")
+        if session_data.get("host_uid") != uid:
+            raise PermissionError("호스트만 게임을 시작할 수 있습니다.")
+        if session_data.get("session_type") != SessionType.MULTI.value:
+            raise ValueError("멀티 세션이 아닙니다.")
+        if session_data.get("lobby_status") != "lobby":
+            raise ValueError("이미 시작된 세션입니다.")
+        players = session_data.get("players", [])
+        if len(players) < 2:
+            raise ValueError("게임 시작에 최소 2명이 필요합니다.")
+
+        content_id = session_data["content_id"]
+        pub_data, priv_data = self._load_content(content_id)
+
+        session_ref.update({
+            "lobby_status": "playing",
+            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "updated_at": _now(),
+        })
+
+        layer2_state = session_data.get("layer2_state", {})
+        first_scene = await self._generate_scene(
+            session_id=req.session_id,
+            content_id=content_id,
+            pub_data=pub_data,
+            priv_data=priv_data,
+            layer2_state=layer2_state,
+            temp_cache=layer2_state.get("temp_char_cache", {}),
+            is_custom=True,
+            choice_text=None,
+            game_language=session_data.get("game_language", "ko"),
+        )
+
+        self._increment_play_stats(uid, content_id, is_new_session=True)
+
+        thumbnail_url = pub_data.get("thumbnail_url")
+        if thumbnail_url:
+            first_scene["background_image_url"] = thumbnail_url
+
+        logger.info(f"Multi game started: session={req.session_id}, players={players}")
+        return {
+            "session_id": req.session_id,
+            "lobby_status": "playing",
+            "players": players,
+            "first_scene": first_scene,
+            "char_states": layer2_state.get("char_states", {}),
+        }
+
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
         session_ref = self._session_ref(req.session_id)
@@ -219,6 +326,8 @@ class GameService:
             raise ValueError("Session not found")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
             raise PermissionError("Not your session")
+        if session_data.get("lobby_status", "playing") == "lobby":
+            raise ValueError("게임이 아직 시작되지 않았습니다. 호스트가 /game/ready를 호출해야 합니다.")
         content_id = session_data["content_id"]
 
         # choice_id, custom_text 모두 없으면 AI 호출 없이 현재 장면 재반환
@@ -251,6 +360,14 @@ class GameService:
             "players": session_data.get("players") or [uid],
         })
         _resolved = self.session_manager.apply_action(_game_session, uid, _action)
+        if _resolved is None:
+            # 멀티: 행동이 큐에 저장됨, 다른 플레이어 대기 중
+            return {
+                "status": "waiting",
+                "message": "다른 플레이어의 제출을 기다리는 중입니다.",
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+            }
 
         pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
@@ -375,8 +492,8 @@ class GameService:
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
-            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn)
-            coin_balance = self._get_coin_balance(uid)
+            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
+            coin_balance = coin_tx["balance_after"]
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
@@ -436,7 +553,7 @@ class GameService:
             raise ValueError("Choice not found")
 
         try:
-            self.credit.apply_coin(
+            hint_coin_tx = self.credit.apply_coin(
                 uid=uid,
                 amount=-HINT_COIN_COST,
                 tx_type=TransactionType.HINT,
@@ -467,7 +584,7 @@ class GameService:
         return {
             "hint": hint_data.get("hint", ""),
             "coin_spent": HINT_COIN_COST,
-            "coin_balance": self._get_coin_balance(uid),
+            "coin_balance": hint_coin_tx["balance_after"],
         }
 
     # ── 게임 종료 ────────────────────────────────────────────
@@ -823,10 +940,9 @@ class GameService:
         scene_data["state_changes"] = state_changes
         return scene_data
 
-    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int) -> bool:
+    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
-            pub_doc = self.db.collection("contents_public").document(content_id).get()
-            if not pub_doc.exists or not (pub_doc.to_dict() or {}).get("ratings_enabled", False):
+            if not pub_data.get("ratings_enabled", False):
                 return False
             review_ref = (
                 self.db.collection("ratings")
@@ -836,8 +952,6 @@ class GameService:
             )
             if review_ref.get().exists:
                 return False
-            session_data = self._session_ref(session_id).get().to_dict() or {}
-            layer2 = session_data.get("layer2_state", {})
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:
                 return False

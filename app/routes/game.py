@@ -5,6 +5,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.game import (
     GameStartRequest, GameNextRequest,
+    JoinSessionRequest, MultiReadyRequest,
     HintRequest, EndGameRequest,
 )
 from app.models.image import ImageStyle
@@ -64,6 +65,36 @@ async def start_game(
     except ValueError as e:
         status = 409 if "slots full" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
+
+
+# ── 멀티: 참여 / 시작 ─────────────────────────────────
+
+@router.post("/join")
+async def join_game(
+    body: JoinSessionRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """멀티 세션 참여 (로비 단계)"""
+    try:
+        return get_game_service().join_game(current_user.uid, body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@router.post("/ready")
+async def ready_game(
+    body: MultiReadyRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """멀티 세션 게임 시작 (호스트 전용, 최소 2명 필요)"""
+    try:
+        return await get_game_service().ready_game(current_user.uid, body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 다음 장면 ────────────────────────────────────────
