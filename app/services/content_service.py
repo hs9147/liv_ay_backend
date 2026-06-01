@@ -322,6 +322,14 @@ class ContentService:
         )
         content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
 
+        existing_chars_by_name: dict[str, dict] = {}
+        if existing_drafts:
+            priv = self.db.collection("contents_private").document(content_id).get()
+            for char in (priv.to_dict() or {}).get("characters", []):
+                name = (char.get("static") or {}).get("name")
+                if name:
+                    existing_chars_by_name[name] = char
+
         context_url = self._upload_context_to_storage(
             f"contents/{uid}/{content_id}/context.txt", context
         )
@@ -372,10 +380,14 @@ class ContentService:
         def _to_character_dict(c: dict) -> dict:
             s = c.get("static") or {}
             b = c.get("behavioral") or {}
+            name = c.get("name", "") or s.get("name", "")
+            existing = existing_chars_by_name.get(name)
+            char_id = (existing or {}).get("character_id") or _new_char_id()
+            existing_static = (existing or {}).get("static") or {}
             return {
-                "character_id": _new_char_id(),
+                "character_id": char_id,
                 "static": {
-                    "name": c.get("name", ""),
+                    "name": name,
                     "titles": c.get("titles", []),
                     "gender": s.get("gender") or "unknown",
                     "age": s.get("age"),
@@ -393,6 +405,7 @@ class ContentService:
                     "hidden": s.get("hidden", ""),
                     "forbidden": s.get("forbidden", ""),
                     "race": "human",
+                    "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
                     "required_appearance": False,
                     "is_playable": True,
                 },
