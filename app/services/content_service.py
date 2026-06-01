@@ -461,6 +461,23 @@ class ContentService:
             "created_at": now,
             "updated_at": now,
         }
+        # 이벤트 character_relations 조건에서 캐릭터 쌍 수집 → 초기 관계값 생성
+        _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
+        _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
+        for ev in events:
+            for rel in (ev.get("triggers") or {}).get("character_relations", []):
+                ca, cb, dim = rel.get("char_a", ""), rel.get("char_b", ""), rel.get("relation", "")
+                if not (ca and cb and dim in _VALID_DIMS):
+                    continue
+                key = (min(ca, cb), max(ca, cb))
+                _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
+                if rel.get("min_value") is not None:
+                    _pair_rels[key][dim] = int(rel["min_value"])
+        character_relationships = [
+            {"char_a": a, "char_b": b, "subject_name": a, "target_name": b, **vals}
+            for (a, b), vals in _pair_rels.items()
+        ]
+
         priv_data = {
             "content_id": content_id,
             "author_uid": uid,
@@ -468,7 +485,7 @@ class ContentService:
             "events": events,
             "characters": characters,
             "scenes": scenes_meta,
-            "character_relationships": [],
+            "character_relationships": character_relationships,
             "background": {},
             "created_at": now,
             "updated_at": now,
