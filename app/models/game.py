@@ -108,10 +108,12 @@ class GameSession(BaseModel):
     """Firestore gameSessions/{session_id}"""
     session_id: str
     session_type: SessionType = SessionType.SINGLE
+    lobby_status: str = "playing"       # lobby | playing
     host_uid: str = ""
     players: list[str] = Field(default_factory=list)
     action_queue: list[PlayerAction] = Field(default_factory=list)
     conflict_resolution: str = "host"   # host | majority | first
+    max_players: int = 1
     content_id: str
     slot: int
     game_language: Language = Language.KO
@@ -139,6 +141,15 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=10)
+    is_multi: bool = False
+
+
+class JoinSessionRequest(BaseModel):
+    session_id: str
+
+
+class MultiReadyRequest(BaseModel):
+    session_id: str
 
 
 class GameNextRequest(BaseModel):
