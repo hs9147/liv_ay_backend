@@ -486,7 +486,7 @@ class ContentService:
                 key = (min(ca, cb), max(ca, cb))
                 _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
                 if rel.get("min_value") is not None:
-                    _pair_rels[key][dim] = int(rel["min_value"])
+                    _pair_rels[key][dim] = max(0, min(100, int(rel["min_value"])))
         character_relationships = [
             {"char_a": a, "char_b": b, "subject_name": a, "target_name": b, **vals}
             for (a, b), vals in _pair_rels.items()
