@@ -772,7 +772,7 @@ class ContentService:
             )
             priv_updates["context_storage_url"] = url
         if req.characters is not None:
-            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            priv_data = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
             characters_with_ids, char_ids = self._build_characters_private(
                 req.characters,
                 existing_characters=priv_data.get("characters", []),
@@ -1092,7 +1092,11 @@ class ContentService:
         grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
         daily = user_data.get("daily_status") or {}
         attendance = daily.get("total_attendance_days", 0)
-        contents = [c.to_dict() for c in self.db.collection("contents_public").where("author_uid", "==", uid).stream()]
+        _GRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating"]
+        contents = [
+            c.to_dict() for c in
+            self.db.collection("contents_public").where("author_uid", "==", uid).select(_GRADE_FIELDS).stream()
+        ]
         best_eval = max((c.get("eval_score", 0) for c in contents), default=0)
         best_unique = max((c.get("unique_user_count", 0) for c in contents), default=0)
         if grade == "player":
@@ -1284,7 +1288,11 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     if current_grade == "pro_creator":
         return None
 
-    contents = [c.to_dict() for c in db.collection("contents_public").where("author_uid", "==", uid).stream()]
+    _UPGRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating", "content_id", "is_published"]
+    contents = [
+        c.to_dict() for c in
+        db.collection("contents_public").where("author_uid", "==", uid).select(_UPGRADE_FIELDS).stream()
+    ]
 
     if current_grade == "player":
         daily = user_data.get("daily_status") or {}

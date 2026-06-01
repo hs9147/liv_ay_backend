@@ -375,8 +375,8 @@ class GameService:
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
-            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn)
-            coin_balance = self._get_coin_balance(uid)
+            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
+            coin_balance = coin_tx["balance_after"]
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
@@ -436,7 +436,7 @@ class GameService:
             raise ValueError("Choice not found")
 
         try:
-            self.credit.apply_coin(
+            hint_coin_tx = self.credit.apply_coin(
                 uid=uid,
                 amount=-HINT_COIN_COST,
                 tx_type=TransactionType.HINT,
@@ -467,7 +467,7 @@ class GameService:
         return {
             "hint": hint_data.get("hint", ""),
             "coin_spent": HINT_COIN_COST,
-            "coin_balance": self._get_coin_balance(uid),
+            "coin_balance": hint_coin_tx["balance_after"],
         }
 
     # ── 게임 종료 ────────────────────────────────────────────
@@ -823,10 +823,9 @@ class GameService:
         scene_data["state_changes"] = state_changes
         return scene_data
 
-    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int) -> bool:
+    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
-            pub_doc = self.db.collection("contents_public").document(content_id).get()
-            if not pub_doc.exists or not (pub_doc.to_dict() or {}).get("ratings_enabled", False):
+            if not pub_data.get("ratings_enabled", False):
                 return False
             review_ref = (
                 self.db.collection("ratings")
@@ -836,8 +835,6 @@ class GameService:
             )
             if review_ref.get().exists:
                 return False
-            session_data = self._session_ref(session_id).get().to_dict() or {}
-            layer2 = session_data.get("layer2_state", {})
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:
                 return False
