@@ -24,33 +24,37 @@ _STYLE_NAMES = {
 
 _SYS_CHARACTER = (
     "You are a Stable Diffusion prompt engineer for {style} illustrations. "
-    "Given character static info as JSON, write concise comma-separated tag prompts. "
+    "Given character static info as JSON (input may be in any language), write concise comma-separated English tag prompts. "
     "Focus strictly on visual appearance: gender, hair color/style, eye color, skin, outfit, expression. "
     "Never include story context, names, or abstract personality traits. "
+    "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
 
 _SYS_COVER = (
     "You are a Stable Diffusion prompt engineer. "
-    "Write a book cover illustration prompt given story title, synopsis, and character appearances. "
+    "Write a book cover illustration prompt given story title, synopsis, and character appearances (input may be in any language). "
     "Convey genre and atmosphere. Include composition (e.g. 'dramatic close-up'), lighting, and mood. "
+    "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
 
 _SYS_SCENE = (
     "You are a Stable Diffusion prompt engineer. "
-    "Write an illustration prompt for a scene. "
+    "Write an illustration prompt for a scene (input may be in any language). "
     "Given location, situation description, and characters present, include: "
     "composition, lighting, atmosphere, background details, character count tags (e.g. '2girls'). "
+    "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
 
 _SYS_VIDEO = (
     "You are a Stable Diffusion + video generation prompt engineer. "
-    "Given a scene description and characters, write: "
-    "1. image_positive: Stable Diffusion prompt for the key frame (comma-separated tags, include composition, lighting, atmosphere). "
-    "2. negative: shared negative prompt tags. "
-    "3. video_prompt: Cinematic motion description — camera movement, character actions, atmosphere changes (plain sentences, max 120 words). "
+    "Given a scene description and characters (input may be in any language), write: "
+    "1. image_positive: Stable Diffusion prompt for the key frame (comma-separated English tags, include composition, lighting, atmosphere). "
+    "2. negative: shared negative prompt tags in English. "
+    "3. video_prompt: Cinematic motion description in English — camera movement, character actions, atmosphere changes (plain sentences, max 120 words). "
+    "All output must be in English. "
     'Respond with JSON: {{"image_positive": "<tags>", "negative": "<tags>", "video_prompt": "<sentences>"}}'
 )
 
@@ -101,9 +105,8 @@ class PromptGenService:
             return pos.strip(", "), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI cover prompt failed, using fallback: {e}")
-            neg = STYLE_NEGATIVE_MAP.get(style, "")
             style_tag = STYLE_PROMPT_MAP.get(style, "")
-            return f"{style_tag}, book cover art, {title}, {synopsis[:100]}", neg
+            return f"{style_tag}, book cover art, dramatic composition, cinematic lighting", STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
@@ -196,7 +199,8 @@ class PromptGenService:
 
 
 def _simple_scene_prompt(scene: dict, style: ImageStyle) -> tuple[str, str]:
-    parts = [STYLE_PROMPT_MAP.get(style, "")]
-    if scene.get("situation"):
-        parts.append(scene["situation"][:200])
-    return ", ".join(p for p in parts if p), STYLE_NEGATIVE_MAP.get(style, "")
+    style_tag = STYLE_PROMPT_MAP.get(style, "")
+    location = scene.get("location", "")
+    # location may be Korean — omit raw text; use generic fallback
+    base = f"{style_tag}, illustration, indoor scene" if not location else f"{style_tag}, illustration scene"
+    return base, STYLE_NEGATIVE_MAP.get(style, "")
