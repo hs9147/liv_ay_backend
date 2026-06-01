@@ -761,14 +761,18 @@ class SceneEventExtractService:
             dep = deps.get(eid) or {}
             focc_raw = e.get("first_occurrence_condition") or {}
             socc = SceneEventSecondCondition(
-                event_stages=dep.get("event_stages") or [],
+                event_stages=[
+                    {**s, "min_stage": _clamp_opt(s.get("min_stage"), 0, 6), "max_stage": _clamp_opt(s.get("max_stage"), 0, 6)}
+                    for s in (dep.get("event_stages") or [])
+                    if isinstance(s, dict)
+                ],
                 event_results=dep.get("event_results") or [],
             )
             events.append(SceneExtractedEvent(
                 event_id=eid,
                 name=e["name"],
                 summary=e["summary"],
-                priority=e.get("priority", 1),
+                priority=max(0, min(3, int(e.get("priority") or 1))),
                 scene_ids=e.get("scene_ids") or [],
                 scene_stages=e.get("scene_stages") or {},
                 stage_range=e.get("stage_range") or [],
