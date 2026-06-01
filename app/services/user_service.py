@@ -204,6 +204,8 @@ class UserService:
             "is_adult_verified": data.get("is_adult_verified", False),
             "is_phone_verified": data.get("is_phone_verified", False),
             "nsfw_enabled": data.get("nsfw_enabled", False),
+            "ui_language": data.get("ui_language", "ko"),
+            "game_language": data.get("game_language", "ko"),
             "is_reward_eligible": data.get("is_reward_eligible", False),
             "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
