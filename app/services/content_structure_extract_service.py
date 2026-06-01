@@ -339,12 +339,12 @@ class ContentStructureExtractService:
                     if str(loc.get("character_name") or "").strip()
                 ],
                 character_states=[
-                    {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._optional_int(s.get("min_value")), "max_value": self._optional_int(s.get("max_value"))}
+                    {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._clamp_optional_int(s.get("min_value"), 0, 100), "max_value": self._clamp_optional_int(s.get("max_value"), 0, 100)}
                     for s in self._as_list(t.get("character_states"))
                     if str(s.get("character_name") or "").strip()
                 ],
                 character_relations=[
-                    {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._optional_int(r.get("min_value")), "max_value": self._optional_int(r.get("max_value"))}
+                    {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._clamp_optional_int(r.get("min_value"), 0, 100), "max_value": self._clamp_optional_int(r.get("max_value"), 0, 100)}
                     for r in self._as_list(t.get("character_relations"))
                     if str(r.get("char_a") or "").strip()
                 ],
@@ -420,6 +420,12 @@ class ContentStructureExtractService:
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    def _clamp_optional_int(self, value: Any, lo: int, hi: int) -> int | None:
+        v = self._optional_int(value)
+        if v is None:
+            return None
+        return max(lo, min(hi, v))
 
     def _clamp_int(self, value: Any, lo: int, hi: int, default: int) -> int:
         try:

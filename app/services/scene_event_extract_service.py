@@ -151,6 +151,15 @@ JSON Schema:
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
 
+def _clamp_opt(value, lo: int, hi: int) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return None
+
+
 def _truncate_at_sentence(text: str, max_chars: int) -> str:
     """max_chars 이내 마지막 문장 끝(. ? !)에서 절단."""
     if len(text) <= max_chars:
@@ -620,8 +629,16 @@ class SceneEventExtractService:
             "required_characters": list(data.get("required_characters") or []),
             "forbidden_characters": list(data.get("forbidden_characters") or []),
             "character_locations": list(data.get("character_locations") or []),
-            "character_states": list(data.get("character_states") or []),
-            "character_relations": list(data.get("character_relations") or []),
+            "character_states": [
+                {**s, "min_value": _clamp_opt(s.get("min_value"), 0, 100), "max_value": _clamp_opt(s.get("max_value"), 0, 100)}
+                for s in (data.get("character_states") or [])
+                if isinstance(s, dict)
+            ],
+            "character_relations": [
+                {**r, "min_value": _clamp_opt(r.get("min_value"), 0, 100), "max_value": _clamp_opt(r.get("max_value"), 0, 100)}
+                for r in (data.get("character_relations") or [])
+                if isinstance(r, dict)
+            ],
             "character_actions": {},
             "world_state": {
                 "era": str(ws.get("era") or ""),
@@ -744,14 +761,18 @@ class SceneEventExtractService:
             dep = deps.get(eid) or {}
             focc_raw = e.get("first_occurrence_condition") or {}
             socc = SceneEventSecondCondition(
-                event_stages=dep.get("event_stages") or [],
+                event_stages=[
+                    {**s, "min_stage": _clamp_opt(s.get("min_stage"), 0, 6), "max_stage": _clamp_opt(s.get("max_stage"), 0, 6)}
+                    for s in (dep.get("event_stages") or [])
+                    if isinstance(s, dict)
+                ],
                 event_results=dep.get("event_results") or [],
             )
             events.append(SceneExtractedEvent(
                 event_id=eid,
                 name=e["name"],
                 summary=e["summary"],
-                priority=e.get("priority", 1),
+                priority=max(0, min(3, int(e.get("priority") or 1))),
                 scene_ids=e.get("scene_ids") or [],
                 scene_stages=e.get("scene_stages") or {},
                 stage_range=e.get("stage_range") or [],
