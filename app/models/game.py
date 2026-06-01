@@ -4,6 +4,13 @@ from datetime import datetime, timezone
 from enum import Enum
 
 
+class Language(str, Enum):
+    KO = "ko"
+    EN = "en"
+    JA = "ja"
+    ZH = "zh"
+
+
 class SessionType(str, Enum):
     SINGLE = "single"
     MULTI = "multi"
@@ -101,11 +108,15 @@ class GameSession(BaseModel):
     """Firestore gameSessions/{session_id}"""
     session_id: str
     session_type: SessionType = SessionType.SINGLE
-    host_uid: str = ""                         # 세션 소유자
-    players: list[str] = Field(default_factory=list)          # 참여 플레이어 uid 목록
-    action_queue: list[PlayerAction] = Field(default_factory=list)  # 멀티 턴 큐
+    lobby_status: str = "playing"       # lobby | playing
+    host_uid: str = ""
+    players: list[str] = Field(default_factory=list)
+    action_queue: list[PlayerAction] = Field(default_factory=list)
+    conflict_resolution: str = "host"   # host | majority | first
+    max_players: int = 1
     content_id: str
     slot: int
+    game_language: Language = Language.KO
     current_scene: Optional[GameScene] = None
     layer2_state: Layer2State = Field(default_factory=Layer2State)
     updated_at: Optional[datetime] = None
@@ -130,6 +141,15 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=10)
+    is_multi: bool = False
+
+
+class JoinSessionRequest(BaseModel):
+    session_id: str
+
+
+class MultiReadyRequest(BaseModel):
+    session_id: str
 
 
 class GameNextRequest(BaseModel):

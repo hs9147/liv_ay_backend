@@ -72,7 +72,7 @@ sameEventScore는 0.0~1.0 사이의 값이다.
 
 출력은 반드시 JSON만 반환한다.
 JSON Schema:
-{"sameEventScore": number, "sameEvent": boolean, "reasons": [string]}"""
+{"sameEventScore": number, "sameEvent": boolean}"""
 
 EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보를 구조화하는 분석가입니다.
 
@@ -584,7 +584,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1024)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1536)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -646,7 +646,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1024)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1536)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")

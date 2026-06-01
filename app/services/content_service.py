@@ -272,6 +272,7 @@ class ContentService:
             "total_revenue_coin": existing_priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode,
+            "conflict_resolution": req.conflict_resolution.value if hasattr(req.conflict_resolution, 'value') else req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change,
             "game_rules": req.game_rules,
@@ -613,6 +614,7 @@ class ContentService:
             "total_revenue_coin": priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode,
+            "conflict_resolution": req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
             "game_rules": req.game_rules,
@@ -755,6 +757,7 @@ class ContentService:
             "rating_count": pub_data.get("rating_count", 0),
             "max_players": priv_data.get("max_players", 1),
             "game_mode": priv_data.get("game_mode", "sync"),
+            "conflict_resolution": priv_data.get("conflict_resolution", "host"),
             "turn_time_limit": priv_data.get("turn_time_limit", 0),
             "timeout_change": priv_data.get("timeout_change", "none"),
             "game_rules": priv_data.get("game_rules", ""),
@@ -802,7 +805,7 @@ class ContentService:
             )
             priv_updates["context_storage_url"] = url
         if req.characters is not None:
-            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            priv_data = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
             characters_with_ids, char_ids = self._build_characters_private(
                 req.characters,
                 existing_characters=priv_data.get("characters", []),
@@ -822,6 +825,12 @@ class ContentService:
             pub_updates["max_players"] = req.max_players
         if req.game_mode is not None:
             priv_updates["game_mode"] = req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode
+        if req.conflict_resolution is not None:
+            priv_updates["conflict_resolution"] = (
+                req.conflict_resolution.value
+                if hasattr(req.conflict_resolution, "value")
+                else req.conflict_resolution
+            )
         if req.turn_time_limit is not None:
             priv_updates["turn_time_limit"] = req.turn_time_limit
         if req.timeout_change is not None:
@@ -1176,7 +1185,11 @@ class ContentService:
         grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
         daily = user_data.get("daily_status") or {}
         attendance = daily.get("total_attendance_days", 0)
-        contents = [c.to_dict() for c in self.db.collection("contents_public").where("author_uid", "==", uid).stream()]
+        _GRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating"]
+        contents = [
+            c.to_dict() for c in
+            self.db.collection("contents_public").where("author_uid", "==", uid).select(_GRADE_FIELDS).stream()
+        ]
         best_eval = max((c.get("eval_score", 0) for c in contents), default=0)
         best_unique = max((c.get("unique_user_count", 0) for c in contents), default=0)
         if grade == "player":
@@ -1368,7 +1381,11 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     if current_grade == "pro_creator":
         return None
 
-    contents = [c.to_dict() for c in db.collection("contents_public").where("author_uid", "==", uid).stream()]
+    _UPGRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating", "content_id", "is_published"]
+    contents = [
+        c.to_dict() for c in
+        db.collection("contents_public").where("author_uid", "==", uid).select(_UPGRADE_FIELDS).stream()
+    ]
 
     if current_grade == "player":
         daily = user_data.get("daily_status") or {}

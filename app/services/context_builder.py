@@ -14,6 +14,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+_LANG_INSTRUCTION: dict[str, str] = {
+    "ko": "",
+    "en": "Respond entirely in English.",
+    "ja": "すべての応答を日本語で書いてください。",
+    "zh": "请用中文回复所有内容。",
+}
+
 STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
 
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
@@ -123,6 +130,7 @@ class ContextBuilder:
         memory_summary: Optional[str] = None,
         game_rules: str = "",
         scenes_meta: list[dict] | None = None,
+        game_language: str = "ko",
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
@@ -134,6 +142,7 @@ class ContextBuilder:
             active_event_ids=active_event_ids,
             scene_chunks=scene_chunks,
             game_rules=game_rules,
+            game_language=game_language,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -177,6 +186,7 @@ class ContextBuilder:
         active_event_ids: set | None = None,
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
+        game_language: str = "ko",
     ) -> str:
         events_to_use = [
             e for e in events
@@ -309,6 +319,8 @@ class ContextBuilder:
                 lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
             scene_section = "\n".join(lines)
 
+        lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
+        lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
         return f"""{SYSTEM_PROMPT}
 {rules_section}
 [배경]
@@ -317,8 +329,7 @@ class ContextBuilder:
 
 [등장인물]
 {''.join(char_descriptions)}
-{event_section}{scene_section}{adult_note}
-"""
+{event_section}{scene_section}{adult_note}{lang_section}"""
 
     def _build_user_message(
         self,
@@ -460,6 +471,7 @@ class ContextBuilder:
         choice: dict,
         layer2_state: dict,
         content_context: str,
+        game_language: str = "ko",
     ) -> tuple[str, str]:
         char_states = layer2_state.get("char_states", {})
         parts = []
@@ -490,7 +502,7 @@ class ContextBuilder:
 
 세계관: {content_context[:300]}
 현재 등장인물 상태: {char_summary}
-
+{_LANG_INSTRUCTION.get(game_language, "")}
 반드시 JSON으로 응답: {{"hint": "암시 한 문장"}}
 """
         return system, f'선택지: "{choice.get("text", "")}"'
