@@ -496,6 +496,7 @@ class SceneExtractedCharacter(BaseModel):
     titles: list[str] = Field(default_factory=list)
     static: dict = Field(default_factory=dict)
     behavioral: dict = Field(default_factory=dict)
+    is_protagonist: bool = False
 
 
 class SceneStructureExtractResponse(BaseModel):

@@ -438,7 +438,7 @@ class ContentService:
                     "place": s.get("initial_place") or "",
                 },
                 "relationships": {},
-                "is_protagonist": False,
+                "is_protagonist": bool(c.get("is_protagonist", False)),
             }
 
         characters = [_to_character_dict(c) for c in extracted_characters]

@@ -809,6 +809,8 @@ class SceneEventExtractService:
             if secrets:
                 char_static_map.setdefault(name, {}).update(secrets)
 
+        protagonist = max(all_names, key=lambda n: len(char_scenes.get(n) or []), default=None)
+
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
             characters.append(SceneExtractedCharacter(
@@ -820,6 +822,7 @@ class SceneEventExtractService:
                     for k, v in (char_actions_map.get(name) or {}).items()
                     if k in _BEHAVIORAL_KEYS
                 },
+                is_protagonist=(name == protagonist),
             ))
 
         return events, characters, scene_canonical_map
