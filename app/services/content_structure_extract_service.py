@@ -258,6 +258,7 @@ class ContentStructureExtractService:
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=[],
+                is_protagonist=bool(item.get("is_protagonist")),
                 static={
                     "gender": self._gender(static.get("gender")),
                     "age_group": self._as_dict(static.get("character_age_groups")),
@@ -283,6 +284,9 @@ class ContentStructureExtractService:
                     "trauma": str(behavioral.get("trauma") or "")[:300],
                 },
             ))
+
+        if characters and not any(c.is_protagonist for c in characters):
+            characters[0].is_protagonist = True
 
         # ── 사건 ──────────────────────────────────────────────────
         events: list[SceneExtractedEvent] = []
