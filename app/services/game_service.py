@@ -151,6 +151,8 @@ class GameService:
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
+        conflict_resolution = priv_data.get("conflict_resolution", "host")
+
         session_doc = {
             "session_id": session_id,
             "uid": uid,
@@ -158,6 +160,7 @@ class GameService:
             "players": [uid],
             "session_type": SessionType.SINGLE.value,
             "action_queue": [],
+            "conflict_resolution": conflict_resolution,
             "content_id": content_id,
             "slot": req.slot,
             "game_language": game_language,
@@ -251,6 +254,14 @@ class GameService:
             "players": session_data.get("players") or [uid],
         })
         _resolved = self.session_manager.apply_action(_game_session, uid, _action)
+        if _resolved is None:
+            # 멀티: 행동이 큐에 저장됨, 다른 플레이어 대기 중
+            return {
+                "status": "waiting",
+                "message": "다른 플레이어의 제출을 기다리는 중입니다.",
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+            }
 
         pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})

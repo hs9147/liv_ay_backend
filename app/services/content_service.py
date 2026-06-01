@@ -272,6 +272,7 @@ class ContentService:
             "total_revenue_coin": existing_priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode,
+            "conflict_resolution": req.conflict_resolution.value if hasattr(req.conflict_resolution, 'value') else req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change,
             "game_rules": req.game_rules,
@@ -583,6 +584,7 @@ class ContentService:
             "total_revenue_coin": priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode,
+            "conflict_resolution": req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
             "game_rules": req.game_rules,
@@ -725,6 +727,7 @@ class ContentService:
             "rating_count": pub_data.get("rating_count", 0),
             "max_players": priv_data.get("max_players", 1),
             "game_mode": priv_data.get("game_mode", "sync"),
+            "conflict_resolution": priv_data.get("conflict_resolution", "host"),
             "turn_time_limit": priv_data.get("turn_time_limit", 0),
             "timeout_change": priv_data.get("timeout_change", "none"),
             "game_rules": priv_data.get("game_rules", ""),
@@ -792,6 +795,12 @@ class ContentService:
             pub_updates["max_players"] = req.max_players
         if req.game_mode is not None:
             priv_updates["game_mode"] = req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode
+        if req.conflict_resolution is not None:
+            priv_updates["conflict_resolution"] = (
+                req.conflict_resolution.value
+                if hasattr(req.conflict_resolution, "value")
+                else req.conflict_resolution
+            )
         if req.turn_time_limit is not None:
             priv_updates["turn_time_limit"] = req.turn_time_limit
         if req.timeout_change is not None:

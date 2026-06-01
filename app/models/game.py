@@ -108,9 +108,10 @@ class GameSession(BaseModel):
     """Firestore gameSessions/{session_id}"""
     session_id: str
     session_type: SessionType = SessionType.SINGLE
-    host_uid: str = ""                         # 세션 소유자
-    players: list[str] = Field(default_factory=list)          # 참여 플레이어 uid 목록
-    action_queue: list[PlayerAction] = Field(default_factory=list)  # 멀티 턴 큐
+    host_uid: str = ""
+    players: list[str] = Field(default_factory=list)
+    action_queue: list[PlayerAction] = Field(default_factory=list)
+    conflict_resolution: str = "host"   # host | majority | first
     content_id: str
     slot: int
     game_language: Language = Language.KO

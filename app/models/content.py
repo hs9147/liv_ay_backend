@@ -109,6 +109,12 @@ class GameMode(str, Enum):
     ASYNC = "async"  # 비동기식/실시간: 제출 순서대로 즉시 처리
 
 
+class ConflictResolution(str, Enum):
+    HOST = "host"          # 호스트 결정: 호스트 제출 시 즉시 진행
+    MAJORITY = "majority"  # 다수결: 전원 제출 후 최다 득표 선택 (동점 시 호스트 우선)
+    FIRST = "first"        # 선착순: 첫 번째 제출이 즉시 확정
+
+
 class TimeoutChange(str, Enum):
     NONE = "none"          # 없음: 턴 초과 시 변화 없음
     MINOR = "minor"        # 경미: 소폭 상태 변화
@@ -348,6 +354,7 @@ class ContentPrivate(BaseModel):
     audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
     max_players: int = 1
     game_mode: str = "sync"
+    conflict_resolution: str = "host"
     turn_time_limit: int = 0    # 실시간: 0~1440분(24시간), 턴제: 1~60분
     timeout_change: str = "none"
     game_rules: str = ""
@@ -392,6 +399,7 @@ class ContentCreateRequest(BaseModel):
     audio_settings: dict = Field(default_factory=dict)
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: GameMode = GameMode.SYNC
+    conflict_resolution: ConflictResolution = ConflictResolution.HOST
     turn_time_limit: int = Field(default=0, ge=0, le=1440)  # 실시간 0~1440분, 턴제 1~60분
     timeout_change: TimeoutChange = TimeoutChange.NONE
     game_rules: str = Field(default="", max_length=300)
@@ -417,6 +425,7 @@ class ContentDraftRequest(BaseModel):
     is_adult: bool = False
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: str = "sync"
+    conflict_resolution: str = "host"
     turn_time_limit: int = Field(default=0, ge=0, le=1440)
     timeout_change: str = "none"
     game_rules: str = Field(default="", max_length=300)
@@ -527,6 +536,7 @@ class ContentUpdateRequest(BaseModel):
     audio_settings: Optional[dict] = None
     max_players: Optional[int] = Field(default=None, ge=1, le=10)
     game_mode: Optional[GameMode] = None
+    conflict_resolution: Optional[ConflictResolution] = None
     turn_time_limit: Optional[int] = Field(default=None, ge=0, le=1440)
     timeout_change: Optional[TimeoutChange] = None
     game_rules: Optional[str] = Field(default=None, max_length=300)
