@@ -342,8 +342,8 @@ class GameService:
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
-                "bgm_hint": None,
-                "sfx_hints": [],
+                "bgm_hint": current_scene.get("bgm_hint"),
+                "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": [],
                 "debug": {"world_state": layer2.get("world_state", {})},
             }
@@ -499,6 +499,11 @@ class GameService:
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+
+            session_ref.update({
+                "current_scene.bgm_hint": bgm_hint,
+                "current_scene.sfx_hints": sfx_hints,
+            })
 
             debug_world = layer2.get("world_state", {})
             return {
