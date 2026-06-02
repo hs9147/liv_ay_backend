@@ -444,6 +444,7 @@ class ContentStructureExtractRequest(BaseModel):
     context: str = Field(..., min_length=100, max_length=100_000)
     max_characters: int = Field(default=3, ge=1, le=10)
     max_events: int = Field(default=9, ge=1, le=100)
+    content_id: Optional[str] = None
 
 
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
@@ -495,9 +496,11 @@ class SceneExtractedCharacter(BaseModel):
     titles: list[str] = Field(default_factory=list)
     static: dict = Field(default_factory=dict)
     behavioral: dict = Field(default_factory=dict)
+    is_protagonist: bool = False
 
 
 class SceneStructureExtractResponse(BaseModel):
+    content_id: Optional[str] = None
     scenes: list[SceneInfo] = Field(default_factory=list)
     events: list[SceneExtractedEvent] = Field(default_factory=list)
     characters: list[SceneExtractedCharacter] = Field(default_factory=list)

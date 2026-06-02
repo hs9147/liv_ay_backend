@@ -59,6 +59,22 @@ async def extract_content_structure(
             max_events=max_events_allowed,
         )
         success = True
+
+        if body.content_id:
+            svc = get_content_service()
+            try:
+                saved_id = svc.auto_save_extraction(
+                    uid=current_user.uid,
+                    title=body.title or "",
+                    synopsis=body.synopsis or "",
+                    context=body.context,
+                    extraction_result=result,
+                    content_id=body.content_id,
+                )
+                result["content_id"] = saved_id
+            except (ValueError, PermissionError) as e:
+                raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+
         return result
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
@@ -280,6 +296,24 @@ async def update_content(
         return {"message": "수정되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 복제 ────────────────────────────────────
+
+@router.post("/{content_id}/duplicate", status_code=201)
+async def duplicate_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 복제 — draft 상태로 신규 생성."""
+    svc = get_content_service()
+    try:
+        return svc.duplicate_content(current_user.uid, content_id)
+    except ValueError as e:
+        status = 409 if "slot" in str(e).lower() else 404
+        raise HTTPException(status_code=status, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 

@@ -301,10 +301,12 @@ class ContentService:
         synopsis: str,
         context: str,
         extraction_result: dict,
+        content_id: Optional[str] = None,
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
-        - 기존 draft가 있으면 재사용 (슬롯 낭비 방지)
+        - content_id 제공 시 해당 문서 업데이트 (프론트가 draft 선생성 후 전달)
+        - 미제공 시 기존 draft 재사용 또는 신규 생성
         - contents_public / contents_private: batch로 원자적 저장
         - extraction_raw: AI 원본 캐릭터 별도 컬렉션
         - context: GCS 업로드 실패 시 RuntimeError 발생 (호출자에게 전달)
@@ -312,24 +314,35 @@ class ContentService:
         """
         now = _now()
 
-        # 기존 draft 재사용 (Option A: 덮어쓰기)
-        existing_drafts = (
-            self.db.collection("contents_public")
-            .where("author_uid", "==", uid)
-            .where("status", "==", "draft")
-            .where("is_hidden", "==", False)
-            .limit(1)
-            .get()
-        )
-        content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
-
         existing_chars_by_name: dict[str, dict] = {}
-        if existing_drafts:
+        if content_id:
+            pub_doc = self.db.collection("contents_public").document(content_id).get()
+            if not pub_doc.exists:
+                raise ValueError(f"Content not found: {content_id}")
+            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+                raise PermissionError("Not your content")
             priv = self.db.collection("contents_private").document(content_id).get()
             for char in (priv.to_dict() or {}).get("characters", []):
                 name = (char.get("static") or {}).get("name")
                 if name:
                     existing_chars_by_name[name] = char
+        else:
+            # 기존 draft 재사용 (Option A: 덮어쓰기)
+            existing_drafts = (
+                self.db.collection("contents_public")
+                .where("author_uid", "==", uid)
+                .where("status", "==", "draft")
+                .where("is_hidden", "==", False)
+                .limit(1)
+                .get()
+            )
+            content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
+            if existing_drafts:
+                priv = self.db.collection("contents_private").document(content_id).get()
+                for char in (priv.to_dict() or {}).get("characters", []):
+                    name = (char.get("static") or {}).get("name")
+                    if name:
+                        existing_chars_by_name[name] = char
 
         context_url = self._upload_context_to_storage(
             f"contents/{uid}/{content_id}/context.txt", context
@@ -425,7 +438,7 @@ class ContentService:
                     "place": s.get("initial_place") or "",
                 },
                 "relationships": {},
-                "is_protagonist": False,
+                "is_protagonist": bool(c.get("is_protagonist", False)),
             }
 
         characters = [_to_character_dict(c) for c in extracted_characters]
@@ -473,7 +486,7 @@ class ContentService:
                 key = (min(ca, cb), max(ca, cb))
                 _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
                 if rel.get("min_value") is not None:
-                    _pair_rels[key][dim] = int(rel["min_value"])
+                    _pair_rels[key][dim] = max(0, min(100, int(rel["min_value"])))
         character_relationships = [
             {"char_a": a, "char_b": b, "subject_name": a, "target_name": b, **vals}
             for (a, b), vals in _pair_rels.items()
@@ -851,6 +864,60 @@ class ContentService:
             self._pub_ref(content_id).update(pub_updates)
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
+
+    # ── 복제 ───────────────────────────────────────────
+    def duplicate_content(self, author_uid: str, content_id: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict() or {}
+        if pub_data.get("author_uid") != author_uid:
+            raise PermissionError("Not your content")
+
+        user_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+        limits = _get_tier_limits(user_data)
+        self._enforce_content_slot_limit(author_uid, limits["content_slots"])
+
+        priv = self._priv_ref(content_id).get()
+        priv_data = priv.to_dict() or {} if priv.exists else {}
+
+        new_id = _new_content_id()
+        now = _now()
+        original_title = pub_data.get("title", "")
+
+        new_pub = {
+            **pub_data,
+            "content_id": new_id,
+            "title": f"{original_title} (복사본)",
+            "status": "draft",
+            "is_published": False,
+            "is_registered": False,
+            "eval_score": 0,
+            "avg_rating": 0.0,
+            "rating_count": 0,
+            "play_count": 0,
+            "unique_user_count": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+        new_pub.pop("published_at", None)
+        new_pub.pop("unpublished_at", None)
+
+        new_priv = {
+            **priv_data,
+            "content_id": new_id,
+            "author_uid": author_uid,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(new_id), new_pub)
+        batch.set(self._priv_ref(new_id), new_priv)
+        batch.commit()
+
+        logger.info(f"Content duplicated: {content_id} → {new_id} by {author_uid}")
+        return {"content_id": new_id, "title": new_pub["title"], "status": "draft"}
 
     # ── 삭제 ───────────────────────────────────────────
     def delete_content(self, author_uid: str, content_id: str) -> None:

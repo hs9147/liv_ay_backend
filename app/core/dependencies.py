@@ -8,10 +8,19 @@ logger = logging.getLogger(__name__)
 
 class AuthenticatedUser:
     """인증된 유저 정보"""
-    def __init__(self, uid: str, email: str | None, is_admin: bool = False):
+    def __init__(
+        self,
+        uid: str,
+        email: str | None,
+        is_admin: bool = False,
+        phone_number: str | None = None,
+        sign_in_provider: str | None = None,
+    ):
         self.uid = uid
         self.email = email
         self.is_admin = is_admin
+        self.phone_number = phone_number      # Firebase Phone Auth 연결 시 존재
+        self.sign_in_provider = sign_in_provider  # google.com | apple.com | phone | password
 
 
 async def get_current_user(
@@ -38,9 +47,10 @@ async def get_current_user(
 
     uid = decoded["uid"]
     email = decoded.get("email")
+    phone_number = decoded.get("phone_number")  # Phone Auth 연결 완료 + 토큰 갱신 시 존재
+    sign_in_provider = (decoded.get("firebase") or {}).get("sign_in_provider")
 
     # Custom claims 우선 확인 (Firestore read 없음)
-    # Firebase Admin SDK로 custom claims에 admin=True 설정 시 즉시 반영
     is_admin = bool(decoded.get("admin", False))
 
     if not is_admin:
@@ -50,7 +60,13 @@ async def get_current_user(
         if user_doc.exists:
             is_admin = user_doc.to_dict().get("is_admin", False)
 
-    return AuthenticatedUser(uid=uid, email=email, is_admin=is_admin)
+    return AuthenticatedUser(
+        uid=uid,
+        email=email,
+        is_admin=is_admin,
+        phone_number=phone_number,
+        sign_in_provider=sign_in_provider,
+    )
 
 
 async def get_admin_user(

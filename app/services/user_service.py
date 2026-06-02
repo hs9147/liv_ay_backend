@@ -86,17 +86,20 @@ class UserService:
         nickname: str,
         device_id: Optional[str] = None,
         signup_ip: Optional[str] = None,
+        sign_in_provider: Optional[str] = None,
     ) -> dict:
         """
         Firebase Auth 가입 후 Firestore 프로필 생성
         - TrustScoreService로 어비징 신뢰 점수 산출
-        - 점수 낙으면 is_reward_eligible=False 강제 (보상 차단)
+        - 점수 낮으면 is_reward_eligible=False 강제 (보상 차단)
         - 가입 자체는 항상 허용
+        - 프로필이 이미 존재하면 멱등 처리 (Google/Apple 재로그인 대응)
         """
         user_ref = self._user_ref(uid)
 
-        if user_ref.get().exists:
-            raise ValueError("User profile already exists")
+        existing = user_ref.get()
+        if existing.exists:
+            return existing.to_dict()
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService
@@ -114,6 +117,7 @@ class UserService:
             "email": email,
             "nickname": nickname,
             "device_id": device_id,
+            "sign_in_provider": sign_in_provider,
             "phone_number": None,
             "is_reward_eligible": initial_eligible,  # 신뢰 점수 기반 초기값
             "trust_score": trust_result["trust_score"],
@@ -237,7 +241,8 @@ class UserService:
     # ── 전화번호 등록 + 보상 자격 확정 ─────────────────────
     def register_phone(self, uid: str, phone_number: str) -> bool:
         """
-        전화번호 인증 완료 후 저장
+        Firebase Phone Auth 완료 후 전화번호 저장.
+        phone_number는 Firebase 토큰에서 추출한 검증된 번호.
         - E.164 정규화 후 저장 (중복 가입 방지)
         - 반환값: 보상 지급 자격 여부 (True면 보상 지급 진행)
         """
