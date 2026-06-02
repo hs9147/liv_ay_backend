@@ -42,6 +42,19 @@ async def extract_content_structure(
     max_chars = min(body.max_characters, limits["max_characters"])
     max_events_allowed = min(body.max_events, limits["max_events"])
 
+    svc = get_content_service()
+    try:
+        content_id, context_url = svc.prepare_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            content_id=body.content_id,
+            user_data=user_data,
+        )
+    except (ValueError, PermissionError, RuntimeError) as e:
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
         ContentStructureExtractService,
@@ -59,23 +72,17 @@ async def extract_content_structure(
         )
         success = True
 
-        if not body.content_id:
-            raise HTTPException(status_code=400, detail="content_id is required")
+        svc.auto_save_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            extraction_result=result,
+            content_id=content_id,
+            context_url=context_url,
+        )
 
-        svc = get_content_service()
-        try:
-            saved_id = svc.auto_save_extraction(
-                uid=current_user.uid,
-                title=body.title or "",
-                synopsis=body.synopsis or "",
-                context=body.context,
-                extraction_result=result,
-                content_id=body.content_id,
-            )
-        except (ValueError, PermissionError) as e:
-            raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
-
-        return {"content_id": saved_id}
+        return {"content_id": content_id}
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
     finally:

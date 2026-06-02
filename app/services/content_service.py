@@ -295,6 +295,62 @@ class ContentService:
         logger.info(f"Content created: {content_id} by {author_uid}")
         return content_id
 
+    def prepare_extraction(
+        self,
+        uid: str,
+        title: str,
+        synopsis: str,
+        context: str,
+        content_id: Optional[str] = None,
+        user_data: Optional[dict] = None,
+    ) -> tuple[str, str]:
+        """추출 전 content_id 확보 + context GCS 업로드 + Firestore 초기 저장.
+        반환: (content_id, context_url)
+        """
+        now = _now()
+        limits = _get_tier_limits(user_data or {})
+
+        if content_id:
+            pub_doc = self._pub_ref(content_id).get()
+            if not pub_doc.exists:
+                raise ValueError(f"Content not found: {content_id}")
+            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+                raise PermissionError("Not your content")
+        else:
+            self._enforce_content_slot_limit(uid, limits["content_slots"])
+            content_id = _new_content_id()
+
+        context_url = self._upload_context_to_storage(
+            f"contents/{uid}/{content_id}/context.txt", context
+        )
+        if not context_url:
+            raise RuntimeError("컨텍스트 GCS 업로드에 실패했습니다.")
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(content_id), {
+            "content_id": content_id,
+            "author_uid": uid,
+            "title": title or "",
+            "synopsis": synopsis or "",
+            "status": ContentStatus.DRAFT.value,
+            "eval_score": 0,
+            "is_published": False,
+            "is_adult": False,
+            "is_hidden": False,
+            "is_featured": False,
+            "is_trending": False,
+            "updated_at": now,
+        }, merge=True)
+        batch.set(self._priv_ref(content_id), {
+            "content_id": content_id,
+            "author_uid": uid,
+            "context_storage_url": context_url,
+            "updated_at": now,
+        }, merge=True)
+        batch.commit()
+
+        return content_id, context_url
+
     def auto_save_extraction(
         self,
         uid: str,
@@ -303,6 +359,7 @@ class ContentService:
         context: str,
         extraction_result: dict,
         content_id: Optional[str] = None,
+        context_url: Optional[str] = None,
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
@@ -345,9 +402,10 @@ class ContentService:
                     if name:
                         existing_chars_by_name[name] = char
 
-        context_url = self._upload_context_to_storage(
-            f"contents/{uid}/{content_id}/context.txt", context
-        )
+        if not context_url:
+            context_url = self._upload_context_to_storage(
+                f"contents/{uid}/{content_id}/context.txt", context
+            )
         if not context_url:
             raise RuntimeError("컨텍스트 GCS 업로드 실패로 저장을 중단합니다.")
 
