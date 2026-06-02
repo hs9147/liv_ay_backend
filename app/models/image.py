@@ -55,8 +55,7 @@ STYLE_MODEL_MAP = {
 
 class ImageGenerateRequest(BaseModel):
     content_id: str
-    target: ImageTarget = ImageTarget.SCENE
-    character_id: Optional[str] = None       # target=character 시 필수
+    character_id: str
     style: ImageStyle = ImageStyle.ANIME
 
 
@@ -65,7 +64,12 @@ class ImageGenerateResponse(BaseModel):
     gem_spent: int
     gem_balance: int
     style: ImageStyle
-    is_cached: bool = False   # CDN 캐시 히트 여부
+
+
+class CoverGenRequest(BaseModel):
+    content_id: str
+    character_ids: list[str] = []
+    style: ImageStyle = ImageStyle.ANIME
 
 
 class StyleInfo(BaseModel):

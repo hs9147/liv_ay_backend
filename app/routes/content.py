@@ -279,15 +279,6 @@ async def save_draft_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 이미지 스타일 ────────────────────────────────
-
-@router.get("/image-styles")
-async def get_image_styles():
-    """지원 이미지 스타일 목록"""
-    from app.models.image import get_style_list
-    return {"styles": [s.model_dump() for s in get_style_list()]}
-
-
 # ── 내 콘텐츠 상세 ───────────────────────────
 
 @router.get("/me/{content_id}")
@@ -552,14 +543,8 @@ async def report_content(
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
 
 
-from app.models.image import ImageStyle
+from app.models.image import CoverGenRequest
 from app.services.image_gen_service import ImageGenService
-
-
-class CoverGenRequest(BaseModel):
-    content_id: str
-    character_ids: list[str] = []
-    style: str = "anime"
 
 
 @router.post("/generate/cover")
@@ -568,13 +553,9 @@ async def generate_cover_image(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 표지 이미지 생성 (1💎)."""
-    try:
-        style = ImageStyle(body.style)
-    except ValueError:
-        style = ImageStyle.ANIME
     svc = ImageGenService(get_db())
     try:
-        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, style)
+        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, body.style)
     except ValueError as e:
         msg = str(e)
         if "not found" in msg.lower():

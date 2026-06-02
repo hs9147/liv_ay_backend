@@ -61,13 +61,12 @@ class ImageGenService:
         self.monitor = MonitorService(db)
 
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
-    async def _generate_character(
+    async def generate_character(
         self,
         uid: str,
         content_id: str,
-        target: ImageTarget,
         style: ImageStyle,
-        character_id: Optional[str] = None,
+        character_id: str,
     ) -> dict:
 
         try:
@@ -89,10 +88,10 @@ class ImageGenService:
 
         try:
             positive, negative = await self._build_prompt(
-                content_id, target, character_id, style
+                content_id, ImageTarget.CHARACTER, character_id, style
             )
-            raw_url = await self._call_provider(positive, negative, target, style)
-            gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
+            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.CHARACTER, character_id, style)
 
             try:
                 self._expire_previous_in_use(uid, "character", content_id, character_id or "")
@@ -109,7 +108,7 @@ class ImageGenService:
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
 
-            if character_id and target == ImageTarget.CHARACTER:
+            if character_id:
                 try:
                     priv_doc = self.db.collection("contents_private").document(content_id).get()
                     if priv_doc.exists:
@@ -129,7 +128,6 @@ class ImageGenService:
                 "gem_spent": IMAGE_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
-                "is_cached": False,
             }
 
         except Exception as e:
