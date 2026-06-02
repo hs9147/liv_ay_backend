@@ -432,7 +432,7 @@ class SceneEventExtractService:
                 raw = await _call_ai(
                     SCENE_SUMMARY_SYSTEM,
                     scene["text"],
-                    max_tokens=512,
+                    max_tokens=1024,
                 )
                 data = _parse_json(raw)
             except Exception as e:
