@@ -745,8 +745,12 @@ class SceneEventExtractService:
         for key, val in char_actions_map.items():
             canonical = title_to_canonical.get(key, key)
             existing = normalized_actions.get(canonical) or {}
-            # 실명으로 이미 등록된 값 우선, 호칭 값으로 빈 필드만 보완
-            normalized_actions[canonical] = {**val, **existing}
+            # 두 dict 병합: 어느 쪽이든 비어있지 않은 값을 우선 (실명 > 호칭)
+            merged = {**val}
+            for k, v in existing.items():
+                if v:
+                    merged[k] = v
+            normalized_actions[canonical] = merged
         char_actions_map = normalized_actions
 
         # scene_id → 정규화된 실명 목록 역인덱스
@@ -803,12 +807,15 @@ class SceneEventExtractService:
         ])
         char_static_map = dict(zip(all_names, static_infos))
 
-        # secret/hidden/forbidden을 2차 추출에서 static으로 병합
+        # secret/hidden/forbidden을 2차 추출에서 static으로 병합 (기존 값이 비어있을 때만 채움)
         for name in all_names:
             acts = char_actions_map.get(name) or {}
-            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS}
+            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS and v}
             if secrets:
-                char_static_map.setdefault(name, {}).update(secrets)
+                static = char_static_map.setdefault(name, {})
+                for k, v in secrets.items():
+                    if not static.get(k):
+                        static[k] = v
 
         protagonist = max(all_names, key=lambda n: len(char_scenes.get(n) or []), default=None)
 
