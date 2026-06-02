@@ -282,6 +282,8 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection.value if hasattr(req.character_selection, 'value') else req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "scenes": req.scenes,
             "created_at": existing_priv_data.get("created_at", now),
             "updated_at": now,
@@ -763,6 +765,8 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "updated_at": now,
         }
 
@@ -1003,6 +1007,10 @@ class ContentService:
             )
         if req.character_selection_public is not None:
             priv_updates["character_selection_public"] = req.character_selection_public
+        if req.individual_activity_allowed is not None:
+            priv_updates["individual_activity_allowed"] = req.individual_activity_allowed
+        if req.temp_solo_allowed is not None:
+            priv_updates["temp_solo_allowed"] = req.temp_solo_allowed
 
         status = pub_data.get("status")
         has_changes = len(pub_updates) > 1 or len(priv_updates) > 1
