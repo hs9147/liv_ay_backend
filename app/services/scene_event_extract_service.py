@@ -893,6 +893,7 @@ class SceneEventExtractService:
                 summary=s["summary"],
                 characters=s.get("characters") or [],
                 canonical_characters=(scene_canonical_map or {}).get(sid, []),
+                character_titles=s.get("character_titles") or {},
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,
