@@ -934,7 +934,11 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        return {**pub_data, **priv_data, "status": status, "context": context}
+        characters = [
+            {k: v for k, v in c.items() if k != "initial_state"}
+            for c in priv_data.get("characters") or []
+        ]
+        return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
