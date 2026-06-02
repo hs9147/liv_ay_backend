@@ -808,7 +808,11 @@ class SceneEventExtractService:
                         continue
                     existing[k] = v
 
-        all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
+        all_names = sorted(
+            (n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n),
+            key=lambda n: len(char_scenes.get(n) or []),
+            reverse=True,
+        )
 
         # secret/hidden/forbidden을 2차 추출에서 static으로 병합 (기존 값이 비어있을 때만 채움)
         for name in all_names:
