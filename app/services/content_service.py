@@ -1159,10 +1159,10 @@ class ContentService:
 
         from app.services.content_eval_service import ContentEvalService
         eval_svc = ContentEvalService()
-        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         scores = await eval_svc.evaluate(
-            context=context,
             characters=priv_data.get("characters", []),
+            relationships=priv_data.get("character_relationships", []),
+            events=priv_data.get("events", []),
         )
 
         now = _now()
