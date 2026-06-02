@@ -47,8 +47,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 규칙:
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
-- characters: 씬에 등장하거나 언급되는 인물 이름 목록
-- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀")
+- characters: 씬에 등장하거나 언급되는 인물 이름 목록. 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
+- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
@@ -877,13 +877,18 @@ class SceneEventExtractService:
             event_scene_ids[eid] = e.scene_ids if hasattr(e, "scene_ids") else e.get("scene_ids", [])
             event_stage_range[eid] = e.stage_range if hasattr(e, "stage_range") else e.get("stage_range", [])
 
+        event_scene_idx: dict[str, dict[str, int]] = {
+            eid: {sid: i for i, sid in enumerate(sids)}
+            for eid, sids in event_scene_ids.items()
+        }
+
         result = []
         for s in scenes:
             sid = s["scene_id"]
             eid = scene_event_map.get(sid, "")
             stage_labels = event_stage_map.get(eid, {}).get(sid, [])
             scene_ids_in_event = event_scene_ids.get(eid, [])
-            scene_idx = scene_ids_in_event.index(sid) if sid in scene_ids_in_event else 0
+            scene_idx = event_scene_idx.get(eid, {}).get(sid, 0)
             event_stage = _calc_event_stage(
                 scene_idx, len(scene_ids_in_event), event_stage_range.get(eid, [])
             )
@@ -893,6 +898,7 @@ class SceneEventExtractService:
                 summary=s["summary"],
                 characters=s.get("characters") or [],
                 canonical_characters=(scene_canonical_map or {}).get(sid, []),
+                character_titles=s.get("character_titles") or {},
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,

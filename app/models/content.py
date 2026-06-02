@@ -441,6 +441,7 @@ class SceneInfo(BaseModel):
     summary: str
     characters: list[str] = Field(default_factory=list)            # Phase 2 raw (호칭 포함)
     canonical_characters: list[str] = Field(default_factory=list)  # Phase 4 정규화 실명
+    character_titles: dict[str, list[str]] = Field(default_factory=dict)  # {실명: [호칭...]}
     event_id: str = ""
     event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)

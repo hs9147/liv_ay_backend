@@ -96,11 +96,6 @@ class GameService:
                 seen.add(sid)
                 session_list.append(doc)
 
-        session_list.sort(
-            key=lambda d: d.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc),
-            reverse=True,
-        )
-
         if not session_list:
             return []
 
@@ -438,17 +433,17 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
-            title_to_canonical = {
-                title: (char.get("static") or {}).get("name", "")
-                for char in priv_data.get("characters", [])
-                for title in ((char.get("static") or {}).get("titles") or [])
-                if (char.get("static") or {}).get("name")
-            }
-            char_id_to_name = {
-                c.get("character_id", ""): (c.get("static") or {}).get("name") or c.get("character_id", "")
-                for c in priv_data.get("characters", [])
-                if c.get("character_id")
-            }
+            title_to_canonical: dict[str, str] = {}
+            char_id_to_name: dict[str, str] = {}
+            for _c in priv_data.get("characters", []):
+                _s = _c.get("static") or {}
+                _name = _s.get("name", "")
+                _cid = _c.get("character_id", "")
+                if _cid:
+                    char_id_to_name[_cid] = _name or _cid
+                if _name:
+                    for _t in (_s.get("titles") or []):
+                        title_to_canonical[_t] = _name
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
@@ -486,12 +481,19 @@ class GameService:
                 "ai_understood": scene.get("ai_understood", ""),
             })
 
+            audio_settings = priv_data.get("audio_settings", {})
+            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
+            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+
             session_ref.update({
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history[-20:],
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
                 "layer2_state.consecutive": layer2.get("consecutive", {}),
+                "current_scene.bgm_hint": bgm_hint,
+                "current_scene.sfx_hints": sfx_hints,
                 "updated_at": _now(),
             })
 
@@ -500,16 +502,6 @@ class GameService:
 
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
             coin_balance = coin_tx["balance_after"]
-
-            audio_settings = priv_data.get("audio_settings", {})
-            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
-            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
-
-            session_ref.update({
-                "current_scene.bgm_hint": bgm_hint,
-                "current_scene.sfx_hints": sfx_hints,
-            })
 
             debug_world = layer2.get("world_state", {})
             return {
