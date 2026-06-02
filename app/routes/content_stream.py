@@ -50,6 +50,21 @@ async def extract_structure_stream(
     max_characters = min(body.max_characters, limits["max_characters"])
     max_events = min(body.max_events, limits["max_events"])
 
+    # 추출 전 content_id 확보 + title/synopsis/context 저장
+    from app.services.content_service import ContentService
+    content_svc = ContentService(db)
+    try:
+        content_id, context_url = content_svc.prepare_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            content_id=body.content_id,
+            user_data=user_data,
+        )
+    except (ValueError, PermissionError, RuntimeError) as e:
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+
     # 보석 1개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.services.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
@@ -68,7 +83,6 @@ async def extract_structure_stream(
 
     async def _run() -> None:
         from app.services.scene_event_extract_service import SceneEventExtractService
-        from app.services.content_service import ContentService
         from app.services.rag_service import RagService
         svc = SceneEventExtractService()
         success = False
@@ -82,15 +96,14 @@ async def extract_structure_stream(
                 progress_queue=progress_queue,
             )
 
-            # 추출 완료 후 자동 저장 (Firestore draft + GCS context)
-            content_svc = ContentService(db)
-            content_id = content_svc.auto_save_extraction(
+            content_svc.auto_save_extraction(
                 uid=current_user.uid,
                 title=body.title or "",
                 synopsis=body.synopsis or "",
                 context=body.context,
                 extraction_result=result,
-                content_id=body.content_id,
+                content_id=content_id,
+                context_url=context_url,
             )
 
             # 씬 청크 Supabase 인덱싱 (실패해도 결과는 반환)

@@ -42,6 +42,19 @@ async def extract_content_structure(
     max_chars = min(body.max_characters, limits["max_characters"])
     max_events_allowed = min(body.max_events, limits["max_events"])
 
+    svc = get_content_service()
+    try:
+        content_id, context_url = svc.prepare_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            content_id=body.content_id,
+            user_data=user_data,
+        )
+    except (ValueError, PermissionError, RuntimeError) as e:
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
         ContentStructureExtractService,
@@ -59,23 +72,17 @@ async def extract_content_structure(
         )
         success = True
 
-        if not body.content_id:
-            raise HTTPException(status_code=400, detail="content_id is required")
+        svc.auto_save_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            extraction_result=result,
+            content_id=content_id,
+            context_url=context_url,
+        )
 
-        svc = get_content_service()
-        try:
-            saved_id = svc.auto_save_extraction(
-                uid=current_user.uid,
-                title=body.title or "",
-                synopsis=body.synopsis or "",
-                context=body.context,
-                extraction_result=result,
-                content_id=body.content_id,
-            )
-        except (ValueError, PermissionError) as e:
-            raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
-
-        return {"content_id": saved_id}
+        return {"content_id": content_id}
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
     finally:
@@ -270,15 +277,6 @@ async def save_draft_content(
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-
-# ── 이미지 스타일 ────────────────────────────────
-
-@router.get("/image-styles")
-async def get_image_styles():
-    """지원 이미지 스타일 목록"""
-    from app.models.image import get_style_list
-    return {"styles": [s.model_dump() for s in get_style_list()]}
 
 
 # ── 내 콘텐츠 상세 ───────────────────────────
@@ -545,14 +543,8 @@ async def report_content(
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
 
 
-from app.models.image import ImageStyle
+from app.models.image import CoverGenRequest
 from app.services.image_gen_service import ImageGenService
-
-
-class CoverGenRequest(BaseModel):
-    content_id: str
-    character_ids: list[str] = []
-    style: str = "anime"
 
 
 @router.post("/generate/cover")
@@ -561,13 +553,9 @@ async def generate_cover_image(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 표지 이미지 생성 (1💎)."""
-    try:
-        style = ImageStyle(body.style)
-    except ValueError:
-        style = ImageStyle.ANIME
     svc = ImageGenService(get_db())
     try:
-        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, style)
+        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, body.style)
     except ValueError as e:
         msg = str(e)
         if "not found" in msg.lower():
