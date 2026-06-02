@@ -155,7 +155,6 @@ async def my_contents(
             "updated_at": d.get("updated_at"),
         })
 
-    items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     used = len(items)
     max_slots = limits["content_slots"]
     return {
@@ -181,17 +180,16 @@ async def save_draft_content(
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     try:
-        content_id = svc.save_draft_content(
+        content_id, characters, character_ids = svc.save_draft_content(
             current_user.uid,
             body,
             user_data=user_data,
         )
-        saved = svc.get_my_content(current_user.uid, content_id)
         return {
             "content_id": content_id,
             "status": "draft",
-            "characters": saved.get("characters", []),
-            "character_ids": saved.get("character_ids", []),
+            "characters": characters,
+            "character_ids": character_ids,
             "message": "임시저장되었습니다.",
         }
     except ValueError as e:
@@ -229,16 +227,17 @@ async def get_my_content(
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
     content_id: str,
+    share_token: str | None = Query(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 상세 조회 (게임 시작용)"""
+    """콘텐츠 상세 조회 (게임 시작용). share_token으로 비공개 콘텐츠 접근 가능."""
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     is_adult_verified = user_data.get("is_adult_verified", False)
 
     try:
-        return svc.get_content_detail(content_id, is_adult_verified)
+        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
@@ -378,20 +377,10 @@ async def evaluate_content(
 @router.post("/{content_id}/register")
 async def register_content(
     content_id: str,
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """평가 점수 60점 이상 등록."""
     svc = get_content_service()
-    db = get_db()
-
-    async def _rag_index():
-        p = db.collection("contents_private").document(content_id).get()
-        if p.exists:
-            from app.services.rag_service import RagService
-            rag = RagService(db)
-            await rag.index_scene_chunks(content_id, (p.to_dict() or {}).get("scenes", []))
-
     try:
         result = svc.register_content(content_id, current_user.uid)
         return result

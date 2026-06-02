@@ -15,6 +15,16 @@ from app.services.prompt_builder import PromptBuilder
 
 logger = logging.getLogger(__name__)
 
+_CHAR_VISUAL_FIELDS = ("gender", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit")
+
+
+def _char_visual(c: dict) -> dict:
+    return {k: v for k, v in c.items() if k in _CHAR_VISUAL_FIELDS}
+
+
+def _assemble_pos(style: "ImageStyle", data: dict, key: str = "positive") -> str:
+    return f"{STYLE_PROMPT_MAP.get(style, '')}, {data[key]}".strip(", ")
+
 _STYLE_NAMES = {
     ImageStyle.ANIME:          "anime",
     ImageStyle.WEBTOON:        "webtoon (Korean manhwa)",
@@ -70,18 +80,13 @@ class PromptGenService:
         self, static: dict, style: ImageStyle
     ) -> tuple[str, str]:
         system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime"))
-        user = json.dumps(
-            {k: v for k, v in static.items()
-             if k in ("gender", "appearance", "face", "body_type", "initial_hair", "initial_outfit", "hair", "outfit")},
-            ensure_ascii=False,
-        )
+        user = json.dumps(_char_visual(static), ensure_ascii=False)
         try:
             data = await self._call(system, user, max_tokens=256)
             gender = static.get("gender", "")
             gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
-            style_tag = STYLE_PROMPT_MAP.get(style, "")
-            pos = f"{style_tag}, {gender_tag}, solo, white background, full body, standing, {data['positive']}"
-            return pos.strip(", "), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {gender_tag}, solo, white background, full body, standing, {data['positive']}".strip(", ")
+            return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI character prompt failed, using fallback: {e}")
             return self._fallback.build_character_prompt(static, static, style)
@@ -96,17 +101,12 @@ class PromptGenService:
         user = json.dumps({
             "title": title,
             "synopsis": synopsis[:400],
-            "characters": [
-                {k: v for k, v in c.items()
-                 if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_static[:MAX_CHAR_REFS]
-            ],
+            "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
             data = await self._call(_SYS_COVER, user, max_tokens=300)
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['positive']}"
-            return pos.strip(", "), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+            return _assemble_pos(style, data), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI cover prompt failed, using fallback: {e}")
             style_tag = STYLE_PROMPT_MAP.get(style, "")
@@ -121,17 +121,12 @@ class PromptGenService:
         user = json.dumps({
             "situation": scene.get("situation", "")[:300],
             "location": scene.get("location", ""),
-            "characters": [
-                {k: v for k, v in c.items()
-                 if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_info[:MAX_CHAR_REFS]
-            ],
+            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
             data = await self._call(_SYS_SCENE, user, max_tokens=300)
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['positive']}"
-            return pos.strip(", "), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+            return _assemble_pos(style, data), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI scene prompt failed, using fallback: {e}")
             return _simple_scene_prompt(scene, style)
@@ -146,18 +141,13 @@ class PromptGenService:
         user = json.dumps({
             "situation": scene.get("situation", "")[:300],
             "location": scene.get("location", ""),
-            "characters": [
-                {k: v for k, v in c.items()
-                 if k in ("gender", "appearance", "hair", "initial_hair", "outfit", "initial_outfit")}
-                for c in chars_info[:MAX_CHAR_REFS]
-            ],
+            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
             data = await self._call(_SYS_VIDEO, user, max_tokens=400)
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['image_positive']}"
             return (
-                pos.strip(", "),
+                _assemble_pos(style, data, key="image_positive"),
                 data.get("negative", STYLE_NEGATIVE_MAP.get(style, "")),
                 data.get("video_prompt", scene.get("situation", "")[:200]),
             )
