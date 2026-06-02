@@ -765,7 +765,7 @@ class GameService:
         custom_text: str | None,
         audio_settings: dict | None = None,
     ) -> list[dict]:
-        # priority: 종료(success) > 위기(tension) > 자유입력(click) > 기본 선택지(select)
+        # priority: 종료(success) > 위기(tension) > 자유입력(free_input) > 기본 선택지(select)
         has_success = any(curr_stage == 6 for _, _, curr_stage in stage_advances)
         has_tension = any(curr_stage >= 3 for _, _, curr_stage in stage_advances)
 
@@ -774,7 +774,7 @@ class GameService:
         elif has_tension:
             key = "tension"
         elif custom_text:
-            key = "click"
+            key = "free_input"
         else:
             key = "select"
 
