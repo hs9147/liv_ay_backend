@@ -391,14 +391,6 @@ class ContentService:
             for c in raw_chars
         ]
 
-        # 동명이인 감지: 같은 이름이 여러 번 등장하면 실명에 A, B, ... suffix 부여
-        _name_counts: dict[str, int] = {}
-        for _c in extracted_characters:
-            _n = (_c.get("name") or (_c.get("static") or {}).get("name", "")).strip()
-            if _n:
-                _name_counts[_n] = _name_counts.get(_n, 0) + 1
-        _name_assign_idx: dict[str, int] = {}
-
         def _to_character_dict(c: dict) -> dict:
             s = c.get("static") or {}
             b = c.get("behavioral") or {}
@@ -406,17 +398,9 @@ class ContentService:
             existing = existing_chars_by_name.get(name)
             char_id = (existing or {}).get("character_id") or _new_char_id()
             existing_static = (existing or {}).get("static") or {}
-            # 실명: 동명이인이면 suffix(A/B/...) 부여, 아니면 이름과 동일
-            if _name_counts.get(name, 1) > 1:
-                idx = _name_assign_idx.get(name, 0)
-                _name_assign_idx[name] = idx + 1
-                real_name = f"{name}{chr(ord('A') + idx)}"
-            else:
-                real_name = name
             return {
                 "character_id": char_id,
                 "static": {
-                    "real_name": real_name,
                     "name": name,
                     "titles": c.get("titles", []),
                     "gender": s.get("gender") or "unknown",
@@ -493,26 +477,19 @@ class ContentService:
             "updated_at": now,
         }
         # ── 관계 초기값 생성 ──────────────────────────────────────────────
-        # 실명도 호칭의 하나로 취급. 모든 alias를 (alias, scene_id) → char_id 단일 인덱스로 해소.
-        # 동명이인: 이름은 공유 호칭, 실명(real_name)이 유일 식별자.
+        # 모든 alias를 (alias, scene_id) → char_id 단일 인덱스로 해소.
         _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
 
-        # 실명 → char_id (유일, 충돌 없음)
-        _real_name_to_id: dict[str, str] = {
-            (char.get("static") or {}).get("real_name", ""): char.get("character_id", "")
-            for char in characters
-            if char.get("character_id") and (char.get("static") or {}).get("real_name")
-        }
-        # 이름(비고유) → char_id (단독 이름 캐릭터만 포함, 동명이인은 제외)
-        _name_to_id_unique: dict[str, str] = {}
+        # 이름 → char_id (충돌 없는 이름만 포함)
+        _name_to_id: dict[str, str] = {}
         for char in characters:
             name = (char.get("static") or {}).get("name", "")
             cid = char.get("character_id", "")
             if name and cid:
-                if name in _name_to_id_unique:
-                    _name_to_id_unique[name] = ""  # 충돌 → 비워서 사용 불가 표시
+                if name in _name_to_id:
+                    _name_to_id[name] = ""  # 충돌 → 사용 불가
                 else:
-                    _name_to_id_unique[name] = cid
+                    _name_to_id[name] = cid
 
         # (alias, scene_id) → char_id 통합 인덱스 구성
         _title_scene_to_id: dict[tuple[str, str], str] = {}
@@ -522,32 +499,24 @@ class ContentService:
             sid = scene["scene_id"]
             ids_in_scene: set[str] = set()
 
-            # canonical_characters(AI 실명) 등록
+            # canonical_characters 등록
             for cname in (scene.get("canonical_characters") or []):
-                cid = _real_name_to_id.get(cname) or (_name_to_id_unique.get(cname) or None)
+                cid = _name_to_id.get(cname) or None
                 if cid:
                     _title_scene_to_id[(cname, sid)] = cid
                     ids_in_scene.add(cid)
 
             # character_titles 등록 (호칭 → char_id)
             for cname, titles in (scene.get("character_titles") or {}).items():
-                cid = _real_name_to_id.get(cname) or (_name_to_id_unique.get(cname) or None)
+                cid = _name_to_id.get(cname) or None
                 if cid:
                     for title in (titles or []):
                         _title_scene_to_id[(title, sid)] = cid
 
-            # real_name도 별도 등록 (실명을 직접 쓴 경우 대응)
-            for char in characters:
-                static = char.get("static") or {}
-                real_name = static.get("real_name", "")
-                cid = char.get("character_id", "")
-                if real_name and cid and cid in ids_in_scene:
-                    _title_scene_to_id[(real_name, sid)] = cid
-
             _scene_char_ids[sid] = ids_in_scene
 
         # alias → char_id 해소 함수
-        # 우선순위: ① 두 캐릭터 모두 등장한 씬 → ② 주체/대상 순으로 이벤트 씬 순회
+        # 우선순위: ① 두 캐릭터 모두 등장한 씬 → ② 이벤트 씬 순회
         def _resolve(alias: str, event_scene_ids: list, other_id: str | None) -> str | None:
             if other_id:
                 for sid in event_scene_ids:
@@ -561,7 +530,10 @@ class ContentService:
                     return cid
             return None
 
-        _id_to_real_name: dict[str, str] = {v: k for k, v in _real_name_to_id.items()}
+        _id_to_name: dict[str, str] = {
+            char["character_id"]: (char.get("static") or {}).get("name", char["character_id"])
+            for char in characters if char.get("character_id")
+        }
         _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
         for ev in events:
             ev_scene_ids: list[str] = ev.get("scene_ids", [])
@@ -586,8 +558,8 @@ class ContentService:
         character_relationships = [
             {
                 "char_a": a, "char_b": b,
-                "subject_name": _id_to_real_name.get(a, a),
-                "target_name": _id_to_real_name.get(b, b),
+                "subject_name": _id_to_name.get(a, a),
+                "target_name": _id_to_name.get(b, b),
                 **vals,
             }
             for (a, b), vals in _pair_rels.items()

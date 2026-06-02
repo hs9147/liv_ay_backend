@@ -47,8 +47,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 규칙:
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
-- characters: 씬에 등장하거나 언급되는 인물 이름 목록
-- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀")
+- characters: 씬에 등장하거나 언급되는 인물 이름 목록. 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
+- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
