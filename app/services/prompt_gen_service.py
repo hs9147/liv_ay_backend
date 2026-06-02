@@ -25,10 +25,11 @@ _STYLE_NAMES = {
 _SYS_CHARACTER = (
     "You are a Stable Diffusion prompt engineer for {style} illustrations. "
     "Given character static info as JSON (input may be in any language), write concise comma-separated English tag prompts. "
-    "Focus strictly on visual appearance: gender, hair color/style, eye color, skin, outfit, expression. "
+    "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression. "
     "Never include story context, names, or abstract personality traits. "
+    "Do NOT include: solo, white background, full body — these are added automatically. "
     "All tags must be in English. "
-    'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
+    'Respond with JSON: {{"positive": "<appearance tags only>", "negative": "<tags>"}}'
 )
 
 _SYS_COVER = (
@@ -76,7 +77,10 @@ class PromptGenService:
         )
         try:
             data = await self._call(system, user, max_tokens=256)
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {data['positive']}"
+            gender = static.get("gender", "")
+            gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
+            style_tag = STYLE_PROMPT_MAP.get(style, "")
+            pos = f"{style_tag}, {gender_tag}, solo, white background, full body, standing, {data['positive']}"
             return pos.strip(", "), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI character prompt failed, using fallback: {e}")
