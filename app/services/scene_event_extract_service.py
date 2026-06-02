@@ -47,7 +47,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 규칙:
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
-- characters: 씬에 등장하거나 언급되는 인물 이름 목록. 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
+- characters: 씬에 등장하거나 언급되는 인물의 고유 이름 목록. '병사', '상인', '노인', '남자', '여자', '경비' 등 역할·직함만으로 지칭되는 불특정 인물은 포함하지 않는다. 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
 - character_static: 씬에서 확인된 인물별 고정 정보. 명시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
   - gender: "male" | "female" | "unknown"
@@ -708,6 +708,15 @@ class SceneEventExtractService:
                 char_scenes.setdefault(name, []).append(scene)
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
+
+        # full name 흡수: 짧은 이름이 긴 이름의 suffix이면 호칭으로 귀속
+        # (예: "민준" → "김민준", "지수" → "박지수")
+        raw_names = sorted([n for n in char_scenes if n], key=len, reverse=True)
+        for i, long_name in enumerate(raw_names):
+            for short_name in raw_names[i + 1:]:
+                if len(short_name) >= 2 and long_name.endswith(short_name):
+                    char_titles.setdefault(long_name, set()).add(short_name)
+                    break
 
         # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
         for name, titles in char_titles.items():
