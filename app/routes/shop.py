@@ -5,6 +5,7 @@ from app.models.shop import ShopPurchaseRequest
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from datetime import datetime, timezone
+from google.cloud import firestore as fs
 
 router = APIRouter(prefix="/shop", tags=["shop"])
 
@@ -68,7 +69,21 @@ async def purchase_shop_item(
 
     owned_ref = db.collection("users").document(current_user.uid)\
                   .collection("owned_items").document(body.item_id)
-    if owned_ref.get().exists:
+
+    now = datetime.now(timezone.utc)
+
+    # 중복 구매 방지: 트랜잭션으로 소유 여부 확인 + 소유권 등록을 원자적으로 처리
+    transaction = db.transaction()
+
+    @fs.transactional
+    def _claim_item(txn):
+        snap = owned_ref.get(transaction=txn)
+        if snap.exists:
+            return False
+        txn.set(owned_ref, {"item_id": body.item_id, "purchased_at": now})
+        return True
+
+    if not _claim_item(transaction):
         raise HTTPException(status_code=409, detail="이미 보유 중인 아이템입니다.")
 
     gem_cost = item.get("gem_cost", 0)
@@ -81,10 +96,9 @@ async def purchase_shop_item(
             tx_type=TransactionType.ITEM_PURCHASE,
         )
     except ValueError as e:
+        owned_ref.delete()  # 보석 부족 시 소유권 롤백
         raise HTTPException(status_code=402, detail=str(e))
 
-    now = datetime.now(timezone.utc)
-    owned_ref.set({"item_id": body.item_id, "purchased_at": now})
     catalog_base = db.collection("users").document(current_user.uid)\
                      .collection("owned_catalog_items")
     for cid in item.get("catalog_items", []):

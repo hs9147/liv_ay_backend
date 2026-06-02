@@ -9,6 +9,7 @@
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import secrets
 import uuid
 import logging
 
@@ -552,8 +553,12 @@ class ContentService:
                     continue
                 key = (a_id, b_id)
                 _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
-                if rel.get("min_value") is not None:
-                    _pair_rels[key][dim] = max(0, min(100, int(rel["min_value"])))
+                try:
+                    raw_val = rel.get("min_value")
+                    if raw_val is not None:
+                        _pair_rels[key][dim] = max(0, min(100, int(float(raw_val))))
+                except (TypeError, ValueError):
+                    pass
 
         character_relationships = [
             {
@@ -783,13 +788,14 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False) -> dict:
+    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
 
         pub_data = pub.to_dict()
-        if pub_data.get("is_hidden"):
+        token_valid = share_token and share_token == pub_data.get("share_token")
+        if pub_data.get("is_hidden") and not token_valid:
             raise ValueError("Content is hidden")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
@@ -840,6 +846,18 @@ class ContentService:
             "character_selection": priv_data.get("character_selection", "player"),
             "character_selection_public": priv_data.get("character_selection_public", True),
         }
+
+    def share_content(self, content_id: str, uid: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict() or {}
+        if pub_data.get("author_uid") != uid:
+            raise PermissionError("Not your content")
+        token = pub_data.get("share_token") or secrets.token_urlsafe(16)
+        if not pub_data.get("share_token"):
+            self._pub_ref(content_id).update({"share_token": token, "updated_at": _now()})
+        return {"share_token": token}
 
     def get_my_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
