@@ -211,29 +211,26 @@ class GameService:
             game_language=game_language,
         )
 
-        # 최초 세션: 모든 캐릭터의 goals/plans/tasks 초기 생성
+        # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
         layer2_init = session_doc["layer2_state"]
         intro_events = priv_data.get("events", [])
         if intro_events:
-            intro = intro_events[0]
             await self._update_char_goals(
                 char_states=layer2_init.get("char_states", {}),
                 characters=priv_data.get("characters", []),
-                event_name=intro.get("name", ""),
+                event_name=intro_events[0].get("name", ""),
                 curr_stage=1,
             )
-            self._session_ref(session_id).update({
-                "layer2_state.char_states": layer2_init.get("char_states", {}),
-            })
 
-        self._increment_play_stats(uid, content_id, is_new_session=True)
-
+        # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
+        session_update: dict = {"layer2_state.char_states": layer2_init.get("char_states", {})}
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
-            self._session_ref(session_id).update({
-                "current_scene.background_image_url": thumbnail_url,
-            })
+            session_update["current_scene.background_image_url"] = thumbnail_url
             first_scene["background_image_url"] = thumbnail_url
+        self._session_ref(session_id).update(session_update)
+
+        self._increment_play_stats(uid, content_id, is_new_session=True)
 
         layer2_after = session_doc["layer2_state"]
         return {
@@ -473,34 +470,14 @@ class GameService:
             )
 
             if stage_advances:
-                events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
-                history_so_far = layer2.get("choices_history", [])
-                # stage 변경 시 씬 등장 캐릭터 goals/plans/tasks 갱신 대상 수집
-                scene_char_names = [
-                    c.get("name") or (c.get("static") or {}).get("name", "")
-                    for c in scene.get("characters_on_scene", [])
-                ] or list(layer2.get("char_states", {}).keys())
-                for event_id, prev_stage, curr_stage in stage_advances:
-                    event_name = events_info.get(event_id, {}).get("name", event_id)
-                    summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
-                    ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
-                    if summary:
-                        ev_state["stage_summary"] = summary
-                    if curr_stage == 6:
-                        similarity = await self._generate_event_similarity(
-                            event_name=event_name,
-                            event_description=events_info.get(event_id, {}).get("description", ""),
-                            stage_summary=ev_state.get("stage_summary", ""),
-                        )
-                        ev_state["similarity"] = similarity
-                    # stage 변경: 등장 캐릭터 goals/plans/tasks 갱신
-                    await self._update_char_goals(
-                        char_states=layer2.get("char_states", {}),
-                        characters=priv_data.get("characters", []),
-                        event_name=event_name,
-                        curr_stage=curr_stage,
-                        target_names=[n for n in scene_char_names if n],
-                    )
+                await self._process_stage_advances(
+                    layer2=layer2,
+                    scene=scene,
+                    priv_data=priv_data,
+                    stage_advances=stage_advances,
+                    events_info={e.get("event_id", ""): e for e in priv_data.get("events", [])},
+                    history_so_far=layer2.get("choices_history", []),
+                )
 
             effective_type = "custom" if _resolved.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, uid, effective_type)
@@ -703,6 +680,46 @@ class GameService:
             parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
         return "\n".join(parts)
+
+    async def _process_stage_advances(
+        self,
+        layer2: dict,
+        scene: dict,
+        priv_data: dict,
+        stage_advances: list[tuple],
+        events_info: dict,
+        history_so_far: list[dict],
+    ) -> None:
+        """stage 변경 후 공통 처리 — layer2 in-place 변경:
+        사건별 요약 생성, stage 6 유사도 산출, 씬 등장 캐릭터 목표 갱신.
+        """
+        scene_char_names = [
+            c.get("name") or (c.get("static") or {}).get("name", "")
+            for c in scene.get("characters_on_scene", [])
+        ] or list(layer2.get("char_states", {}).keys())
+
+        for event_id, prev_stage, curr_stage in stage_advances:
+            event_name = events_info.get(event_id, {}).get("name", event_id)
+            ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
+
+            summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+            if summary:
+                ev_state["stage_summary"] = summary
+
+            if curr_stage == 6:
+                ev_state["similarity"] = await self._generate_event_similarity(
+                    event_name=event_name,
+                    event_description=events_info.get(event_id, {}).get("description", ""),
+                    stage_summary=ev_state.get("stage_summary", ""),
+                )
+
+            await self._update_char_goals(
+                char_states=layer2.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=event_name,
+                curr_stage=curr_stage,
+                target_names=[n for n in scene_char_names if n],
+            )
 
     async def _generate_stage_summary(
         self,
