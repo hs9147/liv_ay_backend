@@ -241,28 +241,14 @@ class Character(BaseModel):
 # ── 인물관계 ──────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
-    char_a: str = ""
-    char_b: str = ""
-    subject_id: str = ""
-    subject_name: str = ""
-    target_id: str = ""
-    target_name: str = ""
-    affection: int = Field(default=0, ge=0, le=100)    # 호의 (0-100)
-    hostility: int = Field(default=0, ge=0, le=100)    # 악의 (0-100)
-    trust: int = Field(default=0, ge=0, le=100)        # 신뢰 (0-100)
-    fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
-
-    @model_validator(mode='after')
-    def _sync_names(self) -> 'CharacterRelationship':
-        if self.subject_name and not self.char_a:
-            self.char_a = self.subject_name
-        if self.target_name and not self.char_b:
-            self.char_b = self.target_name
-        if self.char_a and not self.subject_name:
-            self.subject_name = self.char_a
-        if self.char_b and not self.target_name:
-            self.target_name = self.char_b
-        return self
+    char_a: str = ""          # 주체 character_id
+    char_b: str = ""          # 대상 character_id (순서 의미 있음)
+    subject_name: str = ""    # 표시용 이름 (char_a에 대응)
+    target_name: str = ""     # 표시용 이름 (char_b에 대응)
+    affection: int = Field(default=0, ge=0, le=100)
+    hostility: int = Field(default=0, ge=0, le=100)
+    trust: int = Field(default=0, ge=0, le=100)
+    fear: int = Field(default=0, ge=0, le=100)
 
 
 # ── 사건 ─────────────────────────────────────────────────────────

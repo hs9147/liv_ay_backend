@@ -444,11 +444,17 @@ class GameService:
                 for title in ((char.get("static") or {}).get("titles") or [])
                 if (char.get("static") or {}).get("name")
             }
+            char_id_to_name = {
+                c.get("character_id", ""): (c.get("static") or {}).get("name") or c.get("character_id", "")
+                for c in priv_data.get("characters", [])
+                if c.get("character_id")
+            }
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
                 title_to_canonical=title_to_canonical,
                 estimated_change=selected_estimated_change,
+                char_id_to_name=char_id_to_name,
             )
 
             if stage_advances:
