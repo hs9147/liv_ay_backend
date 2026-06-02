@@ -17,6 +17,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class RegisterRequest(BaseModel):
     nickname: str
     device_id: Optional[str] = None
+    device_locale: Optional[str] = None
 
 
 class NicknameUpdateRequest(BaseModel):
@@ -69,8 +70,15 @@ async def register(
         device_id=body.device_id,
         signup_ip=signup_ip,
         sign_in_provider=current_user.sign_in_provider,
+        device_locale=body.device_locale,
     )
-    return {"message": "회원가입 완료", "uid": profile["uid"]}
+    credits = profile.get("credits", {}) or {}
+    return {
+        "uid": profile["uid"],
+        "nickname": profile.get("nickname", ""),
+        "coin": credits.get("coin", 0),
+        "gem": credits.get("gem", 0),
+    }
 
 
 @router.get("/me")
@@ -98,19 +106,11 @@ async def phone_verify(
     토큰을 갱신(getIdToken(true))한 뒤 이 엔드포인트를 호출합니다.
     전화번호는 Firebase 토큰 claim에서 추출하며, 별도 바디 불필요.
 
-    - 기기/전화번호 첫 계정이면 50코인 지급
-    - 중복 계정이면 인증만 처리, 코인 미지급
-
-    [에러 정책]
-    - 토큰에 phone_number 없음: 400 (Phone Auth 미완료)
-    - 이미 인증된 번호(동일 uid 재호출): 409 → 모호한 메시지
-    - 어비징 방지: 실패/성공 모두 동일한 "인증할 수 없는 번호" 메시지
+    - 기기/전화번호 첫 계정이면 보석 5개 지급
+    - 중복 계정이면 인증만 처리, 보석 미지급
     """
     if not current_user.phone_number:
-        raise HTTPException(
-            status_code=400,
-            detail="Firebase Phone Auth 인증이 필요합니다. 전화번호가 확인되지 않았습니다.",
-        )
+        raise HTTPException(status_code=400, detail="전화번호 정보가 없습니다.")
 
     svc = get_user_service()
     credit = get_credit_engine()
@@ -118,26 +118,19 @@ async def phone_verify(
     try:
         eligible = svc.register_phone(current_user.uid, current_user.phone_number)
     except ValueError:
-        raise HTTPException(
-            status_code=409,
-            detail="인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요.",
-        )
+        raise HTTPException(status_code=409, detail="이미 사용 중인 전화번호입니다.")
 
     if eligible:
         try:
             result = credit.grant_phone_verify_reward(current_user.uid)
-            return {
-                "message": "전화번호 인증 완료. 5보석이 지급되었습니다.",
-                "gem_balance": result["balance_after"],
-                "reward_granted": True,
-            }
+            return {"reward_granted": True, "gem_balance": result["balance_after"]}
         except ValueError:
             pass
 
-    return {
-        "message": "전화번호 인증이 완료되었습니다.",
-        "reward_granted": False,
-    }
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    gem_balance = (user_data.get("credits") or {}).get("gem", 0)
+    return {"reward_granted": False, "gem_balance": gem_balance}
 
 
 @router.post("/daily-coin")
@@ -183,10 +176,7 @@ async def exchange_gem_to_coin(
     credit = get_credit_engine()
     try:
         result = credit.gem_to_coin(current_user.uid, gem_amount)
-        return {
-            "message": f"{gem_amount}보석을 {gem_amount * 50}코인으로 교환했습니다.",
-            "coin_balance": result["balance_after"],
-        }
+        return {"coin_balance": result["coin_balance"], "gem_balance": result["gem_balance"]}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

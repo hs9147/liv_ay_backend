@@ -86,10 +86,70 @@ async def extract_content_structure(
         )
 
 
+# ── 검색/작가 트렌딩 ────────────────────────────
+
+@router.get("/search/trending")
+async def trending_queries(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 검색어 목록. meta/trending_queries 문서의 queries 배열 반환."""
+    db = get_db()
+    doc = db.collection("meta").document("trending_queries").get()
+    queries: list[str] = []
+    if doc.exists:
+        queries = (doc.to_dict() or {}).get("queries", [])
+    return {"queries": queries[:size]}
+
+
+@router.get("/authors/trending")
+async def trending_authors(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 작가 목록. 콘텐츠 플레이 수 합산 기준."""
+    db = get_db()
+    docs = (
+        db.collection("contents_public")
+        .where("is_published", "==", True)
+        .order_by("play_count", direction="DESCENDING")
+        .limit(size * 3)
+        .get()
+    )
+
+    seen: set[str] = set()
+    author_play: dict[str, int] = {}
+    for doc in docs:
+        d = doc.to_dict() or {}
+        author_uid = d.get("author_uid", "")
+        if author_uid and author_uid not in seen:
+            seen.add(author_uid)
+            author_play[author_uid] = d.get("play_count", 0)
+        elif author_uid in author_play:
+            author_play[author_uid] += d.get("play_count", 0)
+
+    top_uids = sorted(author_play, key=lambda u: author_play[u], reverse=True)[:size]
+
+    authors = []
+    for uid in top_uids:
+        user_doc = db.collection("users").document(uid).get()
+        if user_doc.exists:
+            u = user_doc.to_dict() or {}
+            authors.append({
+                "uid": uid,
+                "nickname": u.get("nickname", ""),
+                "avatar_url": u.get("avatar_url"),
+                "total_play_count": author_play[uid],
+            })
+
+    return {"authors": authors}
+
+
 # ── 목록 ────────────────────────────────────
 
 @router.get("/list")
 async def list_contents(
+    background_tasks: BackgroundTasks,
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=50),
     featured: bool = Query(default=False),
@@ -109,6 +169,9 @@ async def list_contents(
             raise HTTPException(status_code=403, detail="Adult verification required")
         include_adult = True
 
+    if q and q.strip():
+        background_tasks.add_task(_record_search_query, q.strip().lower(), get_db())
+
     return svc.get_content_list(
         page=page,
         size=size,
@@ -117,6 +180,19 @@ async def list_contents(
         include_adult=include_adult,
         search_q=q,
     )
+
+
+def _record_search_query(query: str, db) -> None:
+    """검색어 카운트 증가 + 상위 100개를 trending_queries에 반영."""
+    from google.cloud.firestore import Increment
+    counts_ref = db.collection("meta").document("search_counts")
+    counts_ref.set({query: Increment(1)}, merge=True)
+
+    counts_doc = counts_ref.get()
+    if counts_doc.exists:
+        counts = counts_doc.to_dict() or {}
+        top = sorted(counts, key=lambda k: counts[k], reverse=True)[:100]
+        db.collection("meta").document("trending_queries").set({"queries": top})
 
 
 # ── 내 콘텐츠 목록 ───────────────────────────

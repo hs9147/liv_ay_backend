@@ -323,7 +323,7 @@ class CreditEngine:
                 "created_at": now,
             }
             transaction.set(coin_tx_ref, coin_tx_data)
-            return coin_tx_data
+            return {"coin_balance": new_coin, "gem_balance": new_gem}
 
         return _apply_gem_to_coin(transaction)
 

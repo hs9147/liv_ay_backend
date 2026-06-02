@@ -249,7 +249,13 @@ class GameService:
         if len(session_data.get("players", [])) >= max_players:
             raise ValueError(f"세션 정원({max_players}명)이 가득 찼습니다.")
 
-        session_ref.update({"players": ArrayUnion([uid]), "updated_at": _now()})
+        session_ref.update({
+            "players": ArrayUnion([uid]),
+            f"layer2_state.party_states.{uid}": {
+                "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
+            },
+            "updated_at": _now(),
+        })
 
         pub_data = self._content_pub_ref(session_data["content_id"]).get().to_dict() or {}
         players_after = session_data.get("players", []) + [uid]

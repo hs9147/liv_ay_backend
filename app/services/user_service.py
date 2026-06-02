@@ -87,6 +87,7 @@ class UserService:
         device_id: Optional[str] = None,
         signup_ip: Optional[str] = None,
         sign_in_provider: Optional[str] = None,
+        device_locale: Optional[str] = None,
     ) -> dict:
         """
         Firebase Auth 가입 후 Firestore 프로필 생성
@@ -110,6 +111,11 @@ class UserService:
             signup_ip=signup_ip,
         )
         initial_eligible = trust_result["is_reward_eligible"]
+
+        # device_locale → BCP-47 prefix → app language code (ko/en/ja/zh)
+        _LOCALE_MAP = {"ko": "ko", "ja": "ja", "zh": "zh"}
+        _locale_prefix = (device_locale or "").split("-")[0].split("_")[0].lower()
+        default_lang = _LOCALE_MAP.get(_locale_prefix, "en") if _locale_prefix else "ko"
 
         now = _now()
         profile = {
@@ -146,8 +152,8 @@ class UserService:
             "is_adult_verified": False,
             "is_phone_verified": False,
             "nsfw_enabled": False,
-            "ui_language": "ko",
-            "game_language": "ko",
+            "ui_language": default_lang,
+            "game_language": default_lang,
             "withdraw_requested_at": None,
             "is_withdrawn": False,
             "created_at": now,
