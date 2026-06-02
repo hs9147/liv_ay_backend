@@ -27,6 +27,21 @@ MAX_SCENE = 1200
 
 _STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
 
+# 캐릭터 추출 결과에서 제외할 일반 명사
+_COMMON_NOUNS: frozenset[str] = frozenset({
+    # 성별/연령 일반 지칭
+    "남자", "여자", "남성", "여성", "소년", "소녀", "아이", "아기", "노인", "어른",
+    # 군사/경비
+    "병사", "군사", "군인", "기사", "궁수", "경비", "경호원", "호위", "호위병",
+    "병졸", "전사", "용병", "자객",
+    # 직업/역할
+    "상인", "농부", "어부", "요리사", "의사", "간호사", "선생", "학생",
+    "점원", "종업원", "하인", "시종", "집사", "부하", "신하", "관리",
+    "관리인", "마법사", "사냥꾼", "도적", "해적", "암살자",
+    # 집단 지칭
+    "무리", "군중", "민중", "백성", "주민", "시민",
+})
+
 
 def _calc_event_stage(scene_idx: int, total: int, stage_range: list[str]) -> float:
     """씬의 사건 내 순서를 stage_range 사이에서 선형 보간한 float (0.0~6.0)."""
@@ -818,7 +833,7 @@ class SceneEventExtractService:
                     existing[k] = v
 
         all_names = sorted(
-            (n for n in char_scenes if n),
+            (n for n in char_scenes if n and n not in _COMMON_NOUNS),
             key=lambda n: len(char_scenes[n]),
             reverse=True,
         )
