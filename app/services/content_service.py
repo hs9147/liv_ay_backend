@@ -476,19 +476,33 @@ class ContentService:
             "updated_at": now,
         }
         # 이벤트 character_relations 조건에서 캐릭터 쌍 수집 → 초기 관계값 생성
+        # char_a=주체, char_b=대상 순서 의미 있음 → 알파벳 정렬 없이 (ca_id, cb_id) 그대로 사용
         _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
+        _name_to_id = {
+            (char.get("static") or {}).get("name", ""): char.get("character_id", "")
+            for char in characters
+            if char.get("character_id") and (char.get("static") or {}).get("name")
+        }
         _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
         for ev in events:
             for rel in (ev.get("triggers") or {}).get("character_relations", []):
-                ca, cb, dim = rel.get("char_a", ""), rel.get("char_b", ""), rel.get("relation", "")
-                if not (ca and cb and dim in _VALID_DIMS):
+                ca_name, cb_name, dim = rel.get("char_a", ""), rel.get("char_b", ""), rel.get("relation", "")
+                ca_id = _name_to_id.get(ca_name, ca_name)
+                cb_id = _name_to_id.get(cb_name, cb_name)
+                if not (ca_id and cb_id and dim in _VALID_DIMS):
                     continue
-                key = (min(ca, cb), max(ca, cb))
+                key = (ca_id, cb_id)
                 _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
                 if rel.get("min_value") is not None:
                     _pair_rels[key][dim] = max(0, min(100, int(rel["min_value"])))
+        _id_to_name = {v: k for k, v in _name_to_id.items()}
         character_relationships = [
-            {"char_a": a, "char_b": b, "subject_name": a, "target_name": b, **vals}
+            {
+                "char_a": a, "char_b": b,
+                "subject_name": _id_to_name.get(a, a),
+                "target_name": _id_to_name.get(b, b),
+                **vals,
+            }
             for (a, b), vals in _pair_rels.items()
         ]
 
