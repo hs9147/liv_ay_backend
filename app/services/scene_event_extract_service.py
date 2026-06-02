@@ -809,8 +809,8 @@ class SceneEventExtractService:
                     existing[k] = v
 
         all_names = sorted(
-            (n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n),
-            key=lambda n: len(char_scenes.get(n) or []),
+            (n for n in char_scenes if n),
+            key=lambda n: len(char_scenes[n]),
             reverse=True,
         )
 
