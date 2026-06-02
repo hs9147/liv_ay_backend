@@ -155,7 +155,6 @@ async def my_contents(
             "updated_at": d.get("updated_at"),
         })
 
-    items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     used = len(items)
     max_slots = limits["content_slots"]
     return {
@@ -181,17 +180,16 @@ async def save_draft_content(
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     try:
-        content_id = svc.save_draft_content(
+        content_id, characters, character_ids = svc.save_draft_content(
             current_user.uid,
             body,
             user_data=user_data,
         )
-        saved = svc.get_my_content(current_user.uid, content_id)
         return {
             "content_id": content_id,
             "status": "draft",
-            "characters": saved.get("characters", []),
-            "character_ids": saved.get("character_ids", []),
+            "characters": characters,
+            "character_ids": character_ids,
             "message": "임시저장되었습니다.",
         }
     except ValueError as e:

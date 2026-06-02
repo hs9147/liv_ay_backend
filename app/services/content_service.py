@@ -614,6 +614,7 @@ class ContentService:
         pub_data = {}
         priv_data = {}
 
+        priv_exists = False
         if content_id:
             pub_ref = self._pub_ref(content_id)
             pub = pub_ref.get()
@@ -622,7 +623,9 @@ class ContentService:
             pub_data = pub.to_dict()
             if pub_data.get("is_hidden"):
                 raise ValueError("Content is hidden")
-            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            priv_snap = self._priv_ref(content_id).get()
+            priv_data = priv_snap.to_dict() or {}
+            priv_exists = priv_snap.exists
         else:
             limits = _get_tier_limits(user_data or {})
             self._enforce_content_slot_limit(author_uid, limits["content_slots"])
@@ -705,9 +708,8 @@ class ContentService:
         }
 
         priv_ref = self._priv_ref(content_id)
-        existing_priv = priv_ref.get()
-        if existing_priv.exists:
-            private_payload["created_at"] = existing_priv.to_dict().get("created_at", now)
+        if priv_exists:
+            private_payload["created_at"] = priv_data.get("created_at", now)
             batch.update(priv_ref, private_payload)
         else:
             private_payload["created_at"] = now
@@ -715,7 +717,7 @@ class ContentService:
         batch.commit()
 
         logger.info(f"Draft content saved: {content_id} by {author_uid}")
-        return content_id
+        return content_id, characters_with_ids, char_ids
 
     # ── 조회 ───────────────────────────────────────────
     def get_content_list(
