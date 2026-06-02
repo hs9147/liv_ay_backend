@@ -49,10 +49,17 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
 - characters: 씬에 등장하거나 언급되는 인물 이름 목록. 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
+- character_static: 씬에서 확인된 인물별 고정 정보. 명시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+  - gender: "male" | "female" | "unknown"
+  - age: 정수 (연령대만 언급된 경우 생략)
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+  - voice_tone: 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
+  - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [string], "character_titles": {string: [string]}}"""
+{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -110,25 +117,6 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 추가 필드:
 - compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
 
-CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보와 첫 등장 상태를 추출하는 AI입니다.
-
-주어진 씬 원문(최대 3개)에서 해당 캐릭터의 정보만 추출합니다.
-
-규칙:
-- 명시된 정보만 기재한다. 추론하지 않는다.
-- 텍스트에 없으면 빈 문자열 또는 null.
-- gender: "male" | "female" | "unknown"
-- age: 정수 또는 null (연령대만 언급된 경우 null)
-- age_group: "불명" | "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-- voice_tone: 캐릭터 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (불명확하면 null)
-- initial_outfit: 첫 등장 씬의 의상/복장 (명시된 경우만, 없으면 null)
-- initial_hair: 첫 등장 씬의 헤어스타일 (명시된 경우만, 없으면 null)
-- initial_region: 첫 등장 씬의 지역 (명시된 경우만, 없으면 null)
-- initial_place: 첫 등장 씬의 장소 (명시된 경우만, 없으면 null)
-
-반드시 JSON만 반환합니다.
-JSON Schema:
-{"gender": string, "age": number|null, "age_group": string|null, "voice_tone": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "initial_outfit": string|null, "initial_hair": string|null, "initial_region": string|null, "initial_place": string|null}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -395,7 +383,7 @@ class SceneEventExtractService:
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, context)
+        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized)
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
         events = sorted(events, key=lambda e: e.priority)[:max_events]
@@ -455,6 +443,7 @@ class SceneEventExtractService:
                 "summary": str(data.get("summary") or scene["text"][:100]),
                 "characters": [str(c) for c in data.get("characters") or []],
                 "character_titles": data.get("character_titles") or {},
+                "character_static": data.get("character_static") or {},
             })
         return results
 
@@ -682,7 +671,6 @@ class SceneEventExtractService:
         self,
         events_raw: list[dict],
         scenes: list[dict],
-        context: str = "",
     ) -> tuple[list, list, dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
@@ -799,13 +787,28 @@ class SceneEventExtractService:
                 world_state=e.get("world_state") or {},
             ))
 
-        # 캐릭터 고정정보 병렬 추출
+        # 씬별 character_static 취합 (호칭 정규화 적용, 먼저 들어온 값 우선)
+        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
+        _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
+        char_static_map: dict[str, dict] = {}
+        for scene in scenes:
+            for raw_name, static_data in (scene.get("character_static") or {}).items():
+                if not isinstance(static_data, dict) or not static_data:
+                    continue
+                canonical = title_to_canonical.get(raw_name, raw_name)
+                if canonical in all_titles:
+                    continue
+                existing = char_static_map.setdefault(canonical, {})
+                for k, v in static_data.items():
+                    if not v or existing.get(k):
+                        continue
+                    if k == "voice_tone" and v not in _VALID_VOICE_TONES:
+                        continue
+                    if k == "age_group" and v not in _VALID_AGE_GROUPS:
+                        continue
+                    existing[k] = v
+
         all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
-        static_infos = await asyncio.gather(*[
-            self._extract_char_static(name, char_scenes.get(name) or [], context)
-            for name in all_names
-        ])
-        char_static_map = dict(zip(all_names, static_infos))
 
         # secret/hidden/forbidden을 2차 추출에서 static으로 병합 (기존 값이 비어있을 때만 채움)
         for name in all_names:
@@ -834,36 +837,6 @@ class SceneEventExtractService:
             ))
 
         return events, characters, scene_canonical_map
-
-    async def _extract_char_static(
-        self,
-        name: str,
-        scenes: list[dict],
-        context: str,
-    ) -> dict:
-        """캐릭터 등장 씬 원문(최대 3개)으로 고정정보 추출."""
-        if not scenes:
-            return {}
-        texts = []
-        for s in scenes[:3]:
-            off, sz = s.get("offset", 0), s.get("size", 0)
-            texts.append(context[off: off + sz] if sz > 0 else s.get("text", ""))
-        combined = "\n\n---\n\n".join(t[:500] for t in texts if t)
-        if not combined:
-            return {}
-        user = f"캐릭터명: {name}\n\n씬 원문:\n{combined}"
-        try:
-            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=768)
-            d = _parse_json(raw)
-            age = d.get("age")
-            try:
-                d["age"] = int(age) if age is not None else None
-            except (ValueError, TypeError):
-                d["age"] = None
-            return d
-        except Exception as e:
-            logger.warning(f"Char static extraction failed for {name}: {e}")
-            return {}
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 
