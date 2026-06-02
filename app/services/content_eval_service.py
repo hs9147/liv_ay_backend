@@ -1,55 +1,49 @@
 """
 콘텐츠 흥행 기대치 평가 서비스
 - Vertex AI Gemini로 4개 항목 채점 (각 25점, 총 100점)
-- 독창성 / 먺입도 / 캐릭터 매력 / 상호작용성
+- 독창성 / 몰입도 / 캐릭터 매력 / 상호작용성
 """
-import json
 import logging
 import re
+import json
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-EVAL_PROMPT_TEMPLATE = """
-당신은 비주얼 노벨 게임 콘텐츠를 심사하는 전문 편집자입니다.
-아래 콘텐츠를 읽고 4개 항목을 각각 0~25점으로 채점하세요.
+EVAL_PROMPT_TEMPLATE = """당신은 비주얼 노벨 게임 콘텐츠를 심사하는 전문 편집자입니다.
+아래 구조화된 콘텐츠 정보를 바탕으로 4개 항목을 각각 0~25점으로 채점하세요.
 
-[콘텐츠 정보]
-{content_info}
+[등장인물]
+{characters_info}
+
+[인물관계]
+{relationships_info}
+
+[사건 목록]
+{events_info}
 
 [채점 기준]
-1. 독창성(25점): 흔한 클리셰를 벗어난 참신한 설정인가?
-2. 먺입도(25점): 도입부가 독자의 궁금증을 유발하는가?
-3. 캐릭터 매력(25점): 등장인물의 외모/성격 설정이 입체적인가?
-4. 상호작용성(25점): 유저의 선택이나 입력이 개입할 여지가 충분한가?
+1. 독창성(25점): 흔한 클리셰를 벗어난 참신한 설정과 사건 구성인가?
+2. 몰입도(25점): 사건 전개와 캐릭터 배경이 독자의 궁금증을 유발하는가?
+3. 캐릭터 매력(25점): 등장인물의 외모·성격·배경·인물관계가 입체적인가?
+4. 상호작용성(25점): 사건 구성이 유저의 선택과 개입 여지를 충분히 제공하는가?
 
-반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트는 포함하지 마세요:
-{{
-  "originality": <0-25>,
-  "immersion": <0-25>,
-  "character_appeal": <0-25>,
-  "interactivity": <0-25>,
-  "reason": "<간략한 평가 이유 1~2줄>"
-}}
-"""
+반드시 아래 JSON 형식으로만 응답하세요:
+{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "reason": "<평가 이유 1~2줄>"}}"""
 
 
 class ContentEvalService:
 
-    async def evaluate(self, context: str, characters: list) -> dict:
-        """
-        Vertex AI Gemini로 흥행 기대치 채점
-        반환: {originality, immersion, character_appeal, interactivity, total, reason}
-        """
-        content_info = self._build_content_info(context, characters)
-        prompt = EVAL_PROMPT_TEMPLATE.format(content_info=content_info)
+    async def evaluate(self, characters: list, relationships: list, events: list) -> dict:
+        """Vertex AI Gemini로 흥행 기대치 채점."""
+        content_info = self._build_content_info(characters, relationships, events)
+        prompt = EVAL_PROMPT_TEMPLATE.format(**content_info)
 
         try:
             raw = await self._call_vertex_ai(prompt)
             scores = self._parse_scores(raw)
         except Exception as e:
             logger.error(f"Eval AI call failed: {e}")
-            # 평가 실패 시 0점 반환 (재평가 유도)
             return {
                 "originality": 0, "immersion": 0,
                 "character_appeal": 0, "interactivity": 0,
@@ -62,34 +56,54 @@ class ContentEvalService:
         )
         return scores
 
-    def _build_content_info(self, context: str, characters: list) -> str:
-        """평가용 콘텐츠 요약 텍스트 생성"""
+    def _build_content_info(self, characters: list, relationships: list, events: list) -> dict:
         char_lines = []
         for char in characters:
-            static = char.get("static") or {}
-            dynamic = char.get("dynamic") or char.get("internal", {})
-            appearance = static.get("appearance") or dynamic.get("appearance", "")
-            joy = dynamic.get("joy", 50)
-            mood = dynamic.get("mood") or f"희={joy}"
-            char_lines.append(
-                f"- {static.get('name', '?')} ({static.get('gender', '?')}, {static.get('age', '?')}세): "
-                f"{appearance} / {mood}"
-            )
+            s = char.get("static") or {}
+            b = char.get("behavioral") or {}
+            parts = [
+                f"{s.get('name', '?')} ({s.get('gender', '?')}, {s.get('age_group') or s.get('age', '?')})",
+            ]
+            for field in ("personality", "job", "appearance", "face", "atmosphere", "speech_style", "talent"):
+                val = s.get(field, "")
+                if val:
+                    parts.append(f"  {field}: {val}")
+            for field in ("background", "values", "desires", "restrictions", "abilities", "trauma"):
+                val = b.get(field, "")
+                if val:
+                    parts.append(f"  {field}: {val}")
+            if s.get("secret"):
+                parts.append(f"  secret: {s['secret']}")
+            char_lines.append("\n".join(parts))
 
-        return f"""세계관:\n{context[:2000]}\n\n등장인물:\n""" + "\n".join(char_lines)
+        rel_lines = []
+        for r in relationships:
+            a = r.get("subject_name") or r.get("char_a", "?")
+            b_name = r.get("target_name") or r.get("char_b", "?")
+            dims = [f"{k}={r[k]}" for k in ("affection", "hostility", "trust", "fear") if r.get(k)]
+            rel_lines.append(f"{a} → {b_name}: {', '.join(dims) or '중립'}")
+
+        event_lines = []
+        for ev in events:
+            name = ev.get("name", "")
+            summary = ev.get("summary", "")
+            priority_label = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}.get(ev.get("priority", 1), "메인")
+            event_lines.append(f"[{priority_label}] {name}: {summary}")
+
+        return {
+            "characters_info": "\n\n".join(char_lines) or "(없음)",
+            "relationships_info": "\n".join(rel_lines) or "(없음)",
+            "events_info": "\n".join(event_lines) or "(없음)",
+        }
 
     async def _call_vertex_ai(self, prompt: str) -> str:
-        """Vertex AI Gemini 호출 (ADC 인증)"""
         try:
             import vertexai
             from vertexai.generative_models import GenerativeModel
             from app.core.config import get_settings
 
             settings = get_settings()
-            vertexai.init(
-                project=settings.gcp_project_id,
-                location=settings.vertex_ai_location,
-            )
+            vertexai.init(project=settings.gcp_project_id, location=settings.vertex_ai_location)
             model = GenerativeModel(settings.vertex_ai_model)
             response = model.generate_content(prompt)
             return response.text
@@ -99,19 +113,16 @@ class ContentEvalService:
             return self._mock_response()
 
     def _parse_scores(self, raw: str) -> dict:
-        """AI 응답에서 JSON 파싱"""
-        # JSON 블록 추출 (```json ... ``` 형식도 처리)
         raw = raw.strip()
         json_match = re.search(r'\{.*\}', raw, re.DOTALL)
         if not json_match:
             raise ValueError(f"No JSON found in response: {raw[:200]}")
-
         data = json.loads(json_match.group())
 
-        def clamp(val: Optional[int], max_val: int = 25) -> int:
+        def clamp(val: Optional[int]) -> int:
             if val is None:
                 return 0
-            return max(0, min(int(val), max_val))
+            return max(0, min(int(val), 25))
 
         return {
             "originality":      clamp(data.get("originality")),
@@ -122,5 +133,4 @@ class ContentEvalService:
         }
 
     def _mock_response(self) -> str:
-        """개발 환경용 Mock 응답"""
         return '{"originality": 20, "immersion": 18, "character_appeal": 22, "interactivity": 19, "reason": "Mock 평가"}'
