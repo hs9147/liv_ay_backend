@@ -447,6 +447,7 @@ class GameService:
                 events=priv_data.get("events", []),
                 title_to_canonical=title_to_canonical,
                 estimated_change=selected_estimated_change,
+                actor_id=uid,
                 char_id_to_name=char_id_to_name,
             )
 

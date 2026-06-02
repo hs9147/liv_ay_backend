@@ -606,7 +606,7 @@ class ContentService:
         author_uid: str,
         req: ContentDraftRequest,
         user_data: Optional[dict] = None,
-    ) -> str:
+    ) -> tuple[str, list, list]:
         """미완성 콘텐츠를 contents_public/private에 draft 상태로 저장."""
         now = _now()
         content_id = req.content_id
