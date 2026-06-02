@@ -94,8 +94,6 @@ USER_PROMPT_TEMPLATE = """
         "name": "인물 이름",
         "gender": "male|female|unknown",
         "age": null,
-        "height": null,
-        "weight": null,
         "race": "human",
         "personality": "성격",
         "job": "직업/역할",

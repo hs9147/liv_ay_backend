@@ -211,6 +211,21 @@ class GameService:
             game_language=game_language,
         )
 
+        # 최초 세션: 모든 캐릭터의 goals/plans/tasks 초기 생성
+        layer2_init = session_doc["layer2_state"]
+        intro_events = priv_data.get("events", [])
+        if intro_events:
+            intro = intro_events[0]
+            await self._update_char_goals(
+                char_states=layer2_init.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=intro.get("name", ""),
+                curr_stage=1,
+            )
+            self._session_ref(session_id).update({
+                "layer2_state.char_states": layer2_init.get("char_states", {}),
+            })
+
         self._increment_play_stats(uid, content_id, is_new_session=True)
 
         thumbnail_url = pub_data.get("thumbnail_url")
@@ -460,6 +475,11 @@ class GameService:
             if stage_advances:
                 events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
                 history_so_far = layer2.get("choices_history", [])
+                # stage 변경 시 씬 등장 캐릭터 goals/plans/tasks 갱신 대상 수집
+                scene_char_names = [
+                    c.get("name") or (c.get("static") or {}).get("name", "")
+                    for c in scene.get("characters_on_scene", [])
+                ] or list(layer2.get("char_states", {}).keys())
                 for event_id, prev_stage, curr_stage in stage_advances:
                     event_name = events_info.get(event_id, {}).get("name", event_id)
                     summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
@@ -473,6 +493,14 @@ class GameService:
                             stage_summary=ev_state.get("stage_summary", ""),
                         )
                         ev_state["similarity"] = similarity
+                    # stage 변경: 등장 캐릭터 goals/plans/tasks 갱신
+                    await self._update_char_goals(
+                        char_states=layer2.get("char_states", {}),
+                        characters=priv_data.get("characters", []),
+                        event_name=event_name,
+                        curr_stage=curr_stage,
+                        target_names=[n for n in scene_char_names if n],
+                    )
 
             effective_type = "custom" if _resolved.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, uid, effective_type)
@@ -734,6 +762,59 @@ class GameService:
         except Exception as e:
             logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
         return 0.0
+
+    async def _update_char_goals(
+        self,
+        char_states: dict,
+        characters: list[dict],
+        event_name: str,
+        curr_stage: int,
+        target_names: list[str] | None = None,
+    ) -> None:
+        """등장 캐릭터의 goals/plans/tasks를 현재 사건 단계 기준으로 AI 생성."""
+        import json, re
+        from app.services.story_manager import STAGE_NAMES
+        stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+        char_map = {(c.get("static") or {}).get("name", ""): c for c in characters}
+        names = target_names if target_names else list(char_states.keys())
+
+        async def _gen_one(name: str) -> None:
+            char = char_map.get(name)
+            if not char:
+                return
+            b = char.get("behavioral") or {}
+            s = char.get("static") or {}
+            user = json.dumps({
+                "name": name,
+                "background": b.get("background", ""),
+                "values": b.get("values", ""),
+                "desires": b.get("desires", ""),
+                "restrictions": b.get("restrictions", ""),
+                "event": event_name,
+                "stage": stage_label,
+            }, ensure_ascii=False)
+            system = (
+                "주어진 캐릭터 정보와 현재 사건 단계를 기반으로, "
+                "이 캐릭터가 지금 이 순간 가지는 목적·계획·할일을 각각 50자 이내 한국어로 작성하라. "
+                "goals: 지금 가장 원하는 것, plans: 그것을 위해 세운 방법, tasks: 당장 해야 할 구체적 행동. "
+                '반드시 JSON만 반환: {"goals": "...", "plans": "...", "tasks": "..."}'
+            )
+            try:
+                raw = await self.ai_service.generate_summary(
+                    f"[SYSTEM]\n{system}\n\n[USER]\n{user}"
+                )
+                match = re.search(r'\{.*\}', raw, re.DOTALL)
+                if match:
+                    data = json.loads(match.group())
+                    state = char_states.setdefault(name, {})
+                    state["goals"] = str(data.get("goals", ""))[:100]
+                    state["plans"] = str(data.get("plans", ""))[:100]
+                    state["tasks"] = str(data.get("tasks", ""))[:100]
+            except Exception as e:
+                logger.warning(f"char goals update failed for {name}: {e}")
+
+        import asyncio
+        await asyncio.gather(*[_gen_one(n) for n in names if n])
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
         if not audio_settings:

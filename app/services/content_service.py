@@ -407,7 +407,7 @@ class ContentService:
                     "gender": s.get("gender") or "unknown",
                     "age": s.get("age"),
                     "age_group": s.get("age_group"),
-                    "voice_tone": s.get("voice_tone"),
+                    "voice_profile": {"tone": s["voice_tone"], "pitch": 0.0, "speed": 1.0} if s.get("voice_tone") else None,
                     "personality": s.get("personality", ""),
                     "job": s.get("job", ""),
                     "appearance": s.get("appearance", ""),

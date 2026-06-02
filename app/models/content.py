@@ -195,8 +195,6 @@ class CharacterStatic(BaseModel):
     titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
     age: Optional[int] = None
-    height: Optional[int] = None
-    weight: Optional[int] = None
     base_image_url: Optional[str] = None
     race: str = "human"
     personality: str = ""
