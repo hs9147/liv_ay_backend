@@ -86,6 +86,65 @@ async def extract_content_structure(
         )
 
 
+# ── 검색/작가 트렌딩 ────────────────────────────
+
+@router.get("/search/trending")
+async def trending_queries(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 검색어 목록. meta/trending_queries 문서의 queries 배열 반환."""
+    db = get_db()
+    doc = db.collection("meta").document("trending_queries").get()
+    queries: list[str] = []
+    if doc.exists:
+        queries = (doc.to_dict() or {}).get("queries", [])
+    return {"queries": queries[:size]}
+
+
+@router.get("/authors/trending")
+async def trending_authors(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 작가 목록. 콘텐츠 플레이 수 합산 기준."""
+    db = get_db()
+    docs = (
+        db.collection("contents_public")
+        .where("is_published", "==", True)
+        .order_by("play_count", direction="DESCENDING")
+        .limit(size * 3)
+        .get()
+    )
+
+    seen: set[str] = set()
+    author_play: dict[str, int] = {}
+    for doc in docs:
+        d = doc.to_dict() or {}
+        author_uid = d.get("author_uid", "")
+        if author_uid and author_uid not in seen:
+            seen.add(author_uid)
+            author_play[author_uid] = d.get("play_count", 0)
+        elif author_uid in author_play:
+            author_play[author_uid] += d.get("play_count", 0)
+
+    top_uids = sorted(author_play, key=lambda u: author_play[u], reverse=True)[:size]
+
+    authors = []
+    for uid in top_uids:
+        user_doc = db.collection("users").document(uid).get()
+        if user_doc.exists:
+            u = user_doc.to_dict() or {}
+            authors.append({
+                "uid": uid,
+                "nickname": u.get("nickname", ""),
+                "avatar_url": u.get("avatar_url"),
+                "total_play_count": author_play[uid],
+            })
+
+    return {"authors": authors}
+
+
 # ── 목록 ────────────────────────────────────
 
 @router.get("/list")
