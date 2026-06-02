@@ -39,8 +39,6 @@
 | `is_protagonist` | `boolean` | 주인공 여부 |
 | `static` | `object` | 고정정보 (아래 참조) |
 | `behavioral` | `object` | 행동정보 (아래 참조) |
-| `initial_state` | `object` | 첫 등장 상태 (아래 참조) |
-| `relationships` | `object` | 관계 상태 (게임 세션용, 초기값 `{}`) |
 
 ### `static`
 
@@ -80,16 +78,7 @@
 | `abilities` | `string` | 능력/스킬 |
 | `trauma` | `string` | 트라우마 |
 
-> `goals` / `plans` / `tasks` 는 게임 세션 시작 시 AI가 동적 생성하며 여기엔 포함되지 않습니다.
-
-### `initial_state`
-
-| 필드 | 타입 | 설명 |
-|---|---|---|
-| `outfit` | `string` | 첫 등장 의상 |
-| `hair` | `string` | 첫 등장 헤어스타일 |
-| `region` | `string` | 첫 등장 지역 |
-| `place` | `string` | 첫 등장 장소 |
+> `goals` / `plans` / `tasks` 는 게임 세션 동적 데이터로 여기엔 포함되지 않습니다.
 
 ---
 

@@ -282,6 +282,8 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection.value if hasattr(req.character_selection, 'value') else req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "scenes": req.scenes,
             "created_at": existing_priv_data.get("created_at", now),
             "updated_at": now,
@@ -763,6 +765,8 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "updated_at": now,
         }
 
@@ -930,7 +934,15 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        return {**pub_data, **priv_data, "status": status, "context": context}
+        _DYNAMIC_BEHAVIORAL = {"goals", "plans", "tasks"}
+        characters = []
+        for c in priv_data.get("characters") or []:
+            behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k not in _DYNAMIC_BEHAVIORAL}
+            characters.append({
+                k: v for k, v in c.items()
+                if k not in {"initial_state", "relationships"}
+            } | {"behavioral": behavioral})
+        return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -1003,6 +1015,10 @@ class ContentService:
             )
         if req.character_selection_public is not None:
             priv_updates["character_selection_public"] = req.character_selection_public
+        if req.individual_activity_allowed is not None:
+            priv_updates["individual_activity_allowed"] = req.individual_activity_allowed
+        if req.temp_solo_allowed is not None:
+            priv_updates["temp_solo_allowed"] = req.temp_solo_allowed
 
         status = pub_data.get("status")
         has_changes = len(pub_updates) > 1 or len(priv_updates) > 1
