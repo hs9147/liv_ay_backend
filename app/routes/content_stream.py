@@ -100,13 +100,9 @@ async def extract_structure_stream(
             except Exception as ie:
                 logger.warning(f"Scene chunk indexing failed (non-fatal): {ie}")
 
-            # 프론트엔드가 사용하는 필드만 전송 (scenes/events 대용량 배열 제외)
             await progress_queue.put({
                 "type": "result",
                 "content_id": content_id,
-                "scene_count": result.get("scene_count", 0),
-                "event_count": result.get("event_count", 0),
-                "characters": result.get("characters", []),
             })
             success = True
 

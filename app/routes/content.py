@@ -8,7 +8,7 @@ from app.core.firebase import get_db
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
     ContentDetail, ContentUpdateRequest,
-    RatingRequest, ReportRequest, SceneStructureExtractResponse,
+    RatingRequest, ReportRequest,
 )
 from app.services.content_service import ContentService, _get_tier_limits, check_and_upgrade_creator_grade
 
@@ -21,12 +21,12 @@ def get_content_service() -> ContentService:
 
 # ── Context 구조 추출 ───────────────────────
 
-@router.post("/extract-structure", response_model=SceneStructureExtractResponse)
+@router.post("/extract-structure")
 async def extract_content_structure(
     body: ContentStructureExtractRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Context에서 캐릭터·사건을 AI로 추출."""
+    """Context에서 캐릭터·사건을 AI로 추출 후 저장. 결과는 콘텐츠 상세 조회로 확인."""
     db = get_db()
 
     from app.models.monitor import RequestType
@@ -37,7 +37,6 @@ async def extract_content_structure(
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
 
-    db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
     max_chars = min(body.max_characters, limits["max_characters"])
@@ -60,22 +59,23 @@ async def extract_content_structure(
         )
         success = True
 
-        if body.content_id:
-            svc = get_content_service()
-            try:
-                saved_id = svc.auto_save_extraction(
-                    uid=current_user.uid,
-                    title=body.title or "",
-                    synopsis=body.synopsis or "",
-                    context=body.context,
-                    extraction_result=result,
-                    content_id=body.content_id,
-                )
-                result["content_id"] = saved_id
-            except (ValueError, PermissionError) as e:
-                raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+        if not body.content_id:
+            raise HTTPException(status_code=400, detail="content_id is required")
 
-        return result
+        svc = get_content_service()
+        try:
+            saved_id = svc.auto_save_extraction(
+                uid=current_user.uid,
+                title=body.title or "",
+                synopsis=body.synopsis or "",
+                context=body.context,
+                extraction_result=result,
+                content_id=body.content_id,
+            )
+        except (ValueError, PermissionError) as e:
+            raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+
+        return {"content_id": saved_id}
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
     finally:
