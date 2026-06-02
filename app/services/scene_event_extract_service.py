@@ -120,6 +120,7 @@ CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 
 - gender: "male" | "female" | "unknown"
 - age: 정수 또는 null (연령대만 언급된 경우 null)
 - age_group: "불명" | "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+- voice_tone: 캐릭터 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (불명확하면 null)
 - initial_outfit: 첫 등장 씬의 의상/복장 (명시된 경우만, 없으면 null)
 - initial_hair: 첫 등장 씬의 헤어스타일 (명시된 경우만, 없으면 null)
 - initial_region: 첫 등장 씬의 지역 (명시된 경우만, 없으면 null)
@@ -127,7 +128,7 @@ CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "initial_outfit": string|null, "initial_hair": string|null, "initial_region": string|null, "initial_place": string|null}"""
+{"gender": string, "age": number|null, "age_group": string|null, "voice_tone": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "initial_outfit": string|null, "initial_hair": string|null, "initial_region": string|null, "initial_place": string|null}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 

@@ -245,6 +245,9 @@ class ContentStructureExtractService:
         characters: list[SceneExtractedCharacter] = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
+        char_age_groups = self._as_dict(data.get("character_age_groups"))
+        char_voice_tones = self._as_dict(data.get("character_voice_tones"))
+        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
 
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
@@ -261,7 +264,8 @@ class ContentStructureExtractService:
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
                     "gender": self._gender(static.get("gender")),
-                    "age_group": self._as_dict(static.get("character_age_groups")),
+                    "age_group": char_age_groups.get(name, "불명"),
+                    "voice_tone": char_voice_tones.get(name) if char_voice_tones.get(name) in _VALID_VOICE_TONES else None,
                     "personality": str(static.get("personality") or "")[:500],
                     "job": str(static.get("job") or "")[:200],
                     "appearance": str(static.get("appearance") or "")[:500],
