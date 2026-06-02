@@ -164,7 +164,8 @@ class GameService:
             "content_id": content_id,
             "slot": req.slot,
             "game_language": game_language,
-            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "scene_status": SceneStatus.PROCESSING.value,
+            "current_scene": {},
             "layer2_state": {
                 "choices_history": [],
                 "turn_count": 0,
@@ -172,9 +173,13 @@ class GameService:
                 "temp_char_cache": {},
                 "char_states": char_states,
                 "world_state": world_state,
-                "consecutive": {
-                    "last_type": None, "count": 0,
-                    "risk_modifier": 1.0, "change_modifier": 1.0,
+                "party_states": {
+                    uid: {
+                        "consecutive": {
+                            "last_type": None, "count": 0,
+                            "risk_modifier": 1.0, "change_modifier": 1.0,
+                        },
+                    },
                 },
             },
             "updated_at": now,
@@ -281,7 +286,7 @@ class GameService:
 
         session_ref.update({
             "lobby_status": "playing",
-            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "scene_status": SceneStatus.PROCESSING.value,
             "updated_at": _now(),
         })
 
@@ -331,6 +336,7 @@ class GameService:
             current_scene = session_data.get("current_scene") or {}
             return {
                 **current_scene,
+                "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
@@ -408,7 +414,7 @@ class GameService:
                 raise ValueError("Insufficient coin balance")
 
         session_ref.update({
-            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "scene_status": SceneStatus.PROCESSING.value,
             "updated_at": _now(),
         })
 
@@ -460,17 +466,17 @@ class GameService:
                     summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
                     ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
                     if summary:
-                        ev_state.setdefault("stage_summaries", []).append(summary)
+                        ev_state["stage_summary"] = summary
                     if curr_stage == 6:
                         similarity = await self._generate_event_similarity(
                             event_name=event_name,
                             event_description=events_info.get(event_id, {}).get("description", ""),
-                            stage_summaries=ev_state.get("stage_summaries", []),
+                            stage_summary=ev_state.get("stage_summary", ""),
                         )
                         ev_state["similarity"] = similarity
 
             effective_type = "custom" if _resolved.custom_text else selected_choice_type
-            self.story_manager.update_consecutive(layer2, effective_type)
+            self.story_manager.update_consecutive(layer2, uid, effective_type)
 
             turn = layer2.get("turn_count", 0) + 1
             history = layer2.get("choices_history", [])
@@ -491,9 +497,12 @@ class GameService:
                 "layer2_state.choices_history": history[-20:],
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
-                "layer2_state.consecutive": layer2.get("consecutive", {}),
+                f"layer2_state.party_states.{uid}.consecutive": (
+                    layer2.get("party_states", {}).get(uid, {}).get("consecutive", {})
+                ),
                 "current_scene.bgm_hint": bgm_hint,
                 "current_scene.sfx_hints": sfx_hints,
+                "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
             })
 
@@ -531,7 +540,7 @@ class GameService:
                 except Exception as re:
                     logger.error(f"Coin rollback failed: {re}")
             session_ref.update({
-                "current_scene": {"status": SceneStatus.ERROR.value},
+                "scene_status": SceneStatus.ERROR.value,
                 "updated_at": _now(),
             })
             raise
@@ -705,10 +714,10 @@ class GameService:
         self,
         event_name: str,
         event_description: str,
-        stage_summaries: list[str],
+        stage_summary: str,
     ) -> float:
         import json
-        summaries_text = "\n".join(f"- {s}" for s in stage_summaries) or "진행 내용 없음"
+        summaries_text = stage_summary or "진행 내용 없음"
         prompt = f"""사건 [{event_name}]이 종결되었습니다.
 원작 사건 설명: {event_description or '(설명 없음)'}
 실제 진행 내용 요약:
@@ -924,6 +933,10 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
+        if len(temp_cache) > 50:
+            temp_cache = dict(list(temp_cache.items())[-50:])
+            layer2_state["temp_char_cache"] = temp_cache
+
         saved_cache = layer2_state.get("temp_char_cache", {})
         if temp_cache != saved_cache:
             self._session_ref(session_id).update({
@@ -932,6 +945,7 @@ class GameService:
 
         self._session_ref(session_id).update({
             "current_scene": scene_data,
+            "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
 

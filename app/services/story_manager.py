@@ -223,7 +223,7 @@ class StoryManager:
         events_state = {
             e["event_id"]: {
                 "stage": 1.0 if e["event_id"] == intro_id else 0.0,
-                "stage_summaries": [],
+                "stage_summary": "",
                 "similarity": 0.0,
             }
             for e in events
@@ -295,8 +295,9 @@ class StoryManager:
 
     # ── 연속 선택 보정 ────────────────────────────
 
-    def update_consecutive(self, layer2: dict, choice_type: str | None) -> dict:
-        consecutive = layer2.get("consecutive", {
+    def update_consecutive(self, layer2: dict, uid: str, choice_type: str | None) -> dict:
+        party = layer2.setdefault("party_states", {}).setdefault(uid, {})
+        consecutive = party.get("consecutive", {
             "last_type": None, "count": 0,
             "risk_modifier": 1.0, "change_modifier": 1.0,
         })
@@ -324,7 +325,7 @@ class StoryManager:
                 "risk_modifier": 1.0, "change_modifier": 1.0,
             })
 
-        layer2["consecutive"] = consecutive
+        party["consecutive"] = consecutive
         return consecutive
 
     # ── 상태 변화 적용 ────────────────────────────
@@ -376,7 +377,11 @@ class StoryManager:
         })
 
         # ── 선택 강도 보정 ──────────────────────────────────────
-        change_modifier = layer2.get("consecutive", {}).get("change_modifier", 1.0)
+        _party_consecutive = (
+            layer2.get("party_states", {}).get(actor_id, {}).get("consecutive", {})
+            if actor_id else {}
+        )
+        change_modifier = _party_consecutive.get("change_modifier", 1.0)
         multiplier = (estimated_change / 100.0) * change_modifier
 
         # ── 캐릭터 상태 ────────────────────────────────────────
@@ -473,7 +478,7 @@ class StoryManager:
                 if event_id not in events_state:
                     events_state[event_id] = {
                         "stage": 0.0,
-                        "stage_summaries": [], "similarity": 0.0,
+                        "stage_summary": "", "similarity": 0.0,
                     }
                 ev = events_state[event_id]
                 prev_stage = int(ev.get("stage", 0.0))
