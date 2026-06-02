@@ -934,10 +934,14 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        characters = [
-            {k: v for k, v in c.items() if k != "initial_state"}
-            for c in priv_data.get("characters") or []
-        ]
+        _DYNAMIC_BEHAVIORAL = {"goals", "plans", "tasks"}
+        characters = []
+        for c in priv_data.get("characters") or []:
+            behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k not in _DYNAMIC_BEHAVIORAL}
+            characters.append({
+                k: v for k, v in c.items()
+                if k not in {"initial_state", "relationships"}
+            } | {"behavioral": behavioral})
         return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
