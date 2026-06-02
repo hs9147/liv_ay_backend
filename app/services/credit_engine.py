@@ -209,7 +209,7 @@ class CreditEngine:
     # ── 공개 API: 보상 (첫 계정만) ───────────────────────
 
     def grant_phone_verify_reward(self, uid: str) -> dict:
-        """전화번호 인증 50코인 — 기기/전화번호 첫 계정만"""
+        """전화번호 인증 5보석 — 기기/전화번호 첫 계정만"""
         user_ref = self._user_ref(uid)
         user_data = user_ref.get().to_dict() or {}
 
@@ -218,9 +218,10 @@ class CreditEngine:
         if user_data.get("reward_flags", {}).get("phone_verified"):
             raise ValueError("Phone verify reward already claimed")
 
-        result = self.apply_coin(
-            uid,
-            amount=REWARD_COINS[TransactionType.PHONE_VERIFY_REWARD],
+        result = self.apply_gem(
+            uid=uid,
+            amount=5,
+            rate=0,
             tx_type=TransactionType.PHONE_VERIFY_REWARD,
         )
         user_ref.update({"reward_flags.phone_verified": True})

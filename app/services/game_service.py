@@ -342,8 +342,8 @@ class GameService:
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
-                "bgm_hint": None,
-                "sfx_hints": [],
+                "bgm_hint": current_scene.get("bgm_hint"),
+                "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": [],
                 "debug": {"world_state": layer2.get("world_state", {})},
             }
@@ -499,6 +499,11 @@ class GameService:
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+
+            session_ref.update({
+                "current_scene.bgm_hint": bgm_hint,
+                "current_scene.sfx_hints": sfx_hints,
+            })
 
             debug_world = layer2.get("world_state", {})
             return {
@@ -760,26 +765,27 @@ class GameService:
         custom_text: str | None,
         audio_settings: dict | None = None,
     ) -> list[dict]:
-        hint_keys = []
-        for _, _, curr_stage in stage_advances:
-            if curr_stage == 6:
-                hint_keys.append("success")
-            elif curr_stage >= 3:
-                hint_keys.append("tension")
-        if not hint_keys:
-            hint_keys.append("select" if not custom_text else "click")
+        # priority: 종료(success) > 위기(tension) > 자유입력(click) > 기본 선택지(select)
+        has_success = any(curr_stage == 6 for _, _, curr_stage in stage_advances)
+        has_tension = any(curr_stage >= 3 for _, _, curr_stage in stage_advances)
 
+        if has_success:
+            key = "success"
+        elif has_tension:
+            key = "tension"
+        elif custom_text:
+            key = "click"
+        else:
+            key = "select"
+
+        entry: dict = {"hint": key}
         overrides = (audio_settings or {}).get("sfx_overrides", {})
-        result = []
-        for key in hint_keys:
-            entry: dict = {"hint": key}
-            override = overrides.get(key)
-            if override:
-                url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
-                if url:
-                    entry["url"] = url
-            result.append(entry)
-        return result
+        override = overrides.get(key)
+        if override:
+            url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
+            if url:
+                entry["url"] = url
+        return [entry]
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}

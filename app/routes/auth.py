@@ -127,8 +127,8 @@ async def phone_verify(
         try:
             result = credit.grant_phone_verify_reward(current_user.uid)
             return {
-                "message": "전화번호 인증 완료. 50코인이 지급되었습니다.",
-                "coin_balance": result["balance_after"],
+                "message": "전화번호 인증 완료. 5보석이 지급되었습니다.",
+                "gem_balance": result["balance_after"],
                 "reward_granted": True,
             }
         except ValueError:
