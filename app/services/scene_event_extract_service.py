@@ -877,13 +877,18 @@ class SceneEventExtractService:
             event_scene_ids[eid] = e.scene_ids if hasattr(e, "scene_ids") else e.get("scene_ids", [])
             event_stage_range[eid] = e.stage_range if hasattr(e, "stage_range") else e.get("stage_range", [])
 
+        event_scene_idx: dict[str, dict[str, int]] = {
+            eid: {sid: i for i, sid in enumerate(sids)}
+            for eid, sids in event_scene_ids.items()
+        }
+
         result = []
         for s in scenes:
             sid = s["scene_id"]
             eid = scene_event_map.get(sid, "")
             stage_labels = event_stage_map.get(eid, {}).get(sid, [])
             scene_ids_in_event = event_scene_ids.get(eid, [])
-            scene_idx = scene_ids_in_event.index(sid) if sid in scene_ids_in_event else 0
+            scene_idx = event_scene_idx.get(eid, {}).get(sid, 0)
             event_stage = _calc_event_stage(
                 scene_idx, len(scene_ids_in_event), event_stage_range.get(eid, [])
             )
