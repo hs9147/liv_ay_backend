@@ -394,22 +394,14 @@ class GameService:
 
         choice_text = _resolved.custom_text if is_custom else choice_text
 
-        if is_custom:
+        if is_custom or _resolved.choice_id is not None:
+            coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
+            tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
             try:
                 coin_tx = self.credit.apply_coin(
-                    uid=uid, amount=-CUSTOM_TEXT_COIN_COST,
-                    tx_type=TransactionType.CUSTOM_TEXT, content_id=content_id,
+                    uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
                 )
-                coin_spent = CUSTOM_TEXT_COIN_COST
-            except ValueError:
-                raise ValueError("Insufficient coin balance")
-        elif _resolved.choice_id is not None:
-            try:
-                coin_tx = self.credit.apply_coin(
-                    uid=uid, amount=-TEXT_COIN_COST,
-                    tx_type=TransactionType.TEXT, content_id=content_id,
-                )
-                coin_spent = TEXT_COIN_COST
+                coin_spent = coin_amount
             except ValueError:
                 raise ValueError("Insufficient coin balance")
 

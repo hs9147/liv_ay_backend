@@ -60,6 +60,29 @@ PHYSICAL_KEYS = ("체력", "피로", "부상")     # 0:나쁨 ~ 100:좋음
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
+_STAT_DEFAULTS = {
+    "emotion": {k: 50 for k in EMOTION_KEYS},
+    "mental": {"평온": 50, "이성": 100, "의지": 100},
+    "physical": {"체력": 100, "피로": 100, "부상": 100},
+}
+_STAT_KEYS = {
+    "emotion": EMOTION_KEYS,
+    "mental": MENTAL_KEYS,
+    "physical": PHYSICAL_KEYS,
+}
+
+
+def _apply_stat_delta(changes: dict, state: dict, delta_key: str, stat_group: str, multiplier: float) -> None:
+    delta = changes.get(delta_key, {})
+    if not delta:
+        return
+    defaults = _STAT_DEFAULTS[stat_group]
+    current = state.get(stat_group, dict(defaults))
+    for key in _STAT_KEYS[stat_group]:
+        if key in delta:
+            current[key] = max(0, min(100, current.get(key, defaults.get(key, 50)) + round(delta[key] * multiplier)))
+    state[stat_group] = current
+
 # 감정 stat 영문 별칭 → char_states emotion dict 키
 _EMOTION_STAT_MAP = {
     "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
@@ -395,29 +418,9 @@ class StoryManager:
                 }
             state = char_states[name]
 
-            emotion_delta = changes.get("emotion_delta", {})
-            if emotion_delta:
-                emotion = state.get("emotion", {k: 50 for k in EMOTION_KEYS})
-                for key in EMOTION_KEYS:
-                    if key in emotion_delta:
-                        emotion[key] = max(0, min(100, emotion.get(key, 50) + round(emotion_delta[key] * multiplier)))
-                state["emotion"] = emotion
-
-            mental_delta = changes.get("mental_delta", {})
-            if mental_delta:
-                mental = state.get("mental", {"평온": 50, "이성": 100, "의지": 100})
-                for key in MENTAL_KEYS:
-                    if key in mental_delta:
-                        mental[key] = max(0, min(100, mental.get(key, 50) + round(mental_delta[key] * multiplier)))
-                state["mental"] = mental
-
-            physical_delta = changes.get("physical_delta", {})
-            if physical_delta:
-                physical = state.get("physical", {"체력": 100, "피로": 100, "부상": 100})
-                for key in PHYSICAL_KEYS:
-                    if key in physical_delta:
-                        physical[key] = max(0, min(100, physical.get(key, 100) + round(physical_delta[key] * multiplier)))
-                state["physical"] = physical
+            _apply_stat_delta(changes, state, "emotion_delta", "emotion", multiplier)
+            _apply_stat_delta(changes, state, "mental_delta", "mental", multiplier)
+            _apply_stat_delta(changes, state, "physical_delta", "physical", multiplier)
 
             location = changes.get("location", {})
             if location:
