@@ -70,6 +70,7 @@ async def register(
         device_id=body.device_id,
         signup_ip=signup_ip,
         sign_in_provider=current_user.sign_in_provider,
+        device_locale=body.device_locale,
     )
     credits = profile.get("credits", {}) or {}
     return {
@@ -175,10 +176,7 @@ async def exchange_gem_to_coin(
     credit = get_credit_engine()
     try:
         result = credit.gem_to_coin(current_user.uid, gem_amount)
-        return {
-            "message": f"{gem_amount}보석을 {gem_amount * 50}코인으로 교환했습니다.",
-            "coin_balance": result["balance_after"],
-        }
+        return {"coin_balance": result["coin_balance"], "gem_balance": result["gem_balance"]}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

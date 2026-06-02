@@ -149,6 +149,7 @@ async def trending_authors(
 
 @router.get("/list")
 async def list_contents(
+    background_tasks: BackgroundTasks,
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=50),
     featured: bool = Query(default=False),
@@ -168,6 +169,9 @@ async def list_contents(
             raise HTTPException(status_code=403, detail="Adult verification required")
         include_adult = True
 
+    if q and q.strip():
+        background_tasks.add_task(_record_search_query, q.strip().lower(), get_db())
+
     return svc.get_content_list(
         page=page,
         size=size,
@@ -176,6 +180,19 @@ async def list_contents(
         include_adult=include_adult,
         search_q=q,
     )
+
+
+def _record_search_query(query: str, db) -> None:
+    """검색어 카운트 증가 + 상위 100개를 trending_queries에 반영."""
+    from google.cloud.firestore import Increment
+    counts_ref = db.collection("meta").document("search_counts")
+    counts_ref.set({query: Increment(1)}, merge=True)
+
+    counts_doc = counts_ref.get()
+    if counts_doc.exists:
+        counts = counts_doc.to_dict() or {}
+        top = sorted(counts, key=lambda k: counts[k], reverse=True)[:100]
+        db.collection("meta").document("trending_queries").set({"queries": top})
 
 
 # ── 내 콘텐츠 목록 ───────────────────────────
