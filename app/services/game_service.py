@@ -690,97 +690,95 @@ class GameService:
         events_info: dict,
         history_so_far: list[dict],
     ) -> None:
-        """stage 변경 후 공통 처리 — layer2 in-place 변경 (AI 1회 호출).
-        단일 프롬프트로 요약 + 유사도(stage=6) + 캐릭터 목표를 한 번에 생성.
+        """stage 변경 후 공통 처리 — layer2 in-place 변경.
+        사건별로: 요약(항상), 유사도(stage=6), 씬 캐릭터 목표를 각각 호출.
         """
-        import json, re, asyncio
-        from app.services.story_manager import STAGE_NAMES
+        import asyncio
 
         scene_char_names = [
             c.get("name") or (c.get("static") or {}).get("name", "")
             for c in scene.get("characters_on_scene", [])
         ] or list(layer2.get("char_states", {}).keys())
-        char_names = [n for n in scene_char_names if n]
-
-        char_map = {(c.get("static") or {}).get("name", ""): c for c in priv_data.get("characters", [])}
 
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
             event_info = events_info.get(event_id, {})
             event_name = event_info.get("name", event_id)
-            prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
-            curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-
-            history_text = "\n".join(
-                f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
-                for h in history_so_far[-5:]
-            )
-
-            chars_info = []
-            for name in char_names:
-                char = char_map.get(name)
-                if not char:
-                    continue
-                b = char.get("behavioral") or {}
-                chars_info.append({
-                    "name": name,
-                    "background": b.get("background", ""),
-                    "values": b.get("values", ""),
-                    "desires": b.get("desires", ""),
-                    "restrictions": b.get("restrictions", ""),
-                })
-
-            similarity_field = ', "similarity": <0-100 정수>' if curr_stage == 6 else ""
-            similarity_desc = (
-                f'\n- "similarity": 사건 원작 설명과 실제 진행 내용의 일치도 (0-100 정수). 원작 설명: {event_info.get("description", "(없음)")}'
-                if curr_stage == 6 else ""
-            )
-
-            char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
-            char_desc = (
-                "- characters: 각 캐릭터의 현 단계 목표(goals 50자), 방법(plans 50자), 할일(tasks 50자)\n"
-                "  goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동"
-            )
-
-            prompt = f"""비주얼 노벨 게임 진행 분석기입니다.
-사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.
-
-최근 진행:
-{history_text or "(없음)"}
-
-캐릭터 정보:
-{json.dumps(chars_info, ensure_ascii=False)}
-
-다음을 분석하여 JSON 하나로만 반환하세요:
-- "summary": 이번 단계의 핵심 요약 (500자 이내){similarity_desc}
-- "characters": 각 캐릭터의 현 단계 목표/방법/할일 (각 50자 이내)
-  {char_desc}
-
-반드시 JSON만 반환: {{"summary": "..."{similarity_field}, "characters": {{{char_schema}}}}}"""
-
             ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
-            char_states = layer2.get("char_states", {})
-            try:
-                raw = await self.ai_service.generate_summary(prompt)
-                match = re.search(r'\{.*\}', raw, re.DOTALL)
-                if not match:
-                    return
-                data = json.loads(match.group())
-                summary = str(data.get("summary", ""))[:500]
-                if summary:
-                    ev_state["stage_summary"] = summary
-                if curr_stage == 6:
-                    ev_state["similarity"] = max(0.0, min(100.0, float(data.get("similarity", 0))))
-                for name, goals_data in (data.get("characters") or {}).items():
-                    if not isinstance(goals_data, dict):
-                        continue
-                    state = char_states.setdefault(name, {})
-                    state["goals"] = str(goals_data.get("goals", ""))[:100]
-                    state["plans"] = str(goals_data.get("plans", ""))[:100]
-                    state["tasks"] = str(goals_data.get("tasks", ""))[:100]
-            except Exception as e:
-                logger.warning(f"Stage advance AI call failed for {event_name}: {e}")
+
+            summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+            if summary:
+                ev_state["stage_summary"] = summary
+
+            if curr_stage == 6:
+                ev_state["similarity"] = await self._generate_event_similarity(
+                    event_name=event_name,
+                    event_description=event_info.get("description", ""),
+                    stage_summary=ev_state.get("stage_summary", ""),
+                )
+
+            await self._update_char_goals(
+                char_states=layer2.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=event_name,
+                curr_stage=curr_stage,
+                target_names=[n for n in scene_char_names if n],
+            )
 
         await asyncio.gather(*[_advance_one(eid, ps, cs) for eid, ps, cs in stage_advances])
+
+    async def _generate_stage_summary(
+        self,
+        event_name: str,
+        prev_stage: int,
+        curr_stage: int,
+        history: list[dict],
+    ) -> str:
+        import json, re
+        from app.services.story_manager import STAGE_NAMES
+        prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
+        curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+        history_text = "\n".join(
+            f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            for h in history[-5:]
+        )
+        prompt = (
+            f"비주얼 노벨 게임의 장면 요약자입니다.\n"
+            f"사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.\n"
+            f"아래 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
+            f"최근 진행:\n{history_text or '(없음)'}\n\n"
+            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)"}}'
+        )
+        try:
+            raw = await self.ai_service.generate_summary(prompt)
+            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            if match:
+                return str(json.loads(match.group()).get("summary", ""))[:500]
+        except Exception as e:
+            logger.warning(f"Stage summary generation failed for {event_name}: {e}")
+        return ""
+
+    async def _generate_event_similarity(
+        self,
+        event_name: str,
+        event_description: str,
+        stage_summary: str,
+    ) -> float:
+        import json, re
+        prompt = (
+            f"사건 [{event_name}]이 종결되었습니다.\n"
+            f"원작 사건 설명: {event_description or '(설명 없음)'}\n"
+            f"실제 진행 내용 요약:\n{stage_summary or '진행 내용 없음'}\n\n"
+            f"원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.\n"
+            f'반드시 JSON만 반환: {{"similarity": 85}}'
+        )
+        try:
+            raw = await self.ai_service.generate_summary(prompt)
+            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            if match:
+                return max(0.0, min(100.0, float(json.loads(match.group()).get("similarity", 0))))
+        except Exception as e:
+            logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
+        return 0.0
 
 
     async def _update_char_goals(
