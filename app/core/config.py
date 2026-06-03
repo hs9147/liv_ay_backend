@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # Vertex AI Image Generation (Imagen)
     vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
-    base_url: str = Field(default="http://localhost:8000", env="BASE_URL")
+    base_path: str = Field(default="file://", env="BASE_PATH")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
     huggingface_endpoint: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT")
