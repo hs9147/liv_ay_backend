@@ -776,7 +776,7 @@ class ImageGenService:
         file_path = f"static/generated/{file_name}"
         with open(file_path, "wb") as f:
             f.write(img_bytes)
-        return f"{settings.base_path}/{file_name}"
+        return f"{settings.base_path}/{file_path}"
     
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(
