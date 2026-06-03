@@ -29,10 +29,16 @@ class Settings(BaseSettings):
     upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")
     upstash_redis_token: str | None = Field(default=None, env="UPSTASH_REDIS_TOKEN")
 
-    # Image Generation — provider routing
+    # Image Generation — provider routing (타입별 분리; 미설정 시 IMAGE_PROVIDER 공통값 사용)
     image_provider: str | None = Field(default=None, env="IMAGE_PROVIDER")
+    image_provider_character: str | None = Field(default=None, env="IMAGE_PROVIDER_CHARACTER")
+    image_provider_cover: str | None = Field(default=None, env="IMAGE_PROVIDER_COVER")
+    image_provider_scene: str | None = Field(default=None, env="IMAGE_PROVIDER_SCENE")
+
+    # Vertex AI Image Generation (Imagen)
+    vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
-    base_url: str = Field(default="http://localhost:8000", env="BASE_URL")
+    base_path: str = Field(default="file://", env="BASE_PATH")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
     huggingface_endpoint: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT")
@@ -57,6 +63,12 @@ class Settings(BaseSettings):
     sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
     replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
     fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
+
+    # Image Generation — style-specific models (SD WebUI checkpoint)
+    sdwebui_model_anime: str | None = Field(default=None, env="SDWEBUI_MODEL_ANIME")
+    sdwebui_model_webtoon: str | None = Field(default=None, env="SDWEBUI_MODEL_WEBTOON")
+    sdwebui_model_semi_realistic: str | None = Field(default=None, env="SDWEBUI_MODEL_SEMI_REALISTIC")
+    sdwebui_model_realistic: str | None = Field(default=None, env="SDWEBUI_MODEL_REALISTIC")
 
     # Video Generation — img2vid 모델 (이미지→비디오)
     video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
@@ -119,6 +131,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
+        extra = "ignore"
 
 
 @lru_cache()

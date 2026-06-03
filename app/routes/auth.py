@@ -17,10 +17,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class RegisterRequest(BaseModel):
     nickname: str
     device_id: Optional[str] = None
-
-
-class PhoneVerifyRequest(BaseModel):
-    phone_number: str
+    device_locale: Optional[str] = None
 
 
 class NicknameUpdateRequest(BaseModel):
@@ -33,6 +30,11 @@ class FCMTokenRequest(BaseModel):
 
 class NsfwFilterRequest(BaseModel):
     enabled: bool
+
+
+class LanguageUpdateRequest(BaseModel):
+    ui_language: Optional[str] = None
+    game_language: Optional[str] = None
 
 
 def get_user_service() -> UserService:
@@ -49,7 +51,8 @@ async def register(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    Firebase Auth 가입 후 Firestore 프로필 생성
+    Firebase Auth 가입 후 Firestore 프로필 생성 (멱등).
+    - Google/Apple 재로그인 시 기존 프로필 반환 (409 없음)
     - X-Forwarded-For (Cloud Run) 또는 client.host로 IP 추출
     - TrustScoreService로 어비징 신뢰 점수 산출
     - 가입은 항상 허용, 보상 자격만 점수에 따라 결정
@@ -60,17 +63,22 @@ async def register(
     )
 
     svc = get_user_service()
-    try:
-        profile = svc.create_user_profile(
-            uid=current_user.uid,
-            email=current_user.email,
-            nickname=body.nickname,
-            device_id=body.device_id,
-            signup_ip=signup_ip,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    return {"message": "회원가입 완료", "uid": profile["uid"]}
+    profile = svc.create_user_profile(
+        uid=current_user.uid,
+        email=current_user.email,
+        nickname=body.nickname,
+        device_id=body.device_id,
+        signup_ip=signup_ip,
+        sign_in_provider=current_user.sign_in_provider,
+        device_locale=body.device_locale,
+    )
+    credits = profile.get("credits", {}) or {}
+    return {
+        "uid": profile["uid"],
+        "nickname": profile.get("nickname", ""),
+        "coin": credits.get("coin", 0),
+        "gem": credits.get("gem", 0),
+    }
 
 
 @router.get("/me")
@@ -90,45 +98,39 @@ async def get_me(
 
 @router.post("/phone-verify")
 async def phone_verify(
-    body: PhoneVerifyRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    전화번호 인증 완료 처리
-    - 기기/전화번호 첫 계정이면 50코인 지급
-    - 중복 계정이면 인증만 처리, 코인 미지급
+    Firebase Phone Auth 완료 처리.
+    클라이언트가 Firebase SDK로 OTP 인증 후 전화번호를 계정에 연결(linkWithPhoneNumber)하고
+    토큰을 갱신(getIdToken(true))한 뒤 이 엔드포인트를 호출합니다.
+    전화번호는 Firebase 토큰 claim에서 추출하며, 별도 바디 불필요.
 
-    [에러 정책]
-    - 이미 인증된 본인 번호(동일 uid 재호출): 409 → 모호한 메시지
-    - 타 계정에서 사용 중인 번호: 의도적으로 구분하지 않음
-    - 어비징 방지: 실패/성공 모두 동일한 "인증할 수 없는 번호" 메시지
+    - 기기/전화번호 첫 계정이면 보석 5개 지급
+    - 중복 계정이면 인증만 처리, 보석 미지급
     """
+    if not current_user.phone_number:
+        raise HTTPException(status_code=400, detail="전화번호 정보가 없습니다.")
+
     svc = get_user_service()
     credit = get_credit_engine()
 
     try:
-        eligible = svc.register_phone(current_user.uid, body.phone_number)
+        eligible = svc.register_phone(current_user.uid, current_user.phone_number)
     except ValueError:
-        raise HTTPException(
-            status_code=409,
-            detail="인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요.",
-        )
+        raise HTTPException(status_code=409, detail="이미 사용 중인 전화번호입니다.")
 
     if eligible:
         try:
             result = credit.grant_phone_verify_reward(current_user.uid)
-            return {
-                "message": "전화번호 인증 완료. 50코인이 지급되었습니다.",
-                "coin_balance": result["balance_after"],
-                "reward_granted": True,
-            }
+            return {"reward_granted": True, "gem_balance": result["balance_after"]}
         except ValueError:
             pass
 
-    return {
-        "message": "전화번호 인증이 완료되었습니다.",
-        "reward_granted": False,
-    }
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    gem_balance = (user_data.get("credits") or {}).get("gem", 0)
+    return {"reward_granted": False, "gem_balance": gem_balance}
 
 
 @router.post("/daily-coin")
@@ -174,10 +176,7 @@ async def exchange_gem_to_coin(
     credit = get_credit_engine()
     try:
         result = credit.gem_to_coin(current_user.uid, gem_amount)
-        return {
-            "message": f"{gem_amount}보석을 {gem_amount * 50}코인으로 교환했습니다.",
-            "coin_balance": result["balance_after"],
-        }
+        return {"coin_balance": result["coin_balance"], "gem_balance": result["gem_balance"]}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -225,6 +224,27 @@ async def set_nsfw_filter(
         "updated_at": datetime.now(timezone.utc),
     })
     return {"message": "설정이 변경되었습니다.", "nsfw_enabled": body.enabled}
+
+
+@router.patch("/language")
+async def update_language(
+    body: LanguageUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """UI 언어 및 게임 내 언어 설정 (ko / en / ja / zh)"""
+    if body.ui_language is None and body.game_language is None:
+        raise HTTPException(status_code=400, detail="변경할 언어 설정이 없습니다.")
+    svc = get_user_service()
+    try:
+        svc.update_language(current_user.uid, body.ui_language, body.game_language)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    result: dict = {"message": "언어 설정이 변경되었습니다."}
+    if body.ui_language is not None:
+        result["ui_language"] = body.ui_language
+    if body.game_language is not None:
+        result["game_language"] = body.game_language
+    return result
 
 
 @router.post("/fcm-token")

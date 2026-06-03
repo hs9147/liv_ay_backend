@@ -94,8 +94,6 @@ USER_PROMPT_TEMPLATE = """
         "name": "인물 이름",
         "gender": "male|female|unknown",
         "age": null,
-        "height": null,
-        "weight": null,
         "race": "human",
         "personality": "성격",
         "job": "직업/역할",
@@ -168,11 +166,11 @@ class ContentStructureExtractService:
             max_events=max_events,
         )
 
-        raw = await self._call_vertex_ai(prompt)
+        raw = await self._call_ai_simple(prompt)
         data = self._parse_json(raw)
         return self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
 
-    async def _call_vertex_ai(self, prompt: str) -> str:
+    async def _call_ai_simple(self, prompt: str) -> str:
         try:
             import vertexai
             from vertexai.generative_models import GenerativeModel
@@ -201,13 +199,26 @@ class ContentStructureExtractService:
                     },
                 ),
             )
+
+            if response.candidates:
+                finish_reason = getattr(response.candidates[0], "finish_reason", None)
+                try:
+                    from vertexai.generative_models import FinishReason
+                    if finish_reason == FinishReason.MAX_TOKENS:
+                        logger.warning(
+                            f"AI output truncated (max_tokens=8192, "
+                            f"response_len={len(response.text)}): {response.text[:80]}..."
+                        )
+                except (ImportError, AttributeError):
+                    pass
+
             return response.text
         except ImportError:
-            logger.warning("vertexai not installed, using mock structure extraction")
-            return json.dumps(self._mock_extract(prompt), ensure_ascii=False)
+            logger.warning("vertexai not available")
+            return "{}"
         except Exception as e:
             logger.error(f"Vertex AI structure extraction call failed: {e}")
-            raise ContentStructureExtractionError("AI 구조 추출 호출에 실패했습니다.") from e
+            raise
 
     def _parse_json(self, raw: str) -> dict:
         raw = raw.strip()
@@ -232,6 +243,9 @@ class ContentStructureExtractService:
         characters: list[SceneExtractedCharacter] = []
         seen_names: set[str] = set()
         raw_characters = self._as_list(data.get("characters"))
+        char_age_groups = self._as_dict(data.get("character_age_groups"))
+        char_voice_tones = self._as_dict(data.get("character_voice_tones"))
+        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
 
         for item in raw_characters[:max_characters]:
             item = self._as_dict(item)
@@ -245,9 +259,11 @@ class ContentStructureExtractService:
             characters.append(SceneExtractedCharacter(
                 name=name,
                 titles=[],
+                is_protagonist=bool(item.get("is_protagonist")),
                 static={
                     "gender": self._gender(static.get("gender")),
-                    "age_group": self._as_dict(static.get("character_age_groups")),
+                    "age_group": char_age_groups.get(name, "불명"),
+                    "voice_tone": char_voice_tones.get(name) if char_voice_tones.get(name) in _VALID_VOICE_TONES else None,
                     "personality": str(static.get("personality") or "")[:500],
                     "job": str(static.get("job") or "")[:200],
                     "appearance": str(static.get("appearance") or "")[:500],
@@ -270,6 +286,9 @@ class ContentStructureExtractService:
                     "trauma": str(behavioral.get("trauma") or "")[:300],
                 },
             ))
+
+        if characters and not any(c.is_protagonist for c in characters):
+            characters[0].is_protagonist = True
 
         # ── 사건 ──────────────────────────────────────────────────
         events: list[SceneExtractedEvent] = []
@@ -326,12 +345,12 @@ class ContentStructureExtractService:
                     if str(loc.get("character_name") or "").strip()
                 ],
                 character_states=[
-                    {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._optional_int(s.get("min_value")), "max_value": self._optional_int(s.get("max_value"))}
+                    {"character_name": str(s.get("character_name") or "")[:40], "stat": str(s.get("stat") or ""), "min_value": self._clamp_optional_int(s.get("min_value"), 0, 100), "max_value": self._clamp_optional_int(s.get("max_value"), 0, 100)}
                     for s in self._as_list(t.get("character_states"))
                     if str(s.get("character_name") or "").strip()
                 ],
                 character_relations=[
-                    {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._optional_int(r.get("min_value")), "max_value": self._optional_int(r.get("max_value"))}
+                    {"char_a": str(r.get("char_a") or "")[:40], "char_b": str(r.get("char_b") or "")[:40], "relation": str(r.get("relation") or ""), "min_value": self._clamp_optional_int(r.get("min_value"), 0, 100), "max_value": self._clamp_optional_int(r.get("max_value"), 0, 100)}
                     for r in self._as_list(t.get("character_relations"))
                     if str(r.get("char_a") or "").strip()
                 ],
@@ -407,6 +426,12 @@ class ContentStructureExtractService:
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    def _clamp_optional_int(self, value: Any, lo: int, hi: int) -> int | None:
+        v = self._optional_int(value)
+        if v is None:
+            return None
+        return max(lo, min(hi, v))
 
     def _clamp_int(self, value: Any, lo: int, hi: int, default: int) -> int:
         try:

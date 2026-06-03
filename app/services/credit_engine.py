@@ -4,8 +4,10 @@
 - Firestore 트랜잭션으로 동시성 문제 방지
 - 출석 외 보상은 is_reward_eligible=True 계정에만 지급
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, date
 from typing import Optional
+
+_KST = timezone(timedelta(hours=9))
 import uuid
 import logging
 
@@ -44,7 +46,15 @@ def _now() -> datetime:
 
 
 def _today_str() -> str:
-    return _now().strftime("%Y-%m-%d")
+    return _now().astimezone(_KST).strftime("%Y-%m-%d")
+
+
+def _kst_midnight_passed(last: datetime) -> bool:
+    """last 이후 KST 자정이 지났으면 True."""
+    now_kst = _now().astimezone(_KST)
+    last_kst = last.astimezone(_KST)
+    today_midnight = now_kst.replace(hour=0, minute=0, second=0, microsecond=0)
+    return last_kst < today_midnight
 
 
 class CreditEngine:
@@ -65,7 +75,7 @@ class CreditEngine:
     # ── 공개 API: 출석 (모든 계정) ───────────────────────
 
     def grant_daily_coin(self, uid: str) -> dict:
-        """매일 50코인 (모든 계정, 24시간 1회, 유효기간 24시간)"""
+        """매일 50코인 (모든 계정, KST 자정 초기화, 유효기간 24시간)"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
         tx_ref = self._tx_ref()
@@ -82,7 +92,7 @@ class CreditEngine:
             data = snapshot.to_dict()
             last = data.get("daily_status", {}).get("last_daily_coin")
             if last and isinstance(last, datetime):
-                if (_now() - last) < timedelta(hours=24):
+                if not _kst_midnight_passed(last):
                     raise ValueError("Daily coin already claimed")
 
             current = data.get("credits", {}).get("coin", 0)
@@ -209,7 +219,7 @@ class CreditEngine:
     # ── 공개 API: 보상 (첫 계정만) ───────────────────────
 
     def grant_phone_verify_reward(self, uid: str) -> dict:
-        """전화번호 인증 50코인 — 기기/전화번호 첫 계정만"""
+        """전화번호 인증 5보석 — 기기/전화번호 첫 계정만"""
         user_ref = self._user_ref(uid)
         user_data = user_ref.get().to_dict() or {}
 
@@ -218,9 +228,10 @@ class CreditEngine:
         if user_data.get("reward_flags", {}).get("phone_verified"):
             raise ValueError("Phone verify reward already claimed")
 
-        result = self.apply_coin(
-            uid,
-            amount=REWARD_COINS[TransactionType.PHONE_VERIFY_REWARD],
+        result = self.apply_gem(
+            uid=uid,
+            amount=5,
+            rate=0,
             tx_type=TransactionType.PHONE_VERIFY_REWARD,
         )
         user_ref.update({"reward_flags.phone_verified": True})
@@ -322,7 +333,7 @@ class CreditEngine:
                 "created_at": now,
             }
             transaction.set(coin_tx_ref, coin_tx_data)
-            return coin_tx_data
+            return {"coin_balance": new_coin, "gem_balance": new_gem}
 
         return _apply_gem_to_coin(transaction)
 

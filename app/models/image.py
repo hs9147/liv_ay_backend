@@ -24,6 +24,9 @@ class ImageTarget(str, Enum):
     SCENE = "scene"
 
 
+MAX_CHAR_REFS = 3   # img2img 및 AI 프롬프트에 전달하는 최대 캐릭터 수
+
+
 # ── 화풍별 Animagine XL 프롬프트 수식어 ───────────────────
 STYLE_PROMPT_MAP = {
     ImageStyle.ANIME:          "masterpiece, best quality, anime style, vibrant colors",
@@ -52,14 +55,8 @@ STYLE_MODEL_MAP = {
 
 class ImageGenerateRequest(BaseModel):
     content_id: str
-    target: ImageTarget = ImageTarget.SCENE
-    character_id: Optional[str] = None       # target=character 시 필수
+    character_id: str
     style: ImageStyle = ImageStyle.ANIME
-    prompt_override: Optional[str] = Field(
-        default=None,
-        max_length=500,
-        description="사용자 직접 프롬프트 (없으면 캐릭터 정보로 자동 생성)",
-    )
 
 
 class ImageGenerateResponse(BaseModel):
@@ -67,7 +64,12 @@ class ImageGenerateResponse(BaseModel):
     gem_spent: int
     gem_balance: int
     style: ImageStyle
-    is_cached: bool = False   # CDN 캐시 히트 여부
+
+
+class CoverGenRequest(BaseModel):
+    content_id: str
+    character_ids: list[str] = []
+    style: ImageStyle = ImageStyle.ANIME
 
 
 class StyleInfo(BaseModel):

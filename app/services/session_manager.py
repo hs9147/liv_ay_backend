@@ -4,6 +4,7 @@ SessionManager — 싱글 플레이 행동 디스패처.
 멀티 세션은 /multi/ 라우트의 PartyService에서 처리한다.
 """
 import logging
+from typing import Optional
 
 from google.cloud.firestore import Client
 

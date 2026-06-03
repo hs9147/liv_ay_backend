@@ -60,6 +60,29 @@ PHYSICAL_KEYS = ("체력", "피로", "부상")     # 0:나쁨 ~ 100:좋음
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
+_STAT_DEFAULTS = {
+    "emotion": {k: 50 for k in EMOTION_KEYS},
+    "mental": {"평온": 50, "이성": 100, "의지": 100},
+    "physical": {"체력": 100, "피로": 100, "부상": 100},
+}
+_STAT_KEYS = {
+    "emotion": EMOTION_KEYS,
+    "mental": MENTAL_KEYS,
+    "physical": PHYSICAL_KEYS,
+}
+
+
+def _apply_stat_delta(changes: dict, state: dict, delta_key: str, stat_group: str, multiplier: float) -> None:
+    delta = changes.get(delta_key, {})
+    if not delta:
+        return
+    defaults = _STAT_DEFAULTS[stat_group]
+    current = state.get(stat_group, dict(defaults))
+    for key in _STAT_KEYS[stat_group]:
+        if key in delta:
+            current[key] = max(0, min(100, current.get(key, defaults.get(key, 50)) + round(delta[key] * multiplier)))
+    state[stat_group] = current
+
 # 감정 stat 영문 별칭 → char_states emotion dict 키
 _EMOTION_STAT_MAP = {
     "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
@@ -88,6 +111,7 @@ def _check_trigger_conditions(
     events_state: dict,
     char_states: dict,
     active_chars: set,
+    char_id_to_name: dict | None = None,
 ) -> bool:
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
@@ -112,12 +136,16 @@ def _check_trigger_conditions(
             return False
 
     _REL_EN_KO = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
+    _id_to_name = char_id_to_name or {}
     for cond in triggers.get("character_relations", []):
         char_a = cond.get("char_a", "")
         char_b = cond.get("char_b", "")
+        # character_id → name 변환 (char_states는 name 키)
+        name_a = _id_to_name.get(char_a, char_a)
+        name_b = _id_to_name.get(char_b, char_b)
         relation = cond.get("relation", "호의")
-        relation = _REL_EN_KO.get(relation, relation)  # 영어→한국어, 이미 한국어면 그대로
-        rel = char_states.get(char_a, {}).get("relationships", {}).get(char_b, {})
+        relation = _REL_EN_KO.get(relation, relation)
+        rel = char_states.get(name_a, {}).get("relationships", {}).get(name_b, {})
         actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
@@ -190,17 +218,22 @@ class StoryManager:
             }
 
         if character_relationships:
+            # character_id → name 매핑 (char_states는 name 키)
+            char_id_to_name = {
+                char.get("character_id", ""): (char.get("static") or {}).get("name") or char.get("character_id", "")
+                for char in characters
+                if char.get("character_id")
+            }
             for rel in character_relationships:
-                char_a = rel.get("char_a", "")
-                char_b = rel.get("char_b", "")
+                # char_a = 주체 ID, char_b = 대상 ID (순서 의미 있음)
+                name_a = char_id_to_name.get(rel.get("char_a", ""), rel.get("char_a", ""))
+                name_b = char_id_to_name.get(rel.get("char_b", ""), rel.get("char_b", ""))
                 affection = rel.get("affection", 0)
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
                 fear = rel.get("fear", 0)
-                if char_a in char_states and char_b in char_states[char_a]["relationships"]:
-                    char_states[char_a]["relationships"][char_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
-                if char_b in char_states and char_a in char_states[char_b]["relationships"]:
-                    char_states[char_b]["relationships"][char_a] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
+                if name_a in char_states and name_b in char_states[name_a]["relationships"]:
+                    char_states[name_a]["relationships"][name_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
 
         return char_states
 
@@ -213,7 +246,7 @@ class StoryManager:
         events_state = {
             e["event_id"]: {
                 "stage": 1.0 if e["event_id"] == intro_id else 0.0,
-                "stage_summaries": [],
+                "stage_summary": "",
                 "similarity": 0.0,
             }
             for e in events
@@ -241,6 +274,7 @@ class StoryManager:
         events: list[dict],
         world_state: dict,
         char_states: dict,
+        char_id_to_name: dict | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -272,7 +306,7 @@ class StoryManager:
                 continue
 
             triggers = event.get("triggers", {})
-            if not _check_trigger_conditions(triggers, events_state, char_states, active_chars):
+            if not _check_trigger_conditions(triggers, events_state, char_states, active_chars, char_id_to_name):
                 continue
             possible.append(eid)
 
@@ -284,8 +318,9 @@ class StoryManager:
 
     # ── 연속 선택 보정 ────────────────────────────
 
-    def update_consecutive(self, layer2: dict, choice_type: str | None) -> dict:
-        consecutive = layer2.get("consecutive", {
+    def update_consecutive(self, layer2: dict, uid: str, choice_type: str | None) -> dict:
+        party = layer2.setdefault("party_states", {}).setdefault(uid, {})
+        consecutive = party.get("consecutive", {
             "last_type": None, "count": 0,
             "risk_modifier": 1.0, "change_modifier": 1.0,
         })
@@ -313,7 +348,7 @@ class StoryManager:
                 "risk_modifier": 1.0, "change_modifier": 1.0,
             })
 
-        layer2["consecutive"] = consecutive
+        party["consecutive"] = consecutive
         return consecutive
 
     # ── 상태 변화 적용 ────────────────────────────
@@ -326,6 +361,7 @@ class StoryManager:
         title_to_canonical: dict | None = None,
         estimated_change: int = 10,
         actor_id: str | None = None,
+        char_id_to_name: dict | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -333,7 +369,13 @@ class StoryManager:
 
         state_changes 형식:
         {
-          "char_states": { "캐릭터이름": { "emotion_delta": {...}, "relationship_delta": {...}, ... } },
+          "char_states": {
+            "캐릭터이름": {
+              "emotion_delta": {...},
+              "relationship_delta": {...},
+              ...
+            }
+          },
           "event_updates": { "evt_001": { "stage_delta": 1 } },
           "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
           "current_place": "..."
@@ -364,7 +406,11 @@ class StoryManager:
         })
 
         # ── 선택 강도 보정 ──────────────────────────────────────
-        change_modifier = layer2.get("consecutive", {}).get("change_modifier", 1.0)
+        _party_consecutive = (
+            layer2.get("party_states", {}).get(actor_id, {}).get("consecutive", {})
+            if actor_id else {}
+        )
+        change_modifier = _party_consecutive.get("change_modifier", 1.0)
         multiplier = (estimated_change / 100.0) * change_modifier
 
         # ── 캐릭터 상태 ────────────────────────────────────────
@@ -378,29 +424,9 @@ class StoryManager:
                 }
             state = char_states[name]
 
-            emotion_delta = changes.get("emotion_delta", {})
-            if emotion_delta:
-                emotion = state.get("emotion", {k: 50 for k in EMOTION_KEYS})
-                for key in EMOTION_KEYS:
-                    if key in emotion_delta:
-                        emotion[key] = max(0, min(100, emotion.get(key, 50) + round(emotion_delta[key] * multiplier)))
-                state["emotion"] = emotion
-
-            mental_delta = changes.get("mental_delta", {})
-            if mental_delta:
-                mental = state.get("mental", {"평온": 50, "이성": 100, "의지": 100})
-                for key in MENTAL_KEYS:
-                    if key in mental_delta:
-                        mental[key] = max(0, min(100, mental.get(key, 50) + round(mental_delta[key] * multiplier)))
-                state["mental"] = mental
-
-            physical_delta = changes.get("physical_delta", {})
-            if physical_delta:
-                physical = state.get("physical", {"체력": 100, "피로": 100, "부상": 100})
-                for key in PHYSICAL_KEYS:
-                    if key in physical_delta:
-                        physical[key] = max(0, min(100, physical.get(key, 100) + round(physical_delta[key] * multiplier)))
-                state["physical"] = physical
+            _apply_stat_delta(changes, state, "emotion_delta", "emotion", multiplier)
+            _apply_stat_delta(changes, state, "mental_delta", "mental", multiplier)
+            _apply_stat_delta(changes, state, "physical_delta", "physical", multiplier)
 
             location = changes.get("location", {})
             if location:
@@ -461,7 +487,7 @@ class StoryManager:
                 if event_id not in events_state:
                     events_state[event_id] = {
                         "stage": 0.0,
-                        "stage_summaries": [], "similarity": 0.0,
+                        "stage_summary": "", "similarity": 0.0,
                     }
                 ev = events_state[event_id]
                 prev_stage = int(ev.get("stage", 0.0))
@@ -532,7 +558,7 @@ class StoryManager:
         site_changed = bool(state_changes.get("current_site"))
         if events is not None and (stage_advances or time_changed or site_changed):
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states
+                events, world_state, char_states, char_id_to_name
             )
 
         if _actor_state is not None:

@@ -27,6 +27,7 @@ MAX_SCENE = 1200
 
 _STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
 
+# 캐릭터 추출 결과에서 제외할 일반 명사
 
 def _calc_event_stage(scene_idx: int, total: int, stage_range: list[str]) -> float:
     """씬의 사건 내 순서를 stage_range 사이에서 선형 보간한 float (0.0~6.0)."""
@@ -47,12 +48,19 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 규칙:
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
-- characters: 씬에 등장하거나 언급되는 인물 이름 목록
-- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀")
+- characters: 씬에 등장하거나 언급되는 인물의 고유 이름(proper name)만 포함한다. 고유 이름이란 특정 인물을 식별하는 이름이다. 다음은 포함하지 않는다: ① 대명사 (그, 그녀, 나, 너, 저, 자기, 이분, 저분 등), ② 성별·연령 일반 지칭 (남자, 여자, 노인, 소년, 아이 등), ③ 역할·직함·직업만으로 지칭되는 불특정 인물 (병사, 상인, 경비, 기사, 하인, 마법사 등), ④ 집단 지칭 (무리, 군중, 백성, 주민 등). 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
+- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
+- character_static: 씬에서 확인된 인물별 고정 정보. 명시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+  - gender: "male" | "female" | "unknown"
+  - age: 정수 (연령대만 언급된 경우 생략)
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+  - voice_tone: 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
+  - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [string], "character_titles": {string: [string]}}"""
+{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -72,7 +80,7 @@ sameEventScore는 0.0~1.0 사이의 값이다.
 
 출력은 반드시 JSON만 반환한다.
 JSON Schema:
-{"sameEventScore": number, "sameEvent": boolean, "reasons": [string]}"""
+{"sameEventScore": number, "sameEvent": boolean}"""
 
 EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보를 구조화하는 분석가입니다.
 
@@ -110,24 +118,6 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 추가 필드:
 - compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
 
-CHAR_STATIC_SYSTEM = """당신은 소설/시나리오에서 특정 캐릭터의 고정 정보와 첫 등장 상태를 추출하는 AI입니다.
-
-주어진 씬 원문(최대 3개)에서 해당 캐릭터의 정보만 추출합니다.
-
-규칙:
-- 명시된 정보만 기재한다. 추론하지 않는다.
-- 텍스트에 없으면 빈 문자열 또는 null.
-- gender: "male" | "female" | "unknown"
-- age: 정수 또는 null (연령대만 언급된 경우 null)
-- age_group: "불명" | "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-- initial_outfit: 첫 등장 씬의 의상/복장 (명시된 경우만, 없으면 null)
-- initial_hair: 첫 등장 씬의 헤어스타일 (명시된 경우만, 없으면 null)
-- initial_region: 첫 등장 씬의 지역 (명시된 경우만, 없으면 null)
-- initial_place: 첫 등장 씬의 장소 (명시된 경우만, 없으면 null)
-
-반드시 JSON만 반환합니다.
-JSON Schema:
-{"gender": string, "age": number|null, "age_group": string|null, "personality": string, "job": string, "appearance": string, "face": string, "body_type": string, "skin_tone": string, "atmosphere": string, "speech_style": string, "talent": string, "initial_outfit": string|null, "initial_hair": string|null, "initial_region": string|null, "initial_place": string|null}"""
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -150,6 +140,15 @@ JSON Schema:
 
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
+
+def _clamp_opt(value, lo: int, hi: int) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return None
+
 
 def _truncate_at_sentence(text: str, max_chars: int) -> str:
     """max_chars 이내 마지막 문장 끝(. ? !)에서 절단."""
@@ -385,7 +384,7 @@ class SceneEventExtractService:
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, context)
+        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized)
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
         events = sorted(events, key=lambda e: e.priority)[:max_events]
@@ -422,8 +421,8 @@ class SceneEventExtractService:
             try:
                 raw = await _call_ai(
                     SCENE_SUMMARY_SYSTEM,
-                    scene["text"],
-                    max_tokens=512,
+                    _truncate_at_sentence(scene["text"], 3000),
+                    max_tokens=1024,
                 )
                 data = _parse_json(raw)
             except Exception as e:
@@ -445,6 +444,7 @@ class SceneEventExtractService:
                 "summary": str(data.get("summary") or scene["text"][:100]),
                 "characters": [str(c) for c in data.get("characters") or []],
                 "character_titles": data.get("character_titles") or {},
+                "character_static": data.get("character_static") or {},
             })
         return results
 
@@ -584,7 +584,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1024)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1536)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -620,8 +620,16 @@ class SceneEventExtractService:
             "required_characters": list(data.get("required_characters") or []),
             "forbidden_characters": list(data.get("forbidden_characters") or []),
             "character_locations": list(data.get("character_locations") or []),
-            "character_states": list(data.get("character_states") or []),
-            "character_relations": list(data.get("character_relations") or []),
+            "character_states": [
+                {**s, "min_value": _clamp_opt(s.get("min_value"), 0, 100), "max_value": _clamp_opt(s.get("max_value"), 0, 100)}
+                for s in (data.get("character_states") or [])
+                if isinstance(s, dict)
+            ],
+            "character_relations": [
+                {**r, "min_value": _clamp_opt(r.get("min_value"), 0, 100), "max_value": _clamp_opt(r.get("max_value"), 0, 100)}
+                for r in (data.get("character_relations") or [])
+                if isinstance(r, dict)
+            ],
             "character_actions": {},
             "world_state": {
                 "era": str(ws.get("era") or ""),
@@ -646,7 +654,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1024)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1536)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")
@@ -664,7 +672,6 @@ class SceneEventExtractService:
         self,
         events_raw: list[dict],
         scenes: list[dict],
-        context: str = "",
     ) -> tuple[list, list, dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
@@ -703,6 +710,15 @@ class SceneEventExtractService:
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
 
+        # full name 흡수: 짧은 이름이 긴 이름의 suffix이면 호칭으로 귀속
+        # (예: "민준" → "김민준", "지수" → "박지수")
+        raw_names = sorted([n for n in char_scenes if n], key=len, reverse=True)
+        for i, long_name in enumerate(raw_names):
+            for short_name in raw_names[i + 1:]:
+                if len(short_name) >= 2 and long_name.endswith(short_name):
+                    char_titles.setdefault(long_name, set()).add(short_name)
+                    break
+
         # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
         for name, titles in char_titles.items():
             seen = {s["scene_id"] for s in char_scenes.get(name, [])}
@@ -727,8 +743,12 @@ class SceneEventExtractService:
         for key, val in char_actions_map.items():
             canonical = title_to_canonical.get(key, key)
             existing = normalized_actions.get(canonical) or {}
-            # 실명으로 이미 등록된 값 우선, 호칭 값으로 빈 필드만 보완
-            normalized_actions[canonical] = {**val, **existing}
+            # 두 dict 병합: 어느 쪽이든 비어있지 않은 값을 우선 (실명 > 호칭)
+            merged = {**val}
+            for k, v in existing.items():
+                if v:
+                    merged[k] = v
+            normalized_actions[canonical] = merged
         char_actions_map = normalized_actions
 
         # scene_id → 정규화된 실명 목록 역인덱스
@@ -744,14 +764,18 @@ class SceneEventExtractService:
             dep = deps.get(eid) or {}
             focc_raw = e.get("first_occurrence_condition") or {}
             socc = SceneEventSecondCondition(
-                event_stages=dep.get("event_stages") or [],
+                event_stages=[
+                    {**s, "min_stage": _clamp_opt(s.get("min_stage"), 0, 6), "max_stage": _clamp_opt(s.get("max_stage"), 0, 6)}
+                    for s in (dep.get("event_stages") or [])
+                    if isinstance(s, dict)
+                ],
                 event_results=dep.get("event_results") or [],
             )
             events.append(SceneExtractedEvent(
                 event_id=eid,
                 name=e["name"],
                 summary=e["summary"],
-                priority=e.get("priority", 1),
+                priority=max(0, min(3, int(e.get("priority") or 1))),
                 scene_ids=e.get("scene_ids") or [],
                 scene_stages=e.get("scene_stages") or {},
                 stage_range=e.get("stage_range") or [],
@@ -773,20 +797,44 @@ class SceneEventExtractService:
                 world_state=e.get("world_state") or {},
             ))
 
-        # 캐릭터 고정정보 병렬 추출
-        all_names = [n for n in (set(char_scenes) | set(char_titles) | set(char_actions_map)) if n]
-        static_infos = await asyncio.gather(*[
-            self._extract_char_static(name, char_scenes.get(name) or [], context)
-            for name in all_names
-        ])
-        char_static_map = dict(zip(all_names, static_infos))
+        # 씬별 character_static 취합 (호칭 정규화 적용, 먼저 들어온 값 우선)
+        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
+        _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
+        char_static_map: dict[str, dict] = {}
+        for scene in scenes:
+            for raw_name, static_data in (scene.get("character_static") or {}).items():
+                if not isinstance(static_data, dict) or not static_data:
+                    continue
+                canonical = title_to_canonical.get(raw_name, raw_name)
+                if canonical in all_titles:
+                    continue
+                existing = char_static_map.setdefault(canonical, {})
+                for k, v in static_data.items():
+                    if not v or existing.get(k):
+                        continue
+                    if k == "voice_tone" and v not in _VALID_VOICE_TONES:
+                        continue
+                    if k == "age_group" and v not in _VALID_AGE_GROUPS:
+                        continue
+                    existing[k] = v
 
-        # secret/hidden/forbidden을 2차 추출에서 static으로 병합
+        all_names = sorted(
+            (n for n in char_scenes if n),
+            key=lambda n: len(char_scenes[n]),
+            reverse=True,
+        )
+
+        # secret/hidden/forbidden을 2차 추출에서 static으로 병합 (기존 값이 비어있을 때만 채움)
         for name in all_names:
             acts = char_actions_map.get(name) or {}
-            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS}
+            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS and v}
             if secrets:
-                char_static_map.setdefault(name, {}).update(secrets)
+                static = char_static_map.setdefault(name, {})
+                for k, v in secrets.items():
+                    if not static.get(k):
+                        static[k] = v
+
+        protagonist = max(all_names, key=lambda n: len(char_scenes.get(n) or []), default=None)
 
         characters: list[SceneExtractedCharacter] = []
         for name in all_names:
@@ -799,39 +847,10 @@ class SceneEventExtractService:
                     for k, v in (char_actions_map.get(name) or {}).items()
                     if k in _BEHAVIORAL_KEYS
                 },
+                is_protagonist=(name == protagonist),
             ))
 
         return events, characters, scene_canonical_map
-
-    async def _extract_char_static(
-        self,
-        name: str,
-        scenes: list[dict],
-        context: str,
-    ) -> dict:
-        """캐릭터 등장 씬 원문(최대 3개)으로 고정정보 추출."""
-        if not scenes:
-            return {}
-        texts = []
-        for s in scenes[:3]:
-            off, sz = s.get("offset", 0), s.get("size", 0)
-            texts.append(context[off: off + sz] if sz > 0 else s.get("text", ""))
-        combined = "\n\n---\n\n".join(t[:500] for t in texts if t)
-        if not combined:
-            return {}
-        user = f"캐릭터명: {name}\n\n씬 원문:\n{combined}"
-        try:
-            raw = await _call_ai(CHAR_STATIC_SYSTEM, user, max_tokens=768)
-            d = _parse_json(raw)
-            age = d.get("age")
-            try:
-                d["age"] = int(age) if age is not None else None
-            except (ValueError, TypeError):
-                d["age"] = None
-            return d
-        except Exception as e:
-            logger.warning(f"Char static extraction failed for {name}: {e}")
-            return {}
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 
@@ -853,13 +872,18 @@ class SceneEventExtractService:
             event_scene_ids[eid] = e.scene_ids if hasattr(e, "scene_ids") else e.get("scene_ids", [])
             event_stage_range[eid] = e.stage_range if hasattr(e, "stage_range") else e.get("stage_range", [])
 
+        event_scene_idx: dict[str, dict[str, int]] = {
+            eid: {sid: i for i, sid in enumerate(sids)}
+            for eid, sids in event_scene_ids.items()
+        }
+
         result = []
         for s in scenes:
             sid = s["scene_id"]
             eid = scene_event_map.get(sid, "")
             stage_labels = event_stage_map.get(eid, {}).get(sid, [])
             scene_ids_in_event = event_scene_ids.get(eid, [])
-            scene_idx = scene_ids_in_event.index(sid) if sid in scene_ids_in_event else 0
+            scene_idx = event_scene_idx.get(eid, {}).get(sid, 0)
             event_stage = _calc_event_stage(
                 scene_idx, len(scene_ids_in_event), event_stage_range.get(eid, [])
             )
@@ -869,6 +893,7 @@ class SceneEventExtractService:
                 summary=s["summary"],
                 characters=s.get("characters") or [],
                 canonical_characters=(scene_canonical_map or {}).get(sid, []),
+                character_titles=s.get("character_titles") or {},
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,

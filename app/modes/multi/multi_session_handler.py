@@ -6,11 +6,23 @@
 이 클래스는 SessionManager 인터페이스 호환성을 위해 유지되며
 실제로는 호출되지 않는다.
 """
+import logging
 import uuid
-from app.models.game import PlayerAction, GameSession
+from typing import Optional
+
+from google.cloud.firestore import Client, ArrayUnion
+
+from app.models.game import PlayerAction, GameSession, SessionType
+
+logger = logging.getLogger(__name__)
 
 
 class MultiSessionHandler:
+    def __init__(self, db: Client):
+        self.db = db
+
+    def _session_ref(self, session_id: str):
+        return self.db.collection("gameSessions").document(session_id)
 
     def can_accept_action(self, session: GameSession, uid: str) -> bool:
         raise ValueError(

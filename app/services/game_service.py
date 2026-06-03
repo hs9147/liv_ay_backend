@@ -18,6 +18,7 @@ from google.cloud.firestore import Client, Increment
 
 from app.models.game import (
     GameStartRequest, GameNextRequest,
+    JoinSessionRequest, MultiReadyRequest,
     HintRequest, EndGameRequest,
     GameScene, Layer2State, SceneStatus,
     GameSession, PlayerAction, SessionType,
@@ -95,11 +96,6 @@ class GameService:
                 seen.add(sid)
                 session_list.append(doc)
 
-        session_list.sort(
-            key=lambda d: d.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc),
-            reverse=True,
-        )
-
         if not session_list:
             return []
 
@@ -113,6 +109,7 @@ class GameService:
                 "content_id": d["content_id"],
                 "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
+                "is_my_content": d.get("is_my_content", False),
                 "updated_at": d.get("updated_at"),
             }
             for d in session_list
@@ -135,6 +132,7 @@ class GameService:
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
+        game_language = user_data.get("game_language", "ko")
         current_sessions = self.get_sessions(uid)
         if len(current_sessions) >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
@@ -150,16 +148,22 @@ class GameService:
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
+        player_nickname = user_data.get("nickname", "")
         session_doc = {
             "session_id": session_id,
             "uid": uid,
             "host_uid": uid,
             "players": [uid],
             "session_type": SessionType.SINGLE.value,
+            "lobby_status": "playing",
             "action_queue": [],
             "content_id": content_id,
             "slot": req.slot,
-            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "game_language": game_language,
+            "player_nickname": player_nickname,
+            "is_my_content": req.is_my_content,
+            "scene_status": SceneStatus.PROCESSING.value,
+            "current_scene": {},
             "layer2_state": {
                 "choices_history": [],
                 "turn_count": 0,
@@ -167,9 +171,13 @@ class GameService:
                 "temp_char_cache": {},
                 "char_states": char_states,
                 "world_state": world_state,
-                "consecutive": {
-                    "last_type": None, "count": 0,
-                    "risk_modifier": 1.0, "change_modifier": 1.0,
+                "party_states": {
+                    uid: {
+                        "consecutive": {
+                            "last_type": None, "count": 0,
+                            "risk_modifier": 1.0, "change_modifier": 1.0,
+                        },
+                    },
                 },
             },
             "updated_at": now,
@@ -185,16 +193,30 @@ class GameService:
             temp_cache=session_doc["layer2_state"]["temp_char_cache"],
             is_custom=True,
             choice_text=None,
+            game_language=game_language,
+            player_nickname=player_nickname,
         )
 
-        self._increment_play_stats(uid, content_id, is_new_session=True)
+        # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
+        layer2_init = session_doc["layer2_state"]
+        intro_events = priv_data.get("events", [])
+        if intro_events:
+            await self._update_char_goals(
+                char_states=layer2_init.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=intro_events[0].get("name", ""),
+                curr_stage=1,
+            )
 
+        # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
+        session_update: dict = {"layer2_state.char_states": layer2_init.get("char_states", {})}
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
-            self._session_ref(session_id).update({
-                "current_scene.background_image_url": thumbnail_url,
-            })
+            session_update["current_scene.background_image_url"] = thumbnail_url
             first_scene["background_image_url"] = thumbnail_url
+        self._session_ref(session_id).update(session_update)
+
+        self._increment_play_stats(uid, content_id, is_new_session=True)
 
         layer2_after = session_doc["layer2_state"]
         return {
@@ -208,6 +230,98 @@ class GameService:
             },
         }
 
+    # ── 멀티: 참여 ────────────────────────────────────────────
+    def join_game(self, uid: str, req: JoinSessionRequest) -> dict:
+        from google.cloud.firestore import ArrayUnion
+        session_ref = self._session_ref(req.session_id)
+        session_data = session_ref.get().to_dict()
+        if not session_data:
+            raise ValueError("Session not found")
+        if session_data.get("session_type") != SessionType.MULTI.value:
+            raise ValueError("싱글 세션에는 참여할 수 없습니다.")
+        if session_data.get("lobby_status") != "lobby":
+            raise ValueError("이미 시작된 세션에는 참여할 수 없습니다.")
+        if uid in session_data.get("players", []):
+            raise ValueError("이미 참여 중인 세션입니다.")
+        max_players = session_data.get("max_players", 1)
+        if len(session_data.get("players", [])) >= max_players:
+            raise ValueError(f"세션 정원({max_players}명)이 가득 찼습니다.")
+
+        session_ref.update({
+            "players": ArrayUnion([uid]),
+            f"layer2_state.party_states.{uid}": {
+                "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
+            },
+            "updated_at": _now(),
+        })
+
+        pub_data = self._content_pub_ref(session_data["content_id"]).get().to_dict() or {}
+        players_after = session_data.get("players", []) + [uid]
+        logger.info(f"Player joined multi session: uid={uid}, session={req.session_id}")
+        return {
+            "session_id": req.session_id,
+            "lobby_status": "lobby",
+            "host_uid": session_data.get("host_uid"),
+            "players": players_after,
+            "max_players": max_players,
+            "content_id": session_data["content_id"],
+            "content_title": pub_data.get("title", ""),
+            "conflict_resolution": session_data.get("conflict_resolution", "host"),
+        }
+
+    # ── 멀티: 게임 시작 (호스트) ───────────────────────────────
+    async def ready_game(self, uid: str, req: MultiReadyRequest) -> dict:
+        session_ref = self._session_ref(req.session_id)
+        session_data = session_ref.get().to_dict()
+        if not session_data:
+            raise ValueError("Session not found")
+        if session_data.get("host_uid") != uid:
+            raise PermissionError("호스트만 게임을 시작할 수 있습니다.")
+        if session_data.get("session_type") != SessionType.MULTI.value:
+            raise ValueError("멀티 세션이 아닙니다.")
+        if session_data.get("lobby_status") != "lobby":
+            raise ValueError("이미 시작된 세션입니다.")
+        players = session_data.get("players", [])
+        if len(players) < 2:
+            raise ValueError("게임 시작에 최소 2명이 필요합니다.")
+
+        content_id = session_data["content_id"]
+        pub_data, priv_data = self._load_content(content_id)
+
+        session_ref.update({
+            "lobby_status": "playing",
+            "scene_status": SceneStatus.PROCESSING.value,
+            "updated_at": _now(),
+        })
+
+        layer2_state = session_data.get("layer2_state", {})
+        first_scene = await self._generate_scene(
+            session_id=req.session_id,
+            content_id=content_id,
+            pub_data=pub_data,
+            priv_data=priv_data,
+            layer2_state=layer2_state,
+            temp_cache=layer2_state.get("temp_char_cache", {}),
+            is_custom=True,
+            choice_text=None,
+            game_language=session_data.get("game_language", "ko"),
+        )
+
+        self._increment_play_stats(uid, content_id, is_new_session=True)
+
+        thumbnail_url = pub_data.get("thumbnail_url")
+        if thumbnail_url:
+            first_scene["background_image_url"] = thumbnail_url
+
+        logger.info(f"Multi game started: session={req.session_id}, players={players}")
+        return {
+            "session_id": req.session_id,
+            "lobby_status": "playing",
+            "players": players,
+            "first_scene": first_scene,
+            "char_states": layer2_state.get("char_states", {}),
+        }
+
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
         session_ref = self._session_ref(req.session_id)
@@ -216,6 +330,8 @@ class GameService:
             raise ValueError("Session not found")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
             raise PermissionError("Not your session")
+        if session_data.get("lobby_status", "playing") == "lobby":
+            raise ValueError("게임이 아직 시작되지 않았습니다. 호스트가 /game/ready를 호출해야 합니다.")
         content_id = session_data["content_id"]
 
         # choice_id, custom_text 모두 없으면 AI 호출 없이 현재 장면 재반환
@@ -224,14 +340,15 @@ class GameService:
             current_scene = session_data.get("current_scene") or {}
             return {
                 **current_scene,
+                "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
-                "bgm_hint": None,
-                "sfx_hints": [],
+                "bgm_hint": current_scene.get("bgm_hint"),
+                "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": [],
                 "debug": {"world_state": layer2.get("world_state", {})},
             }
@@ -248,6 +365,14 @@ class GameService:
             "players": session_data.get("players") or [uid],
         })
         _resolved = self.session_manager.apply_action(_game_session, uid, _action)
+        if _resolved is None:
+            # 멀티: 행동이 큐에 저장됨, 다른 플레이어 대기 중
+            return {
+                "status": "waiting",
+                "message": "다른 플레이어의 제출을 기다리는 중입니다.",
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+            }
 
         pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
@@ -273,27 +398,19 @@ class GameService:
 
         choice_text = _resolved.custom_text if is_custom else choice_text
 
-        if is_custom:
+        if is_custom or _resolved.choice_id is not None:
+            coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
+            tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
             try:
                 coin_tx = self.credit.apply_coin(
-                    uid=uid, amount=-CUSTOM_TEXT_COIN_COST,
-                    tx_type=TransactionType.CUSTOM_TEXT, content_id=content_id,
+                    uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
                 )
-                coin_spent = CUSTOM_TEXT_COIN_COST
-            except ValueError:
-                raise ValueError("Insufficient coin balance")
-        elif _resolved.choice_id is not None:
-            try:
-                coin_tx = self.credit.apply_coin(
-                    uid=uid, amount=-TEXT_COIN_COST,
-                    tx_type=TransactionType.TEXT, content_id=content_id,
-                )
-                coin_spent = TEXT_COIN_COST
+                coin_spent = coin_amount
             except ValueError:
                 raise ValueError("Insufficient coin balance")
 
         session_ref.update({
-            "current_scene": {"status": SceneStatus.PROCESSING.value},
+            "scene_status": SceneStatus.PROCESSING.value,
             "updated_at": _now(),
         })
 
@@ -314,41 +431,43 @@ class GameService:
                 temp_cache=temp_cache,
                 is_custom=is_custom,
                 choice_text=choice_text,
+                game_language=session_data.get("game_language", "ko"),
+                player_nickname=session_data.get("player_nickname", ""),
             )
 
             state_changes = scene.pop("state_changes", {})
-            title_to_canonical = {
-                title: (char.get("static") or {}).get("name", "")
-                for char in priv_data.get("characters", [])
-                for title in ((char.get("static") or {}).get("titles") or [])
-                if (char.get("static") or {}).get("name")
-            }
+            title_to_canonical: dict[str, str] = {}
+            char_id_to_name: dict[str, str] = {}
+            for _c in priv_data.get("characters", []):
+                _s = _c.get("static") or {}
+                _name = _s.get("name", "")
+                _cid = _c.get("character_id", "")
+                if _cid:
+                    char_id_to_name[_cid] = _name or _cid
+                if _name:
+                    for _t in (_s.get("titles") or []):
+                        title_to_canonical[_t] = _name
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
                 title_to_canonical=title_to_canonical,
                 estimated_change=selected_estimated_change,
+                actor_id=uid,
+                char_id_to_name=char_id_to_name,
             )
 
             if stage_advances:
-                events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
-                history_so_far = layer2.get("choices_history", [])
-                for event_id, prev_stage, curr_stage in stage_advances:
-                    event_name = events_info.get(event_id, {}).get("name", event_id)
-                    summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
-                    ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
-                    if summary:
-                        ev_state.setdefault("stage_summaries", []).append(summary)
-                    if curr_stage == 6:
-                        similarity = await self._generate_event_similarity(
-                            event_name=event_name,
-                            event_description=events_info.get(event_id, {}).get("description", ""),
-                            stage_summaries=ev_state.get("stage_summaries", []),
-                        )
-                        ev_state["similarity"] = similarity
+                await self._process_stage_advances(
+                    layer2=layer2,
+                    scene=scene,
+                    priv_data=priv_data,
+                    stage_advances=stage_advances,
+                    events_info={e.get("event_id", ""): e for e in priv_data.get("events", [])},
+                    history_so_far=layer2.get("choices_history", []),
+                )
 
             effective_type = "custom" if _resolved.custom_text else selected_choice_type
-            self.story_manager.update_consecutive(layer2, effective_type)
+            self.story_manager.update_consecutive(layer2, uid, effective_type)
 
             turn = layer2.get("turn_count", 0) + 1
             history = layer2.get("choices_history", [])
@@ -359,25 +478,30 @@ class GameService:
                 "ai_understood": scene.get("ai_understood", ""),
             })
 
+            audio_settings = priv_data.get("audio_settings", {})
+            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
+            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
+            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+
             session_ref.update({
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history[-20:],
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
-                "layer2_state.consecutive": layer2.get("consecutive", {}),
+                f"layer2_state.party_states.{uid}.consecutive": (
+                    layer2.get("party_states", {}).get(uid, {}).get("consecutive", {})
+                ),
+                "current_scene.bgm_hint": bgm_hint,
+                "current_scene.sfx_hints": sfx_hints,
+                "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
             })
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
-            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn)
-            coin_balance = self._get_coin_balance(uid)
-
-            audio_settings = priv_data.get("audio_settings", {})
-            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
-            sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
-            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
+            coin_balance = coin_tx["balance_after"]
 
             debug_world = layer2.get("world_state", {})
             return {
@@ -407,7 +531,7 @@ class GameService:
                 except Exception as re:
                     logger.error(f"Coin rollback failed: {re}")
             session_ref.update({
-                "current_scene": {"status": SceneStatus.ERROR.value},
+                "scene_status": SceneStatus.ERROR.value,
                 "updated_at": _now(),
             })
             raise
@@ -432,7 +556,7 @@ class GameService:
             raise ValueError("Choice not found")
 
         try:
-            self.credit.apply_coin(
+            hint_coin_tx = self.credit.apply_coin(
                 uid=uid,
                 amount=-HINT_COIN_COST,
                 tx_type=TransactionType.HINT,
@@ -449,6 +573,7 @@ class GameService:
                 choice=target_choice,
                 layer2_state=layer2,
                 content_context=priv_data.get("context", ""),
+                game_language=session_data.get("game_language", "ko"),
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
         except Exception:
@@ -462,7 +587,7 @@ class GameService:
         return {
             "hint": hint_data.get("hint", ""),
             "coin_spent": HINT_COIN_COST,
-            "coin_balance": self._get_coin_balance(uid),
+            "coin_balance": hint_coin_tx["balance_after"],
         }
 
     # ── 게임 종료 ────────────────────────────────────────────
@@ -543,6 +668,51 @@ class GameService:
 
         return "\n".join(parts)
 
+    async def _process_stage_advances(
+        self,
+        layer2: dict,
+        scene: dict,
+        priv_data: dict,
+        stage_advances: list[tuple],
+        events_info: dict,
+        history_so_far: list[dict],
+    ) -> None:
+        """stage 변경 후 공통 처리 — layer2 in-place 변경.
+        사건별로: 요약(항상), 유사도(stage=6), 씬 캐릭터 목표를 각각 호출.
+        """
+        import asyncio
+
+        scene_char_names = [
+            c.get("name") or (c.get("static") or {}).get("name", "")
+            for c in scene.get("characters_on_scene", [])
+        ] or list(layer2.get("char_states", {}).keys())
+
+        async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
+            event_info = events_info.get(event_id, {})
+            event_name = event_info.get("name", event_id)
+            ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
+
+            summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+            if summary:
+                ev_state["stage_summary"] = summary
+
+            if curr_stage == 6:
+                ev_state["similarity"] = await self._generate_event_similarity(
+                    event_name=event_name,
+                    event_description=event_info.get("description", ""),
+                    stage_summary=ev_state.get("stage_summary", ""),
+                )
+
+            await self._update_char_goals(
+                char_states=layer2.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=event_name,
+                curr_stage=curr_stage,
+                target_names=[n for n in scene_char_names if n],
+            )
+
+        await asyncio.gather(*[_advance_one(eid, ps, cs) for eid, ps, cs in stage_advances])
+
     async def _generate_stage_summary(
         self,
         event_name: str,
@@ -550,28 +720,26 @@ class GameService:
         curr_stage: int,
         history: list[dict],
     ) -> str:
-        from app.services.story_manager import STAGE_NAMES
         import json, re
+        from app.services.story_manager import STAGE_NAMES
         prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
         curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
         history_text = "\n".join(
             f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
-        prompt = f"""비주얼 노벨 게임의 장면 요약자입니다.
-사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.
-아래 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.
-
-최근 진행:
-{history_text}
-
-반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)"}}"""
+        prompt = (
+            f"비주얼 노벨 게임의 장면 요약자입니다.\n"
+            f"사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.\n"
+            f"아래 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
+            f"최근 진행:\n{history_text or '(없음)'}\n\n"
+            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)"}}'
+        )
         try:
             raw = await self.ai_service.generate_summary(prompt)
             match = re.search(r'\{.*\}', raw, re.DOTALL)
             if match:
-                data = json.loads(match.group())
-                return str(data.get("summary", ""))[:500]
+                return str(json.loads(match.group()).get("summary", ""))[:500]
         except Exception as e:
             logger.warning(f"Stage summary generation failed for {event_name}: {e}")
         return ""
@@ -580,27 +748,82 @@ class GameService:
         self,
         event_name: str,
         event_description: str,
-        stage_summaries: list[str],
+        stage_summary: str,
     ) -> float:
-        import json
-        summaries_text = "\n".join(f"- {s}" for s in stage_summaries) or "진행 내용 없음"
-        prompt = f"""사건 [{event_name}]이 종결되었습니다.
-원작 사건 설명: {event_description or '(설명 없음)'}
-실제 진행 내용 요약:
-{summaries_text}
-
-원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.
-반드시 JSON만 반환: {{"similarity": 85}}"""
+        import json, re
+        prompt = (
+            f"사건 [{event_name}]이 종결되었습니다.\n"
+            f"원작 사건 설명: {event_description or '(설명 없음)'}\n"
+            f"실제 진행 내용 요약:\n{stage_summary or '진행 내용 없음'}\n\n"
+            f"원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.\n"
+            f'반드시 JSON만 반환: {{"similarity": 85}}'
+        )
         try:
             raw = await self.ai_service.generate_summary(prompt)
-            import re
             match = re.search(r'\{.*\}', raw, re.DOTALL)
             if match:
-                data = json.loads(match.group())
-                return max(0.0, min(100.0, float(data.get("similarity", 0))))
+                return max(0.0, min(100.0, float(json.loads(match.group()).get("similarity", 0))))
         except Exception as e:
             logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
         return 0.0
+
+
+    async def _update_char_goals(
+        self,
+        char_states: dict,
+        characters: list[dict],
+        event_name: str,
+        curr_stage: int,
+        target_names: list[str] | None = None,
+    ) -> None:
+        """전체 캐릭터의 goals/plans/tasks를 단일 AI 호출로 생성."""
+        import json, re
+        from app.services.story_manager import STAGE_NAMES
+
+        stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+        char_map = {(c.get("static") or {}).get("name", ""): c for c in characters}
+        names = [n for n in (target_names if target_names else list(char_states.keys())) if n]
+        if not names:
+            return
+
+        chars_info = []
+        for name in names:
+            char = char_map.get(name)
+            if not char:
+                continue
+            b = char.get("behavioral") or {}
+            chars_info.append({
+                "name": name,
+                "background": b.get("background", ""),
+                "values": b.get("values", ""),
+                "desires": b.get("desires", ""),
+                "restrictions": b.get("restrictions", ""),
+            })
+        if not chars_info:
+            return
+
+        char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
+        prompt = (
+            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법/할일을 작성하라.\n"
+            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내 한국어)\n\n"
+            f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
+            f'반드시 JSON만 반환: {{{char_schema}}}'
+        )
+        try:
+            raw = await self.ai_service.generate_summary(prompt)
+            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            if not match:
+                return
+            data = json.loads(match.group())
+            for name, goals_data in data.items():
+                if not isinstance(goals_data, dict):
+                    continue
+                state = char_states.setdefault(name, {})
+                state["goals"] = str(goals_data.get("goals", ""))[:100]
+                state["plans"] = str(goals_data.get("plans", ""))[:100]
+                state["tasks"] = str(goals_data.get("tasks", ""))[:100]
+        except Exception as e:
+            logger.warning(f"char goals update failed: {e}")
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
         if not audio_settings:
@@ -638,26 +861,27 @@ class GameService:
         custom_text: str | None,
         audio_settings: dict | None = None,
     ) -> list[dict]:
-        hint_keys = []
-        for _, _, curr_stage in stage_advances:
-            if curr_stage == 6:
-                hint_keys.append("success")
-            elif curr_stage >= 3:
-                hint_keys.append("tension")
-        if not hint_keys:
-            hint_keys.append("select" if not custom_text else "click")
+        # priority: 종료(success) > 위기(tension) > 자유입력(free_input) > 기본 선택지(select)
+        has_success = any(curr_stage == 6 for _, _, curr_stage in stage_advances)
+        has_tension = any(curr_stage >= 3 for _, _, curr_stage in stage_advances)
 
+        if has_success:
+            key = "success"
+        elif has_tension:
+            key = "tension"
+        elif custom_text:
+            key = "free_input"
+        else:
+            key = "select"
+
+        entry: dict = {"hint": key}
         overrides = (audio_settings or {}).get("sfx_overrides", {})
-        result = []
-        for key in hint_keys:
-            entry: dict = {"hint": key}
-            override = overrides.get(key)
-            if override:
-                url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
-                if url:
-                    entry["url"] = url
-            result.append(entry)
-        return result
+        override = overrides.get(key)
+        if override:
+            url = override.get("url") if isinstance(override, dict) else getattr(override, "url", None)
+            if url:
+                entry["url"] = url
+        return [entry]
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
@@ -717,6 +941,8 @@ class GameService:
         temp_cache: dict,
         is_custom: bool,
         choice_text: Optional[str],
+        game_language: str = "ko",
+        player_nickname: str = "",
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -779,6 +1005,8 @@ class GameService:
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=game_language,
+            player_nickname=player_nickname,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
@@ -796,6 +1024,10 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
+        if len(temp_cache) > 50:
+            temp_cache = dict(list(temp_cache.items())[-50:])
+            layer2_state["temp_char_cache"] = temp_cache
+
         saved_cache = layer2_state.get("temp_char_cache", {})
         if temp_cache != saved_cache:
             self._session_ref(session_id).update({
@@ -804,6 +1036,7 @@ class GameService:
 
         self._session_ref(session_id).update({
             "current_scene": scene_data,
+            "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
 
@@ -816,10 +1049,9 @@ class GameService:
         scene_data["state_changes"] = state_changes
         return scene_data
 
-    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int) -> bool:
+    def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
-            pub_doc = self.db.collection("contents_public").document(content_id).get()
-            if not pub_doc.exists or not (pub_doc.to_dict() or {}).get("ratings_enabled", False):
+            if not pub_data.get("ratings_enabled", False):
                 return False
             review_ref = (
                 self.db.collection("ratings")
@@ -829,8 +1061,6 @@ class GameService:
             )
             if review_ref.get().exists:
                 return False
-            session_data = self._session_ref(session_id).get().to_dict() or {}
-            layer2 = session_data.get("layer2_state", {})
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:
                 return False

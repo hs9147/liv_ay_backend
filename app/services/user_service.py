@@ -86,17 +86,21 @@ class UserService:
         nickname: str,
         device_id: Optional[str] = None,
         signup_ip: Optional[str] = None,
+        sign_in_provider: Optional[str] = None,
+        device_locale: Optional[str] = None,
     ) -> dict:
         """
         Firebase Auth 가입 후 Firestore 프로필 생성
         - TrustScoreService로 어비징 신뢰 점수 산출
-        - 점수 낙으면 is_reward_eligible=False 강제 (보상 차단)
+        - 점수 낮으면 is_reward_eligible=False 강제 (보상 차단)
         - 가입 자체는 항상 허용
+        - 프로필이 이미 존재하면 멱등 처리 (Google/Apple 재로그인 대응)
         """
         user_ref = self._user_ref(uid)
 
-        if user_ref.get().exists:
-            raise ValueError("User profile already exists")
+        existing = user_ref.get()
+        if existing.exists:
+            return existing.to_dict()
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService
@@ -108,12 +112,18 @@ class UserService:
         )
         initial_eligible = trust_result["is_reward_eligible"]
 
+        # device_locale → BCP-47 prefix → app language code (ko/en/ja/zh)
+        _LOCALE_MAP = {"ko": "ko", "ja": "ja", "zh": "zh"}
+        _locale_prefix = (device_locale or "").split("-")[0].split("_")[0].lower()
+        default_lang = _LOCALE_MAP.get(_locale_prefix, "en") if _locale_prefix else "ko"
+
         now = _now()
         profile = {
             "uid": uid,
             "email": email,
             "nickname": nickname,
             "device_id": device_id,
+            "sign_in_provider": sign_in_provider,
             "phone_number": None,
             "is_reward_eligible": initial_eligible,  # 신뢰 점수 기반 초기값
             "trust_score": trust_result["trust_score"],
@@ -142,6 +152,8 @@ class UserService:
             "is_adult_verified": False,
             "is_phone_verified": False,
             "nsfw_enabled": False,
+            "ui_language": default_lang,
+            "game_language": default_lang,
             "withdraw_requested_at": None,
             "is_withdrawn": False,
             "created_at": now,
@@ -151,6 +163,21 @@ class UserService:
         user_ref.set(profile)
         logger.info(f"User profile created: {uid}")
         return profile
+
+    def update_language(self, uid: str, ui_language: Optional[str], game_language: Optional[str]) -> None:
+        valid = {"ko", "en", "ja", "zh"}
+        update: dict = {}
+        if ui_language is not None:
+            if ui_language not in valid:
+                raise ValueError(f"Invalid ui_language: {ui_language}")
+            update["ui_language"] = ui_language
+        if game_language is not None:
+            if game_language not in valid:
+                raise ValueError(f"Invalid game_language: {game_language}")
+            update["game_language"] = game_language
+        if not update:
+            return
+        self._user_ref(uid).update(update)
 
     # ── 프로필 조회 ─────────────────────────────────────────
     def get_user_profile(self, uid: str) -> dict:
@@ -187,6 +214,8 @@ class UserService:
             "is_adult_verified": data.get("is_adult_verified", False),
             "is_phone_verified": data.get("is_phone_verified", False),
             "nsfw_enabled": data.get("nsfw_enabled", False),
+            "ui_language": data.get("ui_language", "ko"),
+            "game_language": data.get("game_language", "ko"),
             "is_reward_eligible": data.get("is_reward_eligible", False),
             "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
@@ -218,7 +247,8 @@ class UserService:
     # ── 전화번호 등록 + 보상 자격 확정 ─────────────────────
     def register_phone(self, uid: str, phone_number: str) -> bool:
         """
-        전화번호 인증 완료 후 저장
+        Firebase Phone Auth 완료 후 전화번호 저장.
+        phone_number는 Firebase 토큰에서 추출한 검증된 번호.
         - E.164 정규화 후 저장 (중복 가입 방지)
         - 반환값: 보상 지급 자격 여부 (True면 보상 지급 진행)
         """

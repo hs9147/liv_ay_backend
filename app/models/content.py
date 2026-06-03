@@ -109,6 +109,12 @@ class GameMode(str, Enum):
     ASYNC = "async"  # 비동기식/실시간: 제출 순서대로 즉시 처리
 
 
+class ConflictResolution(str, Enum):
+    HOST = "host"          # 호스트 결정: 호스트 제출 시 즉시 진행
+    MAJORITY = "majority"  # 다수결: 전원 제출 후 최다 득표 선택 (동점 시 호스트 우선)
+    FIRST = "first"        # 선착순: 첫 번째 제출이 즉시 확정
+
+
 class TimeoutChange(str, Enum):
     NONE = "none"          # 없음: 턴 초과 시 변화 없음
     MINOR = "minor"        # 경미: 소폭 상태 변화
@@ -189,8 +195,6 @@ class CharacterStatic(BaseModel):
     titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
     age: Optional[int] = None
-    height: Optional[int] = None
-    weight: Optional[int] = None
     base_image_url: Optional[str] = None
     race: str = "human"
     personality: str = ""
@@ -235,28 +239,14 @@ class Character(BaseModel):
 # ── 인물관계 ──────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
-    char_a: str = ""
-    char_b: str = ""
-    subject_id: str = ""
-    subject_name: str = ""
-    target_id: str = ""
-    target_name: str = ""
-    affection: int = Field(default=0, ge=0, le=100)    # 호의 (0-100)
-    hostility: int = Field(default=0, ge=0, le=100)    # 악의 (0-100)
-    trust: int = Field(default=0, ge=0, le=100)        # 신뢰 (0-100)
-    fear: int = Field(default=0, ge=0, le=100)         # 두려움 (0-100)
-
-    @model_validator(mode='after')
-    def _sync_names(self) -> 'CharacterRelationship':
-        if self.subject_name and not self.char_a:
-            self.char_a = self.subject_name
-        if self.target_name and not self.char_b:
-            self.char_b = self.target_name
-        if self.char_a and not self.subject_name:
-            self.subject_name = self.char_a
-        if self.char_b and not self.target_name:
-            self.target_name = self.char_b
-        return self
+    char_a: str = ""          # 주체 character_id
+    char_b: str = ""          # 대상 character_id (순서 의미 있음)
+    subject_name: str = ""    # 표시용 이름 (char_a에 대응)
+    target_name: str = ""     # 표시용 이름 (char_b에 대응)
+    affection: int = Field(default=0, ge=0, le=100)
+    hostility: int = Field(default=0, ge=0, le=100)
+    trust: int = Field(default=0, ge=0, le=100)
+    fear: int = Field(default=0, ge=0, le=100)
 
 
 # ── 사건 ─────────────────────────────────────────────────────────
@@ -348,6 +338,7 @@ class ContentPrivate(BaseModel):
     audio_settings: "AudioSettings" = Field(default_factory=lambda: AudioSettings())
     max_players: int = 1
     game_mode: str = "sync"
+    conflict_resolution: str = "host"
     turn_time_limit: int = 0    # 실시간: 0~1440분(24시간), 턴제: 1~60분
     timeout_change: str = "none"
     game_rules: str = ""
@@ -392,6 +383,7 @@ class ContentCreateRequest(BaseModel):
     audio_settings: dict = Field(default_factory=dict)
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: GameMode = GameMode.SYNC
+    conflict_resolution: ConflictResolution = ConflictResolution.HOST
     turn_time_limit: int = Field(default=0, ge=0, le=1440)  # 실시간 0~1440분, 턴제 1~60분
     timeout_change: TimeoutChange = TimeoutChange.NONE
     game_rules: str = Field(default="", max_length=300)
@@ -417,6 +409,7 @@ class ContentDraftRequest(BaseModel):
     is_adult: bool = False
     max_players: int = Field(default=1, ge=1, le=10)
     game_mode: str = "sync"
+    conflict_resolution: str = "host"
     turn_time_limit: int = Field(default=0, ge=0, le=1440)
     timeout_change: str = "none"
     game_rules: str = Field(default="", max_length=300)
@@ -435,6 +428,7 @@ class ContentStructureExtractRequest(BaseModel):
     context: str = Field(..., min_length=100, max_length=100_000)
     max_characters: int = Field(default=3, ge=1, le=10)
     max_events: int = Field(default=9, ge=1, le=100)
+    content_id: Optional[str] = None
 
 
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
@@ -445,6 +439,7 @@ class SceneInfo(BaseModel):
     summary: str
     characters: list[str] = Field(default_factory=list)            # Phase 2 raw (호칭 포함)
     canonical_characters: list[str] = Field(default_factory=list)  # Phase 4 정규화 실명
+    character_titles: dict[str, list[str]] = Field(default_factory=dict)  # {실명: [호칭...]}
     event_id: str = ""
     event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
     event_stage_labels: list[str] = Field(default_factory=list)
@@ -486,9 +481,11 @@ class SceneExtractedCharacter(BaseModel):
     titles: list[str] = Field(default_factory=list)
     static: dict = Field(default_factory=dict)
     behavioral: dict = Field(default_factory=dict)
+    is_protagonist: bool = False
 
 
 class SceneStructureExtractResponse(BaseModel):
+    content_id: Optional[str] = None
     scenes: list[SceneInfo] = Field(default_factory=list)
     events: list[SceneExtractedEvent] = Field(default_factory=list)
     characters: list[SceneExtractedCharacter] = Field(default_factory=list)
@@ -527,6 +524,7 @@ class ContentUpdateRequest(BaseModel):
     audio_settings: Optional[dict] = None
     max_players: Optional[int] = Field(default=None, ge=1, le=10)
     game_mode: Optional[GameMode] = None
+    conflict_resolution: Optional[ConflictResolution] = None
     turn_time_limit: Optional[int] = Field(default=None, ge=0, le=1440)
     timeout_change: Optional[TimeoutChange] = None
     game_rules: Optional[str] = Field(default=None, max_length=300)

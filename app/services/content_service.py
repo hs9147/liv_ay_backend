@@ -9,6 +9,7 @@
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import secrets
 import uuid
 import logging
 
@@ -272,6 +273,7 @@ class ContentService:
             "total_revenue_coin": existing_priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode,
+            "conflict_resolution": req.conflict_resolution.value if hasattr(req.conflict_resolution, 'value') else req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change.value if hasattr(req.timeout_change, 'value') else req.timeout_change,
             "game_rules": req.game_rules,
@@ -280,6 +282,8 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection.value if hasattr(req.character_selection, 'value') else req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "scenes": req.scenes,
             "created_at": existing_priv_data.get("created_at", now),
             "updated_at": now,
@@ -293,6 +297,62 @@ class ContentService:
         logger.info(f"Content created: {content_id} by {author_uid}")
         return content_id
 
+    def prepare_extraction(
+        self,
+        uid: str,
+        title: str,
+        synopsis: str,
+        context: str,
+        content_id: Optional[str] = None,
+        user_data: Optional[dict] = None,
+    ) -> tuple[str, str]:
+        """추출 전 content_id 확보 + context GCS 업로드 + Firestore 초기 저장.
+        반환: (content_id, context_url)
+        """
+        now = _now()
+        limits = _get_tier_limits(user_data or {})
+
+        if content_id:
+            pub_doc = self._pub_ref(content_id).get()
+            if not pub_doc.exists:
+                raise ValueError(f"Content not found: {content_id}")
+            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+                raise PermissionError("Not your content")
+        else:
+            self._enforce_content_slot_limit(uid, limits["content_slots"])
+            content_id = _new_content_id()
+
+        context_url = self._upload_context_to_storage(
+            f"contents/{uid}/{content_id}/context.txt", context
+        )
+        if not context_url:
+            raise RuntimeError("컨텍스트 GCS 업로드에 실패했습니다.")
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(content_id), {
+            "content_id": content_id,
+            "author_uid": uid,
+            "title": title or "",
+            "synopsis": synopsis or "",
+            "status": ContentStatus.DRAFT.value,
+            "eval_score": 0,
+            "is_published": False,
+            "is_adult": False,
+            "is_hidden": False,
+            "is_featured": False,
+            "is_trending": False,
+            "updated_at": now,
+        }, merge=True)
+        batch.set(self._priv_ref(content_id), {
+            "content_id": content_id,
+            "author_uid": uid,
+            "context_storage_url": context_url,
+            "updated_at": now,
+        }, merge=True)
+        batch.commit()
+
+        return content_id, context_url
+
     def auto_save_extraction(
         self,
         uid: str,
@@ -300,10 +360,13 @@ class ContentService:
         synopsis: str,
         context: str,
         extraction_result: dict,
+        content_id: Optional[str] = None,
+        context_url: Optional[str] = None,
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
-        - 기존 draft가 있으면 재사용 (슬롯 낭비 방지)
+        - content_id 제공 시 해당 문서 업데이트 (프론트가 draft 선생성 후 전달)
+        - 미제공 시 기존 draft 재사용 또는 신규 생성
         - contents_public / contents_private: batch로 원자적 저장
         - extraction_raw: AI 원본 캐릭터 별도 컬렉션
         - context: GCS 업로드 실패 시 RuntimeError 발생 (호출자에게 전달)
@@ -311,20 +374,40 @@ class ContentService:
         """
         now = _now()
 
-        # 기존 draft 재사용 (Option A: 덮어쓰기)
-        existing_drafts = (
-            self.db.collection("contents_public")
-            .where("author_uid", "==", uid)
-            .where("status", "==", "draft")
-            .where("is_hidden", "==", False)
-            .limit(1)
-            .get()
-        )
-        content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
+        existing_chars_by_name: dict[str, dict] = {}
+        if content_id:
+            pub_doc = self.db.collection("contents_public").document(content_id).get()
+            if not pub_doc.exists:
+                raise ValueError(f"Content not found: {content_id}")
+            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+                raise PermissionError("Not your content")
+            priv = self.db.collection("contents_private").document(content_id).get()
+            for char in (priv.to_dict() or {}).get("characters", []):
+                name = (char.get("static") or {}).get("name")
+                if name:
+                    existing_chars_by_name[name] = char
+        else:
+            # 기존 draft 재사용 (Option A: 덮어쓰기)
+            existing_drafts = (
+                self.db.collection("contents_public")
+                .where("author_uid", "==", uid)
+                .where("status", "==", "draft")
+                .where("is_hidden", "==", False)
+                .limit(1)
+                .get()
+            )
+            content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
+            if existing_drafts:
+                priv = self.db.collection("contents_private").document(content_id).get()
+                for char in (priv.to_dict() or {}).get("characters", []):
+                    name = (char.get("static") or {}).get("name")
+                    if name:
+                        existing_chars_by_name[name] = char
 
-        context_url = self._upload_context_to_storage(
-            f"contents/{uid}/{content_id}/context.txt", context
-        )
+        if not context_url:
+            context_url = self._upload_context_to_storage(
+                f"contents/{uid}/{content_id}/context.txt", context
+            )
         if not context_url:
             raise RuntimeError("컨텍스트 GCS 업로드 실패로 저장을 중단합니다.")
 
@@ -372,14 +455,19 @@ class ContentService:
         def _to_character_dict(c: dict) -> dict:
             s = c.get("static") or {}
             b = c.get("behavioral") or {}
+            name = c.get("name", "") or s.get("name", "")
+            existing = existing_chars_by_name.get(name)
+            char_id = (existing or {}).get("character_id") or _new_char_id()
+            existing_static = (existing or {}).get("static") or {}
             return {
-                "character_id": _new_char_id(),
+                "character_id": char_id,
                 "static": {
-                    "name": c.get("name", ""),
+                    "name": name,
                     "titles": c.get("titles", []),
                     "gender": s.get("gender") or "unknown",
                     "age": s.get("age"),
                     "age_group": s.get("age_group"),
+                    "voice_profile": {"tone": s["voice_tone"], "pitch": 0.0, "speed": 1.0} if s.get("voice_tone") else None,
                     "personality": s.get("personality", ""),
                     "job": s.get("job", ""),
                     "appearance": s.get("appearance", ""),
@@ -393,6 +481,7 @@ class ContentService:
                     "hidden": s.get("hidden", ""),
                     "forbidden": s.get("forbidden", ""),
                     "race": "human",
+                    "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
                     "required_appearance": False,
                     "is_playable": True,
                 },
@@ -411,7 +500,7 @@ class ContentService:
                     "place": s.get("initial_place") or "",
                 },
                 "relationships": {},
-                "is_protagonist": False,
+                "is_protagonist": bool(c.get("is_protagonist", False)),
             }
 
         characters = [_to_character_dict(c) for c in extracted_characters]
@@ -425,6 +514,7 @@ class ContentService:
                 "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
                 "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
                 "canonical_characters": s.canonical_characters if hasattr(s, "canonical_characters") else s.get("canonical_characters", []),
+                "character_titles": s.character_titles if hasattr(s, "character_titles") else s.get("character_titles", {}),
                 "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
                 "size": s.size if hasattr(s, "size") else s.get("size", 0),
             }
@@ -448,6 +538,99 @@ class ContentService:
             "created_at": now,
             "updated_at": now,
         }
+        # ── 관계 초기값 생성 ──────────────────────────────────────────────
+        # 모든 alias를 (alias, scene_id) → char_id 단일 인덱스로 해소.
+        _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
+
+        # 이름 → char_id (충돌 없는 이름만 포함)
+        _name_to_id: dict[str, str] = {}
+        for char in characters:
+            name = (char.get("static") or {}).get("name", "")
+            cid = char.get("character_id", "")
+            if name and cid:
+                if name in _name_to_id:
+                    _name_to_id[name] = ""  # 충돌 → 사용 불가
+                else:
+                    _name_to_id[name] = cid
+
+        # (alias, scene_id) → char_id 통합 인덱스 구성
+        _title_scene_to_id: dict[tuple[str, str], str] = {}
+        _scene_char_ids: dict[str, set[str]] = {}
+
+        for scene in scenes_meta:
+            sid = scene["scene_id"]
+            ids_in_scene: set[str] = set()
+
+            # canonical_characters 등록
+            for cname in (scene.get("canonical_characters") or []):
+                cid = _name_to_id.get(cname) or None
+                if cid:
+                    _title_scene_to_id[(cname, sid)] = cid
+                    ids_in_scene.add(cid)
+
+            # character_titles 등록 (호칭 → char_id)
+            for cname, titles in (scene.get("character_titles") or {}).items():
+                cid = _name_to_id.get(cname) or None
+                if cid:
+                    for title in (titles or []):
+                        _title_scene_to_id[(title, sid)] = cid
+
+            _scene_char_ids[sid] = ids_in_scene
+
+        # alias → char_id 해소 함수
+        # 우선순위: ① 두 캐릭터 모두 등장한 씬 → ② 이벤트 씬 순회
+        def _resolve(alias: str, event_scene_ids: list, other_id: str | None) -> str | None:
+            if other_id:
+                for sid in event_scene_ids:
+                    if other_id in _scene_char_ids.get(sid, set()):
+                        cid = _title_scene_to_id.get((alias, sid))
+                        if cid:
+                            return cid
+            for sid in event_scene_ids:
+                cid = _title_scene_to_id.get((alias, sid))
+                if cid:
+                    return cid
+            return None
+
+        _id_to_name: dict[str, str] = {
+            char["character_id"]: (char.get("static") or {}).get("name", char["character_id"])
+            for char in characters if char.get("character_id")
+        }
+        _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
+        for ev in events:
+            ev_scene_ids: list[str] = ev.get("scene_ids", [])
+            for rel in (ev.get("triggers") or {}).get("character_relations", []):
+                ca_alias = rel.get("char_a", "")
+                cb_alias = rel.get("char_b", "")
+                dim = rel.get("relation", "")
+                if not (ca_alias and cb_alias and dim in _VALID_DIMS):
+                    continue
+                # 주체 먼저 해소 후 확정된 주체 ID로 대상 공동등장 씬 우선 탐색
+                a_id = _resolve(ca_alias, ev_scene_ids, None)
+                b_id = _resolve(cb_alias, ev_scene_ids, a_id)
+                if not a_id and b_id:
+                    a_id = _resolve(ca_alias, ev_scene_ids, b_id)
+                if not (a_id and b_id):
+                    continue
+                key = (a_id, b_id)
+                _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
+                try:
+                    raw_val = rel.get("min_value")
+                    if raw_val is not None:
+                        _pair_rels[key][dim] = max(0, min(100, int(float(raw_val))))
+                except (TypeError, ValueError):
+                    pass
+
+        character_relationships = [
+            {
+                "char_a": a, "char_b": b,
+                "subject_name": _id_to_name.get(a, a),
+                "target_name": _id_to_name.get(b, b),
+                **vals,
+            }
+            for (a, b), vals in _pair_rels.items()
+        ]
+
         priv_data = {
             "content_id": content_id,
             "author_uid": uid,
@@ -455,7 +638,7 @@ class ContentService:
             "events": events,
             "characters": characters,
             "scenes": scenes_meta,
-            "character_relationships": [],
+            "character_relationships": character_relationships,
             "background": {},
             "created_at": now,
             "updated_at": now,
@@ -484,7 +667,7 @@ class ContentService:
         author_uid: str,
         req: ContentDraftRequest,
         user_data: Optional[dict] = None,
-    ) -> str:
+    ) -> tuple[str, list, list]:
         """미완성 콘텐츠를 contents_public/private에 draft 상태로 저장."""
         now = _now()
         content_id = req.content_id
@@ -492,6 +675,7 @@ class ContentService:
         pub_data = {}
         priv_data = {}
 
+        priv_exists = False
         if content_id:
             pub_ref = self._pub_ref(content_id)
             pub = pub_ref.get()
@@ -500,7 +684,9 @@ class ContentService:
             pub_data = pub.to_dict()
             if pub_data.get("is_hidden"):
                 raise ValueError("Content is hidden")
-            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            priv_snap = self._priv_ref(content_id).get()
+            priv_data = priv_snap.to_dict() or {}
+            priv_exists = priv_snap.exists
         else:
             limits = _get_tier_limits(user_data or {})
             self._enforce_content_slot_limit(author_uid, limits["content_slots"])
@@ -570,6 +756,7 @@ class ContentService:
             "total_revenue_coin": priv_data.get("total_revenue_coin", 0),
             "max_players": req.max_players,
             "game_mode": req.game_mode,
+            "conflict_resolution": req.conflict_resolution,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
             "game_rules": req.game_rules,
@@ -578,13 +765,14 @@ class ContentService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
             "character_selection_public": req.character_selection_public,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
             "updated_at": now,
         }
 
         priv_ref = self._priv_ref(content_id)
-        existing_priv = priv_ref.get()
-        if existing_priv.exists:
-            private_payload["created_at"] = existing_priv.to_dict().get("created_at", now)
+        if priv_exists:
+            private_payload["created_at"] = priv_data.get("created_at", now)
             batch.update(priv_ref, private_payload)
         else:
             private_payload["created_at"] = now
@@ -592,7 +780,7 @@ class ContentService:
         batch.commit()
 
         logger.info(f"Draft content saved: {content_id} by {author_uid}")
-        return content_id
+        return content_id, characters_with_ids, char_ids
 
     # ── 조회 ───────────────────────────────────────────
     def get_content_list(
@@ -665,13 +853,14 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False) -> dict:
+    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
 
         pub_data = pub.to_dict()
-        if pub_data.get("is_hidden"):
+        token_valid = share_token and share_token == pub_data.get("share_token")
+        if pub_data.get("is_hidden") and not token_valid:
             raise ValueError("Content is hidden")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
@@ -712,6 +901,7 @@ class ContentService:
             "rating_count": pub_data.get("rating_count", 0),
             "max_players": priv_data.get("max_players", 1),
             "game_mode": priv_data.get("game_mode", "sync"),
+            "conflict_resolution": priv_data.get("conflict_resolution", "host"),
             "turn_time_limit": priv_data.get("turn_time_limit", 0),
             "timeout_change": priv_data.get("timeout_change", "none"),
             "game_rules": priv_data.get("game_rules", ""),
@@ -721,6 +911,18 @@ class ContentService:
             "character_selection": priv_data.get("character_selection", "player"),
             "character_selection_public": priv_data.get("character_selection_public", True),
         }
+
+    def share_content(self, content_id: str, uid: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict() or {}
+        if pub_data.get("author_uid") != uid:
+            raise PermissionError("Not your content")
+        token = pub_data.get("share_token") or secrets.token_urlsafe(16)
+        if not pub_data.get("share_token"):
+            self._pub_ref(content_id).update({"share_token": token, "updated_at": _now()})
+        return {"share_token": token}
 
     def get_my_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
@@ -732,7 +934,15 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        return {**pub_data, **priv_data, "status": status, "context": context}
+        _DYNAMIC_BEHAVIORAL = {"goals", "plans", "tasks"}
+        characters = []
+        for c in priv_data.get("characters") or []:
+            behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k not in _DYNAMIC_BEHAVIORAL}
+            characters.append({
+                k: v for k, v in c.items()
+                if k not in {"initial_state", "relationships"}
+            } | {"behavioral": behavioral})
+        return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -759,7 +969,7 @@ class ContentService:
             )
             priv_updates["context_storage_url"] = url
         if req.characters is not None:
-            priv_data = self._priv_ref(content_id).get().to_dict() or {}
+            priv_data = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
             characters_with_ids, char_ids = self._build_characters_private(
                 req.characters,
                 existing_characters=priv_data.get("characters", []),
@@ -779,6 +989,12 @@ class ContentService:
             pub_updates["max_players"] = req.max_players
         if req.game_mode is not None:
             priv_updates["game_mode"] = req.game_mode.value if hasattr(req.game_mode, 'value') else req.game_mode
+        if req.conflict_resolution is not None:
+            priv_updates["conflict_resolution"] = (
+                req.conflict_resolution.value
+                if hasattr(req.conflict_resolution, "value")
+                else req.conflict_resolution
+            )
         if req.turn_time_limit is not None:
             priv_updates["turn_time_limit"] = req.turn_time_limit
         if req.timeout_change is not None:
@@ -799,6 +1015,10 @@ class ContentService:
             )
         if req.character_selection_public is not None:
             priv_updates["character_selection_public"] = req.character_selection_public
+        if req.individual_activity_allowed is not None:
+            priv_updates["individual_activity_allowed"] = req.individual_activity_allowed
+        if req.temp_solo_allowed is not None:
+            priv_updates["temp_solo_allowed"] = req.temp_solo_allowed
 
         status = pub_data.get("status")
         has_changes = len(pub_updates) > 1 or len(priv_updates) > 1
@@ -812,6 +1032,60 @@ class ContentService:
             self._pub_ref(content_id).update(pub_updates)
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
+
+    # ── 복제 ───────────────────────────────────────────
+    def duplicate_content(self, author_uid: str, content_id: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict() or {}
+        if pub_data.get("author_uid") != author_uid:
+            raise PermissionError("Not your content")
+
+        user_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
+        limits = _get_tier_limits(user_data)
+        self._enforce_content_slot_limit(author_uid, limits["content_slots"])
+
+        priv = self._priv_ref(content_id).get()
+        priv_data = priv.to_dict() or {} if priv.exists else {}
+
+        new_id = _new_content_id()
+        now = _now()
+        original_title = pub_data.get("title", "")
+
+        new_pub = {
+            **pub_data,
+            "content_id": new_id,
+            "title": f"{original_title} (복사본)",
+            "status": "draft",
+            "is_published": False,
+            "is_registered": False,
+            "eval_score": 0,
+            "avg_rating": 0.0,
+            "rating_count": 0,
+            "play_count": 0,
+            "unique_user_count": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+        new_pub.pop("published_at", None)
+        new_pub.pop("unpublished_at", None)
+
+        new_priv = {
+            **priv_data,
+            "content_id": new_id,
+            "author_uid": author_uid,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(new_id), new_pub)
+        batch.set(self._priv_ref(new_id), new_priv)
+        batch.commit()
+
+        logger.info(f"Content duplicated: {content_id} → {new_id} by {author_uid}")
+        return {"content_id": new_id, "title": new_pub["title"], "status": "draft"}
 
     # ── 삭제 ───────────────────────────────────────────
     def delete_content(self, author_uid: str, content_id: str) -> None:
@@ -959,10 +1233,10 @@ class ContentService:
 
         from app.services.content_eval_service import ContentEvalService
         eval_svc = ContentEvalService()
-        context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         scores = await eval_svc.evaluate(
-            context=context,
             characters=priv_data.get("characters", []),
+            relationships=priv_data.get("character_relationships", []),
+            events=priv_data.get("events", []),
         )
 
         now = _now()
@@ -1079,7 +1353,11 @@ class ContentService:
         grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
         daily = user_data.get("daily_status") or {}
         attendance = daily.get("total_attendance_days", 0)
-        contents = [c.to_dict() for c in self.db.collection("contents_public").where("author_uid", "==", uid).stream()]
+        _GRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating"]
+        contents = [
+            c.to_dict() for c in
+            self.db.collection("contents_public").where("author_uid", "==", uid).select(_GRADE_FIELDS).stream()
+        ]
         best_eval = max((c.get("eval_score", 0) for c in contents), default=0)
         best_unique = max((c.get("unique_user_count", 0) for c in contents), default=0)
         if grade == "player":
@@ -1271,7 +1549,11 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     if current_grade == "pro_creator":
         return None
 
-    contents = [c.to_dict() for c in db.collection("contents_public").where("author_uid", "==", uid).stream()]
+    _UPGRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating", "content_id", "is_published"]
+    contents = [
+        c.to_dict() for c in
+        db.collection("contents_public").where("author_uid", "==", uid).select(_UPGRADE_FIELDS).stream()
+    ]
 
     if current_grade == "player":
         daily = user_data.get("daily_status") or {}

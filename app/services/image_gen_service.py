@@ -27,6 +27,7 @@ from app.core.config import get_settings
 from app.models.image import (
     ImageStyle, ImageTarget,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
+    MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
 from app.services.prompt_builder import PromptBuilder
@@ -60,14 +61,12 @@ class ImageGenService:
         self.monitor = MonitorService(db)
 
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
-    async def _generate_character(
+    async def generate_character(
         self,
         uid: str,
         content_id: str,
-        target: ImageTarget,
         style: ImageStyle,
-        character_id: Optional[str] = None,
-        prompt_override: Optional[str] = None,
+        character_id: str,
     ) -> dict:
 
         try:
@@ -89,10 +88,11 @@ class ImageGenService:
 
         try:
             positive, negative = await self._build_prompt(
-                content_id, target, character_id, style, prompt_override
+                content_id, ImageTarget.CHARACTER, character_id, style
             )
-            raw_url = await self._call_provider(positive, negative, target, style)
-            gs_url = await self._save_to_storage(raw_url, uid, content_id, target, character_id, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
+            webp_bytes = await self._load_from_url(raw_url)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER, character_id, style)
 
             try:
                 self._expire_previous_in_use(uid, "character", content_id, character_id or "")
@@ -102,14 +102,13 @@ class ImageGenService:
                     url=gs_url,
                     scene_id="",
                     content_id=content_id,
-                    context_path="",
                     character_id=character_id or "",
                     in_use=True,
                 )
             except Exception as _me:
                 logger.warning(f"Failed to save character image to media library: {_me}")
 
-            if character_id and target == ImageTarget.CHARACTER:
+            if character_id:
                 try:
                     priv_doc = self.db.collection("contents_private").document(content_id).get()
                     if priv_doc.exists:
@@ -129,7 +128,6 @@ class ImageGenService:
                 "gem_spent": IMAGE_GEM_COST,
                 "gem_balance": gem_balance,
                 "style": style,
-                "is_cached": False,
             }
 
         except Exception as e:
@@ -154,7 +152,6 @@ class ImageGenService:
         content_id: str,
         character_ids: list[str],
         style: ImageStyle = ImageStyle.ANIME,
-        prompt_override: Optional[str] = None,
     ) -> dict:
         """
         콘텐츠 표지 이미지 생성.
@@ -179,30 +176,25 @@ class ImageGenService:
                 raise ValueError("Content not found")
             priv_data = priv_doc.to_dict() or {}
 
-            if prompt_override:
-                style_tag = STYLE_PROMPT_MAP.get(style, "")
-                positive = f"{style_tag}, {prompt_override}"
-                negative = STYLE_NEGATIVE_MAP.get(style, "")
-                ref_urls: list[str] = []
-            else:
-                pub_doc = self.db.collection("contents_public").document(content_id).get()
-                pub_data = pub_doc.to_dict() if pub_doc.exists else {}
-                title = pub_data.get("title", "")
-                synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
+            pub_doc = self.db.collection("contents_public").document(content_id).get()
+            pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+            title = pub_data.get("title", "")
+            synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
 
-                char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-                selected = [char_map[cid] for cid in character_ids[:3] if cid in char_map]
-                chars_static = [c.get("static", {}) for c in selected]
-                ref_urls = [
-                    s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-                ]
+            char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+            selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
+            chars_static = [c.get("static", {}) for c in selected]
+            ref_urls: list[str] = [
+                s.get("base_image_url") for s in chars_static if s.get("base_image_url")
+            ][:MAX_CHAR_REFS]
 
-                positive, negative = await self.prompt_gen.cover_prompt(
-                    title, synopsis, chars_static, style
-                )
+            positive, negative = await self.prompt_gen.cover_prompt(
+                title, synopsis, chars_static, style
+            )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
-            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.COVER, None, style)
+            webp_bytes = await self._load_from_url(raw_url)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER, None, style)
            
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
 
@@ -214,7 +206,6 @@ class ImageGenService:
                     url=gs_url,
                     scene_id="",
                     content_id=content_id,
-                    context_path="",
                     in_use=True,
                 )
             except Exception as _me:
@@ -247,12 +238,6 @@ class ImageGenService:
     ) -> dict:
         scene_data, content_id = self._fetch_scene(session_id)
 
-        context_path = f"media/context/{content_id}/{scene_id}.json"
-        context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
-        await self._upload_bytes_to_storage(
-            uid, context_bytes, "json", context_path, content_type="application/json"
-        )
-
         try:
             tx = self.credit.apply_gem(
                 uid=uid,
@@ -267,10 +252,12 @@ class ImageGenService:
 
         try:
             chars_info = self._get_scene_chars_info(content_id, scene_data)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
             positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
+
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
-            gs_url = await self._save_to_storage(raw_url, uid, content_id, ImageTarget.SCENE, None, style)
+            webp_bytes = await self._load_from_url(raw_url)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE, None, style)
 
             media_id = await self._save_media_metadata(
                 uid=uid,
@@ -278,7 +265,6 @@ class ImageGenService:
                 url=gs_url,
                 scene_id=scene_id,
                 content_id=content_id,
-                context_path=context_path,
             )
 
             try:
@@ -329,7 +315,6 @@ class ImageGenService:
         url: str,
         scene_id: str,
         content_id: str,
-        context_path: str,
         expires_hours: int = 24,
         character_id: str = "",
         in_use: bool = False,
@@ -344,7 +329,6 @@ class ImageGenService:
             "scene_id": scene_id,
             "content_id": content_id,
             "character_id": character_id,
-            "context_path": context_path,
             "created_at": now,
             "expires_at": None if in_use else now + timedelta(hours=expires_hours),
         })
@@ -426,13 +410,7 @@ class ImageGenService:
         target: ImageTarget,
         character_id: Optional[str],
         style: ImageStyle,
-        prompt_override: Optional[str],
     ) -> tuple[str, str]:
-        if prompt_override:
-            style_tag = STYLE_PROMPT_MAP.get(style, "")
-            neg = STYLE_NEGATIVE_MAP.get(style, "")
-            return f"{style_tag}, {prompt_override}", neg
-
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             raise ValueError("Content not found")
@@ -464,6 +442,15 @@ class ImageGenService:
         return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
 
     # ── 이미지 제공자 라우팅 ─────────────────────────────
+    def _resolve_provider(self, target: ImageTarget) -> str:
+        """타입별 환경변수 우선, 없으면 공통 IMAGE_PROVIDER 사용."""
+        specific = {
+            ImageTarget.CHARACTER: settings.image_provider_character,
+            ImageTarget.COVER:     settings.image_provider_cover,
+            ImageTarget.SCENE:     settings.image_provider_scene,
+        }.get(target)
+        return specific or settings.image_provider or ""
+
     async def _call_provider(
         self,
         positive: str,
@@ -472,13 +459,13 @@ class ImageGenService:
         style: ImageStyle = ImageStyle.ANIME,
         ref_urls: list[str] | None = None,
     ) -> str:
-        provider = settings.image_provider
+        provider = self._resolve_provider(target)
         w = ANIMAGINE_WIDTH
         h = ANIMAGINE_HEIGHT
 
         if ref_urls:
             if provider == "sdwebui":
-                return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls)
+                return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
             elif provider == "fal":
@@ -486,13 +473,15 @@ class ImageGenService:
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
-            return await self._call_sd_webui(positive, negative, w, h)
+            return await self._call_sd_webui(positive, negative, w, h, style)
         elif provider == "replicate":
             return await self._call_replicate(positive, negative, w, h, style)
         elif provider == "fal":
             return await self._call_fal(positive, negative, w, h)
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h)
+        elif provider == "vertex":
+            return await self._call_vertex_imagen(positive, w, h)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -504,8 +493,17 @@ class ImageGenService:
             resp.raise_for_status()
             return base64.b64encode(resp.content).decode()
 
+    def _sdwebui_checkpoint(self, style: ImageStyle) -> str | None:
+        return {
+            ImageStyle.ANIME:          settings.sdwebui_model_anime,
+            ImageStyle.WEBTOON:        settings.sdwebui_model_webtoon,
+            ImageStyle.SEMI_REALISTIC: settings.sdwebui_model_semi_realistic,
+            ImageStyle.REALISTIC:      settings.sdwebui_model_realistic,
+        }.get(style)
+
     async def _call_sd_webui_img2img(
-        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str]
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str],
+        style: ImageStyle = ImageStyle.ANIME,
     ) -> str:
         ref_b64 = await self._url_to_base64(ref_urls[0])
         cn_args = []
@@ -532,6 +530,9 @@ class ImageGenService:
             "steps": 20, "cfg_scale": 7.0,
             "sampler_name": "DPM++ 2M Karras",
         }
+        checkpoint = self._sdwebui_checkpoint(style)
+        if checkpoint:
+            payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
         if cn_args:
             payload["alwayson_scripts"] = {"controlnet": {"args": cn_args}}
 
@@ -545,7 +546,7 @@ class ImageGenService:
             image_base64 = resp.json()["images"][0]
             file_name = f"{uuid.uuid4()}.png"
             (upload_dir / file_name).write_bytes(base64.b64decode(image_base64))
-            return f"{settings.base_url}/static/generated/{file_name}"
+            return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
         self, positive: str, negative: str, w: int, h: int, style: ImageStyle, ref_urls: list[str]
@@ -622,11 +623,13 @@ class ImageGenService:
 
     # ── txt2img 제공자 ────────────────────────────────────
 
-    async def _call_sd_webui(self, positive: str, negative: str, w: int, h: int) -> str:
-        upload_dir = Path("static/generated")
-        upload_dir.mkdir(parents=True, exist_ok=True)
+    async def _call_sd_webui(
+        self, positive: str, negative: str, w: int, h: int,
+        style: ImageStyle = ImageStyle.ANIME,
+    ) -> str:
+
         async with httpx.AsyncClient(timeout=60) as client:
-            payload = {
+            payload: dict = {
                 "prompt": positive,
                 "negative_prompt": negative,
                 "width": int(w),
@@ -635,6 +638,9 @@ class ImageGenService:
                 "cfg_scale": 7.0,
                 "sampler_name": "DPM++ 2M Karras",
             }
+            checkpoint = self._sdwebui_checkpoint(style)
+            if checkpoint:
+                payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
             resp = await client.post(
                 f"{settings.local_api_url}/sdapi/v1/txt2img",
                 json=payload,
@@ -645,10 +651,10 @@ class ImageGenService:
             data = resp.json()
             image_base64 = data["images"][0]
             file_name = f"{uuid.uuid4()}.png"
-            file_path = upload_dir / file_name
+            file_path = f"static/generated/{file_name}"
             with open(file_path, "wb") as f:
                 f.write(base64.b64decode(image_base64))
-            return f"{settings.base_url}/static/generated/{file_name}"
+            return f"{settings.base_path}/{file_path}"
 
     async def _call_replicate(
         self,
@@ -724,10 +730,54 @@ class ImageGenService:
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
+        """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
+        from vertexai.preview.vision_models import ImageGenerationModel
+        import vertexai
+
+        project = settings.gcp_project_id
+        location = settings.gcp_region
+        model = settings.vertex_imagen_model
+
+        # Vertex AI 초기화      
+        vertexai.init(project=project, location=location)
+
+        # 1. 설정에 지정된 모델 로드
+        model = ImageGenerationModel.from_pretrained(model)
+        
+        # 2.이미지 생성 호출 (SDK가 내부적으로 predict 호출 및 Protobuf 변환 처리)
+        import asyncio
+        loop = asyncio.get_running_loop()
+        
+        # run_in_executor를 통해 동기 함수인 generate_images를 비동기로 실행
+        images = await loop.run_in_executor(
+            None,
+            lambda: model.generate_images(
+                prompt=positive,
+                number_of_images=1,
+                aspect_ratio="9:16",
+                # 필요한 추가 파라미터가 있다면 여기에 추가
+            )
+        )
+
+        if not images:
+            raise ValueError("Vertex Imagen returned no images")
+
+        # 3. 결과 데이터 추출 (이미지 객체에서 바로 base64 또는 bytes 추출 가능)
+        # SDK의 Image 객체는 _as_base64_string() 등의 편리한 메서드를 제공합니다.
+        image = images[0]
+        img_bytes = image._image_bytes
+
+        file_name = f"{uuid.uuid4()}.png"
+        file_path = f"static/generated/{file_name}"
+        with open(file_path, "wb") as f:
+            f.write(img_bytes)
+        return f"{settings.base_path}/{file_path}"
+    
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(
         self,
-        raw_url: str,
+        webp_bytes: bytes,
         uid: str,
         content_id: str,
         target: ImageTarget,
@@ -739,13 +789,14 @@ class ImageGenService:
             path = f"image/char/{uid}/{content_id}/{timestamp}_{character_id}_{style.value}.webp"
         elif target == ImageTarget.COVER:
             path = f"image/cover/{uid}/{content_id}/{timestamp}_{style.value}.webp"
-        else:
+        elif target == ImageTarget.SCENE:
             path = f"image/scene/{uid}/{content_id}/{timestamp}_{style.value}.webp"
+        else:
+            path = f"image/{uid}/{content_id}/{timestamp}_{style.value}.webp"
 
-        webp_bytes = await self._save_to_storage_with_path(raw_url, path)
-        return await self._upload_bytes_to_storage(uid, webp_bytes, "webp", path)
+        return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
 
-    async def _save_to_storage_with_path(self, raw_url: str, path: str) -> bytes:
+    async def _load_from_url(self, raw_url: str) -> bytes:
         """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
         if raw_url.startswith("file://"):
             local_path = raw_url[7:]
@@ -776,18 +827,14 @@ class ImageGenService:
 
     async def _upload_bytes_to_storage(
         self,
-        uid: str,
         data: bytes,
-        fmt: str,
+        content_type: str = "image/webp",
         path: Optional[str] = None,
-        content_type: Optional[str] = None,
     ) -> str:
         if path is None:
-            path = f"generated/{uuid.uuid4().hex}.{fmt}"
-        if content_type is None:
-            content_type = f"image/{fmt}"
+            path = f"image/{uuid.uuid4().hex}"
+
         try:
-           
             bucket_name = get_settings().gcs_bucket_name
             client = storage.Client()
             bucket = client.bucket(bucket_name)

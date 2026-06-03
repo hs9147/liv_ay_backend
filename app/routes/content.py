@@ -8,7 +8,7 @@ from app.core.firebase import get_db
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
     ContentDetail, ContentUpdateRequest,
-    RatingRequest, ReportRequest, SceneStructureExtractResponse,
+    RatingRequest, ReportRequest,
 )
 from app.services.content_service import ContentService, _get_tier_limits, check_and_upgrade_creator_grade
 
@@ -21,12 +21,12 @@ def get_content_service() -> ContentService:
 
 # ── Context 구조 추출 ───────────────────────
 
-@router.post("/extract-structure", response_model=SceneStructureExtractResponse)
+@router.post("/extract-structure")
 async def extract_content_structure(
     body: ContentStructureExtractRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Context에서 캐릭터·사건을 AI로 추출."""
+    """Context에서 캐릭터·사건을 AI로 추출 후 저장. 결과는 콘텐츠 상세 조회로 확인."""
     db = get_db()
 
     from app.models.monitor import RequestType
@@ -37,11 +37,23 @@ async def extract_content_structure(
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
 
-    db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
     max_chars = min(body.max_characters, limits["max_characters"])
     max_events_allowed = min(body.max_events, limits["max_events"])
+
+    svc = get_content_service()
+    try:
+        content_id, context_url = svc.prepare_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            content_id=body.content_id,
+            user_data=user_data,
+        )
+    except (ValueError, PermissionError, RuntimeError) as e:
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
 
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
@@ -59,7 +71,18 @@ async def extract_content_structure(
             max_events=max_events_allowed,
         )
         success = True
-        return result
+
+        svc.auto_save_extraction(
+            uid=current_user.uid,
+            title=body.title or "",
+            synopsis=body.synopsis or "",
+            context=body.context,
+            extraction_result=result,
+            content_id=content_id,
+            context_url=context_url,
+        )
+
+        return {"content_id": content_id}
     except ContentStructureExtractionError as e:
         raise HTTPException(status_code=502, detail=str(e))
     finally:
@@ -70,10 +93,70 @@ async def extract_content_structure(
         )
 
 
+# ── 검색/작가 트렌딩 ────────────────────────────
+
+@router.get("/search/trending")
+async def trending_queries(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 검색어 목록. meta/trending_queries 문서의 queries 배열 반환."""
+    db = get_db()
+    doc = db.collection("meta").document("trending_queries").get()
+    queries: list[str] = []
+    if doc.exists:
+        queries = (doc.to_dict() or {}).get("queries", [])
+    return {"queries": queries[:size]}
+
+
+@router.get("/authors/trending")
+async def trending_authors(
+    size: int = Query(default=100, ge=1, le=100),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """인기 작가 목록. 콘텐츠 플레이 수 합산 기준."""
+    db = get_db()
+    docs = (
+        db.collection("contents_public")
+        .where("is_published", "==", True)
+        .order_by("play_count", direction="DESCENDING")
+        .limit(size * 3)
+        .get()
+    )
+
+    seen: set[str] = set()
+    author_play: dict[str, int] = {}
+    for doc in docs:
+        d = doc.to_dict() or {}
+        author_uid = d.get("author_uid", "")
+        if author_uid and author_uid not in seen:
+            seen.add(author_uid)
+            author_play[author_uid] = d.get("play_count", 0)
+        elif author_uid in author_play:
+            author_play[author_uid] += d.get("play_count", 0)
+
+    top_uids = sorted(author_play, key=lambda u: author_play[u], reverse=True)[:size]
+
+    authors = []
+    for uid in top_uids:
+        user_doc = db.collection("users").document(uid).get()
+        if user_doc.exists:
+            u = user_doc.to_dict() or {}
+            authors.append({
+                "uid": uid,
+                "nickname": u.get("nickname", ""),
+                "avatar_url": u.get("avatar_url"),
+                "total_play_count": author_play[uid],
+            })
+
+    return {"authors": authors}
+
+
 # ── 목록 ────────────────────────────────────
 
 @router.get("/list")
 async def list_contents(
+    background_tasks: BackgroundTasks,
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=50),
     featured: bool = Query(default=False),
@@ -93,6 +176,9 @@ async def list_contents(
             raise HTTPException(status_code=403, detail="Adult verification required")
         include_adult = True
 
+    if q and q.strip():
+        background_tasks.add_task(_record_search_query, q.strip().lower(), get_db())
+
     return svc.get_content_list(
         page=page,
         size=size,
@@ -101,6 +187,19 @@ async def list_contents(
         include_adult=include_adult,
         search_q=q,
     )
+
+
+def _record_search_query(query: str, db) -> None:
+    """검색어 카운트 증가 + 상위 100개를 trending_queries에 반영."""
+    from google.cloud.firestore import Increment
+    counts_ref = db.collection("meta").document("search_counts")
+    counts_ref.set({query: Increment(1)}, merge=True)
+
+    counts_doc = counts_ref.get()
+    if counts_doc.exists:
+        counts = counts_doc.to_dict() or {}
+        top = sorted(counts, key=lambda k: counts[k], reverse=True)[:100]
+        db.collection("meta").document("trending_queries").set({"queries": top})
 
 
 # ── 내 콘텐츠 목록 ───────────────────────────
@@ -139,7 +238,6 @@ async def my_contents(
             "updated_at": d.get("updated_at"),
         })
 
-    items.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     used = len(items)
     max_slots = limits["content_slots"]
     return {
@@ -165,30 +263,20 @@ async def save_draft_content(
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     try:
-        content_id = svc.save_draft_content(
+        content_id, characters, character_ids = svc.save_draft_content(
             current_user.uid,
             body,
             user_data=user_data,
         )
-        saved = svc.get_my_content(current_user.uid, content_id)
         return {
             "content_id": content_id,
             "status": "draft",
-            "characters": saved.get("characters", []),
-            "character_ids": saved.get("character_ids", []),
+            "characters": characters,
+            "character_ids": character_ids,
             "message": "임시저장되었습니다.",
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-
-# ── 이미지 스타일 ────────────────────────────────
-
-@router.get("/image-styles")
-async def get_image_styles():
-    """지원 이미지 스타일 목록"""
-    from app.models.image import get_style_list
-    return {"styles": [s.model_dump() for s in get_style_list()]}
 
 
 # ── 내 콘텐츠 상세 ───────────────────────────
@@ -213,16 +301,17 @@ async def get_my_content(
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
     content_id: str,
+    share_token: str | None = Query(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 상세 조회 (게임 시작용)"""
+    """콘텐츠 상세 조회 (게임 시작용). share_token으로 비공개 콘텐츠 접근 가능."""
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     is_adult_verified = user_data.get("is_adult_verified", False)
 
     try:
-        return svc.get_content_detail(content_id, is_adult_verified)
+        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
@@ -280,6 +369,24 @@ async def update_content(
         return {"message": "수정되었습니다."}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 복제 ────────────────────────────────────
+
+@router.post("/{content_id}/duplicate", status_code=201)
+async def duplicate_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 복제 — draft 상태로 신규 생성."""
+    svc = get_content_service()
+    try:
+        return svc.duplicate_content(current_user.uid, content_id)
+    except ValueError as e:
+        status = 409 if "slot" in str(e).lower() else 404
+        raise HTTPException(status_code=status, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
@@ -344,20 +451,10 @@ async def evaluate_content(
 @router.post("/{content_id}/register")
 async def register_content(
     content_id: str,
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """평가 점수 60점 이상 등록."""
     svc = get_content_service()
-    db = get_db()
-
-    async def _rag_index():
-        p = db.collection("contents_private").document(content_id).get()
-        if p.exists:
-            from app.services.rag_service import RagService
-            rag = RagService(db)
-            await rag.index_scene_chunks(content_id, (p.to_dict() or {}).get("scenes", []))
-
     try:
         result = svc.register_content(content_id, current_user.uid)
         return result
@@ -446,30 +543,19 @@ async def report_content(
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
 
 
-from app.models.image import ImageStyle
+from app.models.image import CoverGenRequest
 from app.services.image_gen_service import ImageGenService
 
 
-class CoverGenRequest(BaseModel):
-    character_ids: list[str] = []
-    style: str = "anime"
-    prompt_override: Optional[str] = Field(default=None, max_length=500)
-
-
-@router.post("/{content_id}/cover/generate")
+@router.post("/generate/cover")
 async def generate_cover_image(
-    content_id: str,
     body: CoverGenRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 표지 이미지 생성 (1💎)."""
-    try:
-        style = ImageStyle(body.style)
-    except ValueError:
-        style = ImageStyle.ANIME
     svc = ImageGenService(get_db())
     try:
-        return await svc.generate_cover(current_user.uid, content_id, body.character_ids, style, body.prompt_override)
+        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, body.style)
     except ValueError as e:
         msg = str(e)
         if "not found" in msg.lower():
