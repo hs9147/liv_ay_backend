@@ -105,6 +105,9 @@ class VertexAIService:
 
         data = json.loads(match.group())
 
+        data["situation"] = data.get("situation") or ""
+        data["dialogue"] = data.get("dialogue") or ""
+
         if "choices" not in data or not data["choices"]:
             data["choices"] = [
                 {"id": 1, "text": "계속 지켜본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
