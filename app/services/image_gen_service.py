@@ -102,7 +102,6 @@ class ImageGenService:
                     url=gs_url,
                     scene_id="",
                     content_id=content_id,
-                    context_path="",
                     character_id=character_id or "",
                     in_use=True,
                 )
@@ -207,7 +206,6 @@ class ImageGenService:
                     url=gs_url,
                     scene_id="",
                     content_id=content_id,
-                    context_path="",
                     in_use=True,
                 )
             except Exception as _me:
@@ -317,7 +315,6 @@ class ImageGenService:
         url: str,
         scene_id: str,
         content_id: str,
-        context_path: str,
         expires_hours: int = 24,
         character_id: str = "",
         in_use: bool = False,
@@ -332,7 +329,6 @@ class ImageGenService:
             "scene_id": scene_id,
             "content_id": content_id,
             "character_id": character_id,
-            "context_path": context_path,
             "created_at": now,
             "expires_at": None if in_use else now + timedelta(hours=expires_hours),
         })
