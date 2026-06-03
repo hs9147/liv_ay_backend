@@ -103,7 +103,7 @@ class VideoGenService:
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            keyframe_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
+            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
             try:
@@ -114,7 +114,10 @@ class VideoGenService:
                 logger.warning(f"Failed to update background_image_url: {_e}")
 
             # 4. 키프레임 → 비디오 생성 (img2vid)
-            video_url = await self._call_provider_img2vid(video_prompt, negative, style, keyframe_url, uid=uid, content_id=content_id)
+            video_url = await self._call_provider_img2vid(
+                video_prompt, negative, style, keyframe_url,
+                keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
+            )
 
             async with httpx.AsyncClient(timeout=120) as client:
                 resp = await client.get(video_url)
@@ -159,8 +162,8 @@ class VideoGenService:
         negative: str,
         style: ImageStyle,
         ref_urls: list[str],
-    ) -> str:
-        """키프레임 이미지 생성 → GCS URL 반환."""
+    ) -> tuple[str, str]:
+        """키프레임 이미지 생성 → (https_url, gs_url) 반환."""
         from app.models.image import ImageTarget
         from app.services.image_gen_service import ImageGenService
 
@@ -170,7 +173,8 @@ class VideoGenService:
         )
 
         if "firebasestorage.googleapis.com" in raw_url:
-            return raw_url
+            gs_url = self._firebase_url_to_gs(raw_url)
+            return raw_url, gs_url
 
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.get(raw_url)
@@ -178,13 +182,27 @@ class VideoGenService:
             image_bytes = resp.content
 
         path = f"media/keyframes/{uid}/{content_id}/{uuid.uuid4().hex}.jpg"
-        return await self._upload_to_storage(image_bytes, path, "image/jpeg")
+        https_url = await self._upload_to_storage(image_bytes, path, "image/jpeg")
+        gs_url = f"gs://{settings.gcs_bucket_name}/{path}"
+        return https_url, gs_url
+
+    @staticmethod
+    def _firebase_url_to_gs(firebase_url: str) -> str:
+        """Firebase Storage HTTPS URL → gs:// URI 변환."""
+        # https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{encoded_path}?...
+        try:
+            path_part = firebase_url.split("/o/")[1].split("?")[0]
+            decoded = urllib.parse.unquote(path_part)
+            bucket = firebase_url.split("/b/")[1].split("/o/")[0]
+            return f"gs://{bucket}/{decoded}"
+        except (IndexError, ValueError):
+            return ""
 
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 
     async def _call_provider_img2vid(
         self, prompt: str, negative: str, style: ImageStyle, image_url: str,
-        uid: str = "", content_id: str = "",
+        keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
         provider = settings.video_provider
         if not provider:
@@ -194,8 +212,7 @@ class VideoGenService:
         if provider == "fal":
             return await self._call_fal_img2vid(prompt, negative, image_url)
         if provider == "veo":
-            # Veo는 현재 img2vid 미지원 — 텍스트 프롬프트로 fallback
-            return await self._call_veo(prompt, negative, uid, content_id)
+            return await self._call_veo(prompt, negative, keyframe_gs_url, uid, content_id)
         if provider == "kling":
             return await self._call_kling_img2vid(prompt, negative, image_url)
         if provider == "runway":
@@ -245,9 +262,12 @@ class VideoGenService:
             resp.raise_for_status()
             return resp.json()["video"]["url"]
 
-    # ── Google Veo (text2vid fallback) ────────────────────────
+    # ── Google Veo (img2vid, 키프레임 gs:// URI 전달) ─────────
 
-    async def _call_veo(self, positive: str, negative: str, uid: str = "", content_id: str = "") -> str:
+    async def _call_veo(
+        self, positive: str, negative: str,
+        keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
+    ) -> str:
         import google.auth
         import google.auth.transport.requests as ga_requests
 
@@ -267,12 +287,21 @@ class VideoGenService:
             "Content-Type": "application/json",
         }
 
+        instance: dict = {"prompt": positive}
+        if keyframe_gs_url:
+            instance["referenceImages"] = [
+                {
+                    "referenceType": "REFERENCE_TYPE_SUBJECT",
+                    "referenceImage": {"gcsUri": keyframe_gs_url},
+                }
+            ]
+
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 predict_url,
                 headers=auth_headers,
                 json={
-                    "instances": [{"prompt": positive}],
+                    "instances": [instance],
                     "parameters": {
                         "aspectRatio": "9:16",
                         "negativePrompt": negative,
