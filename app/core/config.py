@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     pika_api_key: str | None = Field(default=None, env="PIKA_API_KEY")
     pika_model: str = Field(default="pika-2.2", env="PIKA_MODEL")
 
+    # Payment - Google Play
+    android_package_name: str | None = Field(default=None, env="ANDROID_PACKAGE_NAME")
+    google_play_key_json: str | None = Field(default=None, env="GOOGLE_PLAY_KEY_JSON")
+
+    # Payment - App Store
+    apple_shared_secret: str | None = Field(default=None, env="APPLE_SHARED_SECRET")
+
     # App
     app_env: str = Field(default="development", env="APP_ENV")
     debug: bool = Field(default=False, env="DEBUG")
