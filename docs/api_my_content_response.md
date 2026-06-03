@@ -62,7 +62,7 @@
 | `secret` | `string` | 게임 중 드러날 수 있는 비밀 |
 | `hidden` | `string` | AI만 인지하는 내부 정보 |
 | `forbidden` | `string` | 절대 금지 행동/발언 |
-| `race` | `string` | 종족 (항상 `"human"`) |
+| `race` | `string` | 종족 (기본값 `"human"`) |
 | `base_image_url` | `string \| null` | 기본 캐릭터 이미지 URL |
 | `required_appearance` | `boolean` | 멀티플레이 등장 필수 여부 |
 | `is_playable` | `boolean` | 멀티플레이 선택 가능 여부 |

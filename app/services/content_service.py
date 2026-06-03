@@ -54,7 +54,7 @@ def _get_tier_limits(user_data: dict) -> dict:
     content_slots = 10 if (is_pro or is_pro_creator) else 3
     return {
         "content_slots": content_slots,
-        "context_max_length": 250_000 if is_pro_creator else 9_000,
+        "context_max_length": 100_000 if is_pro_creator else 9_000,
         "max_characters": 10 if is_pro_creator else 3,
         "max_events": 100 if is_pro_creator else 9,
     }

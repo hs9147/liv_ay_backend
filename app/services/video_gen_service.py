@@ -119,20 +119,19 @@ class VideoGenService:
                 keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
             )
 
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.get(video_url)
-                resp.raise_for_status()
-                video_bytes = resp.content
+            # async with httpx.AsyncClient(timeout=120) as client:
+            #     resp = await client.get(video_url)
+            #     resp.raise_for_status()
+            #     video_bytes = resp.content
 
-            gs_url = await self._upload_to_storage(video_bytes, storage_path, "video/mp4")
+            # gs_url = await self._upload_to_storage(video_bytes, storage_path, "video/mp4")
             media_id = await self._save_media_metadata(
-                uid=uid, url=gs_url, scene_id=scene_id,
-                content_id=content_id, context_path=context_path,
-                thumbnail_url=keyframe_url,
+                uid=uid, url=video_url, scene_id=scene_id,
+                content_id=content_id, thumbnail_url=keyframe_url,
             )
-            logger.info(f"Scene video generated: {gs_url}")
+            logger.info(f"Scene video generated: {video_url}")
             return {
-                "video_url": gs_url,
+                "video_url": video_url,
                 "thumbnail_url": keyframe_url,
                 "gem_spent": SCENE_VIDEO_GEM_COST,
                 "gem_balance": gem_balance,
@@ -274,18 +273,25 @@ class VideoGenService:
         creds, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
-        creds.refresh(ga_requests.Request())
 
-        location = settings.vertex_ai_location or "us-central1"
-        base = f"https://{location}-aiplatform.googleapis.com/v1"
-        predict_url = (
-            f"{base}/projects/{settings.gcp_project_id}/locations/{location}"
-            f"/publishers/google/models/{settings.veo_model}:predictLongRunning"
+        # 2. 구글이 직접 영상을 저장할 GCS 목적지 주소 설정
+        file_name = f"veo_{uuid.uuid4().hex}.mp4"
+        gcs_folder_path = f"media/videos/{uid}/{content_id}/"
+        
+        # Veo는 지정한 GCS URI 프리픽스 하위에 결과물 파일을 직접 생성합니다.
+        target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
+
+        # 3. 비동기 영상 생성 요청 (output_gcs_uri 추가)
+        operation = await client.aio.models.generate_videos(
+            model=settings.veo_model,
+            prompt=positive,
+            config=types.GenerateVideosConfig(
+                aspect_ratio="9:16",
+                negative_prompt=negative,
+                person_generation="allow_adult",
+                output_gcs_uri=target_gcs_uri  # 이 한 줄로 로컬 다운로드/추출 과정이 원천 차단됩니다.
+            )
         )
-        auth_headers = {
-            "Authorization": f"Bearer {creds.token}",
-            "Content-Type": "application/json",
-        }
 
         instance: dict = {"prompt": positive}
         if keyframe_gs_url:
@@ -313,26 +319,12 @@ class VideoGenService:
             resp.raise_for_status()
             op_name = resp.json().get("name", "")
 
-        poll_url = f"{base}/{op_name}"
-        for _ in range(30):
-            await asyncio.sleep(10)
-            async with httpx.AsyncClient(timeout=30) as client:
-                r = await client.get(poll_url, headers=auth_headers)
-                r.raise_for_status()
-                data = r.json()
-            if data.get("done"):
-                encoded = (
-                    (data.get("response") or {})
-                    .get("predictions", [{}])[0]
-                    .get("bytesBase64Encoded")
-                )
-                if not encoded:
-                    raise ValueError("Veo returned no video data")
-                video_bytes = base64.b64decode(encoded)
-                path = f"media/videos/{uid}/{content_id}/veo_{uuid.uuid4().hex}.mp4"
-                return await self._upload_to_storage(video_bytes, path, "video/mp4")
-        raise ValueError("Veo LRO timed out")
+        
+        # 방법 B: 자체 백엔드 도메인/CDN을 거쳐 서빙할 경우
+        # result_url = f"{settings.base_url}/{actual_path}"
 
+        return gs_url
+        
     # ── Kling img2vid ─────────────────────────────────────────
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
@@ -490,11 +482,15 @@ class VideoGenService:
         }
         return [char_map[cid] for cid in char_ids if cid in char_map]
 
-    async def _upload_to_storage(self, data: bytes, path: str, content_type: str) -> str:
+    async def _upload_to_storage(self, data: bytes, content_type: str, path: str = None) -> str:
         from google.cloud import storage as gcs
+        if path is None:
+            path = f"videos/{uuid.uuid4().hex}"
+        
         bucket_name = settings.gcs_bucket_name
         client = gcs.Client()
         bucket = client.bucket(bucket_name)
+
         bucket.blob(path).upload_from_string(data, content_type=content_type)
         encoded_path = urllib.parse.quote(path, safe="")
         token = str(uuid.uuid4())
@@ -509,7 +505,6 @@ class VideoGenService:
         url: str,
         scene_id: str,
         content_id: str,
-        context_path: str,
         thumbnail_url: str = "",
     ) -> str:
         media_id = uuid.uuid4().hex
@@ -522,7 +517,6 @@ class VideoGenService:
             "scene_id": scene_id,
             "content_id": content_id,
             "character_id": "",
-            "context_path": context_path,
             "created_at": now,
             "expires_at": now + timedelta(hours=24),
         })
