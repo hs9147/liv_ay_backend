@@ -29,8 +29,14 @@ class Settings(BaseSettings):
     upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")
     upstash_redis_token: str | None = Field(default=None, env="UPSTASH_REDIS_TOKEN")
 
-    # Image Generation — provider routing
+    # Image Generation — provider routing (타입별 분리; 미설정 시 IMAGE_PROVIDER 공통값 사용)
     image_provider: str | None = Field(default=None, env="IMAGE_PROVIDER")
+    image_provider_character: str | None = Field(default=None, env="IMAGE_PROVIDER_CHARACTER")
+    image_provider_cover: str | None = Field(default=None, env="IMAGE_PROVIDER_COVER")
+    image_provider_scene: str | None = Field(default=None, env="IMAGE_PROVIDER_SCENE")
+
+    # Vertex AI Image Generation (Imagen)
+    vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
     base_url: str = Field(default="http://localhost:8000", env="BASE_URL")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")

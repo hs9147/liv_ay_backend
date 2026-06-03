@@ -369,7 +369,14 @@ class StoryManager:
 
         state_changes 형식:
         {
-          "char_states": { "캐릭터이름": { "emotion_delta": {...}, "relationship_delta": {...}, ... } },
+          "char_states": {
+            "캐릭터이름": {
+              "emotion_delta": {...},
+              "relationship_delta": {...},
+              "title_delta": {"상대방이름": "새호칭"},  # 이 캐릭터가 상대를 부르는 호칭 변화
+              ...
+            }
+          },
           "event_updates": { "evt_001": { "stage_delta": 1 } },
           "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
           "current_place": "..."
@@ -450,6 +457,12 @@ class StoryManager:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
                     rels[other_name] = current
                 state["relationships"] = rels
+
+            title_delta = changes.get("title_delta", {})
+            if title_delta:
+                titles = state.get("current_titles", {})
+                titles.update(title_delta)
+                state["current_titles"] = titles
 
             for key in ("goals", "plans", "tasks"):
                 if changes.get(key):
