@@ -151,6 +151,7 @@ class GameService:
         max_players = priv_data.get("max_players", 1)
         is_multi = req.is_multi and max_players > 1
 
+        player_nickname = user_data.get("nickname", "")
         session_doc = {
             "session_id": session_id,
             "uid": uid,
@@ -164,6 +165,7 @@ class GameService:
             "content_id": content_id,
             "slot": req.slot,
             "game_language": game_language,
+            "player_nickname": player_nickname,
             "scene_status": SceneStatus.PROCESSING.value,
             "current_scene": {},
             "layer2_state": {
@@ -209,6 +211,7 @@ class GameService:
             is_custom=True,
             choice_text=None,
             game_language=game_language,
+            player_nickname=player_nickname,
         )
 
         # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
@@ -446,6 +449,7 @@ class GameService:
                 is_custom=is_custom,
                 choice_text=choice_text,
                 game_language=session_data.get("game_language", "ko"),
+                player_nickname=session_data.get("player_nickname", ""),
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -955,6 +959,7 @@ class GameService:
         is_custom: bool,
         choice_text: Optional[str],
         game_language: str = "ko",
+        player_nickname: str = "",
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -1018,6 +1023,7 @@ class GameService:
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
             game_language=game_language,
+            player_nickname=player_nickname,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

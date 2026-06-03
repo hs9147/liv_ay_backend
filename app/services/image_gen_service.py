@@ -449,6 +449,15 @@ class ImageGenService:
         return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
 
     # ── 이미지 제공자 라우팅 ─────────────────────────────
+    def _resolve_provider(self, target: ImageTarget) -> str:
+        """타입별 환경변수 우선, 없으면 공통 IMAGE_PROVIDER 사용."""
+        specific = {
+            ImageTarget.CHARACTER: settings.image_provider_character,
+            ImageTarget.COVER:     settings.image_provider_cover,
+            ImageTarget.SCENE:     settings.image_provider_scene,
+        }.get(target)
+        return specific or settings.image_provider or ""
+
     async def _call_provider(
         self,
         positive: str,
@@ -457,7 +466,7 @@ class ImageGenService:
         style: ImageStyle = ImageStyle.ANIME,
         ref_urls: list[str] | None = None,
     ) -> str:
-        provider = settings.image_provider
+        provider = self._resolve_provider(target)
         w = ANIMAGINE_WIDTH
         h = ANIMAGINE_HEIGHT
 
@@ -478,6 +487,8 @@ class ImageGenService:
             return await self._call_fal(positive, negative, w, h)
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h)
+        elif provider == "vertex":
+            return await self._call_vertex_imagen(positive, w, h)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -726,6 +737,52 @@ class ImageGenService:
             )
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
+
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
+        """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
+        from google.cloud import aiplatform
+        from google.cloud.aiplatform.gapic import PredictionServiceClient
+        from google.protobuf import json_format
+        from google.protobuf.struct_pb2 import Value
+
+        project = settings.gcp_project_id
+        location = settings.gcp_region
+        model = settings.vertex_imagen_model
+
+        client = PredictionServiceClient(
+            client_options={"api_endpoint": f"{location}-aiplatform.googleapis.com"}
+        )
+        endpoint = (
+            f"projects/{project}/locations/{location}"
+            f"/publishers/google/models/{model}"
+        )
+        instance = json_format.ParseDict({"prompt": positive}, Value())
+        params = json_format.ParseDict(
+            {"sampleCount": 1, "aspectRatio": "3:4"},
+            Value(),
+        )
+
+        import asyncio
+        loop = asyncio.get_running_loop()
+        response = await loop.run_in_executor(
+            None,
+            lambda: client.predict(
+                endpoint=endpoint,
+                instances=[instance],
+                parameters=params,
+            ),
+        )
+
+        predictions = response.predictions
+        if not predictions:
+            raise ValueError("Vertex Imagen returned no predictions")
+
+        b64_data = json_format.MessageToDict(predictions[0]).get("bytesBase64Encoded", "")
+        if not b64_data:
+            raise ValueError("Vertex Imagen returned empty image data")
+
+        img_bytes = base64.b64decode(b64_data)
+        return await self._upload_bytes_to_storage(img_bytes, "png")
 
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(

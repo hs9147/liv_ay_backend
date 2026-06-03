@@ -369,7 +369,13 @@ class StoryManager:
 
         state_changes 형식:
         {
-          "char_states": { "캐릭터이름": { "emotion_delta": {...}, "relationship_delta": {...}, ... } },
+          "char_states": {
+            "캐릭터이름": {
+              "emotion_delta": {...},
+              "relationship_delta": {...},
+              ...
+            }
+          },
           "event_updates": { "evt_001": { "stage_delta": 1 } },
           "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
           "current_place": "..."

@@ -53,6 +53,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외관: outfit(의상)/hair(헤어) 텍스트, 변화 시만 포함 (appearance)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
+- 호칭: 캐릭터 카드의 [호칭 목록]에서 현재 관계 단계에 맞는 호칭을 선택해 대화에 사용할 것 (처음 만남→성씨, 친해진 후→이름, 등)
 - stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
@@ -131,11 +132,16 @@ class ContextBuilder:
         game_rules: str = "",
         scenes_meta: list[dict] | None = None,
         game_language: str = "ko",
+        player_nickname: str = "",
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
+
+        # 주인공 실명 → 플레이어 닉네임으로 치환한 캐릭터 목록 생성
+        chars_with_nickname = self._apply_protagonist_nickname(characters, player_nickname)
+
         chars_to_show = self._resolve_active_characters(
-            characters, events or [], active_event_ids, scenes_meta
+            chars_with_nickname, events or [], active_event_ids, scenes_meta
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -150,6 +156,18 @@ class ContextBuilder:
             memory_summary=memory_summary,
         )
         return system, user_msg
+
+    @staticmethod
+    def _apply_protagonist_nickname(characters: list[dict], nickname: str) -> list[dict]:
+        """주인공 캐릭터의 이름을 플레이어 닉네임으로 치환한 복사본 반환."""
+        if not nickname:
+            return characters
+        result = []
+        for c in characters:
+            if c.get("is_protagonist"):
+                c = {**c, "static": {**(c.get("static") or {}), "name": nickname}}
+            result.append(c)
+        return result
 
     def _resolve_active_characters(
         self,
@@ -247,6 +265,11 @@ class ContextBuilder:
                 lines.append(f"- 비밀 (게임 중 드러날 수 있음): {static['secret']}")
             if static.get("hidden"):
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
+
+            # ── 호칭 목록 (AI가 관계 단계에 맞게 선택) ───────────────────────
+            titles = [t for t in (static.get("titles") or []) if t and t != name]
+            if titles:
+                lines.append(f"- [호칭 목록] {', '.join(titles)} (현재 관계·상황에 맞는 호칭을 선택해 사용)")
 
             char_descriptions.append("\n".join(lines))
 
