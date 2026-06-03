@@ -52,9 +52,9 @@ class GameScene(BaseModel):
     """
     scene_id: str
     status: SceneStatus = SceneStatus.READY
-    situation: str
+    situation: str = ""
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
-    dialogue: str
+    dialogue: str = ""
     choices: list[Choice] = Field(default_factory=list)
     ai_understood: Optional[str] = None
     background_image_url: Optional[str] = None
