@@ -109,6 +109,7 @@ class GameService:
                 "content_id": d["content_id"],
                 "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
+                "is_my_content": d.get("is_my_content", False),
                 "updated_at": d.get("updated_at"),
             }
             for d in session_list
@@ -147,25 +148,20 @@ class GameService:
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
-        conflict_resolution = priv_data.get("conflict_resolution", "host")
-        max_players = priv_data.get("max_players", 1)
-        is_multi = req.is_multi and max_players > 1
-
         player_nickname = user_data.get("nickname", "")
         session_doc = {
             "session_id": session_id,
             "uid": uid,
             "host_uid": uid,
             "players": [uid],
-            "session_type": SessionType.MULTI.value if is_multi else SessionType.SINGLE.value,
-            "lobby_status": "lobby" if is_multi else "playing",
+            "session_type": SessionType.SINGLE.value,
+            "lobby_status": "playing",
             "action_queue": [],
-            "conflict_resolution": conflict_resolution,
-            "max_players": max_players,
             "content_id": content_id,
             "slot": req.slot,
             "game_language": game_language,
             "player_nickname": player_nickname,
+            "is_my_content": req.is_my_content,
             "scene_status": SceneStatus.PROCESSING.value,
             "current_scene": {},
             "layer2_state": {
@@ -187,19 +183,6 @@ class GameService:
             "updated_at": now,
         }
         self._session_ref(session_id).set(session_doc)
-
-        if is_multi:
-            # 멀티: 로비 대기 — 다른 플레이어 참여 후 host가 /game/ready 호출 시 첫 장면 생성
-            return {
-                "session_id": session_id,
-                "slot": req.slot,
-                "is_new": True,
-                "lobby_status": "lobby",
-                "host_uid": uid,
-                "players": [uid],
-                "max_players": max_players,
-                "conflict_resolution": conflict_resolution,
-            }
 
         first_scene = await self._generate_scene(
             session_id=session_id,

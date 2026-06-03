@@ -141,7 +141,7 @@ class GameSession(BaseModel):
 class GameStartRequest(BaseModel):
     content_id: str
     slot: int = Field(default=1, ge=1, le=10)
-    is_multi: bool = False
+    is_my_content: bool = False
 
 
 class JoinSessionRequest(BaseModel):
