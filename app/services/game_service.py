@@ -464,6 +464,7 @@ class GameService:
                 choice_text=choice_text,
                 game_language=session_data.get("game_language", "ko"),
                 player_nickname=session_data.get("player_nickname", ""),
+                is_multiplayer=session_data.get("max_players", 1) > 1,
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -978,6 +979,7 @@ class GameService:
         choice_text: Optional[str],
         game_language: str = "ko",
         player_nickname: str = "",
+        is_multiplayer: bool = False,
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -1042,6 +1044,7 @@ class GameService:
             scenes_meta=priv_data.get("scenes", []),
             game_language=game_language,
             player_nickname=player_nickname,
+            is_multiplayer=is_multiplayer,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

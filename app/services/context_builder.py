@@ -24,8 +24,7 @@ _LANG_INSTRUCTION: dict[str, str] = {
 STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
 
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
-유저는 항상 주인공이며 절대 다른 인물로 바뀌지 않습니다.
-유저의 입력은 콘텐츠 내 주인공의 말 또는 행동입니다.
+{player_identity}
 
 [원작 해석]
 원작 콘텐츠는 확정된 시계열이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합입니다.
@@ -69,7 +68,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [장면 묘사 규칙]
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- dialogue는 주인공과 등장인물 간 대화입니다. 캐릭터는 ID가 아닌 이름으로 표기하세요(임시 캐릭터는 role_hint 사용).
+- {dialogue_rule} 캐릭터는 ID가 아닌 이름으로 표기하세요(임시 캐릭터는 role_hint 사용).
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -82,7 +81,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "image_url": null
     }
   ],
-  "dialogue": "캐릭터이름: 대화와 행동 묘사",
+  "dialogue": "캐릭터이름: 발화와 행동 묘사",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
@@ -134,6 +133,7 @@ class ContextBuilder:
         scenes_meta: list[dict] | None = None,
         game_language: str = "ko",
         player_nickname: str = "",
+        is_multiplayer: bool = False,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
@@ -151,6 +151,8 @@ class ContextBuilder:
             game_rules=game_rules,
             game_language=game_language,
             char_states=layer2_state.get("char_states", {}),
+            is_multiplayer=is_multiplayer,
+            player_nickname=player_nickname,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -209,7 +211,23 @@ class ContextBuilder:
         game_rules: str = "",
         game_language: str = "ko",
         char_states: dict | None = None,
+        is_multiplayer: bool = False,
+        player_nickname: str = "",
     ) -> str:
+        label = player_nickname or "주인공"
+        if is_multiplayer:
+            player_identity = (
+                f"유저는 {label}(으)로 플레이합니다.\n"
+                f"유저의 입력은 선택 캐릭터({label})의 말 또는 행동입니다."
+            )
+            dialogue_rule = "dialogue는 씬에 등장하는 모든 캐릭터(유저 캐릭터 포함)의 발화를 포함합니다."
+        else:
+            player_identity = (
+                f"유저는 항상 주인공({label})이며 절대 다른 인물로 바뀌지 않습니다.\n"
+                f"유저의 입력은 주인공의 말 또는 행동입니다."
+            )
+            dialogue_rule = "dialogue는 주인공을 제외한 등장인물의 발화입니다."
+
         events_to_use = [
             e for e in events
             if e.get("event_id") in (active_event_ids or set())
@@ -360,7 +378,11 @@ class ContextBuilder:
 
         lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
         lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
-        return f"""{SYSTEM_PROMPT}
+        system_prompt = SYSTEM_PROMPT.format(
+            player_identity=player_identity,
+            dialogue_rule=dialogue_rule,
+        )
+        return f"""{system_prompt}
 {rules_section}
 [배경]
 시대: {bg.get('era', '')}
