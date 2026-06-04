@@ -378,9 +378,10 @@ class ContextBuilder:
 
         lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
         lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
-        system_prompt = SYSTEM_PROMPT.format(
-            player_identity=player_identity,
-            dialogue_rule=dialogue_rule,
+        system_prompt = (
+            SYSTEM_PROMPT
+            .replace("{player_identity}", player_identity)
+            .replace("{dialogue_rule}", dialogue_rule)
         )
         return f"""{system_prompt}
 {rules_section}
