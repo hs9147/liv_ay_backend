@@ -268,15 +268,6 @@ class Event(BaseModel):
     scene_stages: dict[str, list[str]] = Field(default_factory=dict)
     stage_range: list[str] = Field(default_factory=list)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _migrate_required_characters(cls, values: dict) -> dict:
-        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
-            values = dict(values)
-            values["onstage_characters"] = values.get("required_characters") or []
-        return values
-
-
 # ── 배경 ─────────────────────────────────────────────────────────
 
 class Background(BaseModel):
@@ -483,14 +474,6 @@ class SceneExtractedEvent(BaseModel):
     character_relations: list[dict] = Field(default_factory=list)
     character_actions: dict[str, dict] = Field(default_factory=dict)
     world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
-
-    @model_validator(mode="before")
-    @classmethod
-    def _migrate_required_characters(cls, values: dict) -> dict:
-        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
-            values = dict(values)
-            values["trigger_required_characters"] = values.get("required_characters") or []
-        return values
 
 
 class SceneExtractedCharacter(BaseModel):
