@@ -433,7 +433,7 @@ class GameService:
                 "tts_configs": [],
                 "debug": {"world_state": layer2.get("world_state", {})},
             }
-
+        
         if is_custom or _resolved.choice_id is not None:
             coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
@@ -1016,7 +1016,7 @@ class GameService:
             active_event_ids=active_event_ids_rag,
         )
 
-        # active + possible 사건의 씬 청크 (현재 stage 근접 순)
+        # active 사건의 씬 청크 (현재 stage 근접 순)
         events_state = world_state_for_rag.get("events", {})
         current_stage = float(max(
             (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
@@ -1024,7 +1024,7 @@ class GameService:
         ))
         scene_chunks = await self.rag_service.fetch_scene_chunks(
             content_id=content_id,
-            event_ids=active_event_ids_rag + possible_event_ids_rag,
+            event_ids=active_event_ids_rag,
             current_stage=current_stage,
         )
         # offset/size → 원본 context 텍스트 복원

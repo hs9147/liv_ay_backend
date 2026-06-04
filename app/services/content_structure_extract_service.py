@@ -66,7 +66,7 @@ SYSTEM_PROMPT = """
 - triggers.character_relations: relation은 "affection"(호의), "hostility"(악의), "trust"(신뢰), "fear"(두려움) 중 하나입니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
-- 첫 번째 도입부 사건(evt_001)은 triggers를 빈 객체로 둡니다. 도입부에 required/forbidden/event/location/time 조건을 넣지 마세요.
+- 첫 번째 도입부 사건(evt_001)은 triggers를 빈 객체로 둡니다. 도입부에는 아무 조건도 넣지 마세요.
 - triggers.required_characters/forbidden_characters는 발생조건용입니다. 단순 등장인물, 주연, 대화 참여자를 넣지 말고, "이 인물이 이미 무대/활성 사건에 있어야만 발생" 또는 "이 인물이 있으면 발생 불가"가 원문에 명확한 경우에만 넣습니다.
 - 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
 - job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 쉡욳니다.

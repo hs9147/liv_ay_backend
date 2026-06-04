@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 _LANG_INSTRUCTION: dict[str, str] = {
-    "ko": "",
+    "ko": "모든 응답을 한국어로 작성해주세요.",
     "en": "Respond entirely in English.",
     "ja": "すべての応答を日本語で書いてください。",
     "zh": "请用中文回复所有内容。",
@@ -33,9 +33,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
-- 단계는 서버가 유저 선택 누적으로 자동 진행합니다. stage_delta 불필요.
-- 가능한 사건(possible)을 지금 시작할 경우 event_updates에 activate: true를 반환하세요.
-- stage 6인 사건 중 [반복가능] 표시가 없는 사건은 절대 다시 발생시키지 마세요.
+- 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
 - 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
 - 사건의 onstage_characters는 현재 무대 위에 있는 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
@@ -491,7 +489,6 @@ class ContextBuilder:
 
         event_text = ""
         events_state = world_state.get("events", {})
-        active_ids = set(world_state.get("active_event_ids", []))
         possible_ids = set(world_state.get("possible_event_ids", []))
 
         if events and events_state:
