@@ -102,7 +102,8 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
         "goals": null,
         "plans": null,
         "tasks": null,
-        "reveal_secret": null
+        "reveal_secret": null,
+        "reveal_name": null
       }
     },
     "event_updates": {
@@ -149,6 +150,7 @@ class ContextBuilder:
             scene_chunks=scene_chunks,
             game_rules=game_rules,
             game_language=game_language,
+            char_states=layer2_state.get("char_states", {}),
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -206,6 +208,7 @@ class ContextBuilder:
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
         game_language: str = "ko",
+        char_states: dict | None = None,
     ) -> str:
         events_to_use = [
             e for e in events
@@ -218,8 +221,20 @@ class ContextBuilder:
             behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
 
+            # 이름 공개 여부: char_states 동적 값 우선, 없으면 static 초기값
+            name_revealed = (char_states or {}).get(name, {}).get(
+                "name_revealed", static.get("name_revealed", True)
+            )
+            if name_revealed:
+                display_name = name
+            else:
+                gender = static.get("gender", "")
+                display_name = "그녀" if gender == "female" else "그"
+
             # ── 고정정보 ───────────────────────────────────────────────────
-            lines = [f"\n[캐릭터: {name} / ID: {char.get('character_id')}]"]
+            lines = [f"\n[캐릭터: {display_name} / ID: {char.get('character_id')}]"]
+            if not name_revealed:
+                lines.append(f"- 이름 미공개: 실명은 '{name}'. 이 캐릭터가 스스로 이름을 밝히기 전까지는 이름 대신 인칭대명사를 사용할 것. 이름을 밝힐 때 reveal_name: true 반환.")
             lines.append(
                 f"- [고정] 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
                 + (f"({static['age_group']})" if static.get("age_group") else "")
