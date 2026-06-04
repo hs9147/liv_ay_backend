@@ -400,9 +400,24 @@ class GameService:
 
         choice_text = _resolved.custom_text if is_custom else choice_text
 
-        if _resolved.choice_id is not None and choice_text is None:
-            choice_text = "응답이 불분명했다"
-            is_custom = False
+        if choice_text is None and not is_custom:
+            current_scene = session_data.get("current_scene") or {}
+            return {
+                **current_scene,
+                "situation": current_scene.get("situation") or "",
+                "dialogue": current_scene.get("dialogue") or "",
+                "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
+                "background_image_url": current_scene.get("background_image_url"),
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+                "should_show_rating": False,
+                "turn_count": layer2.get("turn_count", 0),
+                "char_states": layer2.get("char_states", {}),
+                "bgm_hint": current_scene.get("bgm_hint"),
+                "sfx_hints": current_scene.get("sfx_hints", []),
+                "tts_configs": [],
+                "debug": {"world_state": layer2.get("world_state", {})},
+            }
 
         if is_custom or _resolved.choice_id is not None:
             coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST

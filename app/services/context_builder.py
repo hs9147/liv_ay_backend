@@ -154,6 +154,7 @@ class ContextBuilder:
             layer2_state, events or [], choice_text,
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
+            player_nickname=player_nickname,
         )
         return system, user_msg
 
@@ -361,6 +362,7 @@ class ContextBuilder:
         choice_text: Optional[str],
         chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
+        player_nickname: str = "",
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
@@ -379,9 +381,10 @@ class ContextBuilder:
         else:
             recent = history[-5:] if len(history) > 5 else history
 
+        player_label = player_nickname or "주인공"
         history_text = ""
         for h in recent:
-            history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → 유저: {h.get('user_action', '')}"
+            history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → {player_label}: {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -483,7 +486,7 @@ class ContextBuilder:
 """
 
         if choice_text:
-            action = f"\n[유저 선택]\n{choice_text}"
+            action = f"\n[{player_label} 반응]\n{choice_text}"
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
