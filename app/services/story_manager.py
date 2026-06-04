@@ -511,16 +511,18 @@ class StoryManager:
         if primary_id is not None:
             ev = events_state.get(primary_id)
             if ev is not None:
+                primary_event = event_map.get(primary_id) or {}
+                finished_threshold = primary_event.get("max_stage", 5) + 1
                 current = ev.get("stage", 1.0)
-                new = round(min(6.0, current + stage_inc), 4)
+                new = round(min(float(finished_threshold), current + stage_inc), 4)
                 prev_int, new_int = int(current), int(new)
                 ev["stage"] = new
                 if new_int > prev_int:
                     for crossed in range(prev_int + 1, new_int + 1):
                         stage_advances.append((primary_id, crossed - 1, crossed))
-                    if new_int >= 6:
+                    if new_int >= finished_threshold:
                         active_event_ids.remove(primary_id)
-                        if (event_map.get(primary_id) or {}).get("allow_repeat", False):
+                        if primary_event.get("allow_repeat", False):
                             ev["stage"] = 0.0
                             if primary_id not in possible_event_ids:
                                 possible_event_ids.append(primary_id)

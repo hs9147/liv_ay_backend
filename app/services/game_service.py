@@ -340,6 +340,8 @@ class GameService:
             current_scene = session_data.get("current_scene") or {}
             return {
                 **current_scene,
+                "situation": current_scene.get("situation") or "",
+                "dialogue": current_scene.get("dialogue") or "",
                 "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
@@ -398,6 +400,25 @@ class GameService:
 
         choice_text = _resolved.custom_text if is_custom else choice_text
 
+        if choice_text is None and not is_custom:
+            current_scene = session_data.get("current_scene") or {}
+            return {
+                **current_scene,
+                "situation": current_scene.get("situation") or "",
+                "dialogue": current_scene.get("dialogue") or "",
+                "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
+                "background_image_url": current_scene.get("background_image_url"),
+                "coin_spent": 0,
+                "coin_balance": self._get_coin_balance(uid),
+                "should_show_rating": False,
+                "turn_count": layer2.get("turn_count", 0),
+                "char_states": layer2.get("char_states", {}),
+                "bgm_hint": current_scene.get("bgm_hint"),
+                "sfx_hints": current_scene.get("sfx_hints", []),
+                "tts_configs": [],
+                "debug": {"world_state": layer2.get("world_state", {})},
+            }
+
         if is_custom or _resolved.choice_id is not None:
             coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
@@ -416,7 +437,7 @@ class GameService:
 
         req_type = RequestType.GAME_NEXT
         try:
-            self.monitor.check_and_increment(uid, req_type)
+            self.monitor.check_limit(uid, req_type)
         except ValueError as e:
             raise ValueError(str(e))
 
@@ -498,6 +519,7 @@ class GameService:
             })
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
+            self.monitor.record_usage(uid, req_type)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
@@ -516,6 +538,11 @@ class GameService:
                 "tts_configs": tts_configs,
                 "debug": {
                     "world_state": debug_world,
+                    "state_changes": state_changes,
+                    "stage_advances": [
+                        {"event_id": eid, "prev_stage": ps, "curr_stage": cs}
+                        for eid, ps, cs in stage_advances
+                    ],
                 },
             }
 
@@ -695,12 +722,10 @@ class GameService:
             summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
             if summary:
                 ev_state["stage_summary"] = summary
-
-            if curr_stage == 6:
                 ev_state["similarity"] = await self._generate_event_similarity(
                     event_name=event_name,
                     event_description=event_info.get("description", ""),
-                    stage_summary=ev_state.get("stage_summary", ""),
+                    stage_summary=summary,
                 )
 
             await self._update_char_goals(
