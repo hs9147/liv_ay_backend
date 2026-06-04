@@ -738,6 +738,16 @@ class SceneEventExtractService:
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
 
+        # 씬별 추출 결과 디버그
+        for scene in scenes:
+            sid = scene["scene_id"]
+            names = scene.get("characters") or []
+            titles = scene.get("character_titles") or {}
+            logger.debug(
+                "[extract] scene=%s | characters=%s | titles=%s",
+                sid, names, {k: list(v) for k, v in titles.items()},
+            )
+
         # full name 흡수: 성+이름이 이름(given name)을 호칭으로 귀속
         # (예: "김민준" → "민준" 흡수 O, "박민준" → "김민준" 흡수 X)
         # short_name이 long_name 없이 독립 등장하는 씬이 있으면 실명으로 간주, 흡수 안 함
@@ -749,8 +759,13 @@ class SceneEventExtractService:
                     short_scene_ids = {s["scene_id"] for s in char_scenes.get(short_name, [])}
                     if short_scene_ids - long_scene_ids:
                         # short_name만 등장하는 씬 존재 → 독립 실명, 흡수 안 함
+                        logger.debug(
+                            "[extract] absorb SKIP: '%s' has independent scenes not in '%s'",
+                            short_name, long_name,
+                        )
                         continue
                     char_titles.setdefault(long_name, set()).add(short_name)
+                    logger.debug("[extract] absorb: '%s' → '%s'", short_name, long_name)
                     break
 
         # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
@@ -765,6 +780,13 @@ class SceneEventExtractService:
         # 호칭 전용 항목 제거 (실명으로 흡수된 것)
         all_titles = {t for ts in char_titles.values() for t in ts}
         char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
+
+        # 병합 결과 디버그
+        logger.debug("[extract] merge result:")
+        for name, scene_list in char_scenes.items():
+            titles_for = sorted(char_titles.get(name) or [])
+            scene_ids = [s["scene_id"] for s in scene_list]
+            logger.debug("  name='%s' | titles=%s | scenes=%s", name, titles_for, scene_ids)
 
         # 호칭 → 실명 역인덱스 구성 후 char_actions_map 정규화
         # (AI가 "그", "선생님" 등 호칭으로 character_actions 반환할 경우 실명으로 변환)
