@@ -32,6 +32,7 @@ from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
 from app.services.rag_service import RagService
 from app.services.session_manager import SessionManager
+from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
 
 logger = logging.getLogger(__name__)
@@ -847,10 +848,9 @@ class GameService:
         )
         try:
             raw = await self.ai_service.generate_summary(prompt)
-            match = re.search(r'\{.*\}', raw, re.DOTALL)
-            if not match:
+            data = _parse_json(raw)
+            if not data:
                 return
-            data = json.loads(match.group())
             for name, goals_data in data.items():
                 if not isinstance(goals_data, dict):
                     continue
