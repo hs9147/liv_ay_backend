@@ -14,8 +14,8 @@ from typing import Optional
 from google.cloud.firestore import Client
 
 from app.models.settlement import (
-    RevenueRate, PLATFORM_FEE_RATE, MIN_CASHOUT_COIN,
-    WithholdingRate, SettlementStatus, PRODUCT_MAP,
+    RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_COIN,
+    WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
 )
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -437,3 +437,70 @@ class SettlementService:
             })
         except Exception as e:
             logger.error(f"Withholding log failed: {e}")
+
+    # ── 캐시 시세 ─────────────────────────────────────────────
+
+    def get_cash_rate(self, uid: str) -> dict:
+        """캐시 시세 및 예상 로열티 조회 (프로 크리에이터만)"""
+        user_doc = self.db.collection("users").document(uid).get()
+        if not user_doc.exists or user_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
+            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
+
+        rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
+        if not rate_doc.exists:
+            raise ValueError("캐시 시세 정보가 아직 없습니다. 내일 다시 확인해 주세요.")
+
+        rate_data = rate_doc.to_dict()
+        cash_rate_krw = rate_data.get("cash_rate_krw", 0.0)
+
+        revenue_rate, _ = self._get_best_rank(uid)
+        expected_royalty = round(cash_rate_krw * (revenue_rate / 100), 4)
+
+        return {
+            "cash_rate_krw": cash_rate_krw,
+            "revenue_rate": revenue_rate,
+            "expected_royalty_krw": expected_royalty,
+            "date": rate_data.get("date", ""),
+            "updated_at": rate_data.get("updated_at", ""),
+        }
+
+    def compute_daily_cash_rate(self) -> dict:
+        """
+        캐시 시세 계산 및 저장 — 매일 자정 호출
+        캐시 시세 = (결제 수수료 제외 전체 보석 판매 금액 - AI/서버 비용) / 전체 판매 보석 수
+        """
+        gem_product_ids = {p["product_id"] for p in PRODUCTS if p.get("gem_amount", 0) > 0}
+
+        # 1. 전체 보석 구매 내역
+        total_gems_sold = 0
+        total_sales_gross_krw = 0.0
+        for doc in self.db.collection("purchases").stream():
+            d = doc.to_dict()
+            pid = d.get("product_id", "")
+            if pid not in gem_product_ids:
+                continue
+            total_sales_gross_krw += d.get("price_krw", 0)
+            total_gems_sold += PRODUCT_MAP.get(pid, {}).get("gem_amount", 0)
+
+        net_sales_krw = total_sales_gross_krw * (1 - PAYMENT_FEE_RATE)
+
+        # 2. 전체 AI/서버 비용 (server_budget 일별 집계)
+        total_cost_krw = sum(
+            d.to_dict().get("total_cost_krw", 0.0)
+            for d in self.db.collection("server_budget").stream()
+        )
+
+        # 3. 시세 산출
+        cash_rate = max(0.0, (net_sales_krw - total_cost_krw) / total_gems_sold) if total_gems_sold > 0 else 0.0
+
+        data = {
+            "cash_rate_krw": round(cash_rate, 4),
+            "total_sales_net_krw": round(net_sales_krw, 2),
+            "total_cost_krw": round(total_cost_krw, 2),
+            "total_gems_sold": total_gems_sold,
+            "date": _now().strftime("%Y-%m-%d"),
+            "updated_at": _now().isoformat(),
+        }
+        self.db.collection("platform_stats").document("cash_rate").set(data)
+        logger.info(f"Cash rate updated: {cash_rate:.4f} KRW/gem")
+        return data

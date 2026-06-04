@@ -26,6 +26,7 @@ class WithholdingRate(float, Enum):
 
 
 PLATFORM_FEE_RATE = 0.30   # 플랫폼 수수료 30%
+PAYMENT_FEE_RATE  = 0.30   # 결제 수수료 (앱스토어/구글플레이)
 MIN_CASHOUT_COIN = 10000   # 최소 환금 코인
 
 
@@ -143,3 +144,12 @@ PRODUCTS = [
 ]
 
 PRODUCT_MAP = {p["product_id"]: p for p in PRODUCTS}
+
+
+class CashRateResponse(BaseModel):
+    """GET /credit/cash-rate 응답"""
+    cash_rate_krw: float          # 캐시 시세 (보석 1개당 KRW)
+    revenue_rate: int             # 크리에이터 수익률 (%)
+    expected_royalty_krw: float   # 예상 로열티 (보석 1개 소비 시 크리에이터 수익)
+    date: str                     # 기준일 (YYYY-MM-DD)
+    updated_at: str               # 마지막 업데이트 (ISO 8601)

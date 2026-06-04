@@ -7,6 +7,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.settlement import (
     CashoutRequest,
+    CashRateResponse,
     PurchaseRequest,
     CashPurchaseRequest,
     CASH_PURCHASE_PRODUCTS,
@@ -163,6 +164,36 @@ async def get_revenue(
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# ── 캐시 시세 ──────────────────────────────────────────────
+
+@router.get("/cash-rate", response_model=CashRateResponse)
+async def get_cash_rate(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    캐시 시세 및 예상 로열티 조회 (프로 크리에이터만)
+    - 캐시 시세: (결제 수수료 제외 보석 판매액 - AI/서버 비용) / 판매 보석 수
+    - 예상 로열티: 캐시 시세 × 크리에이터 수익률
+    - 매일 자정 업데이트
+    """
+    svc = get_settlement_service()
+    try:
+        return svc.get_cash_rate(current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/settle-cash-rate", include_in_schema=False)
+async def settle_cash_rate(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """매일 자정 캐시 시세 업데이트 (Cloud Scheduler / 운영자 전용)"""
+    svc = get_settlement_service()
+    return svc.compute_daily_cash_rate()
 
 
 # ── 현금화 신청 ──────────────────────────────────────────
