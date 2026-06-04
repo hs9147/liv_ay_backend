@@ -37,7 +37,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 가능한 사건(possible)을 지금 시작할 경우 event_updates에 activate: true를 반환하세요.
 - stage 6인 사건 중 [반복가능] 표시가 없는 사건은 절대 다시 발생시키지 마세요.
 - 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
-- 필수인물 조건: "모두"는 해당 캐릭터 전원 등장 시 발생, "하나 이상"은 1명 이상 등장 시 발생.
+- 사건의 onstage_characters는 현재 무대 위에 있는 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
 [선택지 규칙]
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
@@ -106,7 +106,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       }
     },
     "event_updates": {
-      "evt_002": {"activate": true}
+      "evt_002": {"activate": true, "onstage_characters": ["현재 무대 위 인물 이름"]}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
@@ -313,15 +313,14 @@ class ContextBuilder:
             ev_lines = [f"\n{label}"]
             for e in events_to_use:
                 priority = e.get("priority", 1)
-                req_chars = e.get("required_characters", [])
-                condition = e.get("required_chars_condition", "and")
+                ev_state = events_state.get(e.get("event_id", ""), {})
+                onstage_chars = ev_state.get("onstage_characters") or e.get("onstage_characters") or e.get("required_characters", [])
                 allow_repeat = e.get("allow_repeat", False)
                 triggers = e.get("triggers", {})
-                if req_chars:
-                    cond_label = "모두" if condition == "and" else "하나 이상"
-                    req_str = f", 필수인물({cond_label}): {','.join(req_chars)}"
+                if onstage_chars:
+                    onstage_str = f", 무대인물:{','.join(onstage_chars)}"
                 else:
-                    req_str = ""
+                    onstage_str = ""
                 repeat_str = " [반복가능]" if allow_repeat else ""
                 trigger_parts = []
                 for es in triggers.get("event_stages", []):
@@ -347,7 +346,7 @@ class ContextBuilder:
                     )
                 trigger_str = f" (발생조건: {', '.join(trigger_parts)})" if trigger_parts else ""
                 ev_lines.append(
-                    f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{req_str}): "
+                    f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{onstage_str}): "
                     f"{e.get('description')}{trigger_str}"
                 )
             event_section = "\n".join(ev_lines)
@@ -570,4 +569,3 @@ class ContextBuilder:
 반드시 JSON으로 응답: {{"hint": "암시 한 문장"}}
 """
         return system, f'선택지: "{choice.get("text", "")}"'
-

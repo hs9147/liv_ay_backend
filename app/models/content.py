@@ -258,8 +258,7 @@ class Event(BaseModel):
     description: str
     triggers: EventTriggers = Field(default_factory=EventTriggers)
     priority: EventPriority = Field(default=EventPriority.메인)  # 0=긴급, 1=메인, 2=서브, 3=일상
-    required_characters: list[str] = Field(default_factory=list)  # 씬 등장용
-    required_chars_condition: RequiredCharsCondition = RequiredCharsCondition.AND  # and=전원, or=1명 이상
+    onstage_characters: list[str] = Field(default_factory=list)  # 현재/초기 무대 위 등장 인물
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
     # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
@@ -268,6 +267,14 @@ class Event(BaseModel):
     scene_ids: list[str] = Field(default_factory=list)
     scene_stages: dict[str, list[str]] = Field(default_factory=dict)
     stage_range: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_required_characters(cls, values: dict) -> dict:
+        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
+            values = dict(values)
+            values["onstage_characters"] = values.get("required_characters") or []
+        return values
 
 
 # ── 배경 ─────────────────────────────────────────────────────────
@@ -468,13 +475,22 @@ class SceneExtractedEvent(BaseModel):
     stage_range: list[str] = Field(default_factory=list)
     first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
     second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
-    required_characters: list[str] = Field(default_factory=list)
+    onstage_characters: list[str] = Field(default_factory=list)
+    trigger_required_characters: list[str] = Field(default_factory=list)
     forbidden_characters: list[str] = Field(default_factory=list)
     character_locations: list[dict] = Field(default_factory=list)
     character_states: list[dict] = Field(default_factory=list)
     character_relations: list[dict] = Field(default_factory=list)
     character_actions: dict[str, dict] = Field(default_factory=dict)
     world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_required_characters(cls, values: dict) -> dict:
+        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
+            values = dict(values)
+            values["trigger_required_characters"] = values.get("required_characters") or []
+        return values
 
 
 class SceneExtractedCharacter(BaseModel):
