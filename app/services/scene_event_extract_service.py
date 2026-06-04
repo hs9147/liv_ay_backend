@@ -50,17 +50,22 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
 - characters: 씬에 등장하거나 언급되는 인물의 고유 이름(proper name)만 포함한다. 고유 이름이란 특정 인물을 식별하는 이름이다. 다음은 포함하지 않는다: ① 대명사 (그, 그녀, 나, 너, 저, 자기, 이분, 저분 등), ② 성별·연령 일반 지칭 (남자, 여자, 노인, 소년, 아이 등), ③ 역할·직함·직업만으로 지칭되는 불특정 인물 (병사, 상인, 경비, 기사, 하인, 마법사 등), ④ 집단 지칭 (무리, 군중, 백성, 주민 등). 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
-- character_static: 씬에서 확인된 인물별 고정 정보. 명시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+- character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
   - gender: "male" | "female" | "unknown"
   - age: 정수 (연령대만 언급된 경우 생략)
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
   - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
   - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
+- character_behavioral: 씬에서 명시되거나 강하게 암시된 인물별 행동·심리 정보. null·빈 문자열 필드는 키 자체를 생략한다.
+  - background, values, restrictions, desires, abilities, trauma: 문자열
+  - secret: 게임 중 드러날 수 있는 비밀
+  - hidden: AI만 인지하는 내부 정보
+  - forbidden: 절대 금지 행동
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static": {string: object}}"""
+{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -140,6 +145,22 @@ JSON Schema:
 
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
+
+# static 필드 중 열거형/단일값 — 선착순 유지 (텍스트 병합 제외)
+_FIXED_STATIC_FIELDS = {
+    "gender", "age", "age_group", "voice_tone",
+    "initial_outfit", "initial_hair", "initial_region", "initial_place",
+}
+
+
+def _merge_text(existing: str, new_val: str) -> str:
+    """기존 텍스트에 신규 정보 추가. 중복이면 그대로 반환."""
+    if not existing:
+        return new_val
+    if new_val in existing:
+        return existing
+    return existing + "; " + new_val
+
 
 def _clamp_opt(value, lo: int, hi: int) -> int | None:
     if value is None or value == "":
@@ -797,10 +818,11 @@ class SceneEventExtractService:
                 world_state=e.get("world_state") or {},
             ))
 
-        # 씬별 character_static 취합 (호칭 정규화 적용, 먼저 들어온 값 우선)
+        # 씬별 character_static / character_behavioral 취합
         _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
         _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
         char_static_map: dict[str, dict] = {}
+        char_behavioral_scene_map: dict[str, dict] = {}
         for scene in scenes:
             for raw_name, static_data in (scene.get("character_static") or {}).items():
                 if not isinstance(static_data, dict) or not static_data:
@@ -810,13 +832,29 @@ class SceneEventExtractService:
                     continue
                 existing = char_static_map.setdefault(canonical, {})
                 for k, v in static_data.items():
-                    if not v or existing.get(k):
+                    if not v:
                         continue
                     if k == "voice_tone" and v not in _VALID_VOICE_TONES:
                         continue
                     if k == "age_group" and v not in _VALID_AGE_GROUPS:
                         continue
-                    existing[k] = v
+                    if k in _FIXED_STATIC_FIELDS:
+                        if not existing.get(k):
+                            existing[k] = v
+                    else:
+                        existing[k] = _merge_text(existing.get(k, ""), str(v))
+
+            for raw_name, beh_data in (scene.get("character_behavioral") or {}).items():
+                if not isinstance(beh_data, dict) or not beh_data:
+                    continue
+                canonical = title_to_canonical.get(raw_name, raw_name)
+                if canonical in all_titles:
+                    continue
+                existing = char_behavioral_scene_map.setdefault(canonical, {})
+                for k, v in beh_data.items():
+                    if not v:
+                        continue
+                    existing[k] = _merge_text(existing.get(k, ""), str(v))
 
         all_names = sorted(
             (n for n in char_scenes if n),
@@ -824,15 +862,23 @@ class SceneEventExtractService:
             reverse=True,
         )
 
-        # secret/hidden/forbidden을 2차 추출에서 static으로 병합 (기존 값이 비어있을 때만 채움)
+        # 씬 추출 behavioral과 SECOND_PASS behavioral 병합 (씬 원문값 우선, SECOND_PASS로 빈 필드 보완)
+        for name, scene_beh in char_behavioral_scene_map.items():
+            pass_beh = char_actions_map.get(name, {})
+            merged: dict[str, str] = {}
+            for k in set(scene_beh) | set(pass_beh):
+                sv, pv = scene_beh.get(k, ""), pass_beh.get(k, "")
+                merged[k] = _merge_text(sv, pv) if sv else pv
+            char_actions_map[name] = merged
+
+        # secret/hidden/forbidden → char_static_map 병합
         for name in all_names:
             acts = char_actions_map.get(name) or {}
             secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS and v}
             if secrets:
                 static = char_static_map.setdefault(name, {})
                 for k, v in secrets.items():
-                    if not static.get(k):
-                        static[k] = v
+                    static[k] = _merge_text(static.get(k, ""), v)
 
         protagonist = max(all_names, key=lambda n: len(char_scenes.get(n) or []), default=None)
 
