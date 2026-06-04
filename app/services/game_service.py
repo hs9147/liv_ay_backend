@@ -538,6 +538,11 @@ class GameService:
                 "tts_configs": tts_configs,
                 "debug": {
                     "world_state": debug_world,
+                    "state_changes": state_changes,
+                    "stage_advances": [
+                        {"event_id": eid, "prev_stage": ps, "curr_stage": cs}
+                        for eid, ps, cs in stage_advances
+                    ],
                 },
             }
 
@@ -717,12 +722,10 @@ class GameService:
             summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
             if summary:
                 ev_state["stage_summary"] = summary
-
-            if curr_stage == 6:
                 ev_state["similarity"] = await self._generate_event_similarity(
                     event_name=event_name,
                     event_description=event_info.get("description", ""),
-                    stage_summary=ev_state.get("stage_summary", ""),
+                    stage_summary=summary,
                 )
 
             await self._update_char_goals(
