@@ -340,6 +340,8 @@ class GameService:
             current_scene = session_data.get("current_scene") or {}
             return {
                 **current_scene,
+                "situation": current_scene.get("situation") or "",
+                "dialogue": current_scene.get("dialogue") or "",
                 "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
@@ -398,6 +400,10 @@ class GameService:
 
         choice_text = _resolved.custom_text if is_custom else choice_text
 
+        if _resolved.choice_id is not None and choice_text is None:
+            choice_text = "응답이 불분명했다"
+            is_custom = False
+
         if is_custom or _resolved.choice_id is not None:
             coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
@@ -416,7 +422,7 @@ class GameService:
 
         req_type = RequestType.GAME_NEXT
         try:
-            self.monitor.check_and_increment(uid, req_type)
+            self.monitor.check_limit(uid, req_type)
         except ValueError as e:
             raise ValueError(str(e))
 
@@ -498,6 +504,7 @@ class GameService:
             })
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
+            self.monitor.record_usage(uid, req_type)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
 
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)

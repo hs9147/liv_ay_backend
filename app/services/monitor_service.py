@@ -89,6 +89,25 @@ class MonitorService:
         if cost > 0:
             self._add_server_cost(today, cost)
 
+    def check_limit(self, uid: str, request_type: RequestType) -> None:
+        """AI 요청 전 한도 확인만 (카운터 증가 없음). 초과 시 ValueError."""
+        today = _today()
+        self._check_server_budget(today)
+        _, limits = _get_user_tier_from_db(self.db, uid)
+        self._check_user_limit_only(uid, today, request_type, limits)
+
+    def record_usage(self, uid: str, request_type: RequestType) -> None:
+        """AI 정상 완료 후 카운터 증가 + 예산 누적 (best-effort)."""
+        try:
+            today = _today()
+            _, limits = _get_user_tier_from_db(self.db, uid)
+            self._check_and_increment_user(uid, today, request_type, limits)
+            cost = COST_KRW.get(request_type, 0)
+            if cost > 0:
+                self._add_server_cost(today, cost)
+        except Exception as e:
+            logger.warning(f"Usage record failed (non-critical): {e}")
+
     # ── AI 요청 후 로그 ───────────────────────────────────
     def log_request(
         self,
@@ -155,6 +174,26 @@ class MonitorService:
             )
         except Exception as e:
             logger.warning(f"Budget update failed: {e}")
+
+    def _check_user_limit_only(
+        self, uid: str, today: str, request_type: RequestType,
+        limits: dict,
+    ) -> None:
+        """한도 확인만 (카운터 증가 없음, 트랜잭션 불필요)."""
+        usage_ref = (
+            self.db.collection("daily_usage")
+            .document(today)
+            .collection("users")
+            .document(uid)
+        )
+        snap = usage_ref.get()
+        field = _COUNT_FIELD[request_type]
+        count = snap.to_dict().get(field, 0) if snap.exists else 0
+        limit = limits[request_type]
+        if count >= limit:
+            raise ValueError(
+                f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
+            )
 
     def _check_and_increment_user(
         self, uid: str, today: str, request_type: RequestType,
