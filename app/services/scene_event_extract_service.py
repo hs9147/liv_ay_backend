@@ -48,8 +48,15 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 규칙:
 - summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
-- characters: 씬에 등장하거나 언급되는 인물의 고유 이름(proper name)만 포함한다. 고유 이름이란 특정 인물을 식별하는 이름이다. 다음은 포함하지 않는다: ① 대명사 (그, 그녀, 나, 너, 저, 자기, 이분, 저분 등), ② 성별·연령 일반 지칭 (남자, 여자, 노인, 소년, 아이 등), ③ 역할·직함·직업만으로 지칭되는 불특정 인물 (병사, 상인, 경비, 기사, 하인, 마법사 등), ④ 집단 지칭 (무리, 군중, 백성, 주민 등). 같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
-- character_titles: 각 인물에 대해 사용된 호칭 목록 (예: "그", "선생님", "오빠", "그녀"). characters의 이름(suffix 포함)을 key로 사용한다.
+- characters: 씬에 등장하거나 언급되는 인물 정보. 인칭대명사(그, 그녀, 나, 너, 저, 자기, 이분, 저분 등)는 모든 필드에서 제외.
+  씬에서 확인된 항목만 포함 (없는 항목은 키 생략):
+  - full_name: 성+이름 (예: "김민준") — 텍스트에 성과 이름 모두 확인된 경우만
+  - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
+  - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
+  - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
+  - title: 호칭 목록 (예: ["선생님", "오빠"]) — 인칭대명사 제외, 관계/역할 기반 호칭만
+  character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
+  같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
   - gender: "male" | "female" | "unknown"
   - age: 정수 (연령대만 언급된 경우 생략)
@@ -65,7 +72,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [string], "character_titles": {string: [string]}, "character_static": {string: object}, "character_behavioral": {string: object}}"""
+{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string], "title"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -113,10 +120,12 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
+- character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
+  full_name > given_name > alias > surname > title 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등) 제외.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "character_groups": [{"canonical": string, "refs": [string]}]}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -149,6 +158,7 @@ JSON Schema:
 {"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
 
 
+
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
 
 # static 필드 중 열거형/단일값 — 선착순 유지 (텍스트 병합 제외)
@@ -165,6 +175,18 @@ def _merge_text(existing: str, new_val: str) -> str:
     if new_val in existing:
         return existing
     return existing + "; " + new_val
+
+
+def _get_char_ref(char_obj: dict) -> str:
+    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
+    return (
+        char_obj.get("full_name") or
+        char_obj.get("given_name") or
+        (char_obj.get("alias") or [""])[0] or
+        char_obj.get("surname") or
+        (char_obj.get("title") or [""])[0] or
+        ""
+    )
 
 
 def _clamp_opt(value, lo: int, hi: int) -> int | None:
@@ -403,14 +425,14 @@ class SceneEventExtractService:
         })
         summarized = await self._extract_all_summaries(scenes, total_chars, _push)
 
-        # Phase 3: 순차 사건 결정
-        events_raw, scene_event_map = await self._determine_events(
+        # Phase 3: 순차 사건 결정 + 동일인 병합
+        events_raw, scene_event_map, char_identity_map = await self._determine_events(
             summarized, total_scenes, _push
         )
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized)
+        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, char_identity_map)
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
         events = sorted(events, key=lambda e: e.priority)[:max_events]
@@ -463,15 +485,22 @@ class SceneEventExtractService:
                 "accumulated_chars": min(accumulated_chars, total_chars),
                 "total_chars": total_chars,
             })
+            char_objs_raw = data.get("characters") or []
+            char_objs = [
+                c if isinstance(c, dict) else {"full_name": str(c)}
+                for c in char_objs_raw
+            ]
             results.append({
                 "scene_id": scene["scene_id"],
                 "text": scene["text"],
                 "offset": scene.get("offset", 0),
                 "size": scene.get("size", 0),
                 "summary": str(data.get("summary") or scene["text"][:100]),
-                "characters": [str(c) for c in data.get("characters") or []],
-                "character_titles": data.get("character_titles") or {},
+                "char_objects": char_objs,
+                "characters": [r for c in char_objs if (r := _get_char_ref(c))],
+                "character_titles": {},
                 "character_static": data.get("character_static") or {},
+                "character_behavioral": data.get("character_behavioral") or {},
             })
         return results
 
@@ -482,15 +511,16 @@ class SceneEventExtractService:
         scenes: list[dict],
         total_scenes: int,
         push: Callable,
-    ) -> tuple[list[dict], dict[str, str]]:
+    ) -> tuple[list[dict], dict[str, str], dict[str, str]]:
         """씬을 순차 처리해 사건 경계를 결정하고 사건 목록을 반환.
 
         Returns:
             events_raw: 완성된 사건 dict 목록
             scene_event_map: {scene_id: event_id}
+            char_identity_map: {ref: canonical} 동일인 병합 결과
         """
         if not scenes:
-            return [], {}
+            return [], {}, {}
 
         accumulated_summary = ""
         accumulated_scene_ids: list[str] = []
@@ -570,7 +600,20 @@ class SceneEventExtractService:
             "total_scenes": total_scenes,
         })
 
-        return finished_events, scene_event_map
+        # 사건별 character_groups를 집계해 전역 ref→canonical 맵 생성
+        char_identity_map: dict[str, str] = {}
+        for event_data in finished_events:
+            for group in (event_data.get("character_groups") or []):
+                canonical = group.get("canonical", "")
+                if not canonical:
+                    continue
+                char_identity_map[canonical] = canonical
+                for ref in (group.get("refs") or []):
+                    if ref:
+                        char_identity_map[ref] = canonical
+        logger.debug("[extract] identity map (from events): %s", char_identity_map)
+
+        return finished_events, scene_event_map, char_identity_map
 
     async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> bool:
         """누적 요약과 새 씬 요약을 비교해 동일 사건 여부를 반환."""
@@ -631,6 +674,11 @@ class SceneEventExtractService:
         if not isinstance(ws, dict):
             ws = {}
 
+        char_groups = [
+            g for g in (data.get("character_groups") or [])
+            if isinstance(g, dict) and g.get("canonical")
+        ]
+
         return {
             "event_id": event_id,
             "name": str(data.get("name") or f"사건 {event_id}")[:20],
@@ -657,6 +705,7 @@ class SceneEventExtractService:
                 for r in (data.get("character_relations") or [])
                 if isinstance(r, dict)
             ],
+            "character_groups": char_groups,
             "character_actions": {},
             "world_state": {
                 "era": str(ws.get("era") or ""),
@@ -699,6 +748,7 @@ class SceneEventExtractService:
         self,
         events_raw: list[dict],
         scenes: list[dict],
+        char_identity_map: dict[str, str] | None = None,
     ) -> tuple[list, list, dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
@@ -729,56 +779,61 @@ class SceneEventExtractService:
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
         _SECRET_KEYS = {"secret", "hidden", "forbidden"}
 
-        # ── 캐릭터별 등장 씬 수집 (사건 모델 구성 전에 먼저 실행)
+        # ── 캐릭터별 등장 씬 수집 (identity map 기반)
+        _identity = char_identity_map or {}
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
-        for scene in scenes:
-            for name in (scene.get("characters") or []):
-                char_scenes.setdefault(name, []).append(scene)
-            for name, titles in (scene.get("character_titles") or {}).items():
-                char_titles.setdefault(name, set()).update(titles or [])
 
-        # 씬별 추출 결과 디버그
         for scene in scenes:
             sid = scene["scene_id"]
-            names = scene.get("characters") or []
-            titles = scene.get("character_titles") or {}
-            logger.debug(
-                "[extract] scene=%s | characters=%s | titles=%s",
-                sid, names, {k: list(v) for k, v in titles.items()},
-            )
-
-        # full name 흡수: 성+이름이 이름(given name)을 호칭으로 귀속
-        # (예: "김민준" → "민준" 흡수 O, "박민준" → "김민준" 흡수 X)
-        # short_name이 long_name 없이 독립 등장하는 씬이 있으면 실명으로 간주, 흡수 안 함
-        raw_names = sorted([n for n in char_scenes if n], key=len, reverse=True)
-        for i, long_name in enumerate(raw_names):
-            long_scene_ids = {s["scene_id"] for s in char_scenes.get(long_name, [])}
-            for short_name in raw_names[i + 1:]:
-                if len(short_name) >= 2 and long_name.endswith(short_name):
-                    short_scene_ids = {s["scene_id"] for s in char_scenes.get(short_name, [])}
-                    if short_scene_ids - long_scene_ids:
-                        # short_name만 등장하는 씬 존재 → 독립 실명, 흡수 안 함
-                        logger.debug(
-                            "[extract] absorb SKIP: '%s' has independent scenes not in '%s'",
-                            short_name, long_name,
-                        )
+            char_objs = scene.get("char_objects") or []
+            if char_objs:
+                for char_obj in char_objs:
+                    ref = _get_char_ref(char_obj)
+                    if not ref:
                         continue
-                    char_titles.setdefault(long_name, set()).add(short_name)
-                    logger.debug("[extract] absorb: '%s' → '%s'", short_name, long_name)
-                    break
+                    canonical = _identity.get(ref, ref)
+                    char_scenes.setdefault(canonical, []).append(scene)
+                    for t in (char_obj.get("title") or []):
+                        if t and t != canonical:
+                            char_titles.setdefault(canonical, set()).add(t)
+                    for a in (char_obj.get("alias") or []):
+                        if a and a != canonical:
+                            char_titles.setdefault(canonical, set()).add(a)
+                    gn = char_obj.get("given_name")
+                    fn = char_obj.get("full_name")
+                    for alt in [gn, fn]:
+                        if alt and alt != canonical:
+                            char_titles.setdefault(canonical, set()).add(alt)
+                logger.debug(
+                    "[extract] scene=%s | chars=%s",
+                    sid, [_get_char_ref(c) for c in char_objs],
+                )
+            else:
+                # 구형 포맷 fallback
+                for name in (scene.get("characters") or []):
+                    canonical = _identity.get(name, name)
+                    char_scenes.setdefault(canonical, []).append(scene)
+                for name, titles in (scene.get("character_titles") or {}).items():
+                    canonical = _identity.get(name, name)
+                    char_titles.setdefault(canonical, set()).update(titles or [])
+                logger.debug(
+                    "[extract] scene=%s | chars(legacy)=%s",
+                    sid, scene.get("characters"),
+                )
 
-        # 호칭 역추적: 실명 미등장 씬을 호칭 매핑으로 복원
-        for name, titles in char_titles.items():
-            seen = {s["scene_id"] for s in char_scenes.get(name, [])}
-            for title in titles:
-                for s in char_scenes.get(title, []):
-                    if s["scene_id"] not in seen:
-                        char_scenes.setdefault(name, []).append(s)
-                        seen.add(s["scene_id"])
+        # 씬 중복 제거
+        for name in char_scenes:
+            seen_ids: set[str] = set()
+            deduped = []
+            for s in char_scenes[name]:
+                if s["scene_id"] not in seen_ids:
+                    deduped.append(s)
+                    seen_ids.add(s["scene_id"])
+            char_scenes[name] = deduped
 
-        # 호칭 전용 항목 제거 (실명으로 흡수된 것)
-        all_titles = {t for ts in char_titles.values() for t in ts}
+        # 호칭 전용 항목 제거: char_titles에만 있고 char_scenes에 독립 등장하지 않는 것
+        all_titles = {t for ts in char_titles.values() for t in ts} - set(char_scenes.keys())
         char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
 
         # 병합 결과 디버그
@@ -788,9 +843,10 @@ class SceneEventExtractService:
             scene_ids = [s["scene_id"] for s in scene_list]
             logger.debug("  name='%s' | titles=%s | scenes=%s", name, titles_for, scene_ids)
 
-        # 호칭 → 실명 역인덱스 구성 후 char_actions_map 정규화
-        # (AI가 "그", "선생님" 등 호칭으로 character_actions 반환할 경우 실명으로 변환)
+        # 호칭 → 실명 역인덱스 (char_actions_map 정규화용)
         title_to_canonical: dict[str, str] = {}
+        for ref, canonical in _identity.items():
+            title_to_canonical.setdefault(ref, canonical)
         for name, titles in char_titles.items():
             for t in titles:
                 title_to_canonical.setdefault(t, name)
