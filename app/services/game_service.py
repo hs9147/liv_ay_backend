@@ -847,7 +847,7 @@ class GameService:
             f'반드시 JSON만 반환: {{{char_schema}}}'
         )
         try:
-            raw = await self.ai_service.generate_summary(prompt)
+            raw = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
             data = _parse_json(raw)
             if not data:
                 return

@@ -56,14 +56,14 @@ class VertexAIService:
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_hint(raw)
 
-    async def generate_summary(self, prompt: str) -> str:
-        """단계 요약 등 자유형식 텍스트 생성 — 반환: 원문 (500자 이내 권장)"""
-        raw = await self._call_gemini("", prompt)
-        return raw.strip()[:600]
+    async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> str:
+        """단계 요약 등 자유형식 텍스트 생성 — 반환: 원문"""
+        raw = await self._call_gemini("", prompt, max_output_tokens=max_output_tokens)
+        return raw.strip()[:max_chars] if max_chars else raw.strip()
 
     # ── Vertex AI 호출 ────────────────────────────────────────────
 
-    async def _call_gemini(self, system_prompt: str, user_message: str) -> str:
+    async def _call_gemini(self, system_prompt: str, user_message: str, max_output_tokens: int = 2048) -> str:
         try:
             from vertexai.generative_models import GenerativeModel
             from app.core.config import get_settings
@@ -84,7 +84,7 @@ class VertexAIService:
                     user_message,
                     generation_config={
                         "temperature": 0.9,
-                        "max_output_tokens": 2048,
+                        "max_output_tokens": max_output_tokens,
                         "response_mime_type": "application/json",
                     },
                 ),
