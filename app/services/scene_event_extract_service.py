@@ -138,10 +138,15 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
   - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
   - forbidden: 절대 금지 행동 (없으면 빈 문자열)
+- character_static: 전체 사건 분석에서 확인된 캐릭터 고정 정보. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+  - gender: "male" | "female" | "unknown"
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}}"""
+{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
 
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
@@ -718,6 +723,7 @@ class SceneEventExtractService:
 
         deps = data.get("event_dependencies") or {}
         char_actions_map: dict[str, dict] = data.get("character_actions") or {}
+        second_pass_static_map: dict[str, dict] = data.get("character_static") or {}
 
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
         _SECRET_KEYS = {"secret", "hidden", "forbidden"}
@@ -870,6 +876,27 @@ class SceneEventExtractService:
                 sv, pv = scene_beh.get(k, ""), pass_beh.get(k, "")
                 merged[k] = _merge_text(sv, pv) if sv else pv
             char_actions_map[name] = merged
+
+        # SECOND_PASS static → char_static_map 보완 병합 (scene 값 우선, 빈 필드만 보완)
+        for name, pass_static in second_pass_static_map.items():
+            if not isinstance(pass_static, dict) or not pass_static:
+                continue
+            canonical = title_to_canonical.get(name, name)
+            if canonical in all_titles:
+                continue
+            existing = char_static_map.setdefault(canonical, {})
+            for k, v in pass_static.items():
+                if not v:
+                    continue
+                if k == "voice_tone" and v not in _VALID_VOICE_TONES:
+                    continue
+                if k == "age_group" and v not in _VALID_AGE_GROUPS:
+                    continue
+                if k in _FIXED_STATIC_FIELDS:
+                    if not existing.get(k):
+                        existing[k] = v
+                else:
+                    existing[k] = _merge_text(existing.get(k, ""), str(v))
 
         # secret/hidden/forbidden → char_static_map 병합
         for name in all_names:
