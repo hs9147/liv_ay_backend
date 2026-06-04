@@ -313,8 +313,7 @@ class ContextBuilder:
             ev_lines = [f"\n{label}"]
             for e in events_to_use:
                 priority = e.get("priority", 1)
-                ev_state = ev_state.get(e.get("event_id", ""), {})
-                onstage_chars = ev_state.get("onstage_characters") or e.get("onstage_characters") or e.get("required_characters", [])
+                onstage_chars = e.get("onstage_characters", [])
                 allow_repeat = e.get("allow_repeat", False)
                 triggers = e.get("triggers", {})
                 if onstage_chars:
