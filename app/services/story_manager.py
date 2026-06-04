@@ -322,10 +322,7 @@ class StoryManager:
             if not eid:
                 continue
             ev_state = events_state.get(eid, {})
-            # 진행중/완료 목록에 있거나 종료 단계에 도달한 사건은 제외.
             # stage 1~5라도 실패한 트리거 조건이 없으면 possible로 재진입할 수 있다.
-            if eid in active_ids or eid in finished_ids:
-                continue
             if ev_state.get("stage", 0.0) >= 6.0:
                 continue
 

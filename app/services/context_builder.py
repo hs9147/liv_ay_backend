@@ -41,7 +41,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [선택지 규칙]
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
-- 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 15~30
+- 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
 - choice_type마다 1개의 선택지만 제공
 
