@@ -397,6 +397,7 @@ class GameService:
         coin_spent = 0
 
         selected_estimated_change: int = 10
+        selected_estimated_risk: int = 10
         if _resolved.choice_id is not None:
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
@@ -405,6 +406,9 @@ class GameService:
                     choice_text = c.get("text")
                     selected_choice_type = c.get("choice_type")
                     selected_estimated_change = c.get("estimated_change") or (
+                        0 if c.get("choice_type") == "move" else 10
+                    )
+                    selected_estimated_risk = c.get("estimated_risk") or (
                         0 if c.get("choice_type") == "move" else 10
                     )
                     break
@@ -485,6 +489,7 @@ class GameService:
                 events=priv_data.get("events", []),
                 title_to_canonical=title_to_canonical,
                 estimated_change=selected_estimated_change,
+                estimated_risk=selected_estimated_risk,
                 actor_id=uid,
                 char_id_to_name=char_id_to_name,
             )

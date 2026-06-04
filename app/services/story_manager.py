@@ -361,6 +361,7 @@ class StoryManager:
         events: list[dict] | None = None,
         title_to_canonical: dict | None = None,
         estimated_change: int = 10,
+        estimated_risk: int = 10,
         actor_id: str | None = None,
         char_id_to_name: dict | None = None,
     ) -> list[tuple[str, int, int]]:
@@ -500,8 +501,8 @@ class StoryManager:
                     active_event_ids.append(event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
-        # ── 사건 단계 진행: priority → 조건 수 → 활성화 순서 기준 primary 선정 ──
-        stage_inc = estimated_change / 100.0
+        # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
+        stage_inc = estimated_risk / 100.0
         primary_id = min(
             enumerate(active_event_ids),
             key=lambda idx_eid: (
