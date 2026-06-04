@@ -174,6 +174,17 @@ def _trigger_condition_count(triggers: dict) -> int:
     )
 
 
+def _clean_character_names(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    result: list[str] = []
+    for item in value:
+        name = str(item or "").strip()
+        if name and name not in result:
+            result.append(name)
+    return result
+
+
 class StoryManager:
 
     # ── 초기화 ──────────────────────────────────
@@ -249,6 +260,9 @@ class StoryManager:
                 "stage": 1.0 if e["event_id"] == intro_id else 0.0,
                 "stage_summary": "",
                 "similarity": 0.0,
+                "onstage_characters": _clean_character_names(
+                    e.get("onstage_characters") or e.get("required_characters", [])
+                ),
             }
             for e in events
         }
@@ -292,7 +306,15 @@ class StoryManager:
         active_chars: set[str] = set()
         for eid in active_ids:
             ev = event_map.get(eid, {})
-            active_chars.update((ev.get("character_actions") or {}).keys())
+            ev_state = events_state.get(eid, {})
+            onstage = (
+                ev_state.get("onstage_characters")
+                or ev.get("onstage_characters")
+                or ev.get("required_characters", [])
+            )
+            active_chars.update(_clean_character_names(onstage))
+            if not onstage:
+                active_chars.update((ev.get("character_actions") or {}).keys())
 
         possible = []
         for event in events:
@@ -485,6 +507,19 @@ class StoryManager:
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
+
+        # ── AI onstage update: 사건별 현재 무대 인물 갱신 ───────────
+        for event_id, updates in state_changes.get("event_updates", {}).items():
+            if "onstage_characters" not in updates:
+                continue
+            if event_id not in events_state:
+                events_state[event_id] = {
+                    "stage": 0.0,
+                    "stage_summary": "", "similarity": 0.0,
+                }
+            events_state[event_id]["onstage_characters"] = _clean_character_names(
+                updates.get("onstage_characters")
+            )
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         for event_id, updates in state_changes.get("event_updates", {}).items():

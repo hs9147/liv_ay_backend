@@ -59,14 +59,15 @@ SYSTEM_PROMPT = """
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
 - start_anchor: 해당 사건이 Context에서 시작되는 위치의 원문 텍스트 앞 20자를 그대로 복사합니다. 첫 사건은 Context 첫 문자부터입니다.
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
-- required_characters는 해당 사건에 반드시 등장해야 하는 캐릭터 이름 목록입니다.
+- onstage_characters는 해당 사건의 시작/현재 장면에 실제로 무대 위에 있는 주요 캐릭터 이름 목록입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
 - triggers.character_relations: relation은 "affection"(호의), "hostility"(악의), "trust"(신뢰), "fear"(두려움) 중 하나입니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
-- triggers.required_characters/forbidden_characters: 발생조건용 캐릭터 목록 (씬 등장용 required_characters와 별개)입니다.
+- 첫 번째 도입부 사건(evt_001)은 triggers를 빈 객체로 둡니다. 도입부에 required/forbidden/event/location/time 조건을 넣지 마세요.
+- triggers.required_characters/forbidden_characters는 발생조건용입니다. 단순 등장인물, 주연, 대화 참여자를 넣지 말고, "이 인물이 이미 무대/활성 사건에 있어야만 발생" 또는 "이 인물이 있으면 발생 불가"가 원문에 명확한 경우에만 넣습니다.
 - 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
 - job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 쉡욳니다.
 - secret은 게임 중 드러렬 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
@@ -130,7 +131,7 @@ USER_PROMPT_TEMPLATE = """
         "current_time": "밤"
       }},
       "priority": 1,
-      "required_characters": ["씬에 반드시 등장해야 하는 캐릭터"],
+      "onstage_characters": ["사건 시작/현재 장면에 무대 위에 있는 캐릭터"],
       "start_anchor": "사건 시작 원문 앞 10자"
     }}
   ],

@@ -13,7 +13,7 @@ def _event_to_chunk_text(event: dict) -> str:
     name = event.get("name", "")
     desc = event.get("description", "")
     triggers = event.get("triggers", {})
-    req_chars = event.get("required_characters", [])
+    onstage_chars = event.get("onstage_characters") or event.get("required_characters", [])
     priority = event.get("priority", 1)
 
     parts = [f"[사건: {name}]"]
@@ -23,8 +23,8 @@ def _event_to_chunk_text(event: dict) -> str:
             parts.append(f"선행사건결과: {r.get('event_name', r.get('event_id', ''))} "
                          f"단계{r.get('stage', '')}→{result_text}")
     parts.append(f"설명: {desc}")
-    if req_chars:
-        parts.append(f"필수등장인물: {', '.join(req_chars)}")
+    if onstage_chars:
+        parts.append(f"무대인물: {', '.join(onstage_chars)}")
     if triggers.get("current_time"):
         parts.append(f"발생시간: {triggers['current_time']}")
     for loc in triggers.get("character_locations", []):
