@@ -120,10 +120,12 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
+- character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
+  full_name > given_name > alias > surname > title 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등) 제외.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}}"""
+{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "character_groups": [{"canonical": string, "refs": [string]}]}"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -155,18 +157,6 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
 JSON Schema:
 {"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
 
-
-CHARACTER_MERGE_SYSTEM = """여러 씬에서 수집된 캐릭터 표현을 분석하여 동일 인물을 묶는다.
-
-규칙:
-- full_name·given_name·surname이 일치하거나, alias·title이 문맥상 동일 인물을 가리키면 같은 그룹으로 묶는다.
-- canonical: 그룹에서 가장 구체적인 식별자 (full_name > given_name > alias > surname > title 순)
-- refs: 이 인물을 가리키는 모든 표현 목록 (canonical 포함). 인칭대명사(그, 그녀, 나, 너 등)는 제외.
-- 확실하지 않은 경우 별도 그룹으로 분리할 것.
-
-반드시 JSON만 반환한다.
-JSON Schema:
-{"character_groups": [{"canonical": string, "refs": [string]}]}"""
 
 
 # ── 헬퍼 함수 ───────────────────────────────────────────────────
@@ -435,16 +425,12 @@ class SceneEventExtractService:
         })
         summarized = await self._extract_all_summaries(scenes, total_chars, _push)
 
-        # Phase 3: 순차 사건 결정
-        events_raw, scene_event_map = await self._determine_events(
+        # Phase 3: 순차 사건 결정 + 동일인 병합
+        events_raw, scene_event_map, char_identity_map = await self._determine_events(
             summarized, total_scenes, _push
         )
 
-        # Phase 4: 캐릭터 동일인 병합
-        await _push({"type": "progress", "stage": "character_merge"})
-        char_identity_map = await self._merge_character_identities(summarized)
-
-        # Phase 5: 2차 분석
+        # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
         events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, char_identity_map)
 
@@ -525,15 +511,16 @@ class SceneEventExtractService:
         scenes: list[dict],
         total_scenes: int,
         push: Callable,
-    ) -> tuple[list[dict], dict[str, str]]:
+    ) -> tuple[list[dict], dict[str, str], dict[str, str]]:
         """씬을 순차 처리해 사건 경계를 결정하고 사건 목록을 반환.
 
         Returns:
             events_raw: 완성된 사건 dict 목록
             scene_event_map: {scene_id: event_id}
+            char_identity_map: {ref: canonical} 동일인 병합 결과
         """
         if not scenes:
-            return [], {}
+            return [], {}, {}
 
         accumulated_summary = ""
         accumulated_scene_ids: list[str] = []
@@ -613,7 +600,20 @@ class SceneEventExtractService:
             "total_scenes": total_scenes,
         })
 
-        return finished_events, scene_event_map
+        # 사건별 character_groups를 집계해 전역 ref→canonical 맵 생성
+        char_identity_map: dict[str, str] = {}
+        for event_data in finished_events:
+            for group in (event_data.get("character_groups") or []):
+                canonical = group.get("canonical", "")
+                if not canonical:
+                    continue
+                char_identity_map[canonical] = canonical
+                for ref in (group.get("refs") or []):
+                    if ref:
+                        char_identity_map[ref] = canonical
+        logger.debug("[extract] identity map (from events): %s", char_identity_map)
+
+        return finished_events, scene_event_map, char_identity_map
 
     async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> bool:
         """누적 요약과 새 씬 요약을 비교해 동일 사건 여부를 반환."""
@@ -674,6 +674,11 @@ class SceneEventExtractService:
         if not isinstance(ws, dict):
             ws = {}
 
+        char_groups = [
+            g for g in (data.get("character_groups") or [])
+            if isinstance(g, dict) and g.get("canonical")
+        ]
+
         return {
             "event_id": event_id,
             "name": str(data.get("name") or f"사건 {event_id}")[:20],
@@ -700,6 +705,7 @@ class SceneEventExtractService:
                 for r in (data.get("character_relations") or [])
                 if isinstance(r, dict)
             ],
+            "character_groups": char_groups,
             "character_actions": {},
             "world_state": {
                 "era": str(ws.get("era") or ""),
@@ -737,49 +743,6 @@ class SceneEventExtractService:
         return partial, compressed
 
     # ── Phase 4 ───────────────────────────────────────────────
-
-    async def _merge_character_identities(self, scenes: list[dict]) -> dict[str, str]:
-        """씬별 캐릭터 표현을 AI로 분석해 동일 인물을 묶고 ref→canonical 매핑 반환."""
-        lines: list[str] = []
-        for scene in scenes:
-            char_objs = scene.get("char_objects") or []
-            if not char_objs:
-                continue
-            lines.append(f"[{scene['scene_id']}]")
-            for c in char_objs:
-                parts = []
-                if c.get("full_name"):  parts.append(f"full={c['full_name']}")
-                if c.get("given_name"): parts.append(f"given={c['given_name']}")
-                if c.get("surname"):    parts.append(f"surname={c['surname']}")
-                if c.get("alias"):      parts.append(f"alias={c['alias']}")
-                if c.get("title"):      parts.append(f"title={c['title']}")
-                if parts:
-                    lines.append("  - " + ", ".join(parts))
-
-        if not lines:
-            return {}
-
-        try:
-            raw = await _call_ai(CHARACTER_MERGE_SYSTEM, "\n".join(lines), max_tokens=2048)
-            data = _parse_json(raw)
-        except Exception as e:
-            logger.warning(f"Character identity merge failed: {e}")
-            return {}
-
-        ref_to_canonical: dict[str, str] = {}
-        for group in (data.get("character_groups") or []):
-            canonical = group.get("canonical", "")
-            if not canonical:
-                continue
-            ref_to_canonical[canonical] = canonical
-            for ref in (group.get("refs") or []):
-                if ref:
-                    ref_to_canonical[ref] = canonical
-
-        logger.debug("[extract] identity map: %s", ref_to_canonical)
-        return ref_to_canonical
-
-    # ── Phase 5 ───────────────────────────────────────────────
 
     async def _second_pass(
         self,
