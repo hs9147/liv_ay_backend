@@ -116,6 +116,9 @@ async def extract_structure_stream(
             await progress_queue.put({
                 "type": "result",
                 "content_id": content_id,
+                "scene_count": result.get("scene_count", 0),
+                "event_count": result.get("event_count", 0),
+                "character_count": result.get("character_count", 0),
             })
             success = True
 

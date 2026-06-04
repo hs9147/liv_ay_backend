@@ -425,6 +425,7 @@ class SceneEventExtractService:
             "characters": [c.model_dump() for c in characters],
             "scene_count": total_scenes,
             "event_count": len(events),
+            "character_count": len(characters),
             "warnings": [],
         }
 
@@ -737,12 +738,18 @@ class SceneEventExtractService:
             for name, titles in (scene.get("character_titles") or {}).items():
                 char_titles.setdefault(name, set()).update(titles or [])
 
-        # full name 흡수: 짧은 이름이 긴 이름의 suffix이면 호칭으로 귀속
-        # (예: "민준" → "김민준", "지수" → "박지수")
+        # full name 흡수: 성+이름이 이름(given name)을 호칭으로 귀속
+        # (예: "김민준" → "민준" 흡수 O, "박민준" → "김민준" 흡수 X)
+        # short_name이 long_name 없이 독립 등장하는 씬이 있으면 실명으로 간주, 흡수 안 함
         raw_names = sorted([n for n in char_scenes if n], key=len, reverse=True)
         for i, long_name in enumerate(raw_names):
+            long_scene_ids = {s["scene_id"] for s in char_scenes.get(long_name, [])}
             for short_name in raw_names[i + 1:]:
                 if len(short_name) >= 2 and long_name.endswith(short_name):
+                    short_scene_ids = {s["scene_id"] for s in char_scenes.get(short_name, [])}
+                    if short_scene_ids - long_scene_ids:
+                        # short_name만 등장하는 씬 존재 → 독립 실명, 흡수 안 함
+                        continue
                     char_titles.setdefault(long_name, set()).add(short_name)
                     break
 
