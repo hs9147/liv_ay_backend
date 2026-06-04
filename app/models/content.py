@@ -196,7 +196,7 @@ class CharacterStatic(BaseModel):
     gender: Gender
     age: Optional[int] = None
     base_image_url: Optional[str] = None
-    race: str = "human"
+    race: str = ""
     personality: str = ""
     job: str = ""           # 직업/역할
     secret: str = ""        # 게임 중 드러날 수 있는 비밀
