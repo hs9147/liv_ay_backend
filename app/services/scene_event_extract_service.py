@@ -425,6 +425,7 @@ class SceneEventExtractService:
             "characters": [c.model_dump() for c in characters],
             "scene_count": total_scenes,
             "event_count": len(events),
+            "character_count": len(characters),
             "warnings": [],
         }
 
