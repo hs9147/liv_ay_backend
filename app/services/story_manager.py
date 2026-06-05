@@ -488,6 +488,12 @@ class StoryManager:
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
+        # ── [추가 디버그 A] 함수 시작 시점 상태 로깅 ─────────────────
+        logger.debug(
+            "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
+            actor_id, possible_event_ids, active_event_ids
+        )
+
         # ── AI onstage update: 사건별 현재 무대 인물 갱신 ───────────
         for event_id, updates in state_changes.get("event_updates", {}).items():
             if "onstage_characters" not in updates:
@@ -500,8 +506,26 @@ class StoryManager:
             events_state[event_id]["onstage_characters"] = updates.get("onstage_characters")
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
-        for event_id, updates in state_changes.get("event_updates", {}).items():
-            if updates.get("activate") and event_id in possible_event_ids:
+        event_updates = state_changes.get("event_updates", {})
+        logger.debug("  [AI_INPUT] event_updates from AI: %s", event_updates)
+
+        for event_id, updates in event_updates.items():
+            is_activate_requested = updates.get("activate")
+            is_in_possible = event_id in possible_event_ids
+            
+            # [추가 디버그 B] AI가 활성화를 요청했으나 실패하는 경우 추적
+            if is_activate_requested:
+                logger.debug(
+                    "  [ACTIVATE_TRY] event_id='%s' | is_requested=%s | is_in_possible=%s",
+                    event_id, is_activate_requested, is_in_possible
+                )
+                if not is_in_possible:
+                    logger.warning(
+                        "  ⚠️ [ACTIVATE_FAILED] AI requested activation for '%s', but it is NOT in possible_event_ids!",
+                        event_id
+                    )
+
+            if is_activate_requested and is_in_possible:
                 if event_id not in events_state:
                     events_state[event_id] = {
                         "stage": 0.0,
@@ -513,6 +537,7 @@ class StoryManager:
                 possible_event_ids.remove(event_id)
                 if event_id not in active_event_ids:
                     active_event_ids.append(event_id)
+                    logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
