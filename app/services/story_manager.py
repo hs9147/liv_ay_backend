@@ -209,7 +209,7 @@ class StoryManager:
                     "hair": init.get("hair") or "",
                 },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "mental": {"평온": 50, "이성": 100, "의지": 100},
+                "mental": {"평온": 50, "이성": 50, "의지": 50},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
                     other: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
@@ -304,14 +304,31 @@ class StoryManager:
             eid = event.get("event_id", "")
             if not eid:
                 continue
+
             ev_state = events_state.get(eid, {})
-            # stage 1~5라도 실패한 트리거 조건이 없으면 possible로 재진입할 수 있다.
-            if ev_state.get("stage", 0.0) >= 6.0:
+            current_stage = ev_state.get("stage", 0.0)
+            
+            # [디버그 1] 6.0 이상으로 종료된 사건인지 체크
+            if current_stage >= 6.0:
+                logger.debug("  [FILTER] eid='%s' skipped: stage(%.1f) >= 6.0", eid, current_stage)
                 continue
 
             triggers = event.get("triggers", {})
-            if not _check_trigger_conditions(triggers, events_state, char_states, active_chars, char_id_to_name):
+            
+            # [디버그 2] 트리거 조건 검사 직전/직후 확인
+            is_triggered = _check_trigger_conditions(
+                triggers, events_state, char_states, active_chars, char_id_to_name
+            )
+            
+            if not is_triggered:
+                # 💡 여기가 가장 중요한 로그입니다! 어떤 조건이 걸려있는지 함께 출력합니다.
+                logger.debug(
+                    "  [FILTER] eid='%s' failed triggers! triggers_data=%s", 
+                    eid, triggers
+                )
                 continue
+
+            logger.debug("  🚀 [FILTER_PASS] eid='%s' passed all conditions!", eid)
             possible.append(eid)
 
         possible.sort(key=lambda eid: (
@@ -388,6 +405,9 @@ class StoryManager:
         가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
         stage_delta가 있는 경우 events 파라미터로 재계산됨.
         """
+
+        logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
+
         if state_changes is None:
             state_changes = {}
 
@@ -476,17 +496,23 @@ class StoryManager:
         # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
         _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
         events_state = world_state.get("events", {})  # stage는 항상 공유
-        if _actor_state is not None:
-            active_event_ids: list = list(_actor_state.get("active_event_ids", []))
-            finished_event_ids: list = world_state.get("finished_event_ids", [])
-            possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
-        else:
-            active_event_ids = world_state.get("active_event_ids", [])
-            finished_event_ids = world_state.get("finished_event_ids", [])
-            possible_event_ids = world_state.get("possible_event_ids", [])
+        # if _actor_state is not None:
+        #     active_event_ids: list = list(_actor_state.get("active_event_ids", []))
+        #     finished_event_ids: list = world_state.get("finished_event_ids", [])
+        #     possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
+        # else:
+        active_event_ids = world_state.get("active_event_ids", [])
+        finished_event_ids = world_state.get("finished_event_ids", [])
+        possible_event_ids = world_state.get("possible_event_ids", [])
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
+
+        # ── [추가 디버그 A] 함수 시작 시점 상태 로깅 ─────────────────
+        logger.debug(
+            "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
+            actor_id, possible_event_ids, active_event_ids
+        )
 
         # ── AI onstage update: 사건별 현재 무대 인물 갱신 ───────────
         for event_id, updates in state_changes.get("event_updates", {}).items():
@@ -500,8 +526,26 @@ class StoryManager:
             events_state[event_id]["onstage_characters"] = updates.get("onstage_characters")
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
-        for event_id, updates in state_changes.get("event_updates", {}).items():
-            if updates.get("activate") and event_id in possible_event_ids:
+        event_updates = state_changes.get("event_updates", {})
+        logger.debug("  [AI_INPUT] event_updates from AI: %s", event_updates)
+
+        for event_id, updates in event_updates.items():
+            is_activate_requested = updates.get("activate")
+            is_in_possible = event_id in possible_event_ids
+            
+            # [추가 디버그 B] AI가 활성화를 요청했으나 실패하는 경우 추적
+            if is_activate_requested:
+                logger.debug(
+                    "  [ACTIVATE_TRY] event_id='%s' | is_requested=%s | is_in_possible=%s",
+                    event_id, is_activate_requested, is_in_possible
+                )
+                if not is_in_possible:
+                    logger.warning(
+                        "  ⚠️ [ACTIVATE_FAILED] AI requested activation for '%s', but it is NOT in possible_event_ids!",
+                        event_id
+                    )
+
+            if is_activate_requested and is_in_possible:
                 if event_id not in events_state:
                     events_state[event_id] = {
                         "stage": 0.0,
@@ -513,40 +557,86 @@ class StoryManager:
                 possible_event_ids.remove(event_id)
                 if event_id not in active_event_ids:
                     active_event_ids.append(event_id)
+                    logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", event_id)
                 stage_advances.append((event_id, prev_stage, 1))
 
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
+        
+        # [DEBUG 1] 진입 시점 변수 상태 출력
+        logger.debug(
+            "  stage_inc=%.4f | estimated_risk=%d | active_event_ids=%s", 
+            stage_inc, estimated_risk, active_event_ids
+        )
+
         primary_id = min(
             enumerate(active_event_ids),
             key=lambda idx_eid: (
                 (event_map.get(idx_eid[1]) or {}).get("priority", 1),
                 -_trigger_condition_count((event_map.get(idx_eid[1]) or {}).get("triggers", {})),
-                idx_eid[0],  # 활성화 순서 (먼저 activate된 사건 우선)
+                idx_eid[0],
             ),
             default=(0, None),
         )[1]
+
         if primary_id is not None:
+            logger.debug("  selected_primary_id='%s'", primary_id)
+            
             ev = events_state.get(primary_id)
             if ev is not None:
                 primary_event = event_map.get(primary_id) or {}
                 finished_threshold = primary_event.get("max_stage", 5) + 1
                 current = ev.get("stage", 1.0)
+                
+                # [DEBUG 2] 수치 연산 전 한계치와 현재 상태 디버깅
+                logger.debug(
+                    "  primary_id='%s' | current_stage=%.4f | finished_threshold=%d", 
+                    primary_id, current, finished_threshold
+                )
+                
+                if current >= finished_threshold:
+                    logger.warning(
+                        "  primary_id='%s' already reached finished_threshold (%s >= %s)", 
+                        primary_id, current, finished_threshold
+                    )
+                elif stage_inc == 0.0:
+                    logger.warning("  stage_inc is 0.0 | primary_id='%s' stage won't change", primary_id)
+
                 new = round(min(float(finished_threshold), current + stage_inc), 4)
                 prev_int, new_int = int(current), int(new)
+                
+                # [DEBUG 3] 실제 반영되는 값 모니터링
+                logger.debug(
+                    "  stage_applied: primary_id='%s' | transition=%.4f -> %.4f", 
+                    primary_id, current, new
+                )
+                
                 ev["stage"] = new
+
                 if new_int > prev_int:
                     for crossed in range(prev_int + 1, new_int + 1):
                         stage_advances.append((primary_id, crossed - 1, crossed))
+                        logger.debug(
+                            "  🚀 stage_crossed: primary_id='%s' | %d -> %d", 
+                            primary_id, crossed - 1, crossed
+                        )
+
                     if new_int >= finished_threshold:
                         active_event_ids.remove(primary_id)
                         if primary_event.get("allow_repeat", False):
                             ev["stage"] = 0.0
                             if primary_id not in possible_event_ids:
                                 possible_event_ids.append(primary_id)
+                            logger.debug("  event_repeated: primary_id='%s' | reset stage to 0.0", primary_id)
                         else:
                             if primary_id not in finished_event_ids:
                                 finished_event_ids.append(primary_id)
+                            logger.debug("  event_finished: primary_id='%s' moved to finished_event_ids", primary_id)
+            else:
+                # [ERROR] active 목록에는 있지만 상태 구조체가 누락된 심각한 상황
+                logger.error("  missing_state: active primary_id='%s' is not in events_state", primary_id)
+        else:
+            logger.debug("  no_active_primary_event | active_event_ids is empty")
 
         # ── 시간/장소 ────────────────────────────────────────────
         # actor_id가 있고 party_states가 있으면 해당 actor 전용 상태에 반영
@@ -574,9 +664,7 @@ class StoryManager:
         world_state["finished_event_ids"] = finished_event_ids
 
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
-        time_changed = bool(state_changes.get("current_time"))
-        site_changed = bool(state_changes.get("current_site"))
-        if events is not None and (stage_advances or time_changed or site_changed):
+        if events is not None and stage_advances:
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, char_id_to_name
             )

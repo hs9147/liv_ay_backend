@@ -736,14 +736,10 @@ class GameService:
             event_name = event_info.get("name", event_id)
             ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
 
-            summary = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+            (summary, similarity) = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
             if summary:
                 ev_state["stage_summary"] = summary
-                ev_state["similarity"] = await self._generate_event_similarity(
-                    event_name=event_name,
-                    event_description=event_info.get("description", ""),
-                    stage_summary=summary,
-                )
+                ev_state["similarity"] = similarity
 
             await self._update_char_goals(
                 char_states=layer2.get("char_states", {}),
@@ -755,60 +751,60 @@ class GameService:
 
         await asyncio.gather(*[_advance_one(eid, ps, cs) for eid, ps, cs in stage_advances])
 
+
     async def _generate_stage_summary(
         self,
         event_name: str,
         prev_stage: int,
         curr_stage: int,
         history: list[dict],
-    ) -> str:
-        import json, re
+    ) -> tuple[str, int]:  # 반환 타입을 Tuple로 정의하여 언패킹 호환성 확보
+        
+        import json
+        import re
         from app.services.story_manager import STAGE_NAMES
+
+        # 단계 이름 변환
         prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
         curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+
+        # 최근 5턴 히스토리 텍스트화
         history_text = "\n".join(
             f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
+
         prompt = (
             f"비주얼 노벨 게임의 장면 요약자입니다.\n"
             f"사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.\n"
-            f"아래 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
             f"최근 진행:\n{history_text or '(없음)'}\n\n"
-            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)"}}'
+            f"summary: 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
+            f"similarity: 원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.\n"
+            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)", "similarity": 85}}'
         )
+
         try:
             raw = await self.ai_service.generate_summary(prompt)
-            match = re.search(r'\{.*\}', raw, re.DOTALL)
+            
+            # 정규표현식으로 JSON 블록 추출
+            match = re.search(r'\{.*?\}', raw, re.DOTALL)
+            
             if match:
-                return str(json.loads(match.group()).get("summary", ""))[:500]
+                parsed_data = json.loads(match.group())
+                
+                summary = str(parsed_data.get("summary", ""))[:500]
+                similarity = max(0, min(100, parsed_data.get("similarity", 0)))
+                
+                # 호출부에서 바로 언패킹할 수 있도록 소괄호 튜플()로 반환합니다.
+                return (summary, similarity)
+                
+        except json.JSONDecodeError as e:
+            logger.warning(f"Stage summary JSON parse failed for {event_name}: {e}\nRaw: {raw}")
         except Exception as e:
             logger.warning(f"Stage summary generation failed for {event_name}: {e}")
-        return ""
 
-    async def _generate_event_similarity(
-        self,
-        event_name: str,
-        event_description: str,
-        stage_summary: str,
-    ) -> float:
-        import json, re
-        prompt = (
-            f"사건 [{event_name}]이 종결되었습니다.\n"
-            f"원작 사건 설명: {event_description or '(설명 없음)'}\n"
-            f"실제 진행 내용 요약:\n{stage_summary or '진행 내용 없음'}\n\n"
-            f"원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.\n"
-            f'반드시 JSON만 반환: {{"similarity": 85}}'
-        )
-        try:
-            raw = await self.ai_service.generate_summary(prompt)
-            match = re.search(r'\{.*\}', raw, re.DOTALL)
-            if match:
-                return max(0.0, min(100.0, float(json.loads(match.group()).get("similarity", 0))))
-        except Exception as e:
-            logger.warning(f"Event similarity evaluation failed for {event_name}: {e}")
-        return 0.0
-
+        # 실패 시 기본값 튜플 반환
+        return ("", 0.0)
 
     async def _update_char_goals(
         self,
@@ -847,7 +843,7 @@ class GameService:
         char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
         prompt = (
             f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법/할일을 작성하라.\n"
-            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내 한국어)\n\n"
+            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
             f'반드시 JSON만 반환: {{{char_schema}}}'
         )
@@ -947,31 +943,6 @@ class GameService:
             })
         return configs
 
-    def _scene_cache_key(
-        self, session_id: str, turn_count: int,
-        choice_text: Optional[str],
-    ) -> str:
-        raw = (choice_text or "")
-        h = hashlib.sha256(raw.encode()).hexdigest()[:16]
-        return f"scene_cache:{session_id}:{turn_count}:{h}"
-
-    def _get_scene_cache(self, cache_key: str) -> dict | None:
-        doc = self.db.collection(SCENE_CACHE_COLLECTION).document(cache_key).get()
-        if not doc.exists:
-            return None
-        data = doc.to_dict()
-        expires_at = data.get("expires_at")
-        if expires_at and expires_at < _now():
-            return None
-        return data.get("scene")
-
-    def _set_scene_cache(self, cache_key: str, scene: dict) -> None:
-        self.db.collection(SCENE_CACHE_COLLECTION).document(cache_key).set({
-            "scene": scene,
-            "expires_at": _now() + timedelta(seconds=SCENE_CACHE_TTL_SECONDS),
-            "created_at": _now(),
-        })
-
     async def _generate_scene(
         self,
         session_id: str,
@@ -988,16 +959,6 @@ class GameService:
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
-        cache_key = None
-        if turn_count > 0 and not is_custom:
-            cache_key = self._scene_cache_key(session_id, turn_count, choice_text)
-            cached = self._get_scene_cache(cache_key)
-            if cached is not None:
-                logger.info(f"Scene cache hit: {cache_key}")
-                result = dict(cached)
-                result["state_changes"] = {}
-                return result
-
         memory_summary: Optional[str] = None
         if turn_count > 0:
             summary = self._build_memory_summary(layer2_state)
@@ -1006,15 +967,6 @@ class GameService:
 
         world_state_for_rag = layer2_state.get("world_state", {})
         active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
-        possible_event_ids_rag = world_state_for_rag.get("possible_event_ids", [])
-
-        rag_chunks = await self.rag_service.compute_event_weights(
-            possible_event_ids=possible_event_ids_rag,
-            events=priv_data.get("events", []),
-            world_state=world_state_for_rag,
-            char_states=layer2_state.get("char_states", {}),
-            active_event_ids=active_event_ids_rag,
-        )
 
         # active 사건의 씬 청크 (현재 stage 근접 순)
         events_state = world_state_for_rag.get("events", {})
@@ -1082,12 +1034,6 @@ class GameService:
             "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
-
-        if cache_key is not None:
-            try:
-                self._set_scene_cache(cache_key, dict(scene_data))
-            except Exception as e:
-                logger.warning(f"Scene cache write failed: {e}")
 
         scene_data["state_changes"] = state_changes
         return scene_data
