@@ -240,10 +240,8 @@ class Character(BaseModel):
 # ── 인물관계 ──────────────────────────────────────────────────────
 
 class CharacterRelationship(BaseModel):
-    char_a: str = ""          # 주체 character_id
-    char_b: str = ""          # 대상 character_id (순서 의미 있음)
-    subject_name: str = ""    # 표시용 이름 (char_a에 대응)
-    target_name: str = ""     # 표시용 이름 (char_b에 대응)
+    char_a: str = ""          # 주체 이름
+    char_b: str = ""          # 대상 이름 (순서 의미 있음)
     affection: int = Field(default=0, ge=0, le=100)
     hostility: int = Field(default=0, ge=0, le=100)
     trust: int = Field(default=0, ge=0, le=100)
@@ -263,10 +261,11 @@ class Event(BaseModel):
 
     # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
     first_occurrence_condition: Optional[dict] = None   # {time, character_changes}
-    character_actions: dict[str, dict] = Field(default_factory=dict)  # {이름: {background,values,...}}
+    character_behavioral: dict[str, dict] = Field(default_factory=dict)  # {이름: {background,values,...}}
     scene_ids: list[str] = Field(default_factory=list)
     scene_stages: dict[str, list[str]] = Field(default_factory=dict)
     stage_range: list[str] = Field(default_factory=list)
+
 
 # ── 배경 ─────────────────────────────────────────────────────────
 
@@ -327,7 +326,7 @@ class ContentPrivate(BaseModel):
     characters: list[Character] = Field(default_factory=list)
     character_ids: list[str] = Field(default_factory=list)
     background: Optional[Background] = None
-    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     eval_detail: Optional[EvalScore] = None
     revenue_rate: int = 5
@@ -376,7 +375,7 @@ class ContentCreateRequest(BaseModel):
     characters: list[CharacterCreateRequest] = Field(..., min_length=1)
     background: BackgroundCreateRequest
     is_adult: bool = False
-    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     scenes: list[dict] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
@@ -401,7 +400,7 @@ class ContentDraftRequest(BaseModel):
     synopsis: str = ""
     context: str = ""
     characters: list = Field(default_factory=list)
-    character_relationships: list = Field(default_factory=list)
+    inital_relations: list = Field(default_factory=list)
     events: list = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     background: Optional[dict] = None
@@ -472,8 +471,16 @@ class SceneExtractedEvent(BaseModel):
     character_locations: list[dict] = Field(default_factory=list)
     character_states: list[dict] = Field(default_factory=list)
     character_relations: list[dict] = Field(default_factory=list)
-    character_actions: dict[str, dict] = Field(default_factory=dict)
+    character_behavioral: dict[str, dict] = Field(default_factory=dict)
     world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_required_characters(cls, values: dict) -> dict:
+        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
+            values = dict(values)
+            values["trigger_required_characters"] = values.get("required_characters") or []
+        return values
 
 
 class SceneExtractedCharacter(BaseModel):
@@ -505,7 +512,7 @@ class AudioRecommendation(BaseModel):
 
 class ContentStructureExtractResponse(BaseModel):
     characters: list[CharacterCreateRequest] = Field(default_factory=list)
-    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     audio_recommendations: AudioRecommendation = Field(default_factory=AudioRecommendation)
@@ -519,7 +526,7 @@ class ContentUpdateRequest(BaseModel):
     is_adult: Optional[bool] = None
     characters: Optional[list[CharacterCreateRequest]] = None
     background: Optional[BackgroundCreateRequest] = None
-    character_relationships: Optional[list[CharacterRelationship]] = None
+    inital_relations: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
     audio_settings: Optional[dict] = None
     max_players: Optional[int] = Field(default=None, ge=1, le=10)
@@ -565,7 +572,7 @@ class ContentDetail(BaseModel):
     context: str
     characters: list[Character]
     background: Optional[Background]
-    character_relationships: list[CharacterRelationship] = Field(default_factory=list)
+    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     is_adult: bool

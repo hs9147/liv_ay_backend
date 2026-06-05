@@ -144,7 +144,7 @@ class GameService:
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
         char_states = self.story_manager.init_char_states(
-            characters, priv_data.get("character_relationships", [])
+            characters, priv_data.get("inital_relations", [])
         )
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
@@ -474,13 +474,9 @@ class GameService:
 
             state_changes = scene.pop("state_changes", {})
             title_to_canonical: dict[str, str] = {}
-            char_id_to_name: dict[str, str] = {}
             for _c in priv_data.get("characters", []):
                 _s = _c.get("static") or {}
                 _name = _s.get("name", "")
-                _cid = _c.get("character_id", "")
-                if _cid:
-                    char_id_to_name[_cid] = _name or _cid
                 if _name:
                     for _t in (_s.get("titles") or []):
                         title_to_canonical[_t] = _name
@@ -491,7 +487,6 @@ class GameService:
                 estimated_change=selected_estimated_change,
                 estimated_risk=selected_estimated_risk,
                 actor_id=uid,
-                char_id_to_name=char_id_to_name,
             )
 
             if stage_advances:

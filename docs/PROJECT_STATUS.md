@@ -220,7 +220,7 @@ uid (doc)
 ├── characters: [Character]
 ├── character_ids: [str]
 ├── background: Background
-├── character_relationships: [CharacterRelationship (4축)]
+├── inital_relations: [CharacterRelationship (4축)]
 ├── events: [Event (triggers 구조체)]  ← v2.31~
 ├── eval_detail, revenue_rate
 ├── audio_settings

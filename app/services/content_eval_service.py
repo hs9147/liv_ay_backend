@@ -78,8 +78,8 @@ class ContentEvalService:
 
         rel_lines = []
         for r in relationships:
-            a = r.get("subject_name") or r.get("char_a", "?")
-            b_name = r.get("target_name") or r.get("char_b", "?")
+            a = r.get("char_a", "?")
+            b_name = r.get("char_b", "?")
             dims = [f"{k}={r[k]}" for k in ("affection", "hostility", "trust", "fear") if r.get(k)]
             rel_lines.append(f"{a} → {b_name}: {', '.join(dims) or '중립'}")
 

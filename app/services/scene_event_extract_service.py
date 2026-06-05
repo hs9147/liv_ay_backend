@@ -109,10 +109,12 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
 - required_characters: 사건 발생에 반드시 필요한 인물 이름 목록 (없으면 [])
 - forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
 - character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
-- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}]
+- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
   stat 값: joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
-- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}]
+  min_value/max_value: 0~100 사이의 정수
+- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}] (없으면 [])
   relation 값: affection|hostility|trust|fear
+  min_value/max_value: 0~100 사이의 정수
 - world_state: 사건 시작 시점의 세계 상태 (없으면 빈 문자열)
   - era: 시대 (예: 중세, 근대, 현대, 미래 / 없으면 빈 문자열)
   - period: 연대/세기 (예: 14세기, 1900년대 / 없으면 빈 문자열)
@@ -125,7 +127,35 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"name": string, "summary": string, "first_occurrence_condition": {"time": string, "character_changes": {string: string}}, "stage_range": [string, string], "scene_stages": {string: [string]}, "required_characters": [string], "forbidden_characters": [string], "character_locations": [{"character_name": string, "location_keyword": string}], "character_states": [{"character_name": string, "stat": string, "min_value": number|null, "max_value": number|null}], "character_relations": [{"char_a": string, "char_b": string, "relation": string, "min_value": number|null, "max_value": number|null}], "world_state": {"era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string}, "character_groups": [{"canonical": string, "refs": [string]}]}"""
+{
+    "name": string,
+    "summary": string,
+    "first_occurrence_condition":
+    {
+        "time": string,
+        "character_changes": {string: string}},
+        "stage_range": [string, string],
+        "scene_stages": {string: [string]},
+        "required_characters": [string],
+        "forbidden_characters": [string],
+        "character_locations": [{
+            "character_name": string, "location_keyword": string
+        }],
+        "character_states": [{
+            "character_name": string, "stat": string, "min_value": number, "max_value": number
+        }],
+        "character_relations": [{
+            "char_a": string, "char_b": string, "relation": string, "min_value": number, "max_value": number
+        }],
+        "world_state": {
+            "era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string
+        },
+        "character_groups": [{
+            "canonical": string, "refs": [string]
+        }]
+    }
+}
+"""
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
@@ -138,24 +168,24 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
 주어진 사건 목록 전체를 분석합니다.
 
 규칙:
-- event_dependencies: 각 사건의 2차 발생조건
-  - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
-  - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
-  - 독립 발생 사건은 빈 객체 {}
-- character_actions: 캐릭터 행동정보 및 비밀 (목적·계획·할일 제외)
-  - 행동정보: background, values, restrictions, desires, abilities, trauma
-  - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
-  - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
-  - forbidden: 절대 금지 행동 (없으면 빈 문자열)
 - character_static: 전체 사건 분석에서 확인된 캐릭터 고정 정보. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
   - gender: "male" | "female" | "unknown"
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
   - personality, job, appearance, atmosphere, speech_style, talent: 문자열
+- character_behavioral: 캐릭터 행동정보 및 비밀 (목적·계획·할일 제외)
+  - 행동정보: background, values, restrictions, desires, abilities, trauma
+  - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
+  - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
+  - forbidden: 절대 금지 행동 (없으면 빈 문자열)
+- event_dependencies: 각 사건의 2차 발생조건
+  - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
+  - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
+  - 독립 발생 사건은 빈 객체 {}
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_actions": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
+{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
 
 
 
@@ -706,7 +736,6 @@ class SceneEventExtractService:
                 if isinstance(r, dict)
             ],
             "character_groups": char_groups,
-            "character_actions": {},
             "world_state": {
                 "era": str(ws.get("era") or ""),
                 "period": str(ws.get("period") or ""),
@@ -773,7 +802,7 @@ class SceneEventExtractService:
             data = {}
 
         deps = data.get("event_dependencies") or {}
-        char_actions_map: dict[str, dict] = data.get("character_actions") or {}
+        char_behavioral_map: dict[str, dict] = data.get("character_behavioral") or {}
         second_pass_static_map: dict[str, dict] = data.get("character_static") or {}
 
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
@@ -843,7 +872,7 @@ class SceneEventExtractService:
             scene_ids = [s["scene_id"] for s in scene_list]
             logger.debug("  name='%s' | titles=%s | scenes=%s", name, titles_for, scene_ids)
 
-        # 호칭 → 실명 역인덱스 (char_actions_map 정규화용)
+        # 호칭 → 실명 역인덱스 (char_behavioral_map 정규화용)
         title_to_canonical: dict[str, str] = {}
         for ref, canonical in _identity.items():
             title_to_canonical.setdefault(ref, canonical)
@@ -851,17 +880,17 @@ class SceneEventExtractService:
             for t in titles:
                 title_to_canonical.setdefault(t, name)
 
-        normalized_actions: dict[str, dict] = {}
-        for key, val in char_actions_map.items():
+        normalized_behavioral: dict[str, dict] = {}
+        for key, val in char_behavioral_map.items():
             canonical = title_to_canonical.get(key, key)
-            existing = normalized_actions.get(canonical) or {}
+            existing = normalized_behavioral.get(canonical) or {}
             # 두 dict 병합: 어느 쪽이든 비어있지 않은 값을 우선 (실명 > 호칭)
             merged = {**val}
             for k, v in existing.items():
                 if v:
                     merged[k] = v
-            normalized_actions[canonical] = merged
-        char_actions_map = normalized_actions
+            normalized_behavioral[canonical] = merged
+        char_behavioral_map = normalized_behavioral
 
         # scene_id → 정규화된 실명 목록 역인덱스
         scene_canonical_map: dict[str, list[str]] = {}
@@ -869,7 +898,7 @@ class SceneEventExtractService:
             for s in scene_list:
                 scene_canonical_map.setdefault(s["scene_id"], []).append(canonical_name)
 
-        # 사건 모델 구성 (정규화된 char_actions_map 사용)
+        # 사건 모델 구성 (정규화된 char_behavioral_map 사용)
         events: list[SceneExtractedEvent] = []
         for e in events_raw:
             eid = e["event_id"]
@@ -901,10 +930,10 @@ class SceneEventExtractService:
                 character_locations=e.get("character_locations") or [],
                 character_states=e.get("character_states") or [],
                 character_relations=e.get("character_relations") or [],
-                character_actions={
-                    name: {k: v for k, v in acts.items() if k in _BEHAVIORAL_KEYS}
+                character_behavioral={
+                    name: {k: v for k, v in beh.items() if k in _BEHAVIORAL_KEYS}
                     for name in _collect_characters_for_event(e, scenes)
-                    if (acts := char_actions_map.get(name))
+                    if (beh := char_behavioral_map.get(name))
                 },
                 world_state=e.get("world_state") or {},
             ))
@@ -955,12 +984,12 @@ class SceneEventExtractService:
 
         # 씬 추출 behavioral과 SECOND_PASS behavioral 병합 (씬 원문값 우선, SECOND_PASS로 빈 필드 보완)
         for name, scene_beh in char_behavioral_scene_map.items():
-            pass_beh = char_actions_map.get(name, {})
+            pass_beh = char_behavioral_map.get(name, {})
             merged: dict[str, str] = {}
             for k in set(scene_beh) | set(pass_beh):
                 sv, pv = scene_beh.get(k, ""), pass_beh.get(k, "")
                 merged[k] = _merge_text(sv, pv) if sv else pv
-            char_actions_map[name] = merged
+            char_behavioral_map[name] = merged
 
         # SECOND_PASS static → char_static_map 보완 병합 (scene 값 우선, 빈 필드만 보완)
         for name, pass_static in second_pass_static_map.items():
@@ -985,8 +1014,8 @@ class SceneEventExtractService:
 
         # secret/hidden/forbidden → char_static_map 병합
         for name in all_names:
-            acts = char_actions_map.get(name) or {}
-            secrets = {k: v for k, v in acts.items() if k in _SECRET_KEYS and v}
+            beh = char_behavioral_map.get(name) or {}
+            secrets = {k: v for k, v in beh.items() if k in _SECRET_KEYS and v}
             if secrets:
                 static = char_static_map.setdefault(name, {})
                 for k, v in secrets.items():
@@ -1002,7 +1031,7 @@ class SceneEventExtractService:
                 static=char_static_map.get(name) or {},
                 behavioral={
                     k: v
-                    for k, v in (char_actions_map.get(name) or {}).items()
+                    for k, v in (char_behavioral_map.get(name) or {}).items()
                     if k in _BEHAVIORAL_KEYS
                 },
                 is_protagonist=(name == protagonist),

@@ -1,37 +1,12 @@
 """
 RAG (Retrieval-Augmented Generation) 서비스
 - scene_chunks: Firestore 저장/조회
-- compute_event_weights: active/possible 사건 가중치 계산
+- 향후 vector DB 연동 시 해당 서비스에 메서드 추가
 """
 import logging
 from google.cloud.firestore import Client
 
 logger = logging.getLogger(__name__)
-
-
-def _event_to_chunk_text(event: dict) -> str:
-    name = event.get("name", "")
-    desc = event.get("description", "")
-    triggers = event.get("triggers", {})
-    onstage_chars = event.get("onstage_characters") or event.get("required_characters", [])
-    priority = event.get("priority", 1)
-
-    parts = [f"[사건: {name}]"]
-    for r in triggers.get("event_results", []):
-        result_text = r.get("result", "")
-        if result_text:
-            parts.append(f"선행사건결과: {r.get('event_name', r.get('event_id', ''))} "
-                         f"단계{r.get('stage', '')}→{result_text}")
-    parts.append(f"설명: {desc}")
-    if onstage_chars:
-        parts.append(f"무대인물: {', '.join(onstage_chars)}")
-    if triggers.get("current_time"):
-        parts.append(f"발생시간: {triggers['current_time']}")
-    for loc in triggers.get("character_locations", []):
-        parts.append(f"위치조건: {loc.get('character_name')}={loc.get('location_keyword')}")
-    parts.append(f"우선도: {priority}")
-    return "\n".join(parts)
-
 
 class RagService:
     def __init__(self, db: Client):

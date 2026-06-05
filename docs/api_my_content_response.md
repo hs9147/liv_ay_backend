@@ -82,14 +82,12 @@
 
 ---
 
-## `character_relationships[]`
+## `inital_relations[]`
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `char_a` | `string` | 주체 `character_id` |
-| `char_b` | `string` | 대상 `character_id` |
-| `subject_name` | `string` | 주체 표시용 이름 |
-| `target_name` | `string` | 대상 표시용 이름 |
+| `char_a` | `string` | 주체 이름 |
+| `char_b` | `string` | 대상 이름 |
 | `affection` | `number` | 호의 (0~100) |
 | `hostility` | `number` | 적대 (0~100) |
 | `trust` | `number` | 신뢰 (0~100) |

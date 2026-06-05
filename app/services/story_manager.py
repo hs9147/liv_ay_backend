@@ -111,7 +111,6 @@ def _check_trigger_conditions(
     events_state: dict,
     char_states: dict,
     active_chars: set,
-    char_id_to_name: dict | None = None,
 ) -> bool:
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
     for cond in triggers.get("event_stages", []):
@@ -136,16 +135,15 @@ def _check_trigger_conditions(
             return False
 
     _REL_EN_KO = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
-    _id_to_name = char_id_to_name or {}
     for cond in triggers.get("character_relations", []):
-        char_a = cond.get("char_a", "")
-        char_b = cond.get("char_b", "")
-        # character_id → name 변환 (char_states는 name 키)
-        name_a = _id_to_name.get(char_a, char_a)
-        name_b = _id_to_name.get(char_b, char_b)
-        relation = cond.get("relation", "호의")
+        char_a = cond.get("char_a")
+        char_b = cond.get("char_b")
+        relation = cond.get("relation")
+        if char_a is None or char_b is None or relation is None:
+            continue  # 필수 필드 누락 시 해당 조건은 건너뜀
+
         relation = _REL_EN_KO.get(relation, relation)
-        rel = char_states.get(name_a, {}).get("relationships", {}).get(name_b, {})
+        rel = char_states.get(char_a, {}).get("relationships", {}).get(char_b, {})
         actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
@@ -181,7 +179,7 @@ class StoryManager:
     def init_char_states(
         self,
         characters: list[dict],
-        character_relationships: list[dict] | None = None,
+        inital_relations: list[dict] | None = None,
     ) -> dict:
         names = [
             ((char.get("static") or {}).get("name") or char.get("character_id", "unknown"))
@@ -218,17 +216,11 @@ class StoryManager:
                 "revealed_secrets": [],
             }
 
-        if character_relationships:
-            # character_id → name 매핑 (char_states는 name 키)
-            char_id_to_name = {
-                char.get("character_id", ""): (char.get("static") or {}).get("name") or char.get("character_id", "")
-                for char in characters
-                if char.get("character_id")
-            }
-            for rel in character_relationships:
+        if inital_relations:
+            for rel in inital_relations:
                 # char_a = 주체 ID, char_b = 대상 ID (순서 의미 있음)
-                name_a = char_id_to_name.get(rel.get("char_a", ""), rel.get("char_a", ""))
-                name_b = char_id_to_name.get(rel.get("char_b", ""), rel.get("char_b", ""))
+                name_a = rel.get("char_a")
+                name_b = rel.get("char_b")
                 affection = rel.get("affection", 0)
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
@@ -277,7 +269,6 @@ class StoryManager:
         events: list[dict],
         world_state: dict,
         char_states: dict,
-        char_id_to_name: dict | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -296,8 +287,6 @@ class StoryManager:
             ev_state = events_state.get(eid, {})
             onstage = ev_state.get("onstage_characters", [])
             active_chars.update(onstage)
-            if not onstage:
-                active_chars.update((ev.get("character_actions") or {}).keys())
 
         possible = []
         for event in events:
@@ -308,27 +297,20 @@ class StoryManager:
             ev_state = events_state.get(eid, {})
             current_stage = ev_state.get("stage", 0.0)
             
-            # [디버그 1] 6.0 이상으로 종료된 사건인지 체크
+            # 6.0 이상으로 종료된 사건
             if current_stage >= 6.0:
-                logger.debug("  [FILTER] eid='%s' skipped: stage(%.1f) >= 6.0", eid, current_stage)
                 continue
 
             triggers = event.get("triggers", {})
             
-            # [디버그 2] 트리거 조건 검사 직전/직후 확인
+            # 트리거 조건 검사 직전/직후 확인
             is_triggered = _check_trigger_conditions(
-                triggers, events_state, char_states, active_chars, char_id_to_name
+                triggers, events_state, char_states, active_chars
             )
             
             if not is_triggered:
-                # 💡 여기가 가장 중요한 로그입니다! 어떤 조건이 걸려있는지 함께 출력합니다.
-                logger.debug(
-                    "  [FILTER] eid='%s' failed triggers! triggers_data=%s", 
-                    eid, triggers
-                )
                 continue
 
-            logger.debug("  🚀 [FILTER_PASS] eid='%s' passed all conditions!", eid)
             possible.append(eid)
 
         possible.sort(key=lambda eid: (
@@ -383,7 +365,6 @@ class StoryManager:
         estimated_change: int = 10,
         estimated_risk: int = 10,
         actor_id: str | None = None,
-        char_id_to_name: dict | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -508,7 +489,7 @@ class StoryManager:
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
-        # ── [추가 디버그 A] 함수 시작 시점 상태 로깅 ─────────────────
+        # ── 함수 시작 시점 상태 로깅 ─────────────────
         logger.debug(
             "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
             actor_id, possible_event_ids, active_event_ids
@@ -527,18 +508,13 @@ class StoryManager:
 
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         event_updates = state_changes.get("event_updates", {})
-        logger.debug("  [AI_INPUT] event_updates from AI: %s", event_updates)
 
         for event_id, updates in event_updates.items():
             is_activate_requested = updates.get("activate")
             is_in_possible = event_id in possible_event_ids
             
-            # [추가 디버그 B] AI가 활성화를 요청했으나 실패하는 경우 추적
+            # AI가 활성화를 요청했으나 실패하는 경우
             if is_activate_requested:
-                logger.debug(
-                    "  [ACTIVATE_TRY] event_id='%s' | is_requested=%s | is_in_possible=%s",
-                    event_id, is_activate_requested, is_in_possible
-                )
                 if not is_in_possible:
                     logger.warning(
                         "  ⚠️ [ACTIVATE_FAILED] AI requested activation for '%s', but it is NOT in possible_event_ids!",
@@ -563,12 +539,6 @@ class StoryManager:
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
         
-        # [DEBUG 1] 진입 시점 변수 상태 출력
-        logger.debug(
-            "  stage_inc=%.4f | estimated_risk=%d | active_event_ids=%s", 
-            stage_inc, estimated_risk, active_event_ids
-        )
-
         primary_id = min(
             enumerate(active_event_ids),
             key=lambda idx_eid: (
@@ -588,24 +558,10 @@ class StoryManager:
                 finished_threshold = primary_event.get("max_stage", 5) + 1
                 current = ev.get("stage", 1.0)
                 
-                # [DEBUG 2] 수치 연산 전 한계치와 현재 상태 디버깅
-                logger.debug(
-                    "  primary_id='%s' | current_stage=%.4f | finished_threshold=%d", 
-                    primary_id, current, finished_threshold
-                )
-                
-                if current >= finished_threshold:
-                    logger.warning(
-                        "  primary_id='%s' already reached finished_threshold (%s >= %s)", 
-                        primary_id, current, finished_threshold
-                    )
-                elif stage_inc == 0.0:
-                    logger.warning("  stage_inc is 0.0 | primary_id='%s' stage won't change", primary_id)
-
                 new = round(min(float(finished_threshold), current + stage_inc), 4)
                 prev_int, new_int = int(current), int(new)
                 
-                # [DEBUG 3] 실제 반영되는 값 모니터링
+                # 실제 반영되는 값 모니터링
                 logger.debug(
                     "  stage_applied: primary_id='%s' | transition=%.4f -> %.4f", 
                     primary_id, current, new
@@ -627,11 +583,9 @@ class StoryManager:
                             ev["stage"] = 0.0
                             if primary_id not in possible_event_ids:
                                 possible_event_ids.append(primary_id)
-                            logger.debug("  event_repeated: primary_id='%s' | reset stage to 0.0", primary_id)
                         else:
                             if primary_id not in finished_event_ids:
                                 finished_event_ids.append(primary_id)
-                            logger.debug("  event_finished: primary_id='%s' moved to finished_event_ids", primary_id)
             else:
                 # [ERROR] active 목록에는 있지만 상태 구조체가 누락된 심각한 상황
                 logger.error("  missing_state: active primary_id='%s' is not in events_state", primary_id)
@@ -666,7 +620,7 @@ class StoryManager:
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
         if events is not None and stage_advances:
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states, char_id_to_name
+                events, world_state, char_states
             )
 
         if _actor_state is not None:

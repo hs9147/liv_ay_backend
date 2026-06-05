@@ -190,7 +190,7 @@ class ContextBuilder:
             canon_names = set()
             for e in events:
                 if e.get("event_id") in active_event_ids:
-                    canon_names.update((e.get("character_actions") or {}).keys())
+                    canon_names.update((e.get("onstage_characters") or {}).keys())
 
         return [
             c for c in characters
@@ -216,13 +216,13 @@ class ContextBuilder:
         if is_multiplayer:
             player_identity = (
                 f"유저는 {label}(으)로 플레이합니다.\n"
-                f"유저의 입력은 선택 캐릭터({label})의 말 또는 행동입니다."
+                f"유저의 선택지와 입력은 선택 캐릭터({label})의 말 또는 행동입니다."
             )
             dialogue_rule = "dialogue는 씬에 등장하는 모든 캐릭터(유저 캐릭터 포함)의 발화를 포함합니다."
         else:
             player_identity = (
                 f"유저는 항상 주인공({label})이며 절대 다른 인물로 바뀌지 않습니다.\n"
-                f"유저의 입력은 주인공의 말 또는 행동입니다."
+                f"유저의 선택지와 입력은 주인공의 말 또는 행동입니다."
             )
             dialogue_rule = "dialogue는 주인공을 제외한 등장인물의 발화입니다."
 

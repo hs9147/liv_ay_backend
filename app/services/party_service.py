@@ -598,7 +598,7 @@ class PartyService:
         temp_solo_allowed = priv_data.get("temp_solo_allowed", False)
 
         char_states = self.story_manager.init_char_states(
-            characters, priv_data.get("character_relationships", [])
+            characters, priv_data.get("inital_relations", [])
         )
         world_state = self.story_manager.init_world_state(events)
         now = _now()

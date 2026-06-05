@@ -263,7 +263,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
-            "character_relationships": [r.model_dump() for r in req.character_relationships],
+            "inital_relations": [r.model_dump() for r in req.inital_relations],
             "events": [e.model_dump() for e in req.events],
             "audio_settings": req.audio_settings,
             "eval_detail": None,
@@ -425,7 +425,7 @@ class ContentService:
                 "stage_range": e.get("stage_range", []),
                 "scene_stages": e.get("scene_stages", {}),
                 "first_occurrence_condition": focc or None,
-                "character_actions": e.get("character_actions") or {},
+                "character_behavioral": e.get("character_behavioral") or {},
                 "triggers": {
                     "current_time": focc.get("time") or None,
                     "event_stages": socc.get("event_stages", []),
@@ -633,11 +633,9 @@ class ContentService:
                 except (TypeError, ValueError):
                     pass
 
-        character_relationships = [
+        inital_relations = [
             {
                 "char_a": a, "char_b": b,
-                "subject_name": _id_to_name.get(a, a),
-                "target_name": _id_to_name.get(b, b),
                 **vals,
             }
             for (a, b), vals in _pair_rels.items()
@@ -650,7 +648,7 @@ class ContentService:
             "events": events,
             "characters": characters,
             "scenes": scenes_meta,
-            "character_relationships": character_relationships,
+            "inital_relations": inital_relations,
             "background": {},
             "created_at": now,
             "updated_at": now,
@@ -758,7 +756,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background,
-            "character_relationships": req.character_relationships,
+            "inital_relations": req.inital_relations,
             "events": req.events,
             "audio_settings": req.audio_settings,
             "eval_detail": priv_data.get("eval_detail"),
@@ -905,7 +903,7 @@ class ContentService:
             "context": context,
             "characters": characters_out,
             "background": priv_data.get("background"),
-            "character_relationships": priv_data.get("character_relationships", []),
+            "inital_relations": priv_data.get("inital_relations", []),
             "events": priv_data.get("events", []),
             "audio_settings": priv_data.get("audio_settings", {}),
             "is_adult": pub_data.get("is_adult", False),
@@ -946,14 +944,14 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        _DYNAMIC_BEHAVIORAL = {"goals", "plans", "tasks"}
+        _DYNAMIC_ACTIONS = {"goals", "plans", "tasks"}
         characters = []
         for c in priv_data.get("characters") or []:
-            behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k not in _DYNAMIC_BEHAVIORAL}
+            actions = {k: v for k, v in (c.get("actions") or {}).items() if k not in _DYNAMIC_ACTIONS}
             characters.append({
                 k: v for k, v in c.items()
                 if k not in {"initial_state", "relationships"}
-            } | {"behavioral": behavioral})
+            } | {"actions": actions})
         return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
@@ -990,8 +988,8 @@ class ContentService:
             priv_updates["character_ids"] = char_ids
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")
-        if req.character_relationships is not None:
-            priv_updates["character_relationships"] = [r.model_dump() for r in req.character_relationships]
+        if req.inital_relations is not None:
+            priv_updates["inital_relations"] = [r.model_dump() for r in req.inital_relations]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
         if req.audio_settings is not None:
@@ -1247,7 +1245,7 @@ class ContentService:
         eval_svc = ContentEvalService()
         scores = await eval_svc.evaluate(
             characters=priv_data.get("characters", []),
-            relationships=priv_data.get("character_relationships", []),
+            relationships=priv_data.get("inital_relations", []),
             events=priv_data.get("events", []),
         )
 
