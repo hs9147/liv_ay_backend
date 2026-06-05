@@ -46,11 +46,6 @@ class VertexAIService:
         raw = await self._call_gemini(system_prompt, user_message)
         return self._parse_scene(raw)
 
-    async def generate_chat_reply(self, system_prompt: str, message: str) -> dict:
-        """1:1 캐릭터 채팅 응답 생성 — 반환: {reply, mood}"""
-        raw = await self._call_gemini(system_prompt, message)
-        return self._parse_chat(raw)
-
     async def generate_hint(self, system_prompt: str, user_message: str) -> dict:
         """선택지 힌트 생성 — 반환: {hint: str}"""
         raw = await self._call_gemini(system_prompt, user_message)

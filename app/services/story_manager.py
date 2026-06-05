@@ -209,7 +209,7 @@ class StoryManager:
                     "hair": init.get("hair") or "",
                 },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "mental": {"평온": 50, "이성": 100, "의지": 100},
+                "mental": {"평온": 50, "이성": 50, "의지": 50},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
                     other: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
@@ -517,36 +517,81 @@ class StoryManager:
 
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
+        
+        # [DEBUG 1] 진입 시점 변수 상태 출력
+        logger.debug(
+            "  stage_inc=%.4f | estimated_risk=%d | active_event_ids=%s", 
+            stage_inc, estimated_risk, active_event_ids
+        )
+
         primary_id = min(
             enumerate(active_event_ids),
             key=lambda idx_eid: (
                 (event_map.get(idx_eid[1]) or {}).get("priority", 1),
                 -_trigger_condition_count((event_map.get(idx_eid[1]) or {}).get("triggers", {})),
-                idx_eid[0],  # 활성화 순서 (먼저 activate된 사건 우선)
+                idx_eid[0],
             ),
             default=(0, None),
         )[1]
+
         if primary_id is not None:
+            logger.debug("  selected_primary_id='%s'", primary_id)
+            
             ev = events_state.get(primary_id)
             if ev is not None:
                 primary_event = event_map.get(primary_id) or {}
                 finished_threshold = primary_event.get("max_stage", 5) + 1
                 current = ev.get("stage", 1.0)
+                
+                # [DEBUG 2] 수치 연산 전 한계치와 현재 상태 디버깅
+                logger.debug(
+                    "  primary_id='%s' | current_stage=%.4f | finished_threshold=%d", 
+                    primary_id, current, finished_threshold
+                )
+                
+                if current >= finished_threshold:
+                    logger.warning(
+                        "  primary_id='%s' already reached finished_threshold (%s >= %s)", 
+                        primary_id, current, finished_threshold
+                    )
+                elif stage_inc == 0.0:
+                    logger.warning("  stage_inc is 0.0 | primary_id='%s' stage won't change", primary_id)
+
                 new = round(min(float(finished_threshold), current + stage_inc), 4)
                 prev_int, new_int = int(current), int(new)
+                
+                # [DEBUG 3] 실제 반영되는 값 모니터링
+                logger.debug(
+                    "  stage_applied: primary_id='%s' | transition=%.4f -> %.4f", 
+                    primary_id, current, new
+                )
+                
                 ev["stage"] = new
+
                 if new_int > prev_int:
                     for crossed in range(prev_int + 1, new_int + 1):
                         stage_advances.append((primary_id, crossed - 1, crossed))
+                        logger.debug(
+                            "  🚀 stage_crossed: primary_id='%s' | %d -> %d", 
+                            primary_id, crossed - 1, crossed
+                        )
+
                     if new_int >= finished_threshold:
                         active_event_ids.remove(primary_id)
                         if primary_event.get("allow_repeat", False):
                             ev["stage"] = 0.0
                             if primary_id not in possible_event_ids:
                                 possible_event_ids.append(primary_id)
+                            logger.debug("  event_repeated: primary_id='%s' | reset stage to 0.0", primary_id)
                         else:
                             if primary_id not in finished_event_ids:
                                 finished_event_ids.append(primary_id)
+                            logger.debug("  event_finished: primary_id='%s' moved to finished_event_ids", primary_id)
+            else:
+                # [ERROR] active 목록에는 있지만 상태 구조체가 누락된 심각한 상황
+                logger.error("  missing_state: active primary_id='%s' is not in events_state", primary_id)
+        else:
+            logger.debug("  no_active_primary_event | active_event_ids is empty")
 
         # ── 시간/장소 ────────────────────────────────────────────
         # actor_id가 있고 party_states가 있으면 해당 actor 전용 상태에 반영
