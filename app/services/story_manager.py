@@ -304,14 +304,31 @@ class StoryManager:
             eid = event.get("event_id", "")
             if not eid:
                 continue
+
             ev_state = events_state.get(eid, {})
-            # stage 1~5라도 실패한 트리거 조건이 없으면 possible로 재진입할 수 있다.
-            if ev_state.get("stage", 0.0) >= 6.0:
+            current_stage = ev_state.get("stage", 0.0)
+            
+            # [디버그 1] 6.0 이상으로 종료된 사건인지 체크
+            if current_stage >= 6.0:
+                logger.debug("  [FILTER] eid='%s' skipped: stage(%.1f) >= 6.0", eid, current_stage)
                 continue
 
             triggers = event.get("triggers", {})
-            if not _check_trigger_conditions(triggers, events_state, char_states, active_chars, char_id_to_name):
+            
+            # [디버그 2] 트리거 조건 검사 직전/직후 확인
+            is_triggered = _check_trigger_conditions(
+                triggers, events_state, char_states, active_chars, char_id_to_name
+            )
+            
+            if not is_triggered:
+                # 💡 여기가 가장 중요한 로그입니다! 어떤 조건이 걸려있는지 함께 출력합니다.
+                logger.debug(
+                    "  [FILTER] eid='%s' failed triggers! triggers_data=%s", 
+                    eid, triggers
+                )
                 continue
+
+            logger.debug("  🚀 [FILTER_PASS] eid='%s' passed all conditions!", eid)
             possible.append(eid)
 
         possible.sort(key=lambda eid: (
@@ -644,9 +661,7 @@ class StoryManager:
         world_state["finished_event_ids"] = finished_event_ids
 
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
-        time_changed = bool(state_changes.get("current_time"))
-        site_changed = bool(state_changes.get("current_site"))
-        if events is not None and (stage_advances or time_changed or site_changed):
+        if events is not None and stage_advances:
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, char_id_to_name
             )
