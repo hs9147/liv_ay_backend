@@ -405,6 +405,9 @@ class StoryManager:
         가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
         stage_delta가 있는 경우 events 파라미터로 재계산됨.
         """
+
+        logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
+
         if state_changes is None:
             state_changes = {}
 
