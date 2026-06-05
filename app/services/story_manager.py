@@ -496,14 +496,14 @@ class StoryManager:
         # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
         _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
         events_state = world_state.get("events", {})  # stage는 항상 공유
-        if _actor_state is not None:
-            active_event_ids: list = list(_actor_state.get("active_event_ids", []))
-            finished_event_ids: list = world_state.get("finished_event_ids", [])
-            possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
-        else:
-            active_event_ids = world_state.get("active_event_ids", [])
-            finished_event_ids = world_state.get("finished_event_ids", [])
-            possible_event_ids = world_state.get("possible_event_ids", [])
+        # if _actor_state is not None:
+        #     active_event_ids: list = list(_actor_state.get("active_event_ids", []))
+        #     finished_event_ids: list = world_state.get("finished_event_ids", [])
+        #     possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
+        # else:
+        active_event_ids = world_state.get("active_event_ids", [])
+        finished_event_ids = world_state.get("finished_event_ids", [])
+        possible_event_ids = world_state.get("possible_event_ids", [])
 
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
