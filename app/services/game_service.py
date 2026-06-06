@@ -150,10 +150,12 @@ class GameService:
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
 
         player_nickname = user_data.get("nickname", "")
+        selected_character = None
         if player_nickname:
             protagonist = next((c for c in characters if c.get("is_protagonist")), None)
             if protagonist:
                 real_name = (protagonist.get("static") or {}).get("name", "")
+                selected_character = real_name
                 if real_name and real_name != player_nickname and real_name in char_states:
                     char_states[player_nickname] = char_states.pop(real_name)
                     for state in char_states.values():
@@ -172,6 +174,7 @@ class GameService:
             "slot": req.slot,
             "game_language": game_language,
             "player_nickname": player_nickname,
+            "selected_character": selected_character,
             "is_my_content": req.is_my_content,
             "scene_status": SceneStatus.PROCESSING.value,
             "current_scene": {},

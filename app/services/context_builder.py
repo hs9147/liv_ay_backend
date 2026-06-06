@@ -79,7 +79,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "image_url": null
     }
   ],
-  "dialogue": "캐릭터이름: 발화와 행동 묘사",
+  "dialogue": "character_id: 발화와 행동 묘사",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
@@ -87,14 +87,14 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   ],
   "state_changes": {
     "char_states": {
-      "캐릭터이름": {
+      "character_id": {
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
         "mental_delta": {"평온": -10, "이성": 0, "의지": -5},
         "physical_delta": {"체력": -5, "피로": -10, "부상": 0},
         "location": {"region": "지역명", "place": "장소명"},
         "appearance": {"outfit": "의상 설명", "hair": "헤어 설명"},
         "relationship_delta": {
-          "주인공이름": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
+          "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
         "goals": null,
         "plans": null,
