@@ -61,7 +61,7 @@ SYSTEM_PROMPT = """
 - character_age_group은 캐릭터의 연령대로 불명/아동/청소년/청년/성인/중년/고령 중 하나를 선택합니다. 연령을 알 수 없으면 불명을 선택합니다.
 - talent는 캐릭터의 재능이나 특기입니다. Context에 명시된 경우에만 사용합니다.
 - abilities는 캐릭터의 능력이나 스킬입니다. Context에 명시된 경우에만 사용합니다.
-- inital_relation은 캐릭터 간 초기 관계입니다.
+- initial_relations는 캐릭터 간 초기 관계입니다.
 - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
 - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
@@ -139,6 +139,7 @@ USER_PROMPT_TEMPLATE = """
       "start_anchor": "사건 시작 원문 앞 10자"
     }}
   ],
+  "initial_relations": [{{"char_a": "이름", "char_b": "이름", "relation": "affection|hostility|trust|fear", "min_value": 0, "max_value": 100}}],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
 }}
 
@@ -397,10 +398,32 @@ class ContentStructureExtractService:
                     size=sz,
                 ))
 
+        raw_relations = self._as_list(data.get("initial_relations"))
+
+        relations = [
+            {
+                "char_a": str(r.get("char_a") or "")[:40],
+                "char_b": str(r.get("char_b") or "")[:40],
+                "relation": str(r.get("relation") or "")[:20],
+                "min_value": self._clamp_int(
+                    r.get("min_value"), 0, 100, 0
+                ),
+                "max_value": self._clamp_int(
+                    r.get("max_value"), 0, 100, 100
+                ),
+            }
+            for r in raw_relations
+            if (
+                str(r.get("char_a") or "").strip()
+                and str(r.get("char_b") or "").strip()
+            )
+        ]
+
         return {
             "scenes": [s.model_dump() for s in scenes],
             "events": [e.model_dump() for e in events],
             "characters": [c.model_dump() for c in characters],
+            "initial_relations": relations,
             "scene_count": len(scenes),
             "event_count": n,
             "warnings": warnings,

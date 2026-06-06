@@ -82,7 +82,7 @@
 
 ---
 
-## `inital_relations[]`
+## `initial_relations[]`
 
 | 필드 | 타입 | 설명 |
 |---|---|---|

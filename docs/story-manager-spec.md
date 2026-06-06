@@ -155,7 +155,7 @@ contents_public/{contentId}
 contents_private/{contentId}
   content_id, author_uid, context
   characters: [ { character_id, external{}, internal{} } ]
-  inital_relations: [ { char_a, char_b, favor(0-100), hostility(0-100) } ]
+  initial_relations: [ { char_a, char_b, favor(0-100), hostility(0-100) } ]
   events: [ { event_id, name, description, trigger_hint,
               progress_max, is_key_event } ]
   background: { era, time_of_day, special, description }
@@ -285,7 +285,7 @@ consecutive = {
 
 | 메서드 | 역할 |
 |--------|------|
-| `init_char_states(characters, inital_relations)` | 감정 50·관계 호의50/악의0 초기화, inital_relations로 쌍별 초기값 적용 |
+| `init_char_states(characters, initial_relations)` | 감정 50·관계 호의50/악의0 초기화, initial_relations로 쌍별 초기값 적용 |
 | `init_world_state(events)` | 사건 progress/flag를 0/False로 초기화 |
 | `update_consecutive(layer2, choice_type)` | 연속 선택 보정값 계산 및 업데이트 |
 | `apply_state_changes(layer2, state_changes)` | AI 반환 delta → 감정/관계/사건 상태 반영 |
@@ -366,7 +366,7 @@ AI가 범위 밖 값을 반환하더라도 서버에서 보정되므로, 스펙 
 ```
 start_game()
   ├── _load_content()                       # pub + priv 로드
-  ├── story_manager.init_char_states()      # inital_relations 포함
+  ├── story_manager.init_char_states()      # initial_relations 포함
   ├── story_manager.init_world_state()
   ├── Firestore.set(session_doc)            # 세션 생성
   └── _generate_scene()                    # 첫 장면 AI 생성
@@ -407,9 +407,9 @@ completed_event_ids = {
 
 | 메서드 | 핵심 동작 |
 |--------|----------|
-| `create_content()` | contents_public + contents_private 동시 생성; inital_relations/events priv에 저장 |
-| `update_content()` | title/synopsis/context/is_adult/inital_relations/events 선택적 수정 |
-| `get_content_detail()` | characters + inital_relations + events 포함 반환 |
+| `create_content()` | contents_public + contents_private 동시 생성; initial_relations/events priv에 저장 |
+| `update_content()` | title/synopsis/context/is_adult/initial_relations/events 선택적 수정 |
+| `get_content_detail()` | characters + initial_relations + events 포함 반환 |
 | `evaluate_content()` | Vertex AI로 독창성/몰입도/캐릭터매력/상호작용성 채점 (60+: 등록, 90+: 기대작) |
 | `publish_content()` | eval_score ≥ 60 조건 검증 후 수동 퍼블리시 |
 
@@ -541,30 +541,30 @@ completed_event_ids = {
 | `app/services/story_manager.py` | P1 | `RISK_MODIFIER_CAP` 2.0→3.0, `CHANGE_MODIFIER_FLOOR` 0.25→0.34; 일치율 가중치 변경(이벤트 70%+캐릭터 30%); 일치율 역설 수정(중립 = 낙은 점수); 오타 수정 |
 | `app/services/vertex_ai_service.py` | P1 | `max_output_tokens` 1024→2048 (JSON 잘림 방지) |
 | `app/services/game_service.py` | **P0** | `state_changes` Firestore 저장 전 분리 (reveal_secret 스트림 노출 차단); 힌트 TransactionType CUSTOM_TEXT→HINT 수정 |
-| `app/services/content_service.py` | **P0** | `create_content`: inital_relations/events priv_data에 저장 (누락으로 모든 게임에 관계/사건 없던 버그) |
+| `app/services/content_service.py` | **P0** | `create_content`: initial_relations/events priv_data에 저장 (누락으로 모든 게임에 관계/사건 없던 버그) |
 
 #### commit `e0bd36d` — content detail 응답 수정
 
 | 파일 | 내용 |
 |------|------|
-| `app/services/content_service.py` | `get_content_detail` 응답에 `inital_relations`, `events` 포함 (편집 모드 복원 가능) |
+| `app/services/content_service.py` | `get_content_detail` 응답에 `initial_relations`, `events` 포함 (편집 모드 복원 가능) |
 
 #### commit `6e3b795` — 관계 모델 호의/악의 전환 (4개 파일)
 
 | 파일 | 내용 |
 |------|------|
 | `app/models/content.py` | `CharacterRelationship`: `relation_type`+`description` → `favor(0-100)` + `hostility(0-100)` |
-| `app/services/story_manager.py` | `init_char_states(characters, inital_relations)` — 관계 초기값 `{"호의":50,"악의":0}`; `apply_state_changes` — relationship_delta dict 형식 처리; `calculate_match_rate` — 호의 편차 + 악의값으로 활성도 계산 |
+| `app/services/story_manager.py` | `init_char_states(characters, initial_relations)` — 관계 초기값 `{"호의":50,"악의":0}`; `apply_state_changes` — relationship_delta dict 형식 처리; `calculate_match_rate` — 호의 편차 + 악의값으로 활성도 계산 |
 | `app/services/context_builder.py` | SYSTEM_PROMPT 관계 형식 업데이트; 인물관계 섹션 `호의=N, 악의=N` 포맷; Layer2 상태 표시 업데이트 |
-| `app/services/game_service.py` | `init_char_states`에 `inital_relations` 전달 |
+| `app/services/game_service.py` | `init_char_states`에 `initial_relations` 전달 |
 
 #### commit `7da0c37` — ContentUpdateRequest 확장 + Layer2State 주석 수정
 
 | 파일 | 내용 |
 |------|------|
 | `app/models/game.py` | `Layer2State` relationships 타입 주석을 `{"호의": int, "악의": int}` 구조로 수정 |
-| `app/models/content.py` | `ContentUpdateRequest`에 `inital_relations`, `events` Optional 필드 추가 |
-| `app/services/content_service.py` | `update_content()`: inital_relations/events 변경 지원 |
+| `app/models/content.py` | `ContentUpdateRequest`에 `initial_relations`, `events` Optional 필드 추가 |
+| `app/services/content_service.py` | `update_content()`: initial_relations/events 변경 지원 |
 
 #### commit `070da22` — RAG 서비스 신규 생성
 
@@ -604,7 +604,7 @@ completed_event_ids = {
 
 | 파일 | 내용 |
 |------|------|
-| `lib/screens/ugc_creation_screen.dart` | `_loadExistingContent`: inital_relations/events 파싱 추가; `시녹프시스`→`시놉시스`; `외형 묵사`→`외형 묘사`; `며입도`→`몰입도` |
+| `lib/screens/ugc_creation_screen.dart` | `_loadExistingContent`: initial_relations/events 파싱 추가; `시녹프시스`→`시놉시스`; `외형 묵사`→`외형 묘사`; `며입도`→`몰입도` |
 
 #### commit `d39a9fc` — 관계 입력 UI 호의/악의 슬라이더로 전환
 

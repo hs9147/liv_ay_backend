@@ -144,7 +144,7 @@ class GameService:
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
         char_states = self.story_manager.init_char_states(
-            characters, priv_data.get("inital_relations", [])
+            characters, priv_data.get("initial_relations", [])
         )
         intro_world = events[0].get("world_state") if events else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)

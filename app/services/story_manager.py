@@ -179,7 +179,7 @@ class StoryManager:
     def init_char_states(
         self,
         characters: list[dict],
-        inital_relations: list[dict] | None = None,
+        initial_relations: list[dict] | None = None,
     ) -> dict:
         names = [
             ((char.get("static") or {}).get("name") or char.get("character_id", "unknown"))
@@ -216,8 +216,8 @@ class StoryManager:
                 "revealed_secrets": [],
             }
 
-        if inital_relations:
-            for rel in inital_relations:
+        if initial_relations:
+            for rel in initial_relations:
                 # char_a = 주체 ID, char_b = 대상 ID (순서 의미 있음)
                 name_a = rel.get("char_a")
                 name_b = rel.get("char_b")

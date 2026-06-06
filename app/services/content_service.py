@@ -263,7 +263,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
-            "inital_relations": [r.model_dump() for r in req.inital_relations],
+            "initial_relations": [r.model_dump() for r in req.initial_relations],
             "events": [e.model_dump() for e in req.events],
             "audio_settings": req.audio_settings,
             "eval_detail": None,
@@ -633,7 +633,7 @@ class ContentService:
                 except (TypeError, ValueError):
                     pass
 
-        inital_relations = [
+        initial_relations = [
             {
                 "char_a": a, "char_b": b,
                 **vals,
@@ -648,7 +648,7 @@ class ContentService:
             "events": events,
             "characters": characters,
             "scenes": scenes_meta,
-            "inital_relations": inital_relations,
+            "initial_relations": initial_relations,
             "background": {},
             "created_at": now,
             "updated_at": now,
@@ -756,7 +756,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background,
-            "inital_relations": req.inital_relations,
+            "initial_relations": req.initial_relations,
             "events": req.events,
             "audio_settings": req.audio_settings,
             "eval_detail": priv_data.get("eval_detail"),
@@ -903,7 +903,7 @@ class ContentService:
             "context": context,
             "characters": characters_out,
             "background": priv_data.get("background"),
-            "inital_relations": priv_data.get("inital_relations", []),
+            "initial_relations": priv_data.get("initial_relations", []),
             "events": priv_data.get("events", []),
             "audio_settings": priv_data.get("audio_settings", {}),
             "is_adult": pub_data.get("is_adult", False),
@@ -988,8 +988,8 @@ class ContentService:
             priv_updates["character_ids"] = char_ids
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")
-        if req.inital_relations is not None:
-            priv_updates["inital_relations"] = [r.model_dump() for r in req.inital_relations]
+        if req.initial_relations is not None:
+            priv_updates["initial_relations"] = [r.model_dump() for r in req.initial_relations]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
         if req.audio_settings is not None:
@@ -1245,7 +1245,7 @@ class ContentService:
         eval_svc = ContentEvalService()
         scores = await eval_svc.evaluate(
             characters=priv_data.get("characters", []),
-            relationships=priv_data.get("inital_relations", []),
+            relationships=priv_data.get("initial_relations", []),
             events=priv_data.get("events", []),
         )
 

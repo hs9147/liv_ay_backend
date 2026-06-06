@@ -326,7 +326,7 @@ class ContentPrivate(BaseModel):
     characters: list[Character] = Field(default_factory=list)
     character_ids: list[str] = Field(default_factory=list)
     background: Optional[Background] = None
-    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
+    initial_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     eval_detail: Optional[EvalScore] = None
     revenue_rate: int = 5
@@ -375,7 +375,7 @@ class ContentCreateRequest(BaseModel):
     characters: list[CharacterCreateRequest] = Field(..., min_length=1)
     background: BackgroundCreateRequest
     is_adult: bool = False
-    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
+    initial_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     scenes: list[dict] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
@@ -400,7 +400,7 @@ class ContentDraftRequest(BaseModel):
     synopsis: str = ""
     context: str = ""
     characters: list = Field(default_factory=list)
-    inital_relations: list = Field(default_factory=list)
+    initial_relations: list = Field(default_factory=list)
     events: list = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     background: Optional[dict] = None
@@ -512,7 +512,7 @@ class AudioRecommendation(BaseModel):
 
 class ContentStructureExtractResponse(BaseModel):
     characters: list[CharacterCreateRequest] = Field(default_factory=list)
-    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
+    initial_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     audio_recommendations: AudioRecommendation = Field(default_factory=AudioRecommendation)
@@ -526,7 +526,7 @@ class ContentUpdateRequest(BaseModel):
     is_adult: Optional[bool] = None
     characters: Optional[list[CharacterCreateRequest]] = None
     background: Optional[BackgroundCreateRequest] = None
-    inital_relations: Optional[list[CharacterRelationship]] = None
+    initial_relations: Optional[list[CharacterRelationship]] = None
     events: Optional[list[Event]] = None
     audio_settings: Optional[dict] = None
     max_players: Optional[int] = Field(default=None, ge=1, le=10)
@@ -572,7 +572,7 @@ class ContentDetail(BaseModel):
     context: str
     characters: list[Character]
     background: Optional[Background]
-    inital_relations: list[CharacterRelationship] = Field(default_factory=list)
+    initial_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     is_adult: bool
