@@ -139,7 +139,7 @@ USER_PROMPT_TEMPLATE = """
       "start_anchor": "사건 시작 원문 앞 10자"
     }}
   ],
-  "initial_relations": [{{"char_a": "이름", "char_b": "이름", "relation": "affection|hostility|trust|fear", "min_value": 0, "max_value": 100}}],
+  "initial_relations": [{{"char_a": "이름", "char_b": "이름", "affection": 50, "hostility": 50, "trust": 50, "fear": 50 }}],
   "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
 }}
 
@@ -404,13 +404,10 @@ class ContentStructureExtractService:
             {
                 "char_a": str(r.get("char_a") or "")[:40],
                 "char_b": str(r.get("char_b") or "")[:40],
-                "relation": str(r.get("relation") or "")[:20],
-                "min_value": self._clamp_int(
-                    r.get("min_value"), 0, 100, 0
-                ),
-                "max_value": self._clamp_int(
-                    r.get("max_value"), 0, 100, 100
-                ),
+                "affection": self._clamp_int(r.get("affection"), 0, 100, 0),
+                "hostility": self._clamp_int(r.get("hostility"), 0, 100, 0),
+                "trust": self._clamp_int(r.get("trust"), 0, 100, 0),
+                "fear": self._clamp_int(r.get("fear"), 0, 100, 0)
             }
             for r in raw_relations
             if (

@@ -182,13 +182,18 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
   - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
   - 독립 발생 사건은 빈 객체 {}
+- initial_relations: 캐릭터 간 초기 관계
+  - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
+  - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
+
 
 반드시 JSON만 반환합니다.
 JSON Schema:
 {
-    "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
-    "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, 
     "character_static": {string: object}
+    "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, 
+    "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
+    "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}]
 }
 """
 
@@ -467,7 +472,11 @@ class SceneEventExtractService:
 
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
-        events, characters, scene_canonical_map = await self._second_pass(events_raw, summarized, char_identity_map)
+
+        # 💡 수정: 변수 스코프 버그 해결을 위해 relations를 이 단계에서 한 번에 전달받음
+        events, characters, scene_canonical_map, relations = await self._second_pass(
+            events_raw, summarized, char_identity_map
+        )
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
         events = sorted(events, key=lambda e: e.priority)[:max_events]
@@ -480,6 +489,7 @@ class SceneEventExtractService:
             "scenes": [s.model_dump() for s in final_scenes],
             "events": [e.model_dump() for e in events],
             "characters": [c.model_dump() for c in characters],
+            "initial_relations": relations,
             "scene_count": total_scenes,
             "event_count": len(events),
             "character_count": len(characters),
@@ -791,7 +801,7 @@ class SceneEventExtractService:
         events_raw: list[dict],
         scenes: list[dict],
         char_identity_map: dict[str, str] | None = None,
-    ) -> tuple[list, list, dict]:
+    ) -> tuple[list, list, dict, list[dict]]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
             SceneExtractedEvent, SceneExtractedCharacter,
@@ -1045,7 +1055,51 @@ class SceneEventExtractService:
                 is_protagonist=(name == protagonist),
             ))
 
-        return events, characters, scene_canonical_map
+
+        # ── 💡 [신규] initial_relations 추출, 정규화 및 필터링 로직 추가
+        raw_relations = data.get("initial_relations") or []
+        if not isinstance(raw_relations, list):
+            raw_relations = []
+
+        relations: list[dict] = []
+        for r in raw_relations:
+            if not isinstance(r, dict):
+                continue
+            
+            raw_a = str(r.get("char_a") or "").strip()
+            raw_b = str(r.get("char_b") or "").strip()
+            
+            # 이름이 비어있으면 제외
+            if not raw_a or not raw_b:
+                continue
+                
+            # 대표 실명으로 치환
+            canonical_a = title_to_canonical.get(raw_a, raw_a)
+            canonical_b = title_to_canonical.get(raw_b, raw_b)
+            
+            # 단독 호칭 필터링 및 자기 자신과의 관계 형성 방지
+            if canonical_a in all_titles or canonical_b in all_titles:
+                continue
+            if canonical_a == canonical_b:
+                continue
+
+            def _clamp_local(val) -> int:
+                try:
+                    return max(0, min(100, int(val if val is not None else 0)))
+                except (ValueError, TypeError):
+                    return 0
+
+            relations.append({
+                "char_a": canonical_a[:40],
+                "char_b": canonical_b[:40],
+                "affection": _clamp_local(r.get("affection")),
+                "hostility": _clamp_local(r.get("hostility")),
+                "trust": _clamp_local(r.get("trust")),
+                "fear": _clamp_local(r.get("fear"))
+            })
+
+        # ── 💡 반환값에 relations 추가
+        return events, characters, scene_canonical_map, relations
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 

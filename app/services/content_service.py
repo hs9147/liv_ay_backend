@@ -604,10 +604,6 @@ class ContentService:
                     return cid
             return None
 
-        _id_to_name: dict[str, str] = {
-            char["character_id"]: (char.get("static") or {}).get("name", char["character_id"])
-            for char in characters if char.get("character_id")
-        }
         _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
         for ev in events:
             ev_scene_ids: list[str] = ev.get("scene_ids", [])
