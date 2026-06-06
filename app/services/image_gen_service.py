@@ -252,7 +252,7 @@ class ImageGenService:
 
         try:
             chars_info = self._get_scene_chars_info(content_id, scene_data)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+            ref_urls = [c.get("base_image_url") for c in chars_info if not c.get("protagonist") and c.get("base_image_url")][:MAX_CHAR_REFS]
             positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
