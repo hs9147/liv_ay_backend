@@ -13,6 +13,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest
 from app.services.content_service import _get_tier_limits
+from app.services.content_service import ContentService
 
 router = APIRouter(prefix="/content", tags=["content-stream"])
 logger = logging.getLogger(__name__)
@@ -51,10 +52,9 @@ async def extract_structure_stream(
     max_events = min(body.max_events, limits["max_events"])
 
     # 추출 전 content_id 확보 + title/synopsis/context 저장
-    from app.services.content_service import ContentService
-    content_svc = ContentService(db)
+    svc = ContentService(db)
     try:
-        content_id, context_url = content_svc.prepare_extraction(
+        content_id, context_url = svc.prepare_extraction(
             uid=current_user.uid,
             title=body.title or "",
             synopsis=body.synopsis or "",
@@ -84,10 +84,10 @@ async def extract_structure_stream(
     async def _run() -> None:
         from app.services.scene_event_extract_service import SceneEventExtractService
         from app.services.rag_service import RagService
-        svc = SceneEventExtractService()
+        extract_svc = SceneEventExtractService()
         success = False
         try:
-            result = await svc.extract_with_progress(
+            result = await extract_svc.extract_with_progress(
                 context=body.context,
                 title=body.title or "",
                 synopsis=body.synopsis or "",
@@ -96,7 +96,7 @@ async def extract_structure_stream(
                 progress_queue=progress_queue,
             )
 
-            content_svc.auto_save_extraction(
+            svc.auto_save_extraction(
                 uid=current_user.uid,
                 title=body.title or "",
                 synopsis=body.synopsis or "",

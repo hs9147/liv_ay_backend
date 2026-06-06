@@ -185,7 +185,12 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"event_dependencies": {string: {"event_stages": [...], "event_results": [...]}}, "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, "character_static": {string: object}}"""
+{
+    "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
+    "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, 
+    "character_static": {string: object}
+}
+"""
 
 
 
@@ -560,6 +565,7 @@ class SceneEventExtractService:
         current_event_id = f"evt_{event_counter:03d}"
         finished_events: list[dict] = []
         scene_event_map: dict[str, str] = {}
+        onstage_characters: set[str] = set()
 
         for i, scene in enumerate(scenes):
             sid = scene["scene_id"]
@@ -577,6 +583,7 @@ class SceneEventExtractService:
                 accumulated_summary = summary
                 accumulated_scene_ids = [sid]
                 scene_event_map[sid] = current_event_id
+                onstage_characters.update(scene.get("characters", []))
             else:
                 # 동일 사건 판단
                 prev_event_summary = finished_events[-1]["summary"] if finished_events else ""
@@ -586,6 +593,7 @@ class SceneEventExtractService:
                     accumulated_summary += "\n" + summary
                     accumulated_scene_ids.append(sid)
                     scene_event_map[sid] = current_event_id
+                    onstage_characters.update(scene.get("characters", []))
 
                     # 누적 1500자 이상이면 중간 압축
                     if len(accumulated_summary) >= MAX_ACCUMULATED:
@@ -600,7 +608,7 @@ class SceneEventExtractService:
                 else:
                     # 현재 사건 완성
                     event_data = await self._finalize_event(
-                        accumulated_summary, accumulated_scene_ids, current_event_id,
+                        accumulated_summary, accumulated_scene_ids, current_event_id, onstage_characters,
                         priority=0 if event_counter == 1 else 1,
                         partial_meta=partial_meta,
                     )
@@ -613,11 +621,13 @@ class SceneEventExtractService:
                     accumulated_summary = summary
                     accumulated_scene_ids = [sid]
                     scene_event_map[sid] = current_event_id
+                    onstage_characters.clear()
+                    onstage_characters.update(scene.get("characters", []))
 
         # EOF: 마지막 사건 완성
         if accumulated_scene_ids:
             event_data = await self._finalize_event(
-                accumulated_summary, accumulated_scene_ids, current_event_id,
+                accumulated_summary, accumulated_scene_ids, current_event_id, onstage_characters,
                 priority=0 if event_counter == 1 else 1,
                 partial_meta=partial_meta,
             )
@@ -670,6 +680,7 @@ class SceneEventExtractService:
         accumulated_summary: str,
         scene_ids: list[str],
         event_id: str,
+        onstage_characters: set[str],
         priority: int,
         partial_meta: dict,
     ) -> dict:
@@ -717,6 +728,7 @@ class SceneEventExtractService:
             "scene_ids": list(scene_ids),
             "scene_stages": scene_stages,
             "stage_range": list(data.get("stage_range") or []),
+            "onstage_characters": list(onstage_characters),
             "first_occurrence_condition": {
                 "time": str(focc.get("time") or ""),
                 "character_changes": dict(focc.get("character_changes") or {}),
@@ -751,6 +763,7 @@ class SceneEventExtractService:
         accumulated_summary: str,
         scene_ids: list[str],
         event_id: str,
+        onstage_characters: set[str],
     ) -> tuple[dict, str]:
         """누적 요약 1500자↑ 시 중간 메타 추출 + 500자로 압축."""
         user = (
@@ -838,18 +851,6 @@ class SceneEventExtractService:
                     "[extract] scene=%s | chars=%s",
                     sid, [_get_char_ref(c) for c in char_objs],
                 )
-            else:
-                # 구형 포맷 fallback
-                for name in (scene.get("characters") or []):
-                    canonical = _identity.get(name, name)
-                    char_scenes.setdefault(canonical, []).append(scene)
-                for name, titles in (scene.get("character_titles") or {}).items():
-                    canonical = _identity.get(name, name)
-                    char_titles.setdefault(canonical, set()).update(titles or [])
-                logger.debug(
-                    "[extract] scene=%s | chars(legacy)=%s",
-                    sid, scene.get("characters"),
-                )
 
         # 씬 중복 제거
         for name in char_scenes:
@@ -912,6 +913,12 @@ class SceneEventExtractService:
                 ],
                 event_results=dep.get("event_results") or [],
             )
+
+            normalized_onstage = sorted({
+                char_identity_map.get(name, name)
+                for name in (e.get("onstage_characters") or [])
+            })
+
             events.append(SceneExtractedEvent(
                 event_id=eid,
                 name=e["name"],
@@ -920,6 +927,7 @@ class SceneEventExtractService:
                 scene_ids=e.get("scene_ids") or [],
                 scene_stages=e.get("scene_stages") or {},
                 stage_range=e.get("stage_range") or [],
+                onstage_characters=normalized_onstage,
                 first_occurrence_condition=SceneEventFirstCondition(
                     time=focc_raw.get("time") or "",
                     character_changes=focc_raw.get("character_changes") or {},

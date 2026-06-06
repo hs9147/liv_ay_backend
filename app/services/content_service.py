@@ -436,6 +436,7 @@ class ContentService:
                     "character_states": e.get("character_states", []),
                     "character_relations": e.get("character_relations", []),
                 },
+                "onstage_characters": e.get("onstage_characters", []),
                 "world_state": e.get("world_state") or {},
                 "completion_effects": e.get("completion_effects") or {},
             }
@@ -511,7 +512,6 @@ class ContentService:
                     "region": s.get("initial_region") or "",
                     "place": s.get("initial_place") or "",
                 },
-                "relationships": {},
                 "is_protagonist": bool(c.get("is_protagonist", False)),
             }
 

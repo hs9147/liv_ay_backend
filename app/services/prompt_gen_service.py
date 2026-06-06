@@ -82,14 +82,14 @@ class PromptGenService:
         system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime"))
         user = json.dumps(_char_visual(static), ensure_ascii=False)
         try:
-            data = await self._call(system, user, max_tokens=256)
+            data = await self._call(system, user, max_tokens=512)
             gender = static.get("gender", "")
             gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
             pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {gender_tag}, solo, white background, full body, standing, {data['positive']}".strip(", ")
             return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI character prompt failed, using fallback: {e}")
-            return self._fallback.build_character_prompt(static, static, style)
+            return self._fallback.build_character_prompt(static, style)
 
     async def cover_prompt(
         self,

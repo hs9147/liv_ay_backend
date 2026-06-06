@@ -67,7 +67,7 @@ SYSTEM_PROMPT = """
 - events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
 - start_anchor: 해당 사건이 Context에서 시작되는 위치의 원문 텍스트 앞 20자를 그대로 복사합니다. 첫 사건은 Context 첫 문자부터입니다.
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
-- onstage_characters는 해당 사건의 시작/현재 장면에 실제로 무대 위에 있는 주요 캐릭터 이름 목록입니다.
+- onstage_characters는 해당 사건에 등장하거나 언급되는 캐릭터 이름 목록입니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
 - triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
@@ -310,6 +310,7 @@ class ContentStructureExtractService:
                 scene_ids=[f"scene_{i:03d}"],
                 scene_stages={},
                 stage_range=[],
+                onstage_characters=event.get("onstage_characters"),
                 first_occurrence_condition=SceneEventFirstCondition(
                     time=str(t.get("current_time") or "")[:40],
                     character_changes={},
@@ -317,10 +318,10 @@ class ContentStructureExtractService:
                 second_occurrence_condition=SceneEventSecondCondition(
                     event_stages=[
                         {
-                            "event_id": "",
-                            "event_name": "",
-                            "min_stage": 1,
-                            "max_stage": 5,
+                            "event_id": None,
+                            "event_name": None,
+                            "min_stage": None,
+                            "max_stage": None,
                         }
                     ],
                     event_results=[

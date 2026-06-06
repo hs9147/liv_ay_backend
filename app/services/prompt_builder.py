@@ -53,31 +53,29 @@ class PromptBuilder:
 
     def build_character_prompt(
         self,
-        character_internal: dict,
-        character_external: dict,
+        character_static: dict,
         style: ImageStyle,
     ) -> tuple[str, str]:
         """
         캐릭터 이미지 프롬프트 생성
         Returns: (positive_prompt, negative_prompt)
         """
-        intr = character_internal
-        ext = character_external
+        stat = character_static
 
         # 성별
-        gender = ext.get("gender", "")
+        gender = stat.get("gender", "")
         gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
 
         # 외모 / 체형
-        appearance = intr.get("appearance", "")
-        body_type = intr.get("body_type", "")
+        appearance = stat.get("appearance", "")
+        body_type = stat.get("body_type", "")
 
         # 헤어 / 의상
-        hair = intr.get("hair", "")
-        outfit = intr.get("outfit", "")
+        hair = stat.get("hair", "")
+        outfit = stat.get("outfit", "")
 
         # 감정
-        mood = intr.get("mood", "neutral")
+        mood = stat.get("mood", "neutral")
         mood_tag = MOOD_PROMPT_MAP.get(mood, "neutral expression")
 
         # 배경 투명 (캐릭터 단독)

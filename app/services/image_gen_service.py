@@ -425,8 +425,8 @@ class ImageGenService:
             )
             if not char:
                 raise ValueError("Character not found")
-            static = char.get("static") or {}
-            return await self.prompt_gen.character_prompt(static, style)
+            ch = char.get("static") or {}
+            return await self.prompt_gen.character_prompt(ch, style)
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
