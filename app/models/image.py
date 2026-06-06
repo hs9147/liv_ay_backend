@@ -16,6 +16,7 @@ class ImageProvider(str, Enum):
     REPLICATE = "replicate"    # 초기 운영안 1
     FAL = "fal"                # 초기 운영안 2
     HUGGINGFACE = "huggingface"  # 본격 운영
+    VERTEX = "vertex"  # 시험 운영
 
 
 class ImageTarget(str, Enum):
