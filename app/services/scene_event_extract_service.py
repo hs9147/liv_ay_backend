@@ -795,7 +795,7 @@ class SceneEventExtractService:
         user = f"사건 목록:\n{events_summary}"
 
         try:
-            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=3072)
+            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=8192)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Second pass analysis failed: {e}")
