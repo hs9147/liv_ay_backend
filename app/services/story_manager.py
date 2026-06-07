@@ -188,10 +188,11 @@ class StoryManager:
         char_states: dict = {}
         for char in characters:
             static = char.get("static") or {}
-            behavioral = char.get("behavioral") or {}
             name = static.get("name") or char.get("character_id", "unknown")
+            is_protagonist = char.get("is_protagonist", False)
             init = char.get("initial_state") or {}
             char_states[name] = {
+                "is_protagonist": is_protagonist,
                 # 동적 행동 (게임 중 AI가 생성/갱신)
                 "goals": "",
                 "plans": "",
