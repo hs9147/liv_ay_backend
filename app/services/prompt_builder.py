@@ -62,32 +62,33 @@ class PromptBuilder:
         """
         stat = character_static
 
-        # 성별
+        # 성별 / 연령대
         gender = stat.get("gender", "")
+        race = stat.get("race)", "")
+        age_group = stat.get("age_group", "")
         gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
+        if race != "human" and race != "":
+            gender_tag += " " + race
 
         # 외모 / 체형
         appearance = stat.get("appearance", "")
         body_type = stat.get("body_type", "")
 
-        # 헤어 / 의상
-        hair = stat.get("hair", "")
-        outfit = stat.get("outfit", "")
-
-        # 감정
+        # 분위기
         mood = stat.get("mood", "neutral")
         mood_tag = MOOD_PROMPT_MAP.get(mood, "neutral expression")
 
         # 배경 투명 (캐릭터 단독)
         base_tags = [
             gender_tag,
+            age_group,
             "solo",
             "transparent background",
             "full body",
             "standing",
         ]
 
-        desc_tags = [t for t in [appearance, body_type, hair, outfit, mood_tag] if t]
+        desc_tags = [t for t in [appearance, body_type, mood_tag] if t]
         style_tag = STYLE_PROMPT_MAP.get(style, STYLE_PROMPT_MAP[ImageStyle.ANIME])
 
         positive = f"{style_tag}, {', '.join(base_tags)}, {', '.join(desc_tags)}"

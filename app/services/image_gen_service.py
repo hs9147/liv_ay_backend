@@ -87,7 +87,7 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            positive, negative = self._build_prompt(
+            positive, negative = await self._build_prompt(
                 content_id, ImageTarget.CHARACTER, character_id, style
             )
             raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
