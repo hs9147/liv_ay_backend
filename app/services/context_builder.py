@@ -58,7 +58,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
-- current_state에 gender, role_hint, char_type(A/B/C) 포함
+- temp_role에 gender, role_hint, suffix 추가
 
 [캐릭터 일관성 규칙]
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
@@ -76,6 +76,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "character_id": "char_001",
       "index": 0,
       "current_state": {"mood": "suspicious", "outfit": "검은 코트", "position": "center", "position_index": 0},
+      "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
       "image_url": null
     }
   ],
