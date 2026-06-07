@@ -29,19 +29,34 @@ MAX_CHAR_REFS = 3   # img2img 및 AI 프롬프트에 전달하는 최대 캐릭�
 
 
 # ── 화풍별 Animagine XL 프롬프트 수식어 ───────────────────
+# STYLE_PROMPT_MAP = {
+#     ImageStyle.ANIME:          "masterpiece, best quality, anime style, vibrant colors",
+#     ImageStyle.WEBTOON:        "masterpiece, best quality, webtoon style, clean lines, flat colors, illustration",
+#     ImageStyle.SEMI_REALISTIC: "masterpiece, best quality, semi-realistic, detailed, soft shading",
+#     ImageStyle.REALISTIC:      "masterpiece, best quality, photorealistic, detailed, cinematic lighting",
+# }
+
+# STYLE_NEGATIVE_MAP = {
+#     ImageStyle.ANIME:          "lowres, bad anatomy, bad hands, missing fingers, worst quality",
+#     ImageStyle.WEBTOON:        "lowres, painterly, realistic, worst quality",
+#     ImageStyle.SEMI_REALISTIC: "lowres, fully cartoon, worst quality, blurry",
+#     ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry",
+# }
+
 STYLE_PROMPT_MAP = {
-    ImageStyle.ANIME:          "best quality, anime style, vibrant colors",
-    ImageStyle.WEBTOON:        "best quality, webtoon style, clean lines, flat colors, illustration",
-    ImageStyle.SEMI_REALISTIC: "best quality, semi-realistic, detailed, soft shading",
-    ImageStyle.REALISTIC:      "best quality, photorealistic, detailed, cinematic lighting",
+    ImageStyle.ANIME:          "anime style",
+    ImageStyle.WEBTOON:        "illustration",
+    ImageStyle.SEMI_REALISTIC: "semi-realistic",
+    ImageStyle.REALISTIC:      "photo-realistic",
 }
 
 STYLE_NEGATIVE_MAP = {
-    ImageStyle.ANIME:          "lowres, bad anatomy, bad hands, missing fingers, worst quality",
-    ImageStyle.WEBTOON:        "lowres, painterly, realistic, worst quality",
-    ImageStyle.SEMI_REALISTIC: "lowres, fully cartoon, worst quality, blurry",
-    ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry",
+    ImageStyle.ANIME:          "",
+    ImageStyle.WEBTOON:        "",
+    ImageStyle.SEMI_REALISTIC: "",
+    ImageStyle.REALISTIC:      "",
 }
+
 
 # ── 화풍별 AI 모델 매핑 (Replicate) ──────────────────────
 STYLE_MODEL_MAP = {
