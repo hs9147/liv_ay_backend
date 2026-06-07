@@ -28,6 +28,16 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "photorealistic",
 }
 
+_SYS_CHARACTER = (
+    "You are a Stable Diffusion prompt engineer for {style} illustrations. "
+    "Given character static info as JSON (input may be in any language), write concise comma-separated English tag prompts. "
+    "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression. "
+    "Never include story context, names, or abstract personality traits. "
+    "Do NOT include: solo, white background, full body — these are added automatically. "
+    "All tags must be in English. "
+    'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
+)
+
 _SYS_COVER = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models like Imagen and Midjourney. "
     "Write a detailed, natural language book cover illustration prompt based on the provided story title, synopsis, and character appearances (input may be in any language). "
@@ -66,6 +76,40 @@ class PromptGenService:
 
     # ── 공개 메서드 ──────────────────────────────────────
 
+    async def character_prompt(
+        self, static: dict, style: ImageStyle
+    ) -> tuple[str, str]:
+        system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime"))
+        user = json.dumps(_char_visual(static), ensure_ascii=False)
+        try:
+            data = await self._call(system, user, max_tokens=512)
+            gender = static.get("gender", "")
+            gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
+            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {gender_tag}, solo, white background, full body, standing, {data['positive']}".strip(", ")
+            return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        except Exception as e:
+            logger.warning(f"AI character prompt failed, using fallback: {e}")
+            return self._fallback.build_character_prompt(static, style)
+
+    async def scene_prompt(
+        self,
+        scene: dict,
+        chars_info: list[dict],
+        style: ImageStyle,
+    ) -> tuple[str, str]:
+        user = json.dumps({
+            "situation": scene.get("situation", "")[:500],
+            "location": scene.get("location", ""),
+            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
+            "style": _STYLE_NAMES.get(style, "anime"),
+        }, ensure_ascii=False)
+        try:
+            data = await self._call(_SYS_SCENE, user, max_tokens=512)
+            return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        except Exception as e:
+            logger.warning(f"AI scene prompt failed, using fallback: {e}")
+            return _simple_scene_prompt(scene, style)
+            
     async def cover_prompt(
         self,
         title: str,
