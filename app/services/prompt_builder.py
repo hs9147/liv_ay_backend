@@ -82,7 +82,7 @@ class PromptBuilder:
         base_tags = [
             gender_tag,
             "solo",
-            "white background",
+            "transparent background",
             "full body",
             "standing",
         ]

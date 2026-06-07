@@ -403,7 +403,7 @@ class ImageGenService:
         doc_ref.update({"expires_at": None})
         return {"media_id": media_id, "type": media_type, "url": url}
 
-    # ── 프롬프트 빌드 (캐릭터) ───────────────────────────
+    # ── 프롬프트 빌드 (캐릭터/배경) ───────────────────────────
     async def _build_prompt(
         self,
         content_id: str,
@@ -426,7 +426,7 @@ class ImageGenService:
             if not char:
                 raise ValueError("Character not found")
             ch = char.get("static") or {}
-            return await self.prompt_gen.character_prompt(ch, style)
+            return await self.prompt_builder.build_character_prompt(ch, style)
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
