@@ -87,7 +87,7 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            positive, negative = await self._build_prompt(
+            positive, negative = self._build_prompt(
                 content_id, ImageTarget.CHARACTER, character_id, style
             )
             raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
@@ -426,7 +426,7 @@ class ImageGenService:
             if not char:
                 raise ValueError("Character not found")
             ch = char.get("static") or {}
-            return await self.prompt_builder.build_character_prompt(ch, style)
+            return self.prompt_builder.build_character_prompt(ch, style)
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
