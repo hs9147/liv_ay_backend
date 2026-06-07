@@ -71,11 +71,11 @@ class TempCharService:
                 continue
 
             # 단역 감지 — AI가 임의로 생성한 character_id
-            role_hint = char.get("role_hint", "")         # AI 응답에 포함된 배역 힌트
-            gender = char.get("current_state", {}).get("gender", "male")
-            char_type = char.get("char_type", "A")        # AI가 판단한 등급
+            role_hint = char.get("temp_role", {}).get("role_hint", "")         # AI 응답에 포함된 배역 힌트
+            gender = char.get("temp_role", {}).get("gender", "female")  #
+            char_type = char.get("temp_role", {}).get("suffix", "A")        # AI가 판단한 등급
 
-            temp_key = f"{role_hint}_{gender}"
+            temp_key = f"{role_hint}_{gender}_{char_type}"
             pool_id = session_temp_cache.get(temp_key)
 
             if pool_id:
