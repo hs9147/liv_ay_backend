@@ -619,6 +619,93 @@ class GameService:
             "coin_balance": hint_coin_tx["balance_after"],
         }
 
+    # ── 캐릭터 병합 (게임플레이) ────────────────────────────────────────
+    def merge_char_state(
+        self,
+        uid: str,
+        session_id: str,
+        char_a_id: str,
+        char_b_id: str,
+    ) -> dict:
+        """게임플레이 중 캐릭터 A의 상태를 B로 이전(덮어쓰기) 후 A 제거.
+
+        임시 캐릭터가 등장인물 B로 확인될 때, 또는 명시적 병합 요청에 사용.
+        A의 감정·관계·위치 등 현재 상태가 B를 덮어쓴다.
+        """
+        if char_a_id == char_b_id:
+            raise ValueError("Cannot merge a character with itself")
+
+        session_ref = self._session_ref(session_id)
+        session_data = session_ref.get().to_dict() or {}
+        if not session_data:
+            raise ValueError("Session not found")
+        if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
+            raise PermissionError("Not your session")
+
+        layer2: dict = dict(session_data.get("layer2_state", {}))
+        char_states: dict = {k: dict(v) for k, v in (layer2.get("char_states") or {}).items()}
+
+        if char_b_id not in char_states:
+            raise ValueError(f"Character B not found in session: {char_b_id}")
+
+        state_a: dict = dict(char_states.get(char_a_id) or {})
+        state_b: dict = dict(char_states[char_b_id])
+
+        # ── 상태 이전: A의 값으로 B를 덮어씀
+        for key in ("location", "appearance", "emotion", "mental", "physical"):
+            if key in state_a:
+                state_b[key] = state_a[key]
+        if state_a.get("revealed_secrets"):
+            state_b["revealed_secrets"] = list(
+                set(state_b.get("revealed_secrets") or []) | set(state_a["revealed_secrets"])
+            )
+        for key in ("goals", "plans", "name_revealed"):
+            if state_a.get(key) is not None:
+                state_b[key] = state_a[key]
+
+        # ── 관계 이전: A의 관계를 B로 덮어쓰기
+        rels_a: dict = dict(state_a.get("relationships") or {})
+        rels_b: dict = dict(state_b.get("relationships") or {})
+        for other_id, rel_val in rels_a.items():
+            if other_id in (char_a_id, char_b_id):
+                continue
+            rels_b[other_id] = rel_val
+        rels_b.pop(char_a_id, None)
+        rels_b.pop(char_b_id, None)
+        state_b["relationships"] = rels_b
+
+        # 다른 char_states에서 A 관계 참조를 B로 교체
+        for cid, state in char_states.items():
+            if cid in (char_a_id, char_b_id):
+                continue
+            rels: dict = dict(state.get("relationships") or {})
+            if char_a_id in rels:
+                if char_b_id not in rels:
+                    rels[char_b_id] = rels.pop(char_a_id)
+                else:
+                    rels.pop(char_a_id)
+                state["relationships"] = rels
+
+        char_states[char_b_id] = state_b
+        char_states.pop(char_a_id, None)
+        layer2["char_states"] = char_states
+
+        # current_scene.characters_on_scene에서 A → B 교체
+        chars_on_scene: list = list(
+            (session_data.get("current_scene") or {}).get("characters_on_scene") or []
+        )
+        updated_on_scene = [
+            {**c, "character_id": char_b_id} if c.get("character_id") == char_a_id else c
+            for c in chars_on_scene
+        ]
+
+        session_ref.update({
+            "layer2_state": layer2,
+            "current_scene.characters_on_scene": updated_on_scene,
+            "updated_at": _now(),
+        })
+        return {"merged": True, "char_a_id": char_a_id, "char_b_id": char_b_id}
+
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
         session_ref = self._session_ref(req.session_id)

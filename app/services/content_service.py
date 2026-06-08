@@ -1138,6 +1138,175 @@ class ContentService:
         logger.info(f"Content deleted: {content_id} by {author_uid}")
 
     # ── 콘텐츠 등록 ────────────────────────────────────
+    # ── 캐릭터 병합 ─────────────────────────────────────────────
+
+    def merge_characters(
+        self,
+        content_id: str,
+        author_uid: str,
+        char_a_id: str,
+        char_b_id: str,
+    ) -> None:
+        """캐릭터 A를 캐릭터 B에 병합. A는 제거되고 B가 존재 유지.
+
+        - A의 호칭·미보유 static/behavioral 정보를 B로 이전
+        - 관계(relationships, initial_relations)에서 A → B 교체
+        - 이벤트 onstage/트리거 내 A 이름 참조를 B로 교체
+        """
+        if char_a_id == char_b_id:
+            raise ValueError("Cannot merge a character with itself")
+
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists or (pub.to_dict() or {}).get("author_uid") != author_uid:
+            raise PermissionError("Not your content")
+
+        priv_snap = self._priv_ref(content_id).get()
+        if not priv_snap.exists:
+            raise ValueError("Content data not found")
+        priv_data = priv_snap.to_dict() or {}
+
+        characters: list[dict] = [dict(c) for c in priv_data.get("characters", [])]
+        events: list[dict] = [dict(e) for e in priv_data.get("events", [])]
+        initial_relations: list[dict] = list(priv_data.get("initial_relations", []))
+
+        char_a = next((c for c in characters if c.get("character_id") == char_a_id), None)
+        char_b = next((c for c in characters if c.get("character_id") == char_b_id), None)
+        if not char_a:
+            raise ValueError(f"Character A not found: {char_a_id}")
+        if not char_b:
+            raise ValueError(f"Character B not found: {char_b_id}")
+
+        name_a = (char_a.get("static") or {}).get("name", "")
+        name_b = (char_b.get("static") or {}).get("name", "")
+
+        # ── static 병합 (B에 없는 정보를 A에서 보완)
+        static_a: dict = dict(char_a.get("static") or {})
+        static_b: dict = dict(char_b.get("static") or {})
+
+        titles_b: list[str] = list(static_b.get("titles") or [])
+        for t in (static_a.get("titles") or []) + ([name_a] if name_a and name_a != name_b else []):
+            if t and t not in titles_b and t != name_b:
+                titles_b.append(t)
+        static_b["titles"] = titles_b
+
+        if not static_b.get("base_image_url") and static_a.get("base_image_url"):
+            static_b["base_image_url"] = static_a["base_image_url"]
+        if static_b.get("gender") in (None, "", "unknown") and static_a.get("gender") not in (None, "", "unknown"):
+            static_b["gender"] = static_a["gender"]
+        if not static_b.get("age") and static_a.get("age"):
+            static_b["age"] = static_a["age"]
+        if static_b.get("age_group") in (None, "", "불명") and static_a.get("age_group") not in (None, "", "불명"):
+            static_b["age_group"] = static_a["age_group"]
+        if not static_b.get("voice_profile") and static_a.get("voice_profile"):
+            static_b["voice_profile"] = static_a["voice_profile"]
+        for field in ("race", "personality", "job", "secret", "hidden", "forbidden",
+                      "appearance", "face", "body_type", "skin_tone", "atmosphere",
+                      "speech_style", "talent"):
+            if not static_b.get(field) and static_a.get(field):
+                static_b[field] = static_a[field]
+
+        # ── behavioral 병합 (B에 없는 정보를 A에서 보완)
+        beh_a: dict = dict(char_a.get("behavioral") or {})
+        beh_b: dict = dict(char_b.get("behavioral") or {})
+        for field in ("background", "goals", "plans", "tasks", "values",
+                      "restrictions", "desires", "abilities", "trauma"):
+            if not beh_b.get(field) and beh_a.get(field):
+                beh_b[field] = beh_a[field]
+
+        # ── 관계 병합 (A의 관계를 B로 이전, 중복 없이)
+        rels_a: dict = dict(char_a.get("relationships") or {})
+        rels_b: dict = dict(char_b.get("relationships") or {})
+        for other_id, rel_val in rels_a.items():
+            if other_id == char_b_id:
+                continue
+            if other_id not in rels_b:
+                rels_b[other_id] = rel_val
+        rels_b.pop(char_a_id, None)
+
+        for char in characters:
+            if char.get("character_id") in (char_a_id, char_b_id):
+                continue
+            rels: dict = dict(char.get("relationships") or {})
+            if char_a_id in rels:
+                if char_b_id not in rels:
+                    rels[char_b_id] = rels.pop(char_a_id)
+                else:
+                    rels.pop(char_a_id)
+                char["relationships"] = rels
+
+        char_b["static"] = static_b
+        char_b["behavioral"] = beh_b
+        char_b["relationships"] = rels_b
+
+        # ── 이벤트 내 이름 참조 교체
+        def _rename_list(lst: list[str]) -> list[str]:
+            result: list[str] = []
+            for item in lst:
+                target = name_b if item == name_a else item
+                if target not in result:
+                    result.append(target)
+            return result
+
+        for event in events:
+            event["onstage_characters"] = _rename_list(event.get("onstage_characters") or [])
+            triggers: dict = dict(event.get("triggers") or {})
+            triggers["required_characters"] = _rename_list(triggers.get("required_characters") or [])
+            triggers["forbidden_characters"] = _rename_list(triggers.get("forbidden_characters") or [])
+            for cs in (triggers.get("character_states") or []):
+                if cs.get("character_name") == name_a:
+                    cs["character_name"] = name_b
+            for cr in (triggers.get("character_relations") or []):
+                if cr.get("char_a") == name_a:
+                    cr["char_a"] = name_b
+                if cr.get("char_b") == name_a:
+                    cr["char_b"] = name_b
+            for cl in (triggers.get("character_locations") or []):
+                if cl.get("character_name") == name_a:
+                    cl["character_name"] = name_b
+            if triggers:
+                event["triggers"] = triggers
+
+            char_beh: dict = dict(event.get("character_behavioral") or {})
+            if name_a in char_beh:
+                a_beh = char_beh.pop(name_a)
+                b_beh = char_beh.get(name_b, {})
+                merged_beh = {**a_beh, **{k: v for k, v in b_beh.items() if v}}
+                char_beh[name_b] = merged_beh
+                event["character_behavioral"] = char_beh
+
+            focc: dict | None = event.get("first_occurrence_condition")
+            if isinstance(focc, dict):
+                cc: dict = dict(focc.get("character_changes") or {})
+                if name_a in cc:
+                    val = cc.pop(name_a)
+                    if name_b not in cc:
+                        cc[name_b] = val
+                    focc = {**focc, "character_changes": cc}
+                    event["first_occurrence_condition"] = focc
+
+        # ── initial_relations (char_id 기반) — A → B 교체 및 중복 제거
+        updated_rels: list[dict] = []
+        seen_pairs: set[tuple] = set()
+        for rel in initial_relations:
+            a = char_b_id if rel.get("char_a") == char_a_id else rel.get("char_a")
+            b = char_b_id if rel.get("char_b") == char_a_id else rel.get("char_b")
+            if a == b:
+                continue
+            pair = (a, b)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            updated_rels.append({**rel, "char_a": a, "char_b": b})
+
+        characters = [c for c in characters if c.get("character_id") != char_a_id]
+
+        self._priv_ref(content_id).update({
+            "characters": characters,
+            "events": events,
+            "initial_relations": updated_rels,
+            "updated_at": _now(),
+        })
+
     def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
