@@ -98,7 +98,7 @@ class VideoGenService:
             # 1. AI 이미지+비디오 프롬프트 생성
             chars_info = self._get_scene_chars_info(content_id, scene_data)
             image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
-                scene_data, chars_info, style
+                scene_data, chars_info, style, is_adult=self._get_is_adult(content_id)
             )
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
@@ -458,6 +458,10 @@ class VideoGenService:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         return (data.get("current_scene") or {}), data.get("content_id", "")
+
+    def _get_is_adult(self, content_id: str) -> bool:
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
 
     def _get_scene_chars_info(self, content_id: str, scene_data: dict) -> list[dict]:
         """장면 등장 캐릭터의 static 정보(base_image_url 포함) 반환."""

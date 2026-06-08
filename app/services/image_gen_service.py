@@ -25,7 +25,7 @@ import urllib.parse
 
 from app.core.config import get_settings
 from app.models.image import (
-    ImageStyle, ImageTarget,
+    ImageStyle, ImageTarget, ImageProvider,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
     MAX_CHAR_REFS,
 )
@@ -189,7 +189,7 @@ class ImageGenService:
             ][:MAX_CHAR_REFS]
 
             positive, negative = await self.prompt_gen.cover_prompt(
-                title, synopsis, chars_static, style
+                title, synopsis, chars_static, style, is_adult=pub_data.get("is_adult", False)
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
@@ -253,7 +253,9 @@ class ImageGenService:
         try:
             chars_info = self._get_scene_chars_info(content_id, scene_data)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
+            positive, negative = await self.prompt_gen.scene_prompt(
+                scene_data, chars_info, style, is_adult=self._get_is_adult(content_id)
+            )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
             webp_bytes = await self._load_from_url(raw_url)
@@ -426,10 +428,18 @@ class ImageGenService:
             if not char:
                 raise ValueError("Character not found")
             ch = char.get("static") or {}
-            return self.prompt_builder.build_character_prompt(ch, style)
+            era = priv_data.get("background", {}).get("era", "")
+            is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
+            return await self.prompt_gen.character_prompt(
+                ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
+            )
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
+
+    def _get_is_adult(self, content_id: str) -> bool:
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
 
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
