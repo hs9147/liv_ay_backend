@@ -163,17 +163,20 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 - compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
 
 
+# 2차 분석 프롬프트(캐릭터 정보 + 사건 목록) 길이가 이를 초과하면 캐릭터/사건 분석 호출을 분리
+_SECOND_PASS_SPLIT_THRESHOLD = 8000
+
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
-주어진 사건 목록 전체를 분석합니다.
+입력으로 캐릭터별 취합 정보(여러 씬에서 모은 단편적인 static/behavioral 정보)와 사건 목록 전체가 주어집니다. 둘 다 주어질 수도, 하나만 주어질 수도 있습니다.
 
 규칙:
-- character_static: 전체 사건 분석에서 확인된 캐릭터 고정 정보. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+- character_static: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 캐릭터 고정 정보. 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
   - gender: "male" | "female" | "unknown"
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
   - personality, job, appearance, atmosphere, speech_style, talent: 문자열
-- character_behavioral: 캐릭터 행동정보 및 비밀 (목적·계획·할일 제외)
+- character_behavioral: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 행동정보 및 비밀 (목적·계획·할일 제외). 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다.
   - 행동정보: background, values, restrictions, desires, abilities, trauma
   - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
   - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
@@ -811,25 +814,10 @@ class SceneEventExtractService:
         if not events_raw:
             return [], [], {}
 
-        events_summary = "\n".join(
-            f"[{e['event_id']}] {e['name']}: {e['summary']}"
-            for e in events_raw
-        )
-        user = f"사건 목록:\n{events_summary}"
-
-        try:
-            raw = await _call_ai(SECOND_PASS_SYSTEM, user, max_tokens=8192)
-            data = _parse_json(raw)
-        except Exception as e:
-            logger.warning(f"Second pass analysis failed: {e}")
-            data = {}
-
-        deps = data.get("event_dependencies") or {}
-        char_behavioral_map: dict[str, dict] = data.get("character_behavioral") or {}
-        second_pass_static_map: dict[str, dict] = data.get("character_static") or {}
-
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
         _SECRET_KEYS = {"secret", "hidden", "forbidden"}
+        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
+        _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
 
         # ── 캐릭터별 등장 씬 수집 (identity map 기반)
         _identity = char_identity_map or {}
@@ -890,6 +878,87 @@ class SceneEventExtractService:
         for name, titles in char_titles.items():
             for t in titles:
                 title_to_canonical.setdefault(t, name)
+
+        # 씬별 character_static / character_behavioral 취합 (AI 입력 구성 및 최종 병합에 사용)
+        char_static_map: dict[str, dict] = {}
+        char_behavioral_scene_map: dict[str, dict] = {}
+        for scene in scenes:
+            for raw_name, static_data in (scene.get("character_static") or {}).items():
+                if not isinstance(static_data, dict) or not static_data:
+                    continue
+                canonical = title_to_canonical.get(raw_name, raw_name)
+                if canonical in all_titles:
+                    continue
+                existing = char_static_map.setdefault(canonical, {})
+                for k, v in static_data.items():
+                    if not v:
+                        continue
+                    if k == "voice_tone" and v not in _VALID_VOICE_TONES:
+                        continue
+                    if k == "age_group" and v not in _VALID_AGE_GROUPS:
+                        continue
+                    if k in _FIXED_STATIC_FIELDS:
+                        if not existing.get(k):
+                            existing[k] = v
+                    else:
+                        existing[k] = _merge_text(existing.get(k, ""), str(v))
+
+            for raw_name, beh_data in (scene.get("character_behavioral") or {}).items():
+                if not isinstance(beh_data, dict) or not beh_data:
+                    continue
+                canonical = title_to_canonical.get(raw_name, raw_name)
+                if canonical in all_titles:
+                    continue
+                existing = char_behavioral_scene_map.setdefault(canonical, {})
+                for k, v in beh_data.items():
+                    if not v:
+                        continue
+                    existing[k] = _merge_text(existing.get(k, ""), str(v))
+
+        # ── AI 입력 구성: 캐릭터별 취합 정보(static+behavioral 요약 대상) + 사건 목록
+        char_info_lines = []
+        for name in char_scenes:
+            info = {}
+            if char_static_map.get(name):
+                info["static"] = char_static_map[name]
+            if char_behavioral_scene_map.get(name):
+                info["behavioral"] = char_behavioral_scene_map[name]
+            if info:
+                char_info_lines.append(f"[{name}] {json.dumps(info, ensure_ascii=False)}")
+        char_block = ("캐릭터별 취합 정보:\n" + "\n".join(char_info_lines)) if char_info_lines else ""
+
+        events_summary = "\n".join(
+            f"[{e['event_id']}] {e['name']}: {e['summary']}"
+            for e in events_raw
+        )
+        event_block = f"사건 목록:\n{events_summary}"
+        combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
+
+        try:
+            if len(combined_user) > _SECOND_PASS_SPLIT_THRESHOLD:
+                # 프롬프트가 너무 길어질 것으로 예상되면 캐릭터 분석/사건 분석 호출을 분리
+                char_raw, event_raw = await asyncio.gather(
+                    _call_ai(SECOND_PASS_SYSTEM, char_block or event_block, max_tokens=8192),
+                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=8192),
+                )
+                char_data = _parse_json(char_raw)
+                event_data = _parse_json(event_raw)
+                data = {
+                    "character_static": char_data.get("character_static") or {},
+                    "character_behavioral": char_data.get("character_behavioral") or {},
+                    "initial_relations": char_data.get("initial_relations") or [],
+                    "event_dependencies": event_data.get("event_dependencies") or {},
+                }
+            else:
+                raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192)
+                data = _parse_json(raw)
+        except Exception as e:
+            logger.warning(f"Second pass analysis failed: {e}")
+            data = {}
+
+        deps = data.get("event_dependencies") or {}
+        char_behavioral_map: dict[str, dict] = data.get("character_behavioral") or {}
+        second_pass_static_map: dict[str, dict] = data.get("character_static") or {}
 
         normalized_behavioral: dict[str, dict] = {}
         for key, val in char_behavioral_map.items():
@@ -955,44 +1024,6 @@ class SceneEventExtractService:
                 },
                 world_state=e.get("world_state") or {},
             ))
-
-        # 씬별 character_static / character_behavioral 취합
-        _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
-        _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
-        char_static_map: dict[str, dict] = {}
-        char_behavioral_scene_map: dict[str, dict] = {}
-        for scene in scenes:
-            for raw_name, static_data in (scene.get("character_static") or {}).items():
-                if not isinstance(static_data, dict) or not static_data:
-                    continue
-                canonical = title_to_canonical.get(raw_name, raw_name)
-                if canonical in all_titles:
-                    continue
-                existing = char_static_map.setdefault(canonical, {})
-                for k, v in static_data.items():
-                    if not v:
-                        continue
-                    if k == "voice_tone" and v not in _VALID_VOICE_TONES:
-                        continue
-                    if k == "age_group" and v not in _VALID_AGE_GROUPS:
-                        continue
-                    if k in _FIXED_STATIC_FIELDS:
-                        if not existing.get(k):
-                            existing[k] = v
-                    else:
-                        existing[k] = _merge_text(existing.get(k, ""), str(v))
-
-            for raw_name, beh_data in (scene.get("character_behavioral") or {}).items():
-                if not isinstance(beh_data, dict) or not beh_data:
-                    continue
-                canonical = title_to_canonical.get(raw_name, raw_name)
-                if canonical in all_titles:
-                    continue
-                existing = char_behavioral_scene_map.setdefault(canonical, {})
-                for k, v in beh_data.items():
-                    if not v:
-                        continue
-                    existing[k] = _merge_text(existing.get(k, ""), str(v))
 
         all_names = sorted(
             (n for n in char_scenes if n),
