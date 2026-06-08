@@ -117,6 +117,8 @@ def _check_trigger_conditions(
 
     triggers의 character_name/char_a/char_b는 콘텐츠 데이터(이름 기반)이므로,
     character_id로 키가 바뀐 char_states를 조회하기 전에 name_to_id로 변환한다.
+    character_name/char_a/char_b가 비어있으면 '누군가(anyone)' 조건으로 간주하여
+    무대 위 등장자(active_chars) 중 조건을 만족하는 대상이 하나라도 있으면 통과시킨다.
     """
     name_to_id = name_to_id or {}
     for cond in triggers.get("event_stages", []):
@@ -129,36 +131,57 @@ def _check_trigger_conditions(
     for cond in triggers.get("character_states", []):
         name = cond.get("character_name", "")
         stat = cond.get("stat", "")
-        char = char_states.get(name_to_id.get(name, name), {})
-        actual = _get_stat_value(char, stat)
-        if actual is None:
-            continue  # 추적되지 않는 stat은 건너뜀
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
-        if min_v is not None and actual < min_v:
-            return False
-        if max_v is not None and actual > max_v:
-            return False
+
+        def _state_ok(cid: str) -> bool | None:
+            actual = _get_stat_value(char_states.get(cid, {}), stat)
+            if actual is None:
+                return None  # 추적되지 않는 stat
+            if min_v is not None and actual < min_v:
+                return False
+            if max_v is not None and actual > max_v:
+                return False
+            return True
+
+        if name:
+            if _state_ok(name_to_id.get(name, name)) is False:
+                return False
+        elif not any(_state_ok(name_to_id.get(n, n)) for n in active_chars):
+            return False  # anyone: 무대 위 등장자 중 조건을 만족하는 대상이 없음
 
     _REL_EN_KO = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
     for cond in triggers.get("character_relations", []):
-        char_a = cond.get("char_a")
-        char_b = cond.get("char_b")
+        char_a = cond.get("char_a") or ""
+        char_b = cond.get("char_b") or ""
         relation = cond.get("relation")
-        if char_a is None or char_b is None or relation is None:
+        if relation is None:
             continue  # 필수 필드 누락 시 해당 조건은 건너뜀
 
         relation = _REL_EN_KO.get(relation, relation)
-        id_a = name_to_id.get(char_a, char_a)
-        id_b = name_to_id.get(char_b, char_b)
-        rel = char_states.get(id_a, {}).get("relationships", {}).get(id_b, {})
-        actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
-        if min_v is not None and actual < min_v:
-            return False
-        if max_v is not None and actual > max_v:
-            return False
+
+        def _rel_ok(id_a: str, id_b: str) -> bool:
+            rel = char_states.get(id_a, {}).get("relationships", {}).get(id_b, {})
+            actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
+            if min_v is not None and actual < min_v:
+                return False
+            if max_v is not None and actual > max_v:
+                return False
+            return True
+
+        if char_a and char_b:
+            if not _rel_ok(name_to_id.get(char_a, char_a), name_to_id.get(char_b, char_b)):
+                return False
+        else:
+            # char_a/char_b 중 하나 이상이 비어있으면 anyone: 무대 위 등장자 중
+            # 조건을 만족하는 (주체, 대상) 쌍이 하나라도 있으면 통과
+            active_ids = [name_to_id.get(n, n) for n in active_chars]
+            ids_a = [name_to_id.get(char_a, char_a)] if char_a else active_ids
+            ids_b = [name_to_id.get(char_b, char_b)] if char_b else active_ids
+            if not any(_rel_ok(ia, ib) for ia in ids_a for ib in ids_b if ia != ib):
+                return False
 
     for char_name in triggers.get("required_characters", []):
         if char_name not in active_chars:
