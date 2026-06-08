@@ -212,7 +212,6 @@ class StoryManager:
         initial_relations: list[dict] | None = None,
     ) -> dict:
         ids = [char.get("character_id", "unknown") for char in characters]
-        name_to_id = build_name_to_id(characters)
         char_states: dict = {}
         for char in characters:
             static = char.get("static") or {}
@@ -247,9 +246,9 @@ class StoryManager:
 
         if initial_relations:
             for rel in initial_relations:
-                # char_a = 주체 이름, char_b = 대상 이름 (순서 의미 있음) → character_id로 변환
-                id_a = name_to_id.get(rel.get("char_a"), rel.get("char_a"))
-                id_b = name_to_id.get(rel.get("char_b"), rel.get("char_b"))
+                # char_a/char_b = 주체/대상 character_id (저장 시점에 이름→id 해소됨, 순서 의미 있음)
+                id_a = rel.get("char_a")
+                id_b = rel.get("char_b")
                 affection = rel.get("affection", 0)
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
