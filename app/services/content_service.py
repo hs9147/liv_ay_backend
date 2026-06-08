@@ -19,6 +19,7 @@ from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
 )
+from app.services.story_manager import build_name_to_id
 
 logger = logging.getLogger(__name__)
 
@@ -555,15 +556,7 @@ class ContentService:
         _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
 
         # 이름 → char_id (충돌 없는 이름만 포함)
-        _name_to_id: dict[str, str] = {}
-        for char in characters:
-            name = (char.get("static") or {}).get("name", "")
-            cid = char.get("character_id", "")
-            if name and cid:
-                if name in _name_to_id:
-                    _name_to_id[name] = ""  # 충돌 → 사용 불가
-                else:
-                    _name_to_id[name] = cid
+        _name_to_id = build_name_to_id(characters)
 
         # (alias, scene_id) → char_id 통합 인덱스 구성
         _title_scene_to_id: dict[tuple[str, str], str] = {}

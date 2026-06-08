@@ -172,7 +172,7 @@ def _check_trigger_conditions(
 
 
 
-def _build_name_to_id(characters: list[dict]) -> dict[str, str]:
+def build_name_to_id(characters: list[dict]) -> dict[str, str]:
     """캐릭터 이름 → character_id. 콘텐츠 데이터(트리거·관계·initial_relations)는
     이름 기반이므로, char_states(character_id 키) 조회 시 이 매핑으로 변환한다.
     이름 충돌 시 매핑하지 않음(빈 문자열로 무효화 후 제거)."""
@@ -183,6 +183,15 @@ def _build_name_to_id(characters: list[dict]) -> dict[str, str]:
         if name and cid:
             mapping[name] = "" if name in mapping else cid
     return {name: cid for name, cid in mapping.items() if cid}
+
+
+def build_id_to_name(characters: list[dict]) -> dict[str, str]:
+    """character_id → 캐릭터 이름. char_states(character_id 키)를 사람이 읽을 수
+    있는 이름으로 표시할 때(메모리 요약 등) 사용한다. 이름이 없으면 id를 그대로 사용."""
+    return {
+        c.get("character_id"): (c.get("static") or {}).get("name", c.get("character_id", ""))
+        for c in characters
+    }
 
 
 def _trigger_condition_count(triggers: dict) -> int:
@@ -203,7 +212,7 @@ class StoryManager:
         initial_relations: list[dict] | None = None,
     ) -> dict:
         ids = [char.get("character_id", "unknown") for char in characters]
-        name_to_id = _build_name_to_id(characters)
+        name_to_id = build_name_to_id(characters)
         char_states: dict = {}
         for char in characters:
             static = char.get("static") or {}
@@ -416,7 +425,7 @@ class StoryManager:
         if state_changes is None:
             state_changes = {}
 
-        name_to_id = _build_name_to_id(characters or [])
+        name_to_id = build_name_to_id(characters or [])
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {

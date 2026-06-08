@@ -22,7 +22,7 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.story_manager import StoryManager, STAGE_NAMES
+from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +33,7 @@ def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
     """규칙 기반 메모리 요약 (game_service._build_memory_summary와 동일 로직)."""
     parts: list[str] = []
 
-    id_to_name = {
-        c.get("character_id"): (c.get("static") or {}).get("name", c.get("character_id", ""))
-        for c in characters
-    }
+    id_to_name = build_id_to_name(characters)
     char_states = layer2_state.get("char_states", {})
     rel_changes: list[str] = []
     for cid, state in char_states.items():

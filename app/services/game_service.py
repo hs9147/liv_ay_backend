@@ -27,7 +27,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService
-from app.services.story_manager import StoryManager
+from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
@@ -640,10 +640,7 @@ class GameService:
         """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
-        id_to_name = {
-            c.get("character_id"): (c.get("static") or {}).get("name", c.get("character_id", ""))
-            for c in characters
-        }
+        id_to_name = build_id_to_name(characters)
         char_states = layer2_state.get("char_states", {})
         rel_changes: list[str] = []
         for cid, state in char_states.items():
