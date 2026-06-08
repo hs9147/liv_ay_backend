@@ -450,6 +450,7 @@ class GameService:
                 game_language=session_data.get("game_language", "ko"),
                 player_nickname=session_data.get("player_nickname", ""),
                 is_multiplayer=session_data.get("max_players", 1) > 1,
+                prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -966,6 +967,7 @@ class GameService:
         game_language: str = "ko",
         player_nickname: str = "",
         is_multiplayer: bool = False,
+        prev_background_image_url: Optional[str] = None,
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -1045,6 +1047,9 @@ class GameService:
             self._session_ref(session_id).update({
                 "layer2_state.temp_char_cache": temp_cache,
             })
+
+        if "background_image_url" not in scene_data and prev_background_image_url:
+            scene_data["background_image_url"] = prev_background_image_url
 
         self._session_ref(session_id).update({
             "current_scene": scene_data,
