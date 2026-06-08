@@ -233,7 +233,7 @@ uid (doc)
 ├── session_id, uid, content_id, slot
 ├── players: [uid]  ← array_contains 쿼리용
 ├── layer2: Layer2State
-│   ├── char_states: {이름: {emotion, relationships, purpose, values, revealed_secrets}}
+│   ├── char_states: {character_id: {emotion, relationships, purpose, values, revealed_secrets}}
 │   ├── world_state: {current_time, current_place, events, active/finished/possible_event_ids}
 │   ├── choices_history: [{turn, situation, user_action}]
 │   ├── turn_count, unlocked_characters
