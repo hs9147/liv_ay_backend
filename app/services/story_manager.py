@@ -246,7 +246,6 @@ class StoryManager:
                 # 동적 행동 (게임 중 AI가 생성/갱신)
                 "goals": "",
                 "plans": "",
-                "tasks": "",
                 "name_revealed": bool(static.get("name_revealed", True)),
                 # 변경정보 — initial_state 추출값이 있으면 사용, 없으면 기본값
                 "location": {
@@ -511,7 +510,7 @@ class StoryManager:
                     rels[other_id] = current
                 state["relationships"] = rels
 
-            for key in ("goals", "plans", "tasks"):
+            for key in ("goals", "plans"):
                 if changes.get(key):
                     state[key] = changes[key]
             if changes.get("reveal_secret"):

@@ -785,7 +785,7 @@ class GameService:
         curr_stage: int,
         target_ids: list[str] | None = None,
     ) -> None:
-        """전체 캐릭터의 goals/plans/tasks를 단일 AI 호출로 생성."""
+        """전체 캐릭터의 goals/plans를 단일 AI 호출로 생성."""
         import json, re
         from app.services.story_manager import STAGE_NAMES
 
@@ -813,10 +813,10 @@ class GameService:
         if not chars_info:
             return
 
-        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
+        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
         prompt = (
-            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법/할일을 작성하라.\n"
-            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내)\n\n"
+            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
+            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
             f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
@@ -831,7 +831,6 @@ class GameService:
                 state = char_states.setdefault(cid, {})
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
-                state["tasks"] = str(goals_data.get("tasks", ""))[:100]
         except Exception as e:
             logger.warning(f"char goals update failed: {e}")
 

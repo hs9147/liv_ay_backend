@@ -968,7 +968,7 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        _DYNAMIC_ACTIONS = {"goals", "plans", "tasks"}
+        _DYNAMIC_ACTIONS = {"goals", "plans"}
         characters = []
         for c in priv_data.get("characters") or []:
             actions = {k: v for k, v in (c.get("actions") or {}).items() if k not in _DYNAMIC_ACTIONS}

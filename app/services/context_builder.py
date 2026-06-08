@@ -99,7 +99,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
         },
         "goals": null,
         "plans": null,
-        "tasks": null,
         "reveal_secret": null,
         "reveal_name": null
       }
@@ -488,7 +487,7 @@ class ContextBuilder:
                 if app_parts:
                     char_text += f", 외관=({', '.join(app_parts)})"
                 char_text += f", 관계=({rel_str})"
-                for key, label in [("goals", "목적"), ("plans", "계획"), ("tasks", "할일")]:
+                for key, label in [("goals", "목적"), ("plans", "계획")]:
                     if s.get(key):
                         char_text += f", {label}={s[key]}"
 
