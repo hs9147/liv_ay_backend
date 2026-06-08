@@ -934,6 +934,7 @@ class SceneEventExtractService:
         event_block = f"사건 목록:\n{events_summary}"
         combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
 
+        second_pass_ok = True
         try:
             if len(combined_user) > _SECOND_PASS_SPLIT_THRESHOLD:
                 # 프롬프트가 너무 길어질 것으로 예상되면 캐릭터 분석/사건 분석 호출을 분리
@@ -955,6 +956,7 @@ class SceneEventExtractService:
         except Exception as e:
             logger.warning(f"Second pass analysis failed: {e}")
             data = {}
+            second_pass_ok = False
 
         deps = data.get("event_dependencies") or {}
         char_behavioral_map: dict[str, dict] = data.get("character_behavioral") or {}
@@ -1031,16 +1033,21 @@ class SceneEventExtractService:
             reverse=True,
         )
 
-        # 씬 추출 behavioral과 SECOND_PASS behavioral 병합 (씬 원문값 우선, SECOND_PASS로 빈 필드 보완)
+        # 씬 추출 behavioral과 SECOND_PASS behavioral 병합
+        # AI 호출이 정상이면 단편적인 씬 원문 대신 SECOND_PASS 요약으로 대체, 실패 시에만 원문으로 보완
         for name, scene_beh in char_behavioral_scene_map.items():
             pass_beh = char_behavioral_map.get(name, {})
-            merged: dict[str, str] = {}
-            for k in set(scene_beh) | set(pass_beh):
-                sv, pv = scene_beh.get(k, ""), pass_beh.get(k, "")
-                merged[k] = _merge_text(sv, pv) if sv else pv
-            char_behavioral_map[name] = merged
+            if second_pass_ok and pass_beh:
+                char_behavioral_map[name] = pass_beh
+            else:
+                merged: dict[str, str] = {}
+                for k in set(scene_beh) | set(pass_beh):
+                    sv, pv = scene_beh.get(k, ""), pass_beh.get(k, "")
+                    merged[k] = _merge_text(sv, pv) if sv else pv
+                char_behavioral_map[name] = merged
 
-        # SECOND_PASS static → char_static_map 보완 병합 (scene 값 우선, 빈 필드만 보완)
+        # SECOND_PASS static → char_static_map 병합
+        # AI 호출이 정상이면 단편적인 씬 원문 텍스트를 SECOND_PASS 요약으로 대체, 실패 시에만 원문에 보완 병합
         for name, pass_static in second_pass_static_map.items():
             if not isinstance(pass_static, dict) or not pass_static:
                 continue
@@ -1058,6 +1065,8 @@ class SceneEventExtractService:
                 if k in _FIXED_STATIC_FIELDS:
                     if not existing.get(k):
                         existing[k] = v
+                elif second_pass_ok:
+                    existing[k] = v
                 else:
                     existing[k] = _merge_text(existing.get(k, ""), str(v))
 
