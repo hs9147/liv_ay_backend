@@ -55,6 +55,10 @@ HINT_COIN_COST = 1
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 
+_EMOTION_DEFAULTS: dict[str, int] = {"희": 50, "노": 50, "애": 50, "락": 50}
+_MENTAL_DEFAULTS: dict[str, int] = {"평온": 50, "이성": 50, "의지": 50}
+_PHYSICAL_DEFAULTS: dict[str, int] = {"체력": 100, "피로": 100, "부상": 100}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -619,62 +623,55 @@ class GameService:
             "coin_balance": hint_coin_tx["balance_after"],
         }
 
-    # ── 캐릭터 병합 (게임플레이) ────────────────────────────────────────
-    def merge_char_state(
+    # ── 내부: 임시 캐릭터 A → 등장인물 B 병합 ──────────────────────────
+    def _merge_char_state(
         self,
-        uid: str,
-        session_id: str,
+        layer2: dict,
+        scene_data: dict,
         char_a_id: str,
         char_b_id: str,
-    ) -> dict:
-        """게임플레이 중 캐릭터 A의 상태를 B로 이전(덮어쓰기) 후 A 제거.
+        priv_data: dict,
+    ) -> None:
+        """next_scene 내부에서 AI가 판단한 temp→real 병합 수행.
 
-        임시 캐릭터가 등장인물 B로 확인될 때, 또는 명시적 병합 요청에 사용.
-        A의 감정·관계·위치 등 현재 상태가 B를 덮어쓴다.
+        - stat 수치(emotion/mental/physical): A의 기본값 대비 변화된 값만 B에 반영, 나머지 B 우선
+        - 관계·revealed_secrets·onstage_characters: 합집합
+        - 나머지(location, appearance, goals 등): B 우선, 전이 없음
         """
         if char_a_id == char_b_id:
-            raise ValueError("Cannot merge a character with itself")
+            return
 
-        session_ref = self._session_ref(session_id)
-        session_data = session_ref.get().to_dict() or {}
-        if not session_data:
-            raise ValueError("Session not found")
-        if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
-            raise PermissionError("Not your session")
-
-        layer2: dict = dict(session_data.get("layer2_state", {}))
-        char_states: dict = {k: dict(v) for k, v in (layer2.get("char_states") or {}).items()}
-
-        if char_b_id not in char_states:
-            raise ValueError(f"Character B not found in session: {char_b_id}")
-
+        char_states: dict = layer2.setdefault("char_states", {})
         state_a: dict = dict(char_states.get(char_a_id) or {})
-        state_b: dict = dict(char_states[char_b_id])
+        state_b: dict = dict(char_states.get(char_b_id) or {})
 
-        # ── 상태 이전: A의 값으로 B를 덮어씀
-        for key in ("location", "appearance", "emotion", "mental", "physical"):
-            if key in state_a:
-                state_b[key] = state_a[key]
-        if state_a.get("revealed_secrets"):
-            state_b["revealed_secrets"] = list(
-                set(state_b.get("revealed_secrets") or []) | set(state_a["revealed_secrets"])
-            )
-        for key in ("goals", "plans", "name_revealed"):
-            if state_a.get(key) is not None:
-                state_b[key] = state_a[key]
+        # ── stat 수치: A의 변화된 값만 B에 적용 ──
+        for stat_key, defaults in [
+            ("emotion", _EMOTION_DEFAULTS),
+            ("mental", _MENTAL_DEFAULTS),
+            ("physical", _PHYSICAL_DEFAULTS),
+        ]:
+            a_stat = state_a.get(stat_key) or {}
+            b_stat = dict(state_b.get(stat_key) or {})
+            for k, default_val in defaults.items():
+                a_val = a_stat.get(k, default_val)
+                if a_val != default_val:
+                    b_stat[k] = a_val
+            state_b[stat_key] = b_stat
 
-        # ── 관계 이전: A의 관계를 B로 덮어쓰기
+        # ── 관계: 합집합 (A 항목 추가, B 기존값 유지) ──
         rels_a: dict = dict(state_a.get("relationships") or {})
         rels_b: dict = dict(state_b.get("relationships") or {})
         for other_id, rel_val in rels_a.items():
             if other_id in (char_a_id, char_b_id):
                 continue
-            rels_b[other_id] = rel_val
+            if other_id not in rels_b:
+                rels_b[other_id] = rel_val
         rels_b.pop(char_a_id, None)
         rels_b.pop(char_b_id, None)
         state_b["relationships"] = rels_b
 
-        # 다른 char_states에서 A 관계 참조를 B로 교체
+        # 다른 char_states에서 A 관계 참조를 B로 교체 (B에 없으면 추가)
         for cid, state in char_states.items():
             if cid in (char_a_id, char_b_id):
                 continue
@@ -686,25 +683,46 @@ class GameService:
                     rels.pop(char_a_id)
                 state["relationships"] = rels
 
+        # ── revealed_secrets: 합집합 ──
+        state_b["revealed_secrets"] = list(
+            set(state_a.get("revealed_secrets") or []) | set(state_b.get("revealed_secrets") or [])
+        )
+
         char_states[char_b_id] = state_b
         char_states.pop(char_a_id, None)
-        layer2["char_states"] = char_states
 
-        # current_scene.characters_on_scene에서 A → B 교체
-        chars_on_scene: list = list(
-            (session_data.get("current_scene") or {}).get("characters_on_scene") or []
+        # ── scene_data.characters_on_scene: A → B 교체 ──
+        chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
+        char_a_role_hint: str | None = next(
+            ((c.get("temp_role") or {}).get("role_hint") for c in chars_on_scene if c.get("character_id") == char_a_id),
+            None,
         )
-        updated_on_scene = [
-            {**c, "character_id": char_b_id} if c.get("character_id") == char_a_id else c
-            for c in chars_on_scene
-        ]
+        new_on_scene: list = []
+        for ch in chars_on_scene:
+            if ch.get("character_id") == char_a_id:
+                if not any(c.get("character_id") == char_b_id for c in new_on_scene):
+                    merged_ch = {k: v for k, v in ch.items() if k != "temp_role"}
+                    merged_ch["character_id"] = char_b_id
+                    new_on_scene.append(merged_ch)
+            else:
+                new_on_scene.append(ch)
+        scene_data["characters_on_scene"] = new_on_scene
 
-        session_ref.update({
-            "layer2_state": layer2,
-            "current_scene.characters_on_scene": updated_on_scene,
-            "updated_at": _now(),
-        })
-        return {"merged": True, "char_a_id": char_a_id, "char_b_id": char_b_id}
+        # ── world_state events onstage_characters: 합집합 ──
+        char_b_name: str | None = next(
+            ((c.get("static") or {}).get("name") for c in priv_data.get("characters", []) if c.get("character_id") == char_b_id),
+            None,
+        )
+        for ev_state in (layer2.get("world_state") or {}).get("events", {}).values():
+            onstage = ev_state.get("onstage_characters")
+            if not isinstance(onstage, list):
+                continue
+            new_onstage = list(onstage)
+            if char_a_role_hint and char_a_role_hint in new_onstage:
+                new_onstage.remove(char_a_role_hint)
+            if char_b_name and char_b_name not in new_onstage:
+                new_onstage.append(char_b_name)
+            ev_state["onstage_characters"] = new_onstage
 
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
@@ -1130,6 +1148,17 @@ class GameService:
             content_character_ids=content_char_ids,
             session_temp_cache=temp_cache,
         )
+
+        # AI가 판단한 temp→real 병합 처리
+        char_links = scene_data.pop("char_links", None) or []
+        for link in char_links:
+            temp_id = link.get("temp_char_id", "")
+            real_id = link.get("real_char_id", "")
+            if temp_id and real_id and temp_id != real_id:
+                try:
+                    self._merge_char_state(layer2_state, scene_data, temp_id, real_id, priv_data)
+                except Exception as e:
+                    logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
         scene_data["dialogue"] = self._render_dialogue(
             scene_data.get("dialogue", ""),

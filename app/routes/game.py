@@ -168,35 +168,6 @@ async def generate_scene_image(
         raise HTTPException(status_code=status, detail=str(e))
 
 
-class MergeCharStateRequest(BaseModel):
-    session_id: str
-    char_a_id: str
-    char_b_id: str
-
-
-@router.post("/merge-char")
-async def merge_char_state(
-    body: MergeCharStateRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """게임플레이 중 캐릭터 A 상태를 B로 이전 후 A 제거.
-
-    임시 캐릭터(A)가 기존 등장인물(B)로 확인될 때 사용.
-    A의 감정·관계·위치 등 현재 상태가 B를 덮어쓴다.
-    """
-    try:
-        return get_game_service().merge_char_state(
-            uid=current_user.uid,
-            session_id=body.session_id,
-            char_a_id=body.char_a_id,
-            char_b_id=body.char_b_id,
-        )
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
 @router.post("/generate/video")
 async def generate_scene_video(
     body: SceneMediaRequest,
