@@ -562,14 +562,6 @@ class ContentService:
             "synopsis": synopsis or "",
             "status": "draft",
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
-            "is_published": False,
-            "is_registered": False,
-            "is_hidden": False,
-            "eval_score": 0,
-            "avg_rating": 0.0,
-            "rating_count": 0,
-            "play_count": 0,
-            "unique_user_count": 0,
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
@@ -677,14 +669,12 @@ class ContentService:
             "characters": characters,
             "scenes": scenes_meta,
             "initial_relations": initial_relations,
-            "background": {},
-            "created_at": now,
             "updated_at": now,
         }
 
         batch = self.db.batch()
-        batch.set(self._pub_ref(content_id), pub_data)
-        batch.set(self._priv_ref(content_id), priv_data)
+        batch.set(self._pub_ref(content_id), pub_data, merge=True)
+        batch.set(self._priv_ref(content_id), priv_data, merge=True)
         # AI 원본 캐릭터는 별도 컬렉션에 저장 (private과 분리)
         batch.set(
             self.db.collection("extraction_raw").document(content_id),
