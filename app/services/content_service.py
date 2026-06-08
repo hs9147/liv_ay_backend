@@ -619,9 +619,9 @@ class ContentService:
             return None
 
         def _canonical(alias: str, event_scene_ids: list, other_id: str | None) -> tuple[str, str | None]:
-            """alias를 정규화된 실명으로 변환. 해소 실패 시 원본 alias를 유지한다."""
+            """alias를 정규화된 실명으로 변환. 해소 실패(또는 실명 없음) 시 원본 alias를 유지한다."""
             cid = _resolve(alias, event_scene_ids, other_id)
-            return (_id_to_name.get(cid, alias), cid) if cid else (alias, None)
+            return (_id_to_name.get(cid) or alias, cid) if cid else (alias, None)
 
         _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
         for ev in events:
