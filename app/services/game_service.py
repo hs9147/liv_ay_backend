@@ -10,6 +10,7 @@
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+import re
 import uuid
 import hashlib
 import logging
@@ -901,6 +902,44 @@ class GameService:
                 entry["url"] = url
         return [entry]
 
+    _DIALOGUE_SPEAKER_RE = re.compile(r"^([A-Za-z0-9_]+):\s*", re.MULTILINE)
+
+    def _render_dialogue(self, dialogue: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
+        """dialogue의 'character_id: 대사' 화자 표기를 현재 상태에 맞는 표시 이름으로 치환."""
+        if not dialogue:
+            return dialogue
+
+        char_map = {c.get("character_id"): c for c in characters}
+        labels: dict[str, str] = {}
+        for char_on_scene in scene_data.get("characters_on_scene", []):
+            cid = char_on_scene.get("character_id", "")
+            if not cid or cid in labels:
+                continue
+            temp_role = char_on_scene.get("temp_role")
+            if temp_role:
+                labels[cid] = temp_role.get("role_hint", cid)
+                continue
+            char = char_map.get(cid)
+            if not char:
+                continue
+            static = char.get("static") or {}
+            name = static.get("name", "")
+            state = char_states.get(name, {})
+            name_revealed = state.get("name_revealed", static.get("name_revealed", True))
+            if name_revealed:
+                labels[cid] = name or cid
+            else:
+                labels[cid] = "그녀" if static.get("gender") == "female" else "그"
+
+        if not labels:
+            return dialogue
+
+        def _replace(match: re.Match) -> str:
+            label = labels.get(match.group(1))
+            return f"{label}: " if label else match.group(0)
+
+        return self._DIALOGUE_SPEAKER_RE.sub(_replace, dialogue)
+
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
         char_states = layer2.get("char_states", {})
@@ -996,6 +1035,13 @@ class GameService:
             scene_data=scene_data,
             content_character_ids=content_char_ids,
             session_temp_cache=temp_cache,
+        )
+
+        scene_data["dialogue"] = self._render_dialogue(
+            scene_data.get("dialogue", ""),
+            scene_data,
+            priv_data.get("characters", []),
+            layer2_state.get("char_states", {}),
         )
 
         state_changes = scene_data.pop("state_changes", {})

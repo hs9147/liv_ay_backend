@@ -66,7 +66,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [장면 묘사 규칙]
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- {dialogue_rule} 캐릭터는 ID가 아닌 이름으로 표기하세요(임시 캐릭터는 role_hint 사용).
+- {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_001: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -80,7 +80,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       "image_url": null
     }
   ],
-  "dialogue": "character_id: 발화와 행동 묘사",
+  "dialogue": "character_id: 발화와 행동 묘사\ncharacter_id: 발화와 행동 묘사",
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
