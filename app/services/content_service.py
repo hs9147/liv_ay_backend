@@ -570,7 +570,7 @@ class ContentService:
             "rating_count": 0,
             "play_count": 0,
             "unique_user_count": 0,
-            "created_at": now,
+            "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
         # ── 트리거 캐릭터 참조 정규화 + 관계 초기값 생성 ───────────────────
