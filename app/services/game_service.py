@@ -155,14 +155,7 @@ class GameService:
         if player_nickname:
             protagonist = next((c for c in characters if c.get("is_protagonist")), None)
             if protagonist:
-                real_name = (protagonist.get("static") or {}).get("name", "")
-                selected_character = real_name
-                if real_name and real_name != player_nickname and real_name in char_states:
-                    char_states[player_nickname] = char_states.pop(real_name)
-                    for state in char_states.values():
-                        rels = state.get("relationships", {})
-                        if real_name in rels:
-                            rels[player_nickname] = rels.pop(real_name)
+                selected_character = (protagonist.get("static") or {}).get("name", "")
         session_doc = {
             "session_id": session_id,
             "uid": uid,
@@ -460,17 +453,10 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
-            title_to_canonical: dict[str, str] = {}
-            for _c in priv_data.get("characters", []):
-                _s = _c.get("static") or {}
-                _name = _s.get("name", "")
-                if _name:
-                    for _t in (_s.get("titles") or []):
-                        title_to_canonical[_t] = _name
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
-                title_to_canonical=title_to_canonical,
+                characters=priv_data.get("characters", []),
                 estimated_change=selected_estimated_change,
                 estimated_risk=selected_estimated_risk,
                 actor_id=uid,
@@ -599,6 +585,7 @@ class GameService:
                 choice=target_choice,
                 layer2_state=layer2,
                 content_context=priv_data.get("context", ""),
+                characters=priv_data.get("characters", []),
                 game_language=session_data.get("game_language", "ko"),
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
@@ -649,14 +636,19 @@ class GameService:
         priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
-    def _build_memory_summary(self, layer2_state: dict) -> str:
+    def _build_memory_summary(self, layer2_state: dict, characters: list[dict]) -> str:
         """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
+        id_to_name = {
+            c.get("character_id"): (c.get("static") or {}).get("name", c.get("character_id", ""))
+            for c in characters
+        }
         char_states = layer2_state.get("char_states", {})
         rel_changes: list[str] = []
-        for name, state in char_states.items():
-            for other, val in state.get("relationships", {}).items():
+        for cid, state in char_states.items():
+            name = id_to_name.get(cid, cid)
+            for other_id, val in state.get("relationships", {}).items():
                 if isinstance(val, dict):
                     parts_rel = []
                     for key in ("호의", "악의", "신뢰", "두려움"):
@@ -664,7 +656,8 @@ class GameService:
                         if v != 0:
                             parts_rel.append(f"{key}{v}")
                     if parts_rel:
-                        rel_changes.append(f"{name}↔{other}: " + ", ".join(parts_rel))
+                        other_name = id_to_name.get(other_id, other_id)
+                        rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
         if rel_changes:
             parts.append("관계변화: " + " / ".join(rel_changes[:5]))
 
@@ -708,9 +701,8 @@ class GameService:
         """
         import asyncio
 
-        scene_char_names = [
-            c.get("name") or (c.get("static") or {}).get("name", "")
-            for c in scene.get("characters_on_scene", [])
+        scene_char_ids = [
+            c.get("character_id", "") for c in scene.get("characters_on_scene", [])
         ] or list(layer2.get("char_states", {}).keys())
 
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
@@ -728,7 +720,7 @@ class GameService:
                 characters=priv_data.get("characters", []),
                 event_name=event_name,
                 curr_stage=curr_stage,
-                target_names=[n for n in scene_char_names if n],
+                target_ids=[i for i in scene_char_ids if i],
             )
 
         await asyncio.gather(*[_advance_one(eid, ps, cs) for eid, ps, cs in stage_advances])
@@ -794,26 +786,28 @@ class GameService:
         characters: list[dict],
         event_name: str,
         curr_stage: int,
-        target_names: list[str] | None = None,
+        target_ids: list[str] | None = None,
     ) -> None:
         """전체 캐릭터의 goals/plans/tasks를 단일 AI 호출로 생성."""
         import json, re
         from app.services.story_manager import STAGE_NAMES
 
         stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-        char_map = {(c.get("static") or {}).get("name", ""): c for c in characters}
-        names = [n for n in (target_names if target_names else list(char_states.keys())) if n]
-        if not names:
+        char_map = {c.get("character_id"): c for c in characters}
+        ids = [i for i in (target_ids if target_ids else list(char_states.keys())) if i]
+        if not ids:
             return
 
         chars_info = []
-        for name in names:
-            char = char_map.get(name)
+        for cid in ids:
+            char = char_map.get(cid)
             if not char:
                 continue
+            static = char.get("static") or {}
             b = char.get("behavioral") or {}
             chars_info.append({
-                "name": name,
+                "character_id": cid,
+                "name": static.get("name", cid),
                 "background": b.get("background", ""),
                 "values": b.get("values", ""),
                 "desires": b.get("desires", ""),
@@ -822,22 +816,22 @@ class GameService:
         if not chars_info:
             return
 
-        char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
+        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
         prompt = (
             f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법/할일을 작성하라.\n"
             "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
-            f'반드시 JSON만 반환: {{{char_schema}}}'
+            f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
         try:
             raw = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
             data = _parse_json(raw)
             if not data:
                 return
-            for name, goals_data in data.items():
+            for cid, goals_data in data.items():
                 if not isinstance(goals_data, dict):
                     continue
-                state = char_states.setdefault(name, {})
+                state = char_states.setdefault(cid, {})
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
                 state["tasks"] = str(goals_data.get("tasks", ""))[:100]
@@ -924,7 +918,7 @@ class GameService:
                 continue
             static = char.get("static") or {}
             name = static.get("name", "")
-            state = char_states.get(name, {})
+            state = char_states.get(cid, {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             if name_revealed:
                 labels[cid] = name or cid
@@ -981,7 +975,7 @@ class GameService:
 
         memory_summary: Optional[str] = None
         if turn_count > 0:
-            summary = self._build_memory_summary(layer2_state)
+            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []))
             if summary.strip():
                 memory_summary = summary
 

@@ -29,14 +29,19 @@ logger = logging.getLogger(__name__)
 _COLLECTION = "multiInstances"
 
 
-def _build_memory_summary(layer2_state: dict) -> str:
+def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
     """규칙 기반 메모리 요약 (game_service._build_memory_summary와 동일 로직)."""
     parts: list[str] = []
 
+    id_to_name = {
+        c.get("character_id"): (c.get("static") or {}).get("name", c.get("character_id", ""))
+        for c in characters
+    }
     char_states = layer2_state.get("char_states", {})
     rel_changes: list[str] = []
-    for name, state in char_states.items():
-        for other, val in state.get("relationships", {}).items():
+    for cid, state in char_states.items():
+        name = id_to_name.get(cid, cid)
+        for other_id, val in state.get("relationships", {}).items():
             if isinstance(val, dict):
                 parts_rel = []
                 for key in ("호의", "악의", "신뢰", "두려움"):
@@ -44,7 +49,8 @@ def _build_memory_summary(layer2_state: dict) -> str:
                     if v != 0:
                         parts_rel.append(f"{key}{v}")
                 if parts_rel:
-                    rel_changes.append(f"{name}↔{other}: " + ", ".join(parts_rel))
+                    other_name = id_to_name.get(other_id, other_id)
+                    rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
     if rel_changes:
         parts.append("관계변화: " + " / ".join(rel_changes[:5]))
 
@@ -741,7 +747,7 @@ class PartyService:
 
         memory_summary: str | None = None
         if not is_first:
-            summary = _build_memory_summary(layer2_state)
+            summary = _build_memory_summary(layer2_state, priv_data.get("characters", []))
             if summary.strip():
                 memory_summary = summary
 
@@ -889,7 +895,9 @@ class PartyService:
         scene, state_changes = result["scene"], result.get("state_changes", {})
         if state_changes:
             self.story_manager.apply_state_changes(
-                layer2_state, state_changes, events=priv_data.get("events", [])
+                layer2_state, state_changes,
+                events=priv_data.get("events", []),
+                characters=priv_data.get("characters", []),
             )
 
         return self._commit_party_turn(instance_id, party_id, party, layer2_state, scene, choice_text, priv_data)
@@ -929,7 +937,7 @@ class PartyService:
             events=priv_data.get("events", []),
             choice_text=choice_text,
             scene_chunks=scene_chunks,
-            memory_summary=_build_memory_summary(layer2_state),
+            memory_summary=_build_memory_summary(layer2_state, priv_data.get("characters", [])),
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
         )
@@ -950,6 +958,7 @@ class PartyService:
             self.story_manager.apply_state_changes(
                 layer2_state, state_changes,
                 events=priv_data.get("events", []),
+                characters=priv_data.get("characters", []),
                 actor_id=uid,
             )
             self._room_ref(instance_id).update({
@@ -1017,7 +1026,9 @@ class PartyService:
             sc = result.get("state_changes", {})
             if sc:
                 self.story_manager.apply_state_changes(
-                    layer2_state, sc, events=priv_data.get("events", [])
+                    layer2_state, sc,
+                    events=priv_data.get("events", []),
+                    characters=priv_data.get("characters", []),
                 )
 
         # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화

@@ -111,8 +111,14 @@ def _check_trigger_conditions(
     events_state: dict,
     char_states: dict,
     active_chars: set,
+    name_to_id: dict | None = None,
 ) -> bool:
-    """AND 조건으로 모든 서버 사이드 트리거 조건을 검사."""
+    """AND 조건으로 모든 서버 사이드 트리거 조건을 검사.
+
+    triggers의 character_name/char_a/char_b는 콘텐츠 데이터(이름 기반)이므로,
+    character_id로 키가 바뀐 char_states를 조회하기 전에 name_to_id로 변환한다.
+    """
+    name_to_id = name_to_id or {}
     for cond in triggers.get("event_stages", []):
         actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
         min_s = cond.get("min_stage", 0)
@@ -123,7 +129,7 @@ def _check_trigger_conditions(
     for cond in triggers.get("character_states", []):
         name = cond.get("character_name", "")
         stat = cond.get("stat", "")
-        char = char_states.get(name, {})
+        char = char_states.get(name_to_id.get(name, name), {})
         actual = _get_stat_value(char, stat)
         if actual is None:
             continue  # 추적되지 않는 stat은 건너뜀
@@ -143,7 +149,9 @@ def _check_trigger_conditions(
             continue  # 필수 필드 누락 시 해당 조건은 건너뜀
 
         relation = _REL_EN_KO.get(relation, relation)
-        rel = char_states.get(char_a, {}).get("relationships", {}).get(char_b, {})
+        id_a = name_to_id.get(char_a, char_a)
+        id_b = name_to_id.get(char_b, char_b)
+        rel = char_states.get(id_a, {}).get("relationships", {}).get(id_b, {})
         actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
@@ -164,6 +172,19 @@ def _check_trigger_conditions(
 
 
 
+def _build_name_to_id(characters: list[dict]) -> dict[str, str]:
+    """캐릭터 이름 → character_id. 콘텐츠 데이터(트리거·관계·initial_relations)는
+    이름 기반이므로, char_states(character_id 키) 조회 시 이 매핑으로 변환한다.
+    이름 충돌 시 매핑하지 않음(빈 문자열로 무효화 후 제거)."""
+    mapping: dict[str, str] = {}
+    for char in characters:
+        name = (char.get("static") or {}).get("name", "")
+        cid = char.get("character_id", "")
+        if name and cid:
+            mapping[name] = "" if name in mapping else cid
+    return {name: cid for name, cid in mapping.items() if cid}
+
+
 def _trigger_condition_count(triggers: dict) -> int:
     return sum(
         len(triggers.get(k, []))
@@ -181,17 +202,15 @@ class StoryManager:
         characters: list[dict],
         initial_relations: list[dict] | None = None,
     ) -> dict:
-        names = [
-            ((char.get("static") or {}).get("name") or char.get("character_id", "unknown"))
-            for char in characters
-        ]
+        ids = [char.get("character_id", "unknown") for char in characters]
+        name_to_id = _build_name_to_id(characters)
         char_states: dict = {}
         for char in characters:
             static = char.get("static") or {}
-            name = static.get("name") or char.get("character_id", "unknown")
+            cid = char.get("character_id", "unknown")
             is_protagonist = char.get("is_protagonist", False)
             init = char.get("initial_state") or {}
-            char_states[name] = {
+            char_states[cid] = {
                 "is_protagonist": is_protagonist,
                 # 동적 행동 (게임 중 AI가 생성/갱신)
                 "goals": "",
@@ -212,22 +231,22 @@ class StoryManager:
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
                     other: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
-                    for other in names if other != name
+                    for other in ids if other != cid
                 },
                 "revealed_secrets": [],
             }
 
         if initial_relations:
             for rel in initial_relations:
-                # char_a = 주체 ID, char_b = 대상 ID (순서 의미 있음)
-                name_a = rel.get("char_a")
-                name_b = rel.get("char_b")
+                # char_a = 주체 이름, char_b = 대상 이름 (순서 의미 있음) → character_id로 변환
+                id_a = name_to_id.get(rel.get("char_a"), rel.get("char_a"))
+                id_b = name_to_id.get(rel.get("char_b"), rel.get("char_b"))
                 affection = rel.get("affection", 0)
                 hostility = rel.get("hostility", 0)
                 trust = rel.get("trust", 0)
                 fear = rel.get("fear", 0)
-                if name_a in char_states and name_b in char_states[name_a]["relationships"]:
-                    char_states[name_a]["relationships"][name_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
+                if id_a in char_states and id_b in char_states[id_a]["relationships"]:
+                    char_states[id_a]["relationships"][id_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
 
         return char_states
 
@@ -270,6 +289,7 @@ class StoryManager:
         events: list[dict],
         world_state: dict,
         char_states: dict,
+        name_to_id: dict | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -306,7 +326,7 @@ class StoryManager:
             
             # 트리거 조건 검사 직전/직후 확인
             is_triggered = _check_trigger_conditions(
-                triggers, events_state, char_states, active_chars
+                triggers, events_state, char_states, active_chars, name_to_id
             )
             
             if not is_triggered:
@@ -362,7 +382,7 @@ class StoryManager:
         layer2: dict,
         state_changes: dict,
         events: list[dict] | None = None,
-        title_to_canonical: dict | None = None,
+        characters: list[dict] | None = None,
         estimated_change: int = 10,
         estimated_risk: int = 10,
         actor_id: str | None = None,
@@ -374,9 +394,9 @@ class StoryManager:
         state_changes 형식:
         {
           "char_states": {
-            "캐릭터이름": {
+            "character_id": {
               "emotion_delta": {...},
-              "relationship_delta": {...},
+              "relationship_delta": {"target_character_id": {...}},
               ...
             }
           },
@@ -386,6 +406,9 @@ class StoryManager:
         }
         가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
         stage_delta가 있는 경우 events 파라미터로 재계산됨.
+
+        characters: 트리거 조건(이름 기반)을 char_states(character_id 키)에 매칭하기 위한
+        name_to_id 변환에 사용.
         """
 
         logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
@@ -393,14 +416,7 @@ class StoryManager:
         if state_changes is None:
             state_changes = {}
 
-        # 호칭 키를 정규화 실명으로 변환 (AI가 호칭으로 반환한 경우 대비)
-        if title_to_canonical:
-            raw = state_changes.get("char_states", {})
-            if raw:
-                state_changes = {
-                    **state_changes,
-                    "char_states": {title_to_canonical.get(k, k): v for k, v in raw.items()},
-                }
+        name_to_id = _build_name_to_id(characters or [])
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
@@ -421,15 +437,15 @@ class StoryManager:
         multiplier = (estimated_change / 100.0) * change_modifier
 
         # ── 캐릭터 상태 ────────────────────────────────────────
-        for name, changes in state_changes.get("char_states", {}).items():
-            if name not in char_states:
-                char_states[name] = {
+        for cid, changes in state_changes.get("char_states", {}).items():
+            if cid not in char_states:
+                char_states[cid] = {
                     "values": "",
                     "emotion": {k: 50 for k in EMOTION_KEYS},
                     "relationships": {},
                     "revealed_secrets": [],
                 }
-            state = char_states[name]
+            state = char_states[cid]
 
             _apply_stat_delta(changes, state, "emotion_delta", "emotion", multiplier)
             _apply_stat_delta(changes, state, "mental_delta", "mental", multiplier)
@@ -456,12 +472,12 @@ class StoryManager:
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:
                 rels = state.get("relationships", {})
-                for other_name, delta in rel_delta.items():
-                    current = rels.get(other_name, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
+                for other_id, delta in rel_delta.items():
+                    current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
-                    rels[other_name] = current
+                    rels[other_id] = current
                 state["relationships"] = rels
 
             for key in ("goals", "plans", "tasks"):
@@ -621,7 +637,7 @@ class StoryManager:
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
         if events is not None and stage_advances:
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states
+                events, world_state, char_states, name_to_id
             )
 
         if _actor_state is not None:

@@ -214,10 +214,10 @@ stage_advances = story_manager.apply_state_changes(layer2, state_changes)
 ```json
 {
   "char_states": {
-    "캐릭터이름": {
+    "character_id": {
       "emotion_delta": {"희": 10, "노": -5, "애": 0, "락": 5},
       "relationship_delta": {
-        "다른캐릭터": {"호의": 10, "악의": -5}
+        "다른캐릭터_id": {"호의": 10, "악의": -5}
       }
     }
   },

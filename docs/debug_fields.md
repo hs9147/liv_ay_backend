@@ -52,11 +52,11 @@ AI가 반환한 원본 상태 변화 (반영 전 raw 값)
 ```json
 {
   "char_states": {
-    "캐릭터이름": {
+    "character_id": {
       "emotion_delta":      { "희": 0, "노": 0, "애": 0, "락": 0 },
       "mental_delta":       { "평온": 0, "이성": 0, "의지": 0 },
       "physical_delta":     { "체력": 0, "피로": 0, "부상": 0 },
-      "relationship_delta": { "다른캐릭터": { "호의": 0, "악의": 0, "신뢰": 0, "두려움": 0 } },
+      "relationship_delta": { "다른캐릭터_id": { "호의": 0, "악의": 0, "신뢰": 0, "두려움": 0 } },
       "location":           { "region": "string", "place": "string" },
       "appearance":         { "outfit": "string", "hair": "string" },
       "goals":              ["string"],

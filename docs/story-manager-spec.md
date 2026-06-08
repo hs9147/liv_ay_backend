@@ -251,12 +251,12 @@ class GameScene:
 
 ```python
 char_states = {
-  "캐릭터이름": {
+  "character_id": {
     "purpose": str,
     "values": str,
     "emotion": {"희": 0-100, "노": 0-100, "애": 0-100, "락": 0-100},
     "relationships": {
-      "다른캐릭터": {"호의": 0-100, "악의": 0-100}
+      "다른캐릭터_id": {"호의": 0-100, "악의": 0-100}
     },
     "revealed_secrets": list[str]
   }
