@@ -543,6 +543,35 @@ async def report_content(
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
 
 
+class MergeCharactersRequest(BaseModel):
+    char_a_id: str
+    char_b_id: str
+
+
+@router.post("/{content_id}/characters/merge", status_code=200)
+async def merge_characters(
+    content_id: str,
+    body: MergeCharactersRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """캐릭터 A를 캐릭터 B에 병합. A는 제거되고 B가 존재 유지.
+
+    A의 호칭·미보유 static/behavioral 정보·관계·이벤트 참조·트리거 조건이 B로 이전된다.
+    """
+    try:
+        get_content_service().merge_characters(
+            content_id=content_id,
+            author_uid=current_user.uid,
+            char_a_id=body.char_a_id,
+            char_b_id=body.char_b_id,
+        )
+        return {"merged": True, "char_a_id": body.char_a_id, "char_b_id": body.char_b_id}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 from app.models.image import CoverGenRequest
 from app.services.image_gen_service import ImageGenService
 

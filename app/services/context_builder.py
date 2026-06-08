@@ -59,6 +59,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
 - temp_role에 gender, role_hint, suffix 추가
+- 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "char_001"} 형태로 반환
 
 [캐릭터 일관성 규칙]
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
@@ -110,7 +111,8 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
-  "ai_understood": "AI가 이해한 유저 행동 요약"
+  "ai_understood": "AI가 이해한 유저 행동 요약",
+  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_001"}]
 }
 """
 
