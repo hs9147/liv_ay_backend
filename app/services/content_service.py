@@ -394,11 +394,13 @@ class ContentService:
         now = _now()
 
         existing_chars_by_name: dict[str, dict] = {}
+        existing_pub_data: dict = {}
         if content_id:
             pub_doc = self.db.collection("contents_public").document(content_id).get()
             if not pub_doc.exists:
                 raise ValueError(f"Content not found: {content_id}")
-            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+            existing_pub_data = pub_doc.to_dict() or {}
+            if existing_pub_data.get("author_uid") != uid:
                 raise PermissionError("Not your content")
             priv = self.db.collection("contents_private").document(content_id).get()
             for char in (priv.to_dict() or {}).get("characters", []):
@@ -417,6 +419,7 @@ class ContentService:
             )
             content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
             if existing_drafts:
+                existing_pub_data = existing_drafts[0].to_dict() or {}
                 priv = self.db.collection("contents_private").document(content_id).get()
                 for char in (priv.to_dict() or {}).get("characters", []):
                     name = (char.get("static") or {}).get("name")
@@ -558,6 +561,7 @@ class ContentService:
             "title": title or "",
             "synopsis": synopsis or "",
             "status": "draft",
+            "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "is_published": False,
             "is_registered": False,
             "is_hidden": False,
@@ -566,7 +570,7 @@ class ContentService:
             "rating_count": 0,
             "play_count": 0,
             "unique_user_count": 0,
-            "created_at": now,
+            "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
         # ── 트리거 캐릭터 참조 정규화 + 관계 초기값 생성 ───────────────────
@@ -968,7 +972,7 @@ class ContentService:
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
-        _DYNAMIC_ACTIONS = {"goals", "plans", "tasks"}
+        _DYNAMIC_ACTIONS = {"goals", "plans"}
         characters = []
         for c in priv_data.get("characters") or []:
             actions = {k: v for k, v in (c.get("actions") or {}).items() if k not in _DYNAMIC_ACTIONS}

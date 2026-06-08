@@ -25,7 +25,7 @@ import urllib.parse
 
 from app.core.config import get_settings
 from app.models.image import (
-    ImageStyle, ImageTarget,
+    ImageStyle, ImageTarget, ImageProvider,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
     MAX_CHAR_REFS,
 )
@@ -189,7 +189,7 @@ class ImageGenService:
             ][:MAX_CHAR_REFS]
 
             positive, negative = await self.prompt_gen.cover_prompt(
-                title, synopsis, chars_static, style
+                title, synopsis, chars_static, style, is_adult=pub_data.get("is_adult", False)
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
@@ -253,7 +253,9 @@ class ImageGenService:
         try:
             chars_info = self._get_scene_chars_info(content_id, scene_data)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            positive, negative = await self.prompt_gen.scene_prompt(scene_data, chars_info, style)
+            positive, negative = await self.prompt_gen.scene_prompt(
+                scene_data, chars_info, style, is_adult=self._get_is_adult(content_id)
+            )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
             webp_bytes = await self._load_from_url(raw_url)
@@ -426,10 +428,18 @@ class ImageGenService:
             if not char:
                 raise ValueError("Character not found")
             ch = char.get("static") or {}
-            return self.prompt_builder.build_character_prompt(ch, style)
+            era = priv_data.get("background", {}).get("era", "")
+            is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
+            return await self.prompt_gen.character_prompt(
+                ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
+            )
         else:
             bg = priv_data.get("background", {})
             return self.prompt_builder.build_background_prompt(bg, style)
+
+    def _get_is_adult(self, content_id: str) -> bool:
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
 
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
@@ -470,6 +480,8 @@ class ImageGenService:
                 return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
             elif provider == "fal":
                 return await self._call_fal_img2img(positive, negative, w, h, ref_urls)
+            elif provider == "vertex":
+                return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
@@ -774,7 +786,51 @@ class ImageGenService:
         with open(file_path, "wb") as f:
             f.write(img_bytes)
         return f"{settings.base_path}/{file_path}"
-    
+
+    async def _call_vertex_imagen_img2img(
+        self, positive: str, w: int, h: int, ref_urls: list[str]
+    ) -> str:
+        """Vertex AI Imagen Subject Customization (imagen-3.0-capability-001) 호출.
+        참조 이미지를 주체(subject)로 등록해 프롬프트의 [1] 토큰으로 참조, 캐릭터 동일성을 유지."""
+        from vertexai.preview.vision_models import ImageGenerationModel, Image, SubjectReferenceImage
+        import vertexai
+        import asyncio
+
+        vertexai.init(project=settings.gcp_project_id, location=settings.gcp_region)
+        model = ImageGenerationModel.from_pretrained(settings.vertex_imagen_edit_model)
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(ref_urls[0])
+            resp.raise_for_status()
+            ref_bytes = resp.content
+
+        subject_ref = SubjectReferenceImage(
+            reference_id=1,
+            image=Image(image_bytes=ref_bytes),
+            subject_description="character",
+            subject_type="SUBJECT_TYPE_PERSON",
+        )
+
+        loop = asyncio.get_running_loop()
+        images = await loop.run_in_executor(
+            None,
+            lambda: model.edit_image(
+                prompt=f"{positive} [1]",
+                reference_images=[subject_ref],
+                number_of_images=1,
+            )
+        )
+
+        if not images:
+            raise ValueError("Vertex Imagen edit returned no images")
+
+        img_bytes = images[0]._image_bytes
+        file_name = f"{uuid.uuid4()}.png"
+        file_path = f"static/generated/{file_name}"
+        with open(file_path, "wb") as f:
+            f.write(img_bytes)
+        return f"{settings.base_path}/{file_path}"
+
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(
         self,

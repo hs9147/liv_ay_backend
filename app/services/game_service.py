@@ -450,6 +450,7 @@ class GameService:
                 game_language=session_data.get("game_language", "ko"),
                 player_nickname=session_data.get("player_nickname", ""),
                 is_multiplayer=session_data.get("max_players", 1) > 1,
+                prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -580,12 +581,27 @@ class GameService:
         _, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
+        events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
+        world_state = layer2.get("world_state", {})
+        active_events = []
+        for eid in world_state.get("active_event_ids", []):
+            info = events_info.get(eid)
+            if not info:
+                continue
+            active_events.append({
+                "name": info.get("name", eid),
+                "stage": (world_state.get("events", {}).get(eid) or {}).get("stage", 0),
+                "first_occurrence_condition": info.get("first_occurrence_condition") or {},
+                "second_occurrence_condition": info.get("second_occurrence_condition") or {},
+            })
+
         try:
             system_prompt, user_msg = self.context_builder.build_hint_prompt(
                 choice=target_choice,
                 layer2_state=layer2,
                 content_context=priv_data.get("context", ""),
                 characters=priv_data.get("characters", []),
+                active_events=active_events,
                 game_language=session_data.get("game_language", "ko"),
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
@@ -785,7 +801,7 @@ class GameService:
         curr_stage: int,
         target_ids: list[str] | None = None,
     ) -> None:
-        """전체 캐릭터의 goals/plans/tasks를 단일 AI 호출로 생성."""
+        """전체 캐릭터의 goals/plans를 단일 AI 호출로 생성."""
         import json, re
         from app.services.story_manager import STAGE_NAMES
 
@@ -813,10 +829,10 @@ class GameService:
         if not chars_info:
             return
 
-        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "...", "tasks": "..."}}' for c in chars_info)
+        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
         prompt = (
-            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법/할일을 작성하라.\n"
-            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 / tasks: 당장 해야 할 행동 (각 50자 이내)\n\n"
+            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
+            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
             f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
@@ -831,7 +847,6 @@ class GameService:
                 state = char_states.setdefault(cid, {})
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
-                state["tasks"] = str(goals_data.get("tasks", ""))[:100]
         except Exception as e:
             logger.warning(f"char goals update failed: {e}")
 
@@ -967,6 +982,7 @@ class GameService:
         game_language: str = "ko",
         player_nickname: str = "",
         is_multiplayer: bool = False,
+        prev_background_image_url: Optional[str] = None,
     ) -> dict:
         turn_count = layer2_state.get("turn_count", 0)
 
@@ -1046,6 +1062,9 @@ class GameService:
             self._session_ref(session_id).update({
                 "layer2_state.temp_char_cache": temp_cache,
             })
+
+        if "background_image_url" not in scene_data and prev_background_image_url:
+            scene_data["background_image_url"] = prev_background_image_url
 
         self._session_ref(session_id).update({
             "current_scene": scene_data,

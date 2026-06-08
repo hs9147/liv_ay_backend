@@ -11,15 +11,21 @@ import re
 from functools import partial
 
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
-from app.services.prompt_builder import PromptBuilder
 
 logger = logging.getLogger(__name__)
 
 _CHAR_VISUAL_FIELDS = ("gender", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit")
 
+# 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
+_CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
+
 
 def _char_visual(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_VISUAL_FIELDS}
+
+
+def _char_portrait_info(c: dict) -> dict:
+    return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
 _STYLE_NAMES = {
     ImageStyle.ANIME:          "anime",
@@ -28,14 +34,40 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "photorealistic",
 }
 
+_GENDER_WORDS = {"female": "girl", "male": "boy"}
+
+
+def _gender_word(static: dict) -> str:
+    return _GENDER_WORDS.get(static.get("gender", ""), "person")
+
+
+def _adult_clause(is_adult: bool) -> str:
+    return (
+        " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
+        "are allowed when they fit the context."
+        if is_adult else
+        " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
+        "or graphic violence."
+    )
+
+
 _SYS_CHARACTER = (
     "You are a Stable Diffusion prompt engineer for {style} illustrations. "
-    "Given character static info as JSON (input may be in any language), write concise comma-separated English tag prompts. "
-    "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression. "
+    "Given character static info and the story's era as JSON (input may be in any language), write concise comma-separated English tag prompts. "
+    "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression — and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. "
     "Do NOT include: solo, white background, full body — these are added automatically. "
     "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
+)
+
+_SYS_CHARACTER_VERTEX = (
+    "You are an expert prompt engineer for modern text-to-image models like Imagen. "
+    "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
+    "natural-language English description of the character for a {style} solo full-body portrait on a plain background. "
+    "Describe hair, eyes, skin tone, build, outfit, and expression, and reflect the era in clothing/styling where relevant. "
+    "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
+    'Respond with JSON: {{"positive": "<descriptive solo portrait prompt>"}}'
 )
 
 _SYS_COVER = (
@@ -71,31 +103,45 @@ _SYS_VIDEO = (
 )
 
 class PromptGenService:
-    def __init__(self):
-        self._fallback = PromptBuilder()
 
     # ── 공개 메서드 ──────────────────────────────────────
 
     async def character_prompt(
-        self, static: dict, style: ImageStyle
+        self,
+        static: dict,
+        style: ImageStyle,
+        era: str = "",
+        is_vertex: bool = False,
+        is_adult: bool = False,
     ) -> tuple[str, str]:
-        system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime"))
-        user = json.dumps(_char_visual(static), ensure_ascii=False)
+        user = json.dumps({**_char_portrait_info(static), "era": era}, ensure_ascii=False)
+        gender_word = _gender_word(static)
+        style_tag = STYLE_PROMPT_MAP.get(style, "")
+
+        if is_vertex:
+            system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "anime")) + _adult_clause(is_adult)
+            try:
+                data = await self._call(system, user, max_tokens=512)
+                return data.get("positive", "").strip(), ""
+            except Exception as e:
+                logger.warning(f"AI character prompt failed, using fallback: {e}")
+                return f"A solo full-body portrait of a {gender_word} character on a plain background, {style_tag} style.", ""
+
+        system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime")) + _adult_clause(is_adult)
         try:
             data = await self._call(system, user, max_tokens=512)
-            gender = static.get("gender", "")
-            gender_tag = "1girl" if gender == "female" else "1boy" if gender == "male" else "1person"
-            pos = f"{STYLE_PROMPT_MAP.get(style, '')}, {gender_tag}, solo, white background, full body, standing, {data['positive']}".strip(", ")
+            pos = f"{style_tag}, 1{gender_word}, solo, white background, full body, standing, {data['positive']}".strip(", ")
             return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI character prompt failed, using fallback: {e}")
-            return self._fallback.build_character_prompt(static, style)
+            return f"{style_tag}, 1{gender_word}, solo, white background, full body, standing", STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
         scene: dict,
         chars_info: list[dict],
         style: ImageStyle,
+        is_adult: bool = False,
     ) -> tuple[str, str]:
         user = json.dumps({
             "situation": scene.get("situation", "")[:500],
@@ -104,18 +150,19 @@ class PromptGenService:
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
-            data = await self._call(_SYS_SCENE, user, max_tokens=512)
+            data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=512)
             return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI scene prompt failed, using fallback: {e}")
             return _simple_scene_prompt(scene, style)
-            
+
     async def cover_prompt(
         self,
         title: str,
         synopsis: str,
         chars_static: list[dict],
         style: ImageStyle,
+        is_adult: bool = False,
     ) -> tuple[str, str]:
         user = json.dumps({
             "title": title,
@@ -124,37 +171,19 @@ class PromptGenService:
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
-            data = await self._call(_SYS_COVER, user, max_tokens=512)
+            data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
             return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         except Exception as e:
             logger.warning(f"AI cover prompt failed, using fallback: {e}")
             style_tag = STYLE_PROMPT_MAP.get(style, "")
             return f"{style_tag}, book cover art, dramatic composition, cinematic lighting", STYLE_NEGATIVE_MAP.get(style, "")
 
-    async def scene_prompt(
-        self,
-        scene: dict,
-        chars_info: list[dict],
-        style: ImageStyle,
-    ) -> tuple[str, str]:
-        user = json.dumps({
-            "situation": scene.get("situation", "")[:500],
-            "location": scene.get("location", ""),
-            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "anime"),
-        }, ensure_ascii=False)
-        try:
-            data = await self._call(_SYS_SCENE, user, max_tokens=512)
-            return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
-        except Exception as e:
-            logger.warning(f"AI scene prompt failed, using fallback: {e}")
-            return _simple_scene_prompt(scene, style)
-
     async def scene_video_prompt(
         self,
         scene: dict,
         chars_info: list[dict],
         style: ImageStyle,
+        is_adult: bool = False,
     ) -> tuple[str, str, str]:
         """장면 비디오용 이미지+모션 프롬프트 생성. Returns (image_positive, negative, video_prompt)"""
         user = json.dumps({
@@ -164,7 +193,7 @@ class PromptGenService:
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
         try:
-            data = await self._call(_SYS_VIDEO, user, max_tokens=512)
+            data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=512)
             return (
                 data.get("image_positive", ""),
                 data.get("image_negative", STYLE_NEGATIVE_MAP.get(style, "")),

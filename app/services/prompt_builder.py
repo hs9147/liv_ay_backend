@@ -51,59 +51,6 @@ SPECIAL_PROMPT_MAP = {
 
 class PromptBuilder:
 
-    def build_character_prompt(
-        self,
-        character_static: dict,
-        style: ImageStyle,
-    ) -> tuple[str, str]:
-        """
-        캐릭터 이미지 프롬프트 생성
-        Returns: (positive_prompt, negative_prompt)
-        """
-        stat = character_static
-
-        # 성별 / 연령대
-        gender = stat.get("gender", "")
-        race = stat.get("race)", "")
-        age_group = stat.get("age_group", "")
-        if age_group == "중년":
-            gender_tag = "middle-aged woman" if gender == "female" else "middle-aged man" if gender == "male" else "middle-aged person"
-        elif age_group == "성인":
-            gender_tag = "young woman" if gender == "female" else "young man" if gender == "male" else "young person"
-        elif age_group == "고령":
-            gender_tag = "old woman" if gender == "female" else "old man" if gender == "male" else "old person"
-        else:
-           gender_tag = "girl" if gender == "female" else "boy" if gender == "male" else "person"
-        if race != "human" and race !="":
-            gender_tag = gender_tag + " " + race
-
-        # 외모 / 체형
-        appearance = stat.get("appearance", "")
-        body_type = stat.get("body_type", "")
-        skin_tone = stat.get("skin_tone", "")
-
-        # 분위기
-        # mood = stat.get("mood", "neutral")
-        # mood_tag = MOOD_PROMPT_MAP.get(mood, "neutral expression")
-        mood = stat.get("atmosphere", "neutral")
-
-        # 배경 투명 (캐릭터 단독)
-        base_tags = [
-            gender_tag,
-            "solo",
-            "transparent background",
-            "full body",
-            "standing",
-        ]
-
-        desc_tags = [t for t in [appearance, body_type, skin_tone, mood] if t]
-        style_tag = STYLE_PROMPT_MAP.get(style, STYLE_PROMPT_MAP[ImageStyle.ANIME])
-
-        positive = f"{style_tag}, {', '.join(base_tags)}, {', '.join(desc_tags)}"
-        negative = STYLE_NEGATIVE_MAP.get(style, "") + ", background, scenery, multiple people"
-
-        return positive, negative
-
     def build_background_prompt(
         self,
         background: dict,
