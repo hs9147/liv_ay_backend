@@ -535,6 +535,7 @@ class ContextBuilder:
         layer2_state: dict,
         content_context: str,
         characters: list[dict] | None = None,
+        active_events: list[dict] | None = None,
         game_language: str = "ko",
     ) -> tuple[str, str]:
         char_map = {c.get("character_id"): c for c in (characters or [])}
@@ -565,12 +566,31 @@ class ContextBuilder:
             parts.append(f"{name}(감정:{emo_str}" + (f", 관계:{rel_str}" if rel_str else "") + ")")
         char_summary = ", ".join(parts)
 
+        event_strs = []
+        for ev in (active_events or [])[:3]:
+            cond_parts = []
+            focc = ev.get("first_occurrence_condition") or {}
+            if focc.get("time"):
+                cond_parts.append(f"시간:{focc['time']}")
+            if focc.get("character_changes"):
+                cond_parts.append("인물변화:" + ", ".join(f"{k}:{v}" for k, v in focc["character_changes"].items()))
+            socc = ev.get("second_occurrence_condition") or {}
+            for stg in (socc.get("event_stages") or [])[:2]:
+                cond_parts.append(f"{stg.get('event_name', stg.get('event_id', ''))} 단계 조건")
+            for res in (socc.get("event_results") or [])[:2]:
+                cond_parts.append(f"{res.get('event_name', res.get('event_id', ''))} 완료 조건")
+            cond_str = ", ".join(cond_parts)
+            event_strs.append(f"{ev.get('name', '')}(진행단계:{ev.get('stage', 0)})" + (f" — 트리거조건: {cond_str}" if cond_str else ""))
+        active_event_summary = "; ".join(event_strs)
+
         system = f"""당신은 비주얼 노벨 게임의 힌트 제공자입니다.
-주어진 선택지를 선택했을 때의 결과를 간접적·암시적으로 한 문장만 제공하세요.
-직접적인 결과나 수치를 언급하지 마세요. 시적으로 짧게 암시하세요.
+주어진 선택지를 선택했을 때 예상되는 결과와, 진행 중인 사건이 다음 단계로 전개되거나 새로운 사건이 발동될 수 있는 트리거 조건에 대해
+간접적·암시적으로 한 문장만 제공하세요.
+직접적인 결과나 수치, 조건을 그대로 언급하지 마세요. 시적으로 짧게 암시하세요.
 
 세계관: {content_context[:300]}
 현재 등장인물 상태: {char_summary}
+진행 중인 사건: {active_event_summary or "없음"}
 {_LANG_INSTRUCTION.get(game_language, "")}
 반드시 JSON으로 응답: {{"hint": "암시 한 문장"}}
 """

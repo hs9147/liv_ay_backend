@@ -581,12 +581,27 @@ class GameService:
         _, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
+        events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
+        world_state = layer2.get("world_state", {})
+        active_events = []
+        for eid in world_state.get("active_event_ids", []):
+            info = events_info.get(eid)
+            if not info:
+                continue
+            active_events.append({
+                "name": info.get("name", eid),
+                "stage": (world_state.get("events", {}).get(eid) or {}).get("stage", 0),
+                "first_occurrence_condition": info.get("first_occurrence_condition") or {},
+                "second_occurrence_condition": info.get("second_occurrence_condition") or {},
+            })
+
         try:
             system_prompt, user_msg = self.context_builder.build_hint_prompt(
                 choice=target_choice,
                 layer2_state=layer2,
                 content_context=priv_data.get("context", ""),
                 characters=priv_data.get("characters", []),
+                active_events=active_events,
                 game_language=session_data.get("game_language", "ko"),
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
