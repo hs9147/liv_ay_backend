@@ -183,6 +183,7 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - forbidden: 절대 금지 행동 (없으면 빈 문자열)
 - event_dependencies: 각 사건의 2차 발생조건
   - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
+    - max_stage는 이 조건을 가진 사건의 우선순위(priority)가 선행 사건(event_id)보다 높을 때를 제외하고는 일괄 6으로 설정한다.
   - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
   - 독립 발생 사건은 빈 객체 {}
 - initial_relations: 캐릭터 간 초기 관계
@@ -981,14 +982,24 @@ class SceneEventExtractService:
                 scene_canonical_map.setdefault(s["scene_id"], []).append(canonical_name)
 
         # 사건 모델 구성 (정규화된 char_behavioral_map 사용)
+        priority_map = {e["event_id"]: max(0, min(3, int(e.get("priority") or 1))) for e in events_raw}
+
         events: list[SceneExtractedEvent] = []
         for e in events_raw:
             eid = e["event_id"]
             dep = deps.get(eid) or {}
+            priority = priority_map[eid]
             focc_raw = e.get("first_occurrence_condition") or {}
+
+            def _max_stage(s: dict) -> int:
+                # 이 사건의 우선순위가 선행 사건보다 높을 때를 제외하고는 max_stage를 일괄 6으로 설정
+                if priority > priority_map.get(s.get("event_id"), 0):
+                    return _clamp_opt(s.get("max_stage"), 0, 6) or 6
+                return 6
+
             socc = SceneEventSecondCondition(
                 event_stages=[
-                    {**s, "min_stage": _clamp_opt(s.get("min_stage"), 0, 6), "max_stage": _clamp_opt(s.get("max_stage"), 0, 6)}
+                    {**s, "min_stage": _clamp_opt(s.get("min_stage"), 0, 6), "max_stage": _max_stage(s)}
                     for s in (dep.get("event_stages") or [])
                     if isinstance(s, dict)
                 ],
@@ -1004,7 +1015,7 @@ class SceneEventExtractService:
                 event_id=eid,
                 name=e["name"],
                 summary=e["summary"],
-                priority=max(0, min(3, int(e.get("priority") or 1))),
+                priority=priority,
                 scene_ids=e.get("scene_ids") or [],
                 scene_stages=e.get("scene_stages") or {},
                 stage_range=e.get("stage_range") or [],
