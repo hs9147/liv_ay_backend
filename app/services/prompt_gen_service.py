@@ -114,27 +114,42 @@ class PromptGenService:
         is_vertex: bool = False,
         is_adult: bool = False,
     ) -> tuple[str, str]:
-        user = json.dumps({**_char_portrait_info(static), "era": era}, ensure_ascii=False)
         gender_word = _gender_word(static)
         style_tag = STYLE_PROMPT_MAP.get(style, "")
+
+        attr_parts: list[str] = []
+        for field in ("age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere"):
+            val = static.get(field, "")
+            if val:
+                attr_parts.append(str(val))
+        if era:
+            attr_parts.append(era)
 
         if is_vertex:
             # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "anime")) + _adult_clause(is_adult)
             # try:
-            #     data = await self._call(system, user, max_tokens=512)
+            #     data = await self._call(system, ..., max_tokens=512)
             #     return data.get("positive", "").strip(), ""
             # except Exception as e:
             #     logger.warning(f"AI character prompt failed, using fallback: {e}")
-            return f"A solo full-body portrait of a {gender_word} character on a plain background, {style_tag} style.", ""
+            detail_str = ", ".join(attr_parts)
+            positive = (
+                f"A solo full-body portrait of a {gender_word} character"
+                + (f", {detail_str}" if detail_str else "")
+                + f", plain background, {_STYLE_NAMES.get(style, 'anime')} style."
+            )
+            return positive, ""
 
         # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "anime")) + _adult_clause(is_adult)
         # try:
-        #     data = await self._call(system, user, max_tokens=512)
+        #     data = await self._call(system, ..., max_tokens=512)
         #     pos = f"{style_tag}, 1{gender_word}, solo, white background, full body, standing, {data['positive']}".strip(", ")
         #     return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         # except Exception as e:
         #     logger.warning(f"AI character prompt failed, using fallback: {e}")
-        return f"{style_tag}, 1{gender_word}, solo, white background, full body, standing", STYLE_NEGATIVE_MAP.get(style, "")
+        parts = [style_tag, f"1{gender_word}", "solo", "white background", "full body", "standing"] + attr_parts
+        positive = ", ".join(p for p in parts if p)
+        return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
