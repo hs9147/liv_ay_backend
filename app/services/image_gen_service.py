@@ -480,8 +480,8 @@ class ImageGenService:
                 return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
             elif provider == "fal":
                 return await self._call_fal_img2img(positive, negative, w, h, ref_urls)
-            elif provider == "vertex":
-                return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
+            # elif provider == "vertex":
+            #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
