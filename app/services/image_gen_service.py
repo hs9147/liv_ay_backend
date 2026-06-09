@@ -58,8 +58,11 @@ _EMOTION_MOOD_MAP = {"희": "happy", "노": "angry", "애": "sad", "락": "calm"
 def _dominant_mood(emotion: dict) -> str:
     if not emotion or not isinstance(emotion, dict):
         return ""
-    dominant = max(emotion, key=lambda k: emotion.get(k, 0))
-    return _EMOTION_MOOD_MAP.get(dominant, "")
+    try:
+        dominant = max(emotion, key=lambda k: emotion.get(k) or 0)
+        return _EMOTION_MOOD_MAP.get(dominant, "")
+    except Exception:
+        return ""
 
 
 class ImageGenService:
@@ -641,6 +644,15 @@ class ImageGenService:
         - hair:   char_states.appearance.hair > static.initial_hair
         - mood:   scene.current_state.mood > char_states.emotion 최대값
         """
+        try:
+            return self._get_scene_chars_info_inner(content_id, scene_data, char_states)
+        except Exception as e:
+            logger.warning(f"_get_scene_chars_info failed, returning empty: {e}")
+            return []
+
+    def _get_scene_chars_info_inner(
+        self, content_id: str, scene_data: dict, char_states: dict | None = None
+    ) -> list[dict]:
         chars_on_scene = (
             scene_data.get("charactersOnScene")
             or scene_data.get("characters_on_scene")
