@@ -1193,8 +1193,13 @@ class GameService:
         scene_data["situation"] = self._render_situation(
             scene_data.get("situation", ""), scene_data, _chars, _states,
         )
-        scene_data["dialogue"] = self._render_dialogue(
+        rendered_dialogue = self._render_dialogue(
             scene_data.get("dialogue", ""), scene_data, _chars, _states,
+        )
+        ai_understood = (scene_data.get("ai_understood") or "").strip()
+        scene_data["dialogue"] = (
+            f"{ai_understood}\n{rendered_dialogue}" if ai_understood and rendered_dialogue
+            else (ai_understood or rendered_dialogue)
         )
 
         # 프론트 전달 텍스트에만 닉네임 적용 (프롬프트/로직은 원본 이름 유지)
