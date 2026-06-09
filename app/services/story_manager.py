@@ -267,16 +267,22 @@ class StoryManager:
             }
 
         if initial_relations:
+            name_to_id = {
+                (c.get("static") or {}).get("name", ""): c.get("character_id", "")
+                for c in characters
+                if (c.get("static") or {}).get("name")
+            }
             for rel in initial_relations:
-                # char_a/char_b = 주체/대상 character_id (저장 시점에 이름→id 해소됨, 순서 의미 있음)
-                id_a = rel.get("char_a")
-                id_b = rel.get("char_b")
-                affection = rel.get("affection", 0)
-                hostility = rel.get("hostility", 0)
-                trust = rel.get("trust", 0)
-                fear = rel.get("fear", 0)
+                # char_a/char_b = 정규화된 이름으로 저장됨 → 런타임에 char_id로 변환
+                id_a = name_to_id.get(rel.get("char_a", ""))
+                id_b = name_to_id.get(rel.get("char_b", ""))
                 if id_a in char_states and id_b in char_states[id_a]["relationships"]:
-                    char_states[id_a]["relationships"][id_b] = {"호의": affection, "악의": hostility, "신뢰": trust, "두려움": fear}
+                    char_states[id_a]["relationships"][id_b] = {
+                        "호의": rel.get("affection", 0),
+                        "악의": rel.get("hostility", 0),
+                        "신뢰": rel.get("trust", 0),
+                        "두려움": rel.get("fear", 0),
+                    }
 
         return char_states
 

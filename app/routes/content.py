@@ -480,7 +480,6 @@ async def publish_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# ── 언퍼블리시 ─────────────────────────────
 
 @router.post("/{content_id}/unpublish")
 async def unpublish_content(
