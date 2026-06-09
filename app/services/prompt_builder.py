@@ -2,7 +2,6 @@
 Animagine XL 프롬프트 빌더
 캐릭터 내부정보 / 배경 정보를 Stable Diffusion 프롬프트로 변환
 """
-from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP
 
 # 감정 → 프롬프트 매핑
 MOOD_PROMPT_MAP = {
@@ -47,35 +46,3 @@ SPECIAL_PROMPT_MAP = {
     "real_history":"historical, realistic period setting",
     "none":        "",
 }
-
-
-class PromptBuilder:
-
-    def build_background_prompt(
-        self,
-        background: dict,
-        style: ImageStyle,
-    ) -> tuple[str, str]:
-        """
-        배경 이미지 프롬프트 생성
-        Returns: (positive_prompt, negative_prompt)
-        """
-        era = background.get("era", "contemporary")
-        time_of_day = background.get("time_of_day", "afternoon")
-        special = background.get("special", "none")
-        description = background.get("description", "")
-
-        era_tag = ERA_PROMPT_MAP.get(era, "")
-        time_tag = TIME_PROMPT_MAP.get(time_of_day, "")
-        special_tag = SPECIAL_PROMPT_MAP.get(special, "")
-        style_tag = STYLE_PROMPT_MAP.get(style, STYLE_PROMPT_MAP[ImageStyle.ANIME])
-
-        tags = [t for t in [
-            style_tag, "background", "scenery", "no humans",
-            era_tag, time_tag, special_tag, description[:100],
-        ] if t]
-
-        positive = ", ".join(tags)
-        negative = STYLE_NEGATIVE_MAP.get(style, "") + ", people, characters, text"
-
-        return positive, negative

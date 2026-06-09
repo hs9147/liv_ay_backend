@@ -435,24 +435,20 @@ class ImageGenService:
             raise ValueError("Content not found")
         priv_data = priv_doc.to_dict() or {}
 
-        if target == ImageTarget.CHARACTER:
-            if not character_id:
-                raise ValueError("character_id required for character image")
-            char = next(
-                (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
-                None,
-            )
-            if not char:
-                raise ValueError("Character not found")
-            ch = char.get("static") or {}
-            era = priv_data.get("background", {}).get("era", "")
-            is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
-            return await self.prompt_gen.character_prompt(
-                ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
-            )
-        else:
-            bg = priv_data.get("background", {})
-            return self.prompt_builder.build_background_prompt(bg, style)
+        if not character_id:
+            raise ValueError("character_id required for character image")
+        char = next(
+            (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
+            None,
+        )
+        if not char:
+            raise ValueError("Character not found")
+        ch = char.get("static") or {}
+        era = priv_data.get("background", {}).get("era", "")
+        is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
+        return await self.prompt_gen.character_prompt(
+            ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
+        )
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
