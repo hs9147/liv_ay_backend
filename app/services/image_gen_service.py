@@ -29,7 +29,6 @@ from app.models.image import (
     MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
-from app.services.prompt_builder import PromptBuilder
 from app.services.prompt_gen_service import PromptGenService
 from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
@@ -68,7 +67,6 @@ class ImageGenService:
     def __init__(self, db: Client):
         self.db = db
         self.credit = CreditEngine(db)
-        self.prompt_builder = PromptBuilder()
         self.prompt_gen = PromptGenService()
         self.monitor = MonitorService(db)
 
