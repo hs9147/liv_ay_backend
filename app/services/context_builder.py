@@ -59,7 +59,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
 - temp_role에 gender, role_hint, suffix 추가
-- 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "char_001"} 형태로 반환
+- 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "<캐릭터 카드의 정확한 ID>"} 형태로 반환
 
 [캐릭터 일관성 규칙]
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
@@ -67,14 +67,17 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [장면 묘사 규칙]
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_001: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- 이름이 공개되지 않은 인물(name_revealed 미공개)은 situation과 dialogue 모두에서 인칭대명사(그/그녀)만 사용할 것. 실명 절대 사용 금지.
+- 임시 캐릭터(temp_ ID)는 situation과 dialogue 모두에서 temp_role의 role_hint로만 지칭할 것.
+- {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
   "situation": "현재 상황 묘사",
   "characters_on_scene": [
     {
-      "character_id": "char_001",
+      "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
       "index": 0,
       "current_state": {"mood": "suspicious", "outfit": "검은 코트", "position": "center", "position_index": 0},
       "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
@@ -112,7 +115,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
   "ai_understood": "AI가 이해한 유저 행동 요약",
-  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_001"}]
+  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_a1b2c3d4"}]  # real_char_id는 캐릭터 카드의 ID 그대로
 }
 """
 
@@ -138,11 +141,8 @@ class ContextBuilder:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
 
-        # 주인공 실명 → 플레이어 닉네임으로 치환한 캐릭터 목록 생성
-        chars_with_nickname = self._apply_protagonist_nickname(characters, player_nickname)
-
         chars_to_show = self._resolve_active_characters(
-            chars_with_nickname, events or [], active_event_ids, scenes_meta
+            characters, events or [], active_event_ids, scenes_meta
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -156,24 +156,12 @@ class ContextBuilder:
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
-            characters=chars_with_nickname,
+            characters=characters,
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
             player_nickname=player_nickname,
         )
         return system, user_msg
-
-    @staticmethod
-    def _apply_protagonist_nickname(characters: list[dict], nickname: str) -> list[dict]:
-        """주인공 캐릭터의 이름을 플레이어 닉네임으로 치환한 복사본 반환."""
-        if not nickname:
-            return characters
-        result = []
-        for c in characters:
-            if c.get("is_protagonist"):
-                c = {**c, "static": {**(c.get("static") or {}), "name": nickname}}
-            result.append(c)
-        return result
 
     def _resolve_active_characters(
         self,
@@ -422,6 +410,18 @@ class ContextBuilder:
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → {player_label}: {h.get('user_action', '')}"
 
+        # 최근 3턴 대화 누적 (dialogue + 사용자 응답)
+        dlg_recent = history[-3:]
+        dlg_lines: list[str] = []
+        for h in dlg_recent:
+            d = (h.get("dialogue") or "").strip()
+            ua = (h.get("user_action") or "").strip()
+            if d:
+                dlg_lines.append(d)
+            if ua:
+                dlg_lines.append(f"{player_label}: {ua}")
+        dialogue_log = "\n[최근 대화]\n" + "\n".join(dlg_lines) if dlg_lines else ""
+
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
             year = ct.get("year", "")
@@ -529,7 +529,7 @@ class ContextBuilder:
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
-        return state_text + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
+        return state_text + dialogue_log + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
 
     def build_hint_prompt(
         self,
