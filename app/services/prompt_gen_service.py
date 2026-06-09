@@ -36,6 +36,16 @@ _STYLE_NAMES = {
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
+_AGE_GROUP_EN = {
+    "불명": "",
+    "아동": "child",
+    "청소년": "teenager",
+    "청년": "young adult",
+    "성인": "adult",
+    "중년": "middle-aged",
+    "고령": "elderly",
+}
+
 
 def _gender_word(static: dict) -> str:
     return _GENDER_WORDS.get(static.get("gender", ""), "person")
@@ -120,6 +130,10 @@ class PromptGenService:
         attr_parts: list[str] = []
         for field in ("age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere"):
             val = static.get(field, "")
+            if not val:
+                continue
+            if field == "age_group":
+                val = _AGE_GROUP_EN.get(str(val), str(val))
             if val:
                 attr_parts.append(str(val))
         if era:
