@@ -9,7 +9,6 @@
 - 실패 시 100% 보석 환불
 """
 import io
-import json
 import uuid
 import logging
 import httpx
@@ -859,50 +858,6 @@ class ImageGenService:
             f.write(img_bytes)
         return f"{settings.base_path}/{file_path}"
 
-    async def _call_vertex_imagen_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str]
-    ) -> str:
-        """Vertex AI Imagen Subject Customization (imagen-3.0-capability-001) 호출.
-        참조 이미지를 주체(subject)로 등록해 프롬프트의 [1] 토큰으로 참조, 캐릭터 동일성을 유지."""
-        from vertexai.preview.vision_models import ImageGenerationModel, Image, SubjectReferenceImage
-        import vertexai
-        import asyncio
-
-        vertexai.init(project=settings.gcp_project_id, location=settings.gcp_region)
-        model = ImageGenerationModel.from_pretrained(settings.vertex_imagen_edit_model)
-
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get(ref_urls[0])
-            resp.raise_for_status()
-            ref_bytes = resp.content
-
-        subject_ref = SubjectReferenceImage(
-            reference_id=1,
-            image=Image(image_bytes=ref_bytes),
-            subject_description="character",
-            subject_type="SUBJECT_TYPE_PERSON",
-        )
-
-        loop = asyncio.get_running_loop()
-        images = await loop.run_in_executor(
-            None,
-            lambda: model.edit_image(
-                prompt=f"{positive} [1]",
-                reference_images=[subject_ref],
-                number_of_images=1,
-            )
-        )
-
-        if not images:
-            raise ValueError("Vertex Imagen edit returned no images")
-
-        img_bytes = images[0]._image_bytes
-        file_name = f"{uuid.uuid4()}.png"
-        file_path = f"static/generated/{file_name}"
-        with open(file_path, "wb") as f:
-            f.write(img_bytes)
-        return f"{settings.base_path}/{file_path}"
-
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(
         self,
@@ -969,7 +924,7 @@ class ImageGenService:
             bucket = client.bucket(bucket_name)
 
             blob = bucket.blob(path)
-    
+
             encoded_path = urllib.parse.quote(path, safe="")
 
             token = str(uuid.uuid4())
@@ -980,6 +935,7 @@ class ImageGenService:
                 f"?alt=media&token={token}"
             )
 
+            blob.metadata = {"firebaseStorageDownloadTokens": token}
             blob.upload_from_string(data, content_type=content_type)
 
             return gs_url
@@ -988,27 +944,3 @@ class ImageGenService:
             logger.error(f"GCS upload failed: {e}")
             raise
 
-    # ── 캐시 ─────────────────────────────────────────────
-    async def _check_cache(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-    ) -> Optional[str]:
-        try:
-            doc = self.db.collection("contents_private").document(content_id).get()
-            if not doc.exists:
-                return None
-            cache = (doc.to_dict() or {}).get("image_cache", {})
-            key = f"{target}_{character_id}_{style}" if character_id else f"{target}_{style}"
-            return cache.get(key)
-        except Exception:
-            return None
-
-    def _get_gem_balance(self, uid: str) -> int:
-        try:
-            data = self.db.collection("users").document(uid).get().to_dict() or {}
-            return data.get("credits", {}).get("gem", 0)
-        except Exception:
-            return 0
