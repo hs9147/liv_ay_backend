@@ -1,8 +1,53 @@
-from fastapi import APIRouter, Depends, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
 
 router = APIRouter(prefix="/audio", tags=["audio"])
+logger = logging.getLogger(__name__)
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+    tone: str = Field(default="차분")
+    pitch: float = Field(default=0.0, ge=-3.0, le=3.0)
+    speed: float = Field(default=1.0, ge=0.85, le=1.15)
+    language: str = Field(default="ko")
+
+
+@router.post("/tts")
+async def synthesize_tts(
+    body: TTSRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    캐릭터 대사 TTS 합성 (Kokoro-82M ONNX).
+    game/next 응답의 tts_configs 항목을 그대로 전달하면 됩니다.
+    반환: audio/wav 바이트 (Cache-Control: 24h)
+    """
+    from app.services.tts_service import TTSService
+    try:
+        wav = await TTSService().synthesize(
+            text=body.text,
+            tone=body.tone,
+            pitch=body.pitch,
+            speed=body.speed,
+            language=body.language,
+        )
+    except Exception as e:
+        logger.error(f"TTS synthesis failed: {e}")
+        raise HTTPException(status_code=503, detail="TTS 합성에 실패했습니다.")
+
+    return Response(
+        content=wav,
+        media_type="audio/wav",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
 
 
 @router.get("/catalog")
