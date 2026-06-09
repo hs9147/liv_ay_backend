@@ -12,10 +12,10 @@ def _format_item(doc_id: str, data: dict) -> dict:
         "id": doc_id,
         "type": data.get("type", "image"),
         "url": data.get("url", ""),
+        "thumbnail_url": data.get("thumbnail_url"),
         "scene_id": data.get("scene_id"),
         "content_id": data.get("content_id"),
         "character_id": data.get("character_id"),
-        "context_path": data.get("context_path"),
         "created_at": str(data.get("created_at", "")),
         "expires_at": str(data["expires_at"]) if data.get("expires_at") else None,
     }

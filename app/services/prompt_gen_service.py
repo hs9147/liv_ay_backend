@@ -215,17 +215,12 @@ class PromptGenService:
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
-        try:
-            data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=512)
-            return (
-                data.get("image_positive", ""),
-                data.get("image_negative", STYLE_NEGATIVE_MAP.get(style, "")),
-                data.get("video_prompt", scene.get("situation", "")[:200]),
-            )
-        except Exception as e:
-            logger.warning(f"AI video prompt failed, using fallback: {e}")
-            img_pos, neg = _simple_scene_prompt(scene, style)
-            return img_pos, neg, scene.get("situation", "")[:200]
+        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=512)
+        return (
+            data.get("image_positive", ""),
+            data.get("image_negative", STYLE_NEGATIVE_MAP.get(style, "")),
+            data.get("video_prompt", scene.get("situation", "")[:200]),
+        )
 
     # ── Vertex AI 호출 ────────────────────────────────────
 
