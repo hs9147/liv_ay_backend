@@ -485,6 +485,7 @@ class GameService:
             history.append({
                 "turn": turn,
                 "situation": scene.get("situation", ""),
+                "dialogue": scene.get("dialogue", ""),
                 "user_action": choice_text or "",
                 "ai_understood": scene.get("ai_understood", ""),
             })

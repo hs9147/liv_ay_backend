@@ -422,6 +422,18 @@ class ContextBuilder:
         for h in recent:
             history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → {player_label}: {h.get('user_action', '')}"
 
+        # 최근 3턴 대화 누적 (dialogue + 사용자 응답)
+        dlg_recent = history[-3:]
+        dlg_lines: list[str] = []
+        for h in dlg_recent:
+            d = (h.get("dialogue") or "").strip()
+            ua = (h.get("user_action") or "").strip()
+            if d:
+                dlg_lines.append(d)
+            if ua:
+                dlg_lines.append(f"{player_label}: {ua}")
+        dialogue_log = "\n[최근 대화]\n" + "\n".join(dlg_lines) if dlg_lines else ""
+
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
             year = ct.get("year", "")
@@ -529,7 +541,7 @@ class ContextBuilder:
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
-        return state_text + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
+        return state_text + dialogue_log + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
 
     def build_hint_prompt(
         self,
