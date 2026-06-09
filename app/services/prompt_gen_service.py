@@ -14,7 +14,7 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 
 logger = logging.getLogger(__name__)
 
-_CHAR_VISUAL_FIELDS = ("gender", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit")
+_CHAR_VISUAL_FIELDS = ("gender", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
 
 # 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
 _CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
@@ -157,13 +157,30 @@ class PromptGenService:
         chars_info: list[dict],
         style: ImageStyle,
         is_adult: bool = False,
+        era: str = "",
+        world_state: dict | None = None,
     ) -> tuple[str, str]:
-        user = json.dumps({
+        ws = world_state or {}
+        current_site = ws.get("current_site") or {}
+        current_time = ws.get("current_time") or {}
+        location_str = " ".join(filter(None, [
+            current_site.get("region", ""), current_site.get("place", ""),
+        ])) or scene.get("location", "")
+        time_period = current_time.get("time_period", "")
+
+        user_data: dict = {
             "situation": scene.get("situation", "")[:500],
-            "location": scene.get("location", ""),
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
-        }, ensure_ascii=False)
+        }
+        if era:
+            user_data["era"] = era
+        if location_str:
+            user_data["location"] = location_str
+        if time_period:
+            user_data["time_period"] = time_period
+
+        user = json.dumps(user_data, ensure_ascii=False)
         try:
             data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=512)
             return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
