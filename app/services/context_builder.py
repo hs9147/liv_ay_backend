@@ -141,6 +141,16 @@ class ContextBuilder:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
 
+        # 이름 정규화 맵: 원본 이름 → 표시 이름 (이벤트 섹션 등 공유)
+        name_map: dict[str, str] = {}
+        if player_nickname:
+            for c in characters:
+                if c.get("is_protagonist"):
+                    orig = (c.get("static") or {}).get("name", "")
+                    if orig and orig != player_nickname:
+                        name_map[orig] = player_nickname
+                    break
+
         # 주인공 실명 → 플레이어 닉네임으로 치환한 캐릭터 목록 생성
         chars_with_nickname = self._apply_protagonist_nickname(characters, player_nickname)
 
@@ -156,6 +166,7 @@ class ContextBuilder:
             char_states=layer2_state.get("char_states", {}),
             is_multiplayer=is_multiplayer,
             player_nickname=player_nickname,
+            name_map=name_map,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -217,6 +228,7 @@ class ContextBuilder:
         char_states: dict | None = None,
         is_multiplayer: bool = False,
         player_nickname: str = "",
+        name_map: dict[str, str] | None = None,
     ) -> str:
         label = player_nickname or "주인공"
         if is_multiplayer:
@@ -318,6 +330,8 @@ class ContextBuilder:
             for e in events_to_use:
                 priority = e.get("priority", 1)
                 onstage_chars = e.get("onstage_characters", [])
+                if name_map:
+                    onstage_chars = [name_map.get(n, n) for n in onstage_chars]
                 allow_repeat = e.get("allow_repeat", False)
                 triggers = e.get("triggers", {})
                 if onstage_chars:
@@ -344,9 +358,10 @@ class ContextBuilder:
                 if triggers.get("current_time"):
                     trigger_parts.append(f"시간[{triggers['current_time']}]")
                 for loc in triggers.get("character_locations", []):
-                    trigger_parts.append(
-                        f"위치[{loc.get('character_name')}:{loc.get('location_keyword')}]"
-                    )
+                    loc_name = loc.get("character_name", "")
+                    if name_map:
+                        loc_name = name_map.get(loc_name, loc_name)
+                    trigger_parts.append(f"위치[{loc_name}:{loc.get('location_keyword')}]")
                 trigger_str = f" (발생조건: {', '.join(trigger_parts)})" if trigger_parts else ""
                 ev_lines.append(
                     f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{onstage_str}): "

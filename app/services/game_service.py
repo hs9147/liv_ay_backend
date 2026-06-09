@@ -758,11 +758,18 @@ class GameService:
         priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
-    def _build_memory_summary(self, layer2_state: dict, characters: list[dict]) -> str:
+    def _build_memory_summary(self, layer2_state: dict, characters: list[dict], player_nickname: str = "") -> str:
         """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
         id_to_name = build_id_to_name(characters)
+        if player_nickname:
+            for c in characters:
+                if c.get("is_protagonist"):
+                    cid = c.get("character_id")
+                    if cid:
+                        id_to_name[cid] = player_nickname
+                    break
         char_states = layer2_state.get("char_states", {})
         rel_changes: list[str] = []
         for cid, state in char_states.items():
@@ -1123,7 +1130,7 @@ class GameService:
 
         memory_summary: Optional[str] = None
         if turn_count > 0:
-            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []))
+            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []), player_nickname)
             if summary.strip():
                 memory_summary = summary
 
