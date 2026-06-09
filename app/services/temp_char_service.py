@@ -75,8 +75,12 @@ class TempCharService:
             gender = char.get("temp_role", {}).get("gender", "female")  #
             char_type = char.get("temp_role", {}).get("suffix", "A")        # AI가 판단한 등급
 
-            temp_key = f"{role_hint}_{gender}_{char_type}"
-            pool_id = session_temp_cache.get(temp_key)
+            # role_hint + gender + suffix 조합으로 canonical ID 생성 → 세션 내 동일 인물 일관성
+            safe_hint = role_hint.replace(" ", "_")[:20]
+            canonical_id = f"temp_{safe_hint}_{gender}_{char_type}"
+            char["character_id"] = canonical_id
+
+            pool_id = session_temp_cache.get(canonical_id)
 
             if pool_id:
                 # 세션 캐시 히트 → 같은 이미지 재사용
@@ -88,7 +92,7 @@ class TempCharService:
                 # 풀에서 새로 매칭
                 pool_entry = self._match(role_hint, gender, char_type)
                 if pool_entry:
-                    session_temp_cache[temp_key] = pool_entry["pool_id"]
+                    session_temp_cache[canonical_id] = pool_entry["pool_id"]
 
             if pool_entry:
                 char["image_url"] = pool_entry["image_url"]
