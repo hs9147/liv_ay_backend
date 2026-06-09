@@ -69,6 +69,7 @@ async def extract_content_structure(
             synopsis=body.synopsis,
             max_characters=max_chars,
             max_events=max_events_allowed,
+            is_adult=body.is_adult,
         )
         success = True
 
