@@ -69,7 +69,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - 이름이 공개되지 않은 인물(name_revealed 미공개)은 situation과 dialogue 모두에서 인칭대명사(그/그녀)만 사용할 것. 실명 절대 사용 금지.
 - 임시 캐릭터(temp_ ID)는 situation과 dialogue 모두에서 temp_role의 role_hint로만 지칭할 것.
-- dialogue는 situation과 ai_understood(player 행동 해석)에 대한 무대 위 등장인물들의 반응입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- dialogue는 situation, outcome_description, ai_understood(player 행동 해석)에 대한 무대 위 등장인물들의 반응입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
