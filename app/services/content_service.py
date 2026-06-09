@@ -1407,36 +1407,6 @@ class ContentService:
             "status": ContentStatus.REGISTERED.value,
         }
 
-    # ── 작품등록 취소 ─────────────────────────────────────
-    def unregister_content(self, content_id: str, uid: str) -> dict:
-        pub_ref = self._pub_ref(content_id)
-        doc = pub_ref.get()
-        if not doc.exists:
-            raise ValueError("Content not found")
-        data = doc.to_dict()
-        if data.get("author_uid") != uid:
-            raise PermissionError("Not the content author")
-        if data.get("is_published"):
-            raise ValueError("공개된 작품은 먼저 비공개 처리 후 등록 취소하세요.")
-        if not data.get("is_registered"):
-            return {
-                "message": "이미 등록되지 않은 상태입니다.",
-                "content_id": content_id,
-                "status": data.get("status", ContentStatus.SAVED.value),
-            }
-        now = _now()
-        pub_ref.update({
-            "status": ContentStatus.SAVED.value,
-            "is_registered": False,
-            "updated_at": now,
-        })
-        logger.info(f"Content unregistered: {content_id} by {uid}")
-        return {
-            "message": "작품 등록이 취소되었습니다.",
-            "content_id": content_id,
-            "status": ContentStatus.SAVED.value,
-        }
-
     # ── 흥행 기대치 평가 ──────────────────────────────────
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
         pub = self._pub_ref(content_id).get()
