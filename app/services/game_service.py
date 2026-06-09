@@ -27,7 +27,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService
-from app.services.story_manager import StoryManager, build_id_to_name, build_name_to_id
+from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
@@ -912,10 +912,7 @@ class GameService:
         from app.services.story_manager import STAGE_NAMES
 
         stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-        _id_to_name = build_id_to_name(characters)
-        _name_to_id = build_name_to_id(characters)
         char_map_by_id = {c.get("character_id", ""): c for c in characters}
-        # target_ids는 character_id 목록 (char_states ID 키 기반)
         target_cids = [cid for cid in (target_ids if target_ids else list(char_states.keys())) if cid]
         if not target_cids:
             return
@@ -925,10 +922,9 @@ class GameService:
             char = char_map_by_id.get(cid)
             if not char:
                 continue
-            name = _id_to_name.get(cid, cid)
             b = char.get("behavioral") or {}
             chars_info.append({
-                "name": name,
+                "character_id": cid,
                 "background": b.get("background", ""),
                 "values": b.get("values", ""),
                 "desires": b.get("desires", ""),
@@ -937,25 +933,22 @@ class GameService:
         if not chars_info:
             return
 
-        char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
+        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
         prompt = (
             f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
             "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
-            f'반드시 캐릭터 이름을 키로 사용해 JSON만 반환: {{{char_schema}}}'
+            f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
         try:
             raw = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
             data = _parse_json(raw)
             if not data:
                 return
-            for name, goals_data in data.items():
-                if not isinstance(goals_data, dict):
+            for cid, goals_data in data.items():
+                if not isinstance(goals_data, dict) or cid not in char_states:
                     continue
-                cid = _name_to_id.get(name, "")
-                if not cid:
-                    continue
-                state = char_states.setdefault(cid, {})
+                state = char_states[cid]
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
         except Exception as e:
