@@ -27,7 +27,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService
-from app.services.story_manager import StoryManager, build_id_to_name
+from app.services.story_manager import StoryManager
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
@@ -642,9 +642,12 @@ class GameService:
         if char_a_id == char_b_id:
             return
 
+        id_to_name = {c.get("character_id"): (c.get("static") or {}).get("name", "") for c in priv_data.get("characters", [])}
+        name_b = id_to_name.get(char_b_id, char_b_id)
+
         char_states: dict = layer2.setdefault("char_states", {})
         state_a: dict = dict(char_states.get(char_a_id) or {})
-        state_b: dict = dict(char_states.get(char_b_id) or {})
+        state_b: dict = dict(char_states.get(name_b) or {})
 
         # ── stat 수치: A의 변화된 값만 B에 적용 ──
         for stat_key, defaults in [
@@ -664,22 +667,22 @@ class GameService:
         rels_a: dict = dict(state_a.get("relationships") or {})
         rels_b: dict = dict(state_b.get("relationships") or {})
         for other_id, rel_val in rels_a.items():
-            if other_id in (char_a_id, char_b_id):
+            if other_id in (char_a_id, name_b):
                 continue
             if other_id not in rels_b:
                 rels_b[other_id] = rel_val
         rels_b.pop(char_a_id, None)
-        rels_b.pop(char_b_id, None)
+        rels_b.pop(name_b, None)
         state_b["relationships"] = rels_b
 
         # 다른 char_states에서 A 관계 참조를 B로 교체 (B에 없으면 추가)
         for cid, state in char_states.items():
-            if cid in (char_a_id, char_b_id):
+            if cid in (char_a_id, name_b):
                 continue
             rels: dict = dict(state.get("relationships") or {})
             if char_a_id in rels:
-                if char_b_id not in rels:
-                    rels[char_b_id] = rels.pop(char_a_id)
+                if name_b not in rels:
+                    rels[name_b] = rels.pop(char_a_id)
                 else:
                     rels.pop(char_a_id)
                 state["relationships"] = rels
@@ -689,7 +692,7 @@ class GameService:
             set(state_a.get("revealed_secrets") or []) | set(state_b.get("revealed_secrets") or [])
         )
 
-        char_states[char_b_id] = state_b
+        char_states[name_b] = state_b
         char_states.pop(char_a_id, None)
 
         # ── scene_data.characters_on_scene: A → B 교체 ──
@@ -710,10 +713,7 @@ class GameService:
         scene_data["characters_on_scene"] = new_on_scene
 
         # ── world_state events onstage_characters: 합집합 ──
-        char_b_name: str | None = next(
-            ((c.get("static") or {}).get("name") for c in priv_data.get("characters", []) if c.get("character_id") == char_b_id),
-            None,
-        )
+        char_b_name = id_to_name.get(char_b_id)
         for ev_state in (layer2.get("world_state") or {}).get("events", {}).values():
             onstage = ev_state.get("onstage_characters")
             if not isinstance(onstage, list):
@@ -762,12 +762,10 @@ class GameService:
         """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
-        id_to_name = build_id_to_name(characters)
         char_states = layer2_state.get("char_states", {})
         rel_changes: list[str] = []
-        for cid, state in char_states.items():
-            name = id_to_name.get(cid, cid)
-            for other_id, val in state.get("relationships", {}).items():
+        for name, state in char_states.items():
+            for other_name, val in state.get("relationships", {}).items():
                 if isinstance(val, dict):
                     parts_rel = []
                     for key in ("호의", "악의", "신뢰", "두려움"):
@@ -775,7 +773,6 @@ class GameService:
                         if v != 0:
                             parts_rel.append(f"{key}{v}")
                     if parts_rel:
-                        other_name = id_to_name.get(other_id, other_id)
                         rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
         if rel_changes:
             parts.append("관계변화: " + " / ".join(rel_changes[:5]))
@@ -820,9 +817,12 @@ class GameService:
         """
         import asyncio
 
+        _id_to_name = {c.get("character_id"): (c.get("static") or {}).get("name", "") for c in priv_data.get("characters", [])}
         scene_char_ids = [
-            c.get("character_id", "") for c in scene.get("characters_on_scene", [])
-        ] or list(layer2.get("char_states", {}).keys())
+            _id_to_name.get(c.get("character_id", ""), "")
+            for c in scene.get("characters_on_scene", [])
+        ]
+        scene_char_ids = [n for n in scene_char_ids if n] or list(layer2.get("char_states", {}).keys())
 
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
             event_info = events_info.get(event_id, {})
@@ -912,21 +912,20 @@ class GameService:
         from app.services.story_manager import STAGE_NAMES
 
         stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-        char_map = {c.get("character_id"): c for c in characters}
-        ids = [i for i in (target_ids if target_ids else list(char_states.keys())) if i]
-        if not ids:
+        char_map = {(c.get("static") or {}).get("name", ""): c for c in characters}
+        target_names = [n for n in (target_ids if target_ids else list(char_states.keys())) if n]
+        if not target_names:
             return
 
         chars_info = []
-        for cid in ids:
-            char = char_map.get(cid)
+        for name in target_names:
+            char = char_map.get(name)
             if not char:
                 continue
             static = char.get("static") or {}
             b = char.get("behavioral") or {}
             chars_info.append({
-                "character_id": cid,
-                "name": static.get("name", cid),
+                "name": name,
                 "background": b.get("background", ""),
                 "values": b.get("values", ""),
                 "desires": b.get("desires", ""),
@@ -935,22 +934,22 @@ class GameService:
         if not chars_info:
             return
 
-        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
+        char_schema = ", ".join(f'"{c["name"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
         prompt = (
             f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
             "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
             f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
-            f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
+            f'반드시 캐릭터 이름을 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
         try:
             raw = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
             data = _parse_json(raw)
             if not data:
                 return
-            for cid, goals_data in data.items():
+            for name, goals_data in data.items():
                 if not isinstance(goals_data, dict):
                     continue
-                state = char_states.setdefault(cid, {})
+                state = char_states.setdefault(name, {})
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
         except Exception as e:
@@ -1019,6 +1018,7 @@ class GameService:
     def _build_display_labels(self, scene_data: dict, characters: list[dict], char_states: dict) -> dict[str, str]:
         """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
         char_map = {c.get("character_id"): c for c in characters}
+        id_to_name = {c.get("character_id"): (c.get("static") or {}).get("name", "") for c in characters}
         labels: dict[str, str] = {}
         for char_on_scene in scene_data.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
@@ -1032,7 +1032,7 @@ class GameService:
             if not char:
                 continue
             static = char.get("static") or {}
-            state = char_states.get(cid, {})
+            state = char_states.get(id_to_name.get(cid, ""), {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             if name_revealed:
                 labels[cid] = static.get("name", "") or cid
@@ -1045,6 +1045,7 @@ class GameService:
         if not situation:
             return situation
         char_map = {c.get("character_id"): c for c in characters}
+        id_to_name = {c.get("character_id"): (c.get("static") or {}).get("name", "") for c in characters}
         result = situation
         for char_on_scene in scene_data.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
@@ -1054,7 +1055,7 @@ class GameService:
             if not char:
                 continue
             static = char.get("static") or {}
-            state = char_states.get(cid, {})
+            state = char_states.get(id_to_name.get(cid, ""), {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             if name_revealed:
                 continue

@@ -669,10 +669,9 @@ class ImageGenService:
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             return []
-        char_map = {
-            c.get("character_id"): c.get("static", {})
-            for c in (priv_doc.to_dict() or {}).get("characters", [])
-        }
+        priv_chars = (priv_doc.to_dict() or {}).get("characters", [])
+        char_map = {c.get("character_id"): c.get("static", {}) for c in priv_chars}
+        id_to_name = {c.get("character_id"): (c.get("static") or {}).get("name", "") for c in priv_chars}
 
         result = []
         for cid in char_ids:
@@ -680,7 +679,7 @@ class ImageGenService:
                 continue
             info = dict(char_map[cid])
             scene_cs = scene_cs_map.get(cid, {})
-            dyn = (char_states or {}).get(cid, {})
+            dyn = (char_states or {}).get(id_to_name.get(cid, ""), {})
             dyn_app = dyn.get("appearance") or {}
 
             # outfit: scene current_state > char_states.appearance > static.initial_outfit
