@@ -181,12 +181,8 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        try:
-            data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=512)
-            return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
-        except Exception as e:
-            logger.warning(f"AI scene prompt failed, using fallback: {e}")
-            return _simple_scene_prompt(scene, style)
+        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=512)
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -202,13 +198,8 @@ class PromptGenService:
             "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "anime"),
         }, ensure_ascii=False)
-        try:
-            data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
-            return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
-        except Exception as e:
-            logger.warning(f"AI cover prompt failed, using fallback: {e}")
-            style_tag = STYLE_PROMPT_MAP.get(style, "")
-            return f"{style_tag}, book cover art, dramatic composition, cinematic lighting", STYLE_NEGATIVE_MAP.get(style, "")
+        data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
