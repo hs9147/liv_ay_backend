@@ -555,6 +555,8 @@ class ContentService:
             for s in raw_scenes
         ]
 
+        is_appropriate = extraction_result.get("is_appropriate")
+
         pub_data = {
             "content_id": content_id,
             "author_uid": uid,
@@ -565,6 +567,8 @@ class ContentService:
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
+        if is_appropriate is not None:
+            pub_data["is_appropriate"] = is_appropriate
         # ── 트리거 캐릭터 참조 정규화 + 관계 초기값 생성 ───────────────────
         # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
         # _resolve()로 정규화된 실명으로 통일한다. (active_chars/onstage_characters
@@ -925,6 +929,7 @@ class ContentService:
             "events": priv_data.get("events", []),
             "audio_settings": priv_data.get("audio_settings", {}),
             "is_adult": pub_data.get("is_adult", False),
+            "is_appropriate": pub_data.get("is_appropriate"),
             "avg_rating": pub_data.get("avg_rating", 0.0),
             "rating_count": pub_data.get("rating_count", 0),
             "max_players": priv_data.get("max_players", 1),
@@ -1318,6 +1323,8 @@ class ContentService:
         score = data.get("eval_score") or 0
         if score < EVAL_MIN_PUBLISH:
             raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 {EVAL_MIN_PUBLISH}점 필요)")
+        if data.get("is_appropriate") is False:
+            raise ValueError("콘텐츠 적합성 검사 미통과: 비성인작으로 등록된 작품에 성인 전용 내용이 포함되어 있습니다.")
 
         now = _now()
         pub_ref.update({
@@ -1464,7 +1471,7 @@ class ContentService:
             "eval_score": total,
             "updated_at": now,
         }
-        if total >= EVAL_MIN_PUBLISH:
+        if total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
             pub_updates["status"] = ContentStatus.REGISTERED.value
         if is_published:
             pub_updates["status"] = ContentStatus.PUBLISHED.value
@@ -1490,8 +1497,10 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        elif total >= EVAL_MIN_PUBLISH:
+        elif total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
             msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
+        elif pub_data.get("is_appropriate") is False:
+            msg = f"콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다."
         else:
             msg = f"점수 미달({total}점). 60점 이상 필요합니다."
 

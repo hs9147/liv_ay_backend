@@ -17,10 +17,11 @@ FROM python:3.12-slim AS runtime
 
 WORKDIR /app
 
-# Pillow 의존성
+# Pillow + soundfile(libsndfile) 의존성
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
+    libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
 # 빌드 스테이지에서 패키지만 복사 (이미지 최소화)

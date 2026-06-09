@@ -432,6 +432,18 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int 
     raise last_exc
 
 
+async def _check_suitability(context: str) -> bool:
+    """컨텍스트에 성인 전용 내용이 포함되는지 검사. True=적합, False=부적합."""
+    system = "콘텐츠 적합성 판별기. 텍스트에 성인 전용 내용(성적 묘사, 과도한 폭력, 성인물 주제)이 포함되는지만 판단하세요."
+    user = f'JSON만 답변: {{"is_adult_content": true/false}}\n\n텍스트:\n{context[:3000]}'
+    try:
+        raw = await _call_ai(system, user, max_tokens=50)
+        data = _parse_json(raw)
+        return not bool(data.get("is_adult_content", False))
+    except Exception:
+        return True
+
+
 # ── 서비스 ────────────────────────────────────────────────────
 
 class SceneEventExtractService:
@@ -444,6 +456,7 @@ class SceneEventExtractService:
         max_characters: int = 3,
         max_events: int = 9,
         progress_queue: asyncio.Queue | None = None,
+        is_adult: bool = False,
     ) -> dict:
         total_chars = len(context)
 
@@ -489,6 +502,8 @@ class SceneEventExtractService:
         # 씬에 event_id / stage_labels / canonical_characters 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map)
 
+        is_appropriate = True if is_adult else await _check_suitability(context)
+
         return {
             "scenes": [s.model_dump() for s in final_scenes],
             "events": [e.model_dump() for e in events],
@@ -498,6 +513,7 @@ class SceneEventExtractService:
             "event_count": len(events),
             "character_count": len(characters),
             "warnings": [],
+            "is_appropriate": is_appropriate,
         }
 
     # ── Phase 2 ───────────────────────────────────────────────

@@ -309,6 +309,7 @@ class ContentPublic(BaseModel):
     ratings_enabled: bool = False
     ratings_public: bool = False
     is_adult: bool = False
+    is_appropriate: Optional[bool] = None
     is_hidden: bool = False
     is_featured: bool = False
     featured_until: Optional[datetime] = None
@@ -427,6 +428,7 @@ class ContentStructureExtractRequest(BaseModel):
     max_characters: int = Field(default=3, ge=1, le=10)
     max_events: int = Field(default=9, ge=1, le=100)
     content_id: Optional[str] = None
+    is_adult: bool = False
 
 
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
@@ -516,6 +518,7 @@ class ContentStructureExtractResponse(BaseModel):
     events: list[Event] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     audio_recommendations: AudioRecommendation = Field(default_factory=AudioRecommendation)
+    is_appropriate: Optional[bool] = None
 
 
 class ContentUpdateRequest(BaseModel):
@@ -576,6 +579,7 @@ class ContentDetail(BaseModel):
     events: list[Event] = Field(default_factory=list)
     audio_settings: dict = Field(default_factory=dict)
     is_adult: bool
+    is_appropriate: Optional[bool] = None
     avg_rating: float
     rating_count: int
     max_players: int = 1
