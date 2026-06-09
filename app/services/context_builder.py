@@ -229,7 +229,7 @@ class ContextBuilder:
             name = static.get("name", "")
 
             # 이름 공개 여부: char_states 동적 값 우선, 없으면 static 초기값
-            name_revealed = (char_states or {}).get(char.get("character_id"), {}).get(
+            name_revealed = (char_states or {}).get(name, {}).get(
                 "name_revealed", static.get("name_revealed", True)
             )
             if name_revealed:
@@ -394,11 +394,11 @@ class ContextBuilder:
         history = layer2_state.get("choices_history", [])
         char_states = layer2_state.get("char_states", {})
         world_state = layer2_state.get("world_state", {})
-        char_map = {c.get("character_id"): c for c in (characters or [])}
+        char_map = {(c.get("static") or {}).get("name", ""): c for c in (characters or [])}
 
-        active_char_ids: set[str] | None = None
+        active_char_names: set[str] | None = None
         if chars_to_show:
-            active_char_ids = {c.get("character_id", "") for c in chars_to_show}
+            active_char_names = {(c.get("static") or {}).get("name", "") for c in chars_to_show}
 
         if memory_summary:
             recent = history[-2:] if len(history) > 2 else history
@@ -441,10 +441,10 @@ class ContextBuilder:
         if char_states:
             char_text = "\n[등장인물 현재 상태]"
             for cid, s in char_states.items():
-                if active_char_ids is not None and cid not in active_char_ids:
+                if active_char_names is not None and cid not in active_char_names:
                     continue
                 char = char_map.get(cid)
-                name = (char.get("static") or {}).get("name", cid) if char else cid
+                name = cid
                 emotion = s.get("emotion", {})
                 if isinstance(emotion, dict):
                     emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
@@ -454,9 +454,7 @@ class ContextBuilder:
                 rels = s.get("relationships", {})
                 if isinstance(rels, dict) and rels:
                     parts = []
-                    for other_id, v in rels.items():
-                        other_char = char_map.get(other_id)
-                        other_name = (other_char.get("static") or {}).get("name", other_id) if other_char else other_id
+                    for other_name, v in rels.items():
                         if isinstance(v, dict):
                             parts.append(
                                 f"{other_name}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}"
@@ -540,12 +538,9 @@ class ContextBuilder:
         active_events: list[dict] | None = None,
         game_language: str = "ko",
     ) -> tuple[str, str]:
-        char_map = {c.get("character_id"): c for c in (characters or [])}
         char_states = layer2_state.get("char_states", {})
         parts = []
-        for cid, s in char_states.items():
-            char = char_map.get(cid)
-            name = (char.get("static") or {}).get("name", cid) if char else cid
+        for name, s in char_states.items():
             emotion = s.get("emotion", {})
             if isinstance(emotion, dict):
                 emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items())
@@ -554,9 +549,7 @@ class ContextBuilder:
             rels = s.get("relationships", {})
             rel_parts = []
             if isinstance(rels, dict) and rels:
-                for other_id, v in rels.items():
-                    other_char = char_map.get(other_id)
-                    other_name = (other_char.get("static") or {}).get("name", other_id) if other_char else other_id
+                for other_name, v in rels.items():
                     if isinstance(v, dict):
                         rel_parts.append(
                             f"{other_name}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}"
