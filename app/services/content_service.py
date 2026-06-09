@@ -569,11 +569,10 @@ class ContentService:
         }
         if is_appropriate is not None:
             pub_data["is_appropriate"] = is_appropriate
-        # ── 트리거 캐릭터 참조 정규화 + 관계 초기값 생성 ───────────────────
+        # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
         # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
         # _resolve()로 정규화된 실명으로 통일한다. (active_chars/onstage_characters
         # 등 이름 기반 컨텍스트와 일관성을 유지하기 위해 id로는 변환하지 않음)
-        _VALID_DIMS = {"affection", "hostility", "trust", "fear"}
 
         # 이름 → char_id (충돌 없는 이름만 포함)
         _name_to_id = build_name_to_id(characters)
@@ -623,7 +622,6 @@ class ContentService:
             cid = _resolve(alias, event_scene_ids, other_id)
             return (_id_to_name.get(cid) or alias, cid) if cid else (alias, None)
 
-        _pair_rels: dict[tuple[str, str], dict[str, int]] = {}
         for ev in events:
             ev_scene_ids: list[str] = ev.get("scene_ids", [])
             triggers = ev.get("triggers") or {}
@@ -636,34 +634,17 @@ class ContentService:
             for rel in triggers.get("character_relations", []):
                 ca_alias = rel.get("char_a", "")
                 cb_alias = rel.get("char_b", "")
-                dim = rel.get("relation", "")
                 if not (ca_alias and cb_alias):
                     continue
-                # 주체 먼저 해소 후 확정된 주체 ID로 대상 공동등장 씬 우선 탐색
                 ca_name, a_id = _canonical(ca_alias, ev_scene_ids, None)
                 cb_name, b_id = _canonical(cb_alias, ev_scene_ids, a_id)
                 if not a_id and b_id:
                     ca_name, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
                 rel["char_a"], rel["char_b"] = ca_name, cb_name
 
-                if not (a_id and b_id and dim in _VALID_DIMS):
-                    continue
-                key = (a_id, b_id)
-                _pair_rels.setdefault(key, {"affection": 0, "hostility": 0, "trust": 0, "fear": 0})
-                try:
-                    raw_val = rel.get("min_value")
-                    if raw_val is not None:
-                        _pair_rels[key][dim] = max(0, min(100, int(float(raw_val))))
-                except (TypeError, ValueError):
-                    pass
-
-        initial_relations = [
-            {
-                "char_a": a, "char_b": b,
-                **vals,
-            }
-            for (a, b), vals in _pair_rels.items()
-        ]
+        initial_relations = _resolve_initial_relations(
+            extraction_result.get("initial_relations") or [], characters
+        )
 
         priv_data = {
             "content_id": content_id,
