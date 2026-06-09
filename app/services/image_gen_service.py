@@ -52,6 +52,19 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_EMOTION_MOOD_MAP = {"희": "happy", "노": "angry", "애": "sad", "락": "calm"}
+
+
+def _dominant_mood(emotion: dict) -> str:
+    if not emotion or not isinstance(emotion, dict):
+        return ""
+    try:
+        dominant = max(emotion, key=lambda k: emotion.get(k) or 0)
+        return _EMOTION_MOOD_MAP.get(dominant, "")
+    except Exception:
+        return ""
+
+
 class ImageGenService:
     def __init__(self, db: Client):
         self.db = db
@@ -236,7 +249,7 @@ class ImageGenService:
         scene_id: str,
         style: ImageStyle,
     ) -> dict:
-        scene_data, content_id = self._fetch_scene(session_id)
+        scene_data, content_id, layer2_state = self._fetch_scene(session_id)
 
         try:
             tx = self.credit.apply_gem(
@@ -251,10 +264,14 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            chars_info = self._get_scene_chars_info(content_id, scene_data)
+            char_states = layer2_state.get("char_states", {})
+            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
             positive, negative = await self.prompt_gen.scene_prompt(
-                scene_data, chars_info, style, is_adult=self._get_is_adult(content_id)
+                scene_data, chars_info, style,
+                is_adult=self._get_is_adult(content_id),
+                era=self._get_era(content_id),
+                world_state=layer2_state.get("world_state", {}),
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
@@ -300,13 +317,13 @@ class ImageGenService:
             raise ValueError("Scene image generation failed. Gem has been refunded.")
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str]:
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id
+        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {})
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
@@ -440,6 +457,13 @@ class ImageGenService:
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
+
+    def _get_era(self, content_id: str) -> str:
+        try:
+            doc = self.db.collection("contents_private").document(content_id).get()
+            return (doc.to_dict() or {}).get("background", {}).get("era", "") if doc.exists else ""
+        except Exception:
+            return ""
 
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:
@@ -610,13 +634,35 @@ class ImageGenService:
 
     # ── 장면 캐릭터 정보 조회 ─────────────────────────────
 
-    def _get_scene_chars_info(self, content_id: str, scene_data: dict) -> list[dict]:
-        """장면 등장 캐릭터의 static 정보(base_image_url 포함) 반환."""
+    def _get_scene_chars_info(
+        self, content_id: str, scene_data: dict, char_states: dict | None = None
+    ) -> list[dict]:
+        """장면 등장 캐릭터의 static 정보 + 현재 상태(outfit/hair/mood) 반환.
+
+        우선순위:
+        - outfit: scene.current_state.outfit > char_states.appearance.outfit > static.initial_outfit
+        - hair:   char_states.appearance.hair > static.initial_hair
+        - mood:   scene.current_state.mood > char_states.emotion 최대값
+        """
+        try:
+            return self._get_scene_chars_info_inner(content_id, scene_data, char_states)
+        except Exception as e:
+            logger.warning(f"_get_scene_chars_info failed, returning empty: {e}")
+            return []
+
+    def _get_scene_chars_info_inner(
+        self, content_id: str, scene_data: dict, char_states: dict | None = None
+    ) -> list[dict]:
         chars_on_scene = (
             scene_data.get("charactersOnScene")
             or scene_data.get("characters_on_scene")
             or []
         )
+        scene_cs_map: dict[str, dict] = {
+            (c.get("characterId") or c.get("character_id", "")): (c.get("current_state") or {})
+            for c in chars_on_scene if isinstance(c, dict)
+            if c.get("characterId") or c.get("character_id")
+        }
         char_ids = [
             c.get("characterId") or c.get("character_id", "")
             for c in chars_on_scene if isinstance(c, dict)
@@ -625,6 +671,7 @@ class ImageGenService:
         char_ids = [cid for cid in char_ids if cid]
         if not char_ids:
             return []
+
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             return []
@@ -632,7 +679,35 @@ class ImageGenService:
             c.get("character_id"): c.get("static", {})
             for c in (priv_doc.to_dict() or {}).get("characters", [])
         }
-        return [char_map[cid] for cid in char_ids if cid in char_map]
+
+        result = []
+        for cid in char_ids:
+            if cid not in char_map:
+                continue
+            info = dict(char_map[cid])
+            scene_cs = scene_cs_map.get(cid, {})
+            dyn = (char_states or {}).get(cid, {})
+            dyn_app = dyn.get("appearance") or {}
+
+            # outfit: scene current_state > char_states.appearance > static.initial_outfit
+            outfit = scene_cs.get("outfit") or dyn_app.get("outfit") or info.get("initial_outfit", "")
+            if outfit:
+                info["outfit"] = outfit
+                info.pop("initial_outfit", None)
+
+            # hair: char_states.appearance > static.initial_hair
+            hair = dyn_app.get("hair") or info.get("initial_hair", "")
+            if hair:
+                info["hair"] = hair
+                info.pop("initial_hair", None)
+
+            # mood: scene current_state > char_states.emotion 최대값
+            mood = scene_cs.get("mood") or _dominant_mood(dyn.get("emotion") or {})
+            if mood:
+                info["mood"] = mood
+
+            result.append(info)
+        return result
 
     # ── txt2img 제공자 ────────────────────────────────────
 
