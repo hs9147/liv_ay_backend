@@ -1016,11 +1016,8 @@ class GameService:
 
     _DIALOGUE_SPEAKER_RE = re.compile(r"^([A-Za-z0-9_]+):\s*", re.MULTILINE)
 
-    def _render_dialogue(self, dialogue: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
-        """dialogue의 'character_id: 대사' 화자 표기를 현재 상태에 맞는 표시 이름으로 치환."""
-        if not dialogue:
-            return dialogue
-
+    def _build_display_labels(self, scene_data: dict, characters: list[dict], char_states: dict) -> dict[str, str]:
+        """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
         char_map = {c.get("character_id"): c for c in characters}
         labels: dict[str, str] = {}
         for char_on_scene in scene_data.get("characters_on_scene", []):
@@ -1035,14 +1032,46 @@ class GameService:
             if not char:
                 continue
             static = char.get("static") or {}
-            name = static.get("name", "")
             state = char_states.get(cid, {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             if name_revealed:
-                labels[cid] = name or cid
+                labels[cid] = static.get("name", "") or cid
             else:
                 labels[cid] = "그녀" if static.get("gender") == "female" else "그"
+        return labels
 
+    def _render_situation(self, situation: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
+        """situation 텍스트에서 이름 미공개 캐릭터의 실명·호칭을 인칭대명사로 치환."""
+        if not situation:
+            return situation
+        char_map = {c.get("character_id"): c for c in characters}
+        result = situation
+        for char_on_scene in scene_data.get("characters_on_scene", []):
+            cid = char_on_scene.get("character_id", "")
+            if not cid or char_on_scene.get("temp_role"):
+                continue
+            char = char_map.get(cid)
+            if not char:
+                continue
+            static = char.get("static") or {}
+            state = char_states.get(cid, {})
+            name_revealed = state.get("name_revealed", static.get("name_revealed", True))
+            if name_revealed:
+                continue
+            pronoun = "그녀" if static.get("gender") == "female" else "그"
+            real_name = static.get("name", "")
+            if real_name:
+                result = result.replace(real_name, pronoun)
+            for title in (static.get("titles") or []):
+                if title and title != pronoun:
+                    result = result.replace(title, pronoun)
+        return result
+
+    def _render_dialogue(self, dialogue: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
+        """dialogue의 'character_id: 대사' 화자 표기를 현재 상태에 맞는 표시 이름으로 치환."""
+        if not dialogue:
+            return dialogue
+        labels = self._build_display_labels(scene_data, characters, char_states)
         if not labels:
             return dialogue
 
@@ -1161,11 +1190,13 @@ class GameService:
                 except Exception as e:
                     logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
+        _chars = priv_data.get("characters", [])
+        _states = layer2_state.get("char_states", {})
+        scene_data["situation"] = self._render_situation(
+            scene_data.get("situation", ""), scene_data, _chars, _states,
+        )
         scene_data["dialogue"] = self._render_dialogue(
-            scene_data.get("dialogue", ""),
-            scene_data,
-            priv_data.get("characters", []),
-            layer2_state.get("char_states", {}),
+            scene_data.get("dialogue", ""), scene_data, _chars, _states,
         )
 
         state_changes = scene_data.pop("state_changes", {})
