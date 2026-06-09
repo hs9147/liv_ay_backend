@@ -458,23 +458,6 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
-
-            # AI가 player_nickname으로 생성한 onstage_characters를 원본 이름으로 역정규화
-            # compute_possible_events의 required/forbidden 체크는 원본 이름 기반이므로 일관성 유지
-            _player_nickname = session_data.get("player_nickname", "")
-            if _player_nickname:
-                for _c in priv_data.get("characters", []):
-                    if _c.get("is_protagonist"):
-                        _orig = (_c.get("static") or {}).get("name", "")
-                        if _orig and _orig != _player_nickname:
-                            for _ev_upd in (state_changes.get("event_updates") or {}).values():
-                                if isinstance(_ev_upd.get("onstage_characters"), list):
-                                    _ev_upd["onstage_characters"] = [
-                                        _orig if n == _player_nickname else n
-                                        for n in _ev_upd["onstage_characters"]
-                                    ]
-                        break
-
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
@@ -775,18 +758,11 @@ class GameService:
         priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
-    def _build_memory_summary(self, layer2_state: dict, characters: list[dict], player_nickname: str = "") -> str:
+    def _build_memory_summary(self, layer2_state: dict, characters: list[dict]) -> str:
         """규칙 기반 메모리 요약. AI 호출 없음."""
         parts: list[str] = []
 
         id_to_name = build_id_to_name(characters)
-        if player_nickname:
-            for c in characters:
-                if c.get("is_protagonist"):
-                    cid = c.get("character_id")
-                    if cid:
-                        id_to_name[cid] = player_nickname
-                    break
         char_states = layer2_state.get("char_states", {})
         rel_changes: list[str] = []
         for cid, state in char_states.items():
@@ -1147,7 +1123,7 @@ class GameService:
 
         memory_summary: Optional[str] = None
         if turn_count > 0:
-            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []), player_nickname)
+            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []))
             if summary.strip():
                 memory_summary = summary
 
@@ -1222,6 +1198,16 @@ class GameService:
         scene_data["dialogue"] = self._render_dialogue(
             scene_data.get("dialogue", ""), scene_data, _chars, _states,
         )
+
+        # 프론트 전달 텍스트에만 닉네임 적용 (프롬프트/로직은 원본 이름 유지)
+        if player_nickname:
+            for _c in _chars:
+                if _c.get("is_protagonist"):
+                    _orig = (_c.get("static") or {}).get("name", "")
+                    if _orig and _orig != player_nickname:
+                        scene_data["situation"] = scene_data["situation"].replace(_orig, player_nickname)
+                        scene_data["dialogue"] = scene_data["dialogue"].replace(_orig, player_nickname)
+                    break
 
         state_changes = scene_data.pop("state_changes", {})
 
