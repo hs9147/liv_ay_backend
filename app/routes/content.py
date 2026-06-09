@@ -480,6 +480,23 @@ async def publish_content(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# ── 작품등록 취소 ───────────────────────────
+
+@router.post("/{content_id}/unregister")
+async def unregister_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """등록된 콘텐츠를 저장(saved) 상태로 되돌림. 공개 중이면 먼저 unpublish 필요."""
+    svc = get_content_service()
+    try:
+        return svc.unregister_content(content_id, current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ── 언퍼블리시 ─────────────────────────────
 
 @router.post("/{content_id}/unpublish")
