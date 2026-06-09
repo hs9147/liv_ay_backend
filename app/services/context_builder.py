@@ -214,13 +214,19 @@ class ContextBuilder:
                 f"player는 {label}(으)로 플레이합니다.\n"
                 f"player의 선택지와 입력은 선택 캐릭터({player_ref})의 말 또는 행동입니다."
             )
-            dialogue_rule = "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다."
+            dialogue_rule = (
+                "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
+                "단, player의 이전 발화나 행동을 그대로 반복하지 마세요."
+            )
         else:
             player_identity = (
                 f"player는 항상 주인공({player_ref})이며 절대 다른 인물로 바뀌지 않습니다.\n"
                 f"player의 선택지와 입력은 주인공({player_ref})의 말 또는 행동입니다."
             )
-            dialogue_rule = f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다."
+            dialogue_rule = (
+                f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
+                f"player의 혼잣말이나 이전 발화의 반복은 dialogue에 포함하지 마세요."
+            )
 
         events_to_use = [
             e for e in events
