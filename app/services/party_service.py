@@ -22,7 +22,7 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.story_manager import StoryManager, STAGE_NAMES
+from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +33,12 @@ def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
     """규칙 기반 메모리 요약 (game_service._build_memory_summary와 동일 로직)."""
     parts: list[str] = []
 
+    id_to_name = build_id_to_name(characters)
     char_states = layer2_state.get("char_states", {})
     rel_changes: list[str] = []
-    for name, state in char_states.items():
-        for other_name, val in state.get("relationships", {}).items():
+    for cid, state in char_states.items():
+        name = id_to_name.get(cid, cid)
+        for other_id, val in state.get("relationships", {}).items():
             if isinstance(val, dict):
                 parts_rel = []
                 for key in ("호의", "악의", "신뢰", "두려움"):
@@ -44,6 +46,7 @@ def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
                     if v != 0:
                         parts_rel.append(f"{key}{v}")
                 if parts_rel:
+                    other_name = id_to_name.get(other_id, other_id)
                     rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
     if rel_changes:
         parts.append("관계변화: " + " / ".join(rel_changes[:5]))
