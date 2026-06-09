@@ -97,20 +97,6 @@ def _new_char_id() -> str:
     return f"char_{uuid.uuid4().hex[:8]}"
 
 
-def _resolve_initial_relations(relations: list[dict], characters: list[dict]) -> list[dict]:
-    """char_a/char_b(이름)를 character_id로 해소하여 저장한다.
-
-    init_char_states가 char_states(character_id 키)를 직접 시딩하므로,
-    저장 시점에 한 번 변환해두면 런타임 name_to_id 변환이 불필요해진다.
-    """
-    name_to_id = build_name_to_id(characters)
-    resolved = []
-    for r in relations:
-        d = dict(r)
-        d["char_a"] = name_to_id.get(d.get("char_a"), d.get("char_a"))
-        d["char_b"] = name_to_id.get(d.get("char_b"), d.get("char_b"))
-        resolved.append(d)
-    return resolved
 
 
 class ContentService:
@@ -280,9 +266,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
-            "initial_relations": _resolve_initial_relations(
-                [r.model_dump() for r in req.initial_relations], characters_with_ids
-            ),
+            "initial_relations": [r.model_dump() for r in req.initial_relations],
             "events": [e.model_dump() for e in req.events],
             "audio_settings": req.audio_settings,
             "eval_detail": None,
@@ -642,9 +626,7 @@ class ContentService:
                     ca_name, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
                 rel["char_a"], rel["char_b"] = ca_name, cb_name
 
-        initial_relations = _resolve_initial_relations(
-            extraction_result.get("initial_relations") or [], characters
-        )
+        initial_relations = extraction_result.get("initial_relations") or []
 
         priv_data = {
             "content_id": content_id,
@@ -759,7 +741,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background,
-            "initial_relations": _resolve_initial_relations(req.initial_relations, characters_with_ids),
+            "initial_relations": req.initial_relations,
             "events": req.events,
             "audio_settings": req.audio_settings,
             "eval_detail": priv_data.get("eval_detail"),
@@ -997,9 +979,7 @@ class ContentService:
             if roster is None:
                 existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
                 roster = existing.get("characters", [])
-            priv_updates["initial_relations"] = _resolve_initial_relations(
-                [r.model_dump() for r in req.initial_relations], roster
-            )
+            priv_updates["initial_relations"] = [r.model_dump() for r in req.initial_relations]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
         if req.audio_settings is not None:
@@ -1270,12 +1250,12 @@ class ContentService:
                     focc = {**focc, "character_changes": cc}
                     event["first_occurrence_condition"] = focc
 
-        # ── initial_relations (char_id 기반) — A → B 교체 및 중복 제거
+        # ── initial_relations (이름 기반) — A → B 교체 및 중복 제거
         updated_rels: list[dict] = []
         seen_pairs: set[tuple] = set()
         for rel in initial_relations:
-            a = char_b_id if rel.get("char_a") == char_a_id else rel.get("char_a")
-            b = char_b_id if rel.get("char_b") == char_a_id else rel.get("char_b")
+            a = name_b if rel.get("char_a") == name_a else rel.get("char_a")
+            b = name_b if rel.get("char_b") == name_a else rel.get("char_b")
             if a == b:
                 continue
             pair = (a, b)
