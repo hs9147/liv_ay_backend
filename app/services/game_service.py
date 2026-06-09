@@ -912,21 +912,19 @@ class GameService:
         from app.services.story_manager import STAGE_NAMES
 
         stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-        char_map = {c.get("character_id"): c for c in characters}
-        ids = [i for i in (target_ids if target_ids else list(char_states.keys())) if i]
-        if not ids:
+        char_map_by_id = {c.get("character_id", ""): c for c in characters}
+        target_cids = [cid for cid in (target_ids if target_ids else list(char_states.keys())) if cid]
+        if not target_cids:
             return
 
         chars_info = []
-        for cid in ids:
-            char = char_map.get(cid)
+        for cid in target_cids:
+            char = char_map_by_id.get(cid)
             if not char:
                 continue
-            static = char.get("static") or {}
             b = char.get("behavioral") or {}
             chars_info.append({
                 "character_id": cid,
-                "name": static.get("name", cid),
                 "background": b.get("background", ""),
                 "values": b.get("values", ""),
                 "desires": b.get("desires", ""),
@@ -948,9 +946,9 @@ class GameService:
             if not data:
                 return
             for cid, goals_data in data.items():
-                if not isinstance(goals_data, dict):
+                if not isinstance(goals_data, dict) or cid not in char_states:
                     continue
-                state = char_states.setdefault(cid, {})
+                state = char_states[cid]
                 state["goals"] = str(goals_data.get("goals", ""))[:100]
                 state["plans"] = str(goals_data.get("plans", ""))[:100]
         except Exception as e:
