@@ -204,6 +204,10 @@ class ContextBuilder:
         player_nickname: str = "",
     ) -> str:
         label = player_nickname or "주인공"
+        protagonist_id = next(
+            (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
+            "",
+        )
         if is_multiplayer:
             player_identity = (
                 f"유저는 {label}(으)로 플레이합니다.\n"
@@ -215,7 +219,8 @@ class ContextBuilder:
                 f"유저는 항상 주인공({label})이며 절대 다른 인물로 바뀌지 않습니다.\n"
                 f"유저의 선택지와 입력은 주인공의 말 또는 행동입니다."
             )
-            dialogue_rule = "dialogue는 주인공을 제외한 등장인물의 발화입니다."
+            excl = f"주인공({protagonist_id})" if protagonist_id else "주인공"
+            dialogue_rule = f"dialogue는 {excl}을 제외한 등장인물의 발화입니다."
 
         events_to_use = [
             e for e in events
