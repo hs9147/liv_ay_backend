@@ -458,6 +458,23 @@ class GameService:
             )
 
             state_changes = scene.pop("state_changes", {})
+
+            # AI가 player_nickname으로 생성한 onstage_characters를 원본 이름으로 역정규화
+            # compute_possible_events의 required/forbidden 체크는 원본 이름 기반이므로 일관성 유지
+            _player_nickname = session_data.get("player_nickname", "")
+            if _player_nickname:
+                for _c in priv_data.get("characters", []):
+                    if _c.get("is_protagonist"):
+                        _orig = (_c.get("static") or {}).get("name", "")
+                        if _orig and _orig != _player_nickname:
+                            for _ev_upd in (state_changes.get("event_updates") or {}).values():
+                                if isinstance(_ev_upd.get("onstage_characters"), list):
+                                    _ev_upd["onstage_characters"] = [
+                                        _orig if n == _player_nickname else n
+                                        for n in _ev_upd["onstage_characters"]
+                                    ]
+                        break
+
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
