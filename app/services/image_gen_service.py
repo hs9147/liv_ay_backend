@@ -103,6 +103,7 @@ class ImageGenService:
             positive, negative = await self._build_prompt(
                 content_id, ImageTarget.CHARACTER, character_id, style
             )
+            logger.debug("[prompt] character image: %s", positive)
             raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER, character_id, style)
