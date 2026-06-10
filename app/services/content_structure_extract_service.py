@@ -156,7 +156,6 @@ class ContentStructureExtractService:
         synopsis: str | None = None,
         max_characters: int = 3,
         max_events: int = 9,
-        is_adult: bool = False,
     ) -> dict:
         truncated = context[:5000]
         prompt = USER_PROMPT_TEMPLATE.format(
@@ -169,29 +168,7 @@ class ContentStructureExtractService:
 
         raw = await self._call_ai_simple(prompt)
         data = self._parse_json(raw)
-        result = self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
-
-        if is_adult:
-            result["is_appropriate"] = True
-        else:
-            result["is_appropriate"] = await self._check_suitability(truncated)
-
-        return result
-
-    async def _check_suitability(self, context: str) -> bool:
-        """컨텍스트에 성인 전용 내용이 포함되는지 검사. True=적합, False=부적합."""
-        system_prompt = "콘텐츠 적합성 판별기."
-        user_prompt = (
-            f"다음 텍스트에 성인 전용 내용(성적 묘사, 과도한 폭력, 성인물 주제)이 있으면 true, 없으면 false.\n"
-            f'JSON만 답변: {{"is_adult_content": true/false}}\n\n텍스트:\n{context[:3000]}'
-        )
-        try:
-            import json as _json
-            raw = await self._call_ai_simple(user_prompt)
-            data = self._parse_json(raw)
-            return not bool(data.get("is_adult_content", False))
-        except Exception:
-            return True
+        return self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
 
     async def _call_ai_simple(self, prompt: str) -> str:
         try:
