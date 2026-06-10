@@ -43,7 +43,7 @@ class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str) -> dict:
         """게임 장면 생성 — 반환: GameScene 구조의 dict"""
-        raw = await self._call_gemini(system_prompt, user_message)
+        raw = await self._call_gemini(system_prompt, user_message, max_output_tokens=4096)
         return self._parse_scene(raw)
 
     async def generate_hint(self, system_prompt: str, user_message: str) -> dict:
