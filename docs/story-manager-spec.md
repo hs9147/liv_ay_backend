@@ -194,14 +194,16 @@ transactions/{txId}
 
 ```python
 class CharacterRelationship(BaseModel):
-    char_a: str
-    char_b: str
-    favor: int = Field(default=50, ge=0, le=100)    # 호의
+    char_a: str = ""          # 주체 이름
+    char_b: str = ""          # 대상 이름 (순서 의미 있음)
+    affection: int = Field(default=0, ge=0, le=100) # 호의
     hostility: int = Field(default=0, ge=0, le=100) # 악의
+    trust: int = Field(default=0, ge=0, le=100)     # 신뢰
+    fear: int = Field(default=0, ge=0, le=100)      # 두려움
 ```
 
-> 호의와 악의는 **독립적** — 사랑-증오(love-hate) 관계 표현 가능  
-> 기본값: 호의 50 (중립), 악의 0  
+> 호의·악의·신뢰·두려움은 **각각 독립적** — 사랑-증오(love-hate) 관계 등 복합 감정 표현 가능  
+> 기본값: 모두 0  
 > 게임 시작 시 `init_char_states`가 이 값으로 초기 상태 설정
 
 ### 3.3 3-Layer 컨텍스트 구조
@@ -250,25 +252,41 @@ class GameScene:
 ### 3.5 Layer2State (세션 진행 상태)
 
 ```python
+# char_states 키는 항상 character_id (이름 아님). 콘텐츠 데이터(트리거·initial_relations 등)는
+# 캐릭터 이름 기반이므로 build_name_to_id()/build_id_to_name()으로 경계에서 변환한다.
 char_states = {
   "character_id": {
-    "purpose": str,
-    "values": str,
+    "is_protagonist": bool,
+    "goals": str,
+    "plans": str,
+    "name_revealed": bool,
+    "location": {"region": str, "place": str},
+    "appearance": {"outfit": str, "hair": str},
     "emotion": {"희": 0-100, "노": 0-100, "애": 0-100, "락": 0-100},
+    "mental": {"평온": 0-100, "이성": 0-100, "의지": 0-100},
+    "physical": {"체력": 0-100, "피로": 0-100, "부상": 0-100},
     "relationships": {
-      "다른캐릭터_id": {"호의": 0-100, "악의": 0-100}
+      "다른캐릭터_id": {"호의": 0-100, "악의": 0-100, "신뢰": 0-100, "두려움": 0-100}
     },
     "revealed_secrets": list[str]
   }
 }
 
+# 사건은 0~6단계(미발생~종료)로 진행되며, possible_event_ids는 트리거 조건 충족 시
+# 서버 사이드(compute_possible_events)에서 자동 계산된다.
 world_state = {
-  "current_time": str,
-  "current_place": str,
-  "event_progress": {"evt_id": int(0~progress_max)},
-  "event_flags":   {"evt_id": bool}   # True = 완료, 재발생 불가
+  "current_time": {"year": str, "date": str, "day_of_week": str, "time_period": str},
+  "current_site": {"region": str, "place": str},
+  "events": {
+    "evt_id": {"stage": float(0~6), "stage_summary": str, "similarity": float,
+               "onstage_characters": list[str]}
+  },
+  "active_event_ids": list[str],
+  "finished_event_ids": list[str],
+  "possible_event_ids": list[str],
 }
 
+# 연속 선택 보정은 party_states[uid].consecutive에 저장된다 (멀티 세션 대응)
 consecutive = {
   "last_type": "conservative" | "progressive" | None,
   "count": int,
