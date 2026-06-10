@@ -35,7 +35,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
 - 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
 - 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
-- 사건의 onstage_characters는 현재 무대 위에 있는 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
+- 사건의 onstage_characters는 현재 등장 중인 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
@@ -72,7 +72,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
-- dialogue는 situation, 이전 dialogue, player의 선택/행동 입력에 대한 무대 위 등장인물들의 반응입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- dialogue는 situation, 이전 dialogue, player의 선택에 대해 반응한 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
@@ -111,7 +111,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       }
     },
     "event_updates": {
-      "evt_002": {"activate": true, "onstage_characters": ["현재 무대 위 인물 이름"]}
+      "evt_002": {"activate": true, "onstage_characters": ["현재 등장 중인 인물 이름"]}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}

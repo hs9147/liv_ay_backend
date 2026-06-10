@@ -1201,22 +1201,14 @@ class GameService:
             "updated_at": _now(),
         })
 
-        # 프론트 응답에서만 character_id를 표시 이름으로 치환하고
-        # dialogue = 선택지 입력 내용 + dialogue로 합성 (Firestore에는 원문 그대로 저장됨)
+        # 프론트 응답에서만 character_id를 표시 이름으로 치환 (Firestore에는 원문 그대로 저장됨)
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
         scene_data["situation"] = self._apply_character_labels(
             scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname,
         )
-        player_action = self._apply_character_labels(
-            (choice_text or "").strip(), scene_data, _chars, _states, player_nickname,
-        )
-        dialogue = self._apply_character_labels(
+        scene_data["dialogue"] = self._apply_character_labels(
             scene_data.get("dialogue", ""), scene_data, _chars, _states, player_nickname,
-        )
-        scene_data["dialogue"] = (
-            f"{player_action}\n{dialogue}" if player_action and dialogue
-            else (player_action or dialogue)
         )
         scene_data["choices"] = [
             {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname)}
