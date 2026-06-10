@@ -59,6 +59,7 @@
 | `atmosphere` | `string` | 분위기 |
 | `speech_style` | `string` | 말투 |
 | `talent` | `string` | 재능/특기 |
+| `name_revealed` | `boolean` | 주인공에게 실명 공개 여부 (기본값 `true`) |
 | `secret` | `string` | 게임 중 드러날 수 있는 비밀 |
 | `hidden` | `string` | AI만 인지하는 내부 정보 |
 | `forbidden` | `string` | 절대 금지 행동/발언 |
@@ -72,13 +73,16 @@
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `background` | `string` | 배경/이력 |
+| `goals` | `string` | 목표 |
+| `plans` | `string` | 계획 |
+| `tasks` | `string` | 할일 |
 | `values` | `string` | 가치관 |
 | `restrictions` | `string` | 제한/금기 |
 | `desires` | `string` | 욕망 |
 | `abilities` | `string` | 능력/스킬 |
 | `trauma` | `string` | 트라우마 |
 
-> `goals` / `plans` / `tasks` 는 게임 세션 동적 데이터로 여기엔 포함되지 않습니다.
+> `goals` / `plans` 는 게임 진행 중 `char_states`에서 갱신되는 동적 값으로 별도 관리되며, 여기 `behavioral`의 값은 초기 설정값입니다.
 
 ---
 
@@ -110,7 +114,8 @@
 | `stage_range` | `string[]` | 사건의 서사 단계 범위 |
 | `scene_stages` | `{ [scene_id]: string[] }` | 씬별 서사 단계 |
 | `first_occurrence_condition` | `{ time, character_changes } \| null` | 1차 발생조건 |
-| `character_actions` | `{ [이름]: { background, values, ... } }` | 캐릭터별 행동정보 |
+| `onstage_characters` | `string[]` | 현재/초기 무대 위 등장 인물 |
+| `character_behavioral` | `{ [이름]: { background, values, ... } }` | 캐릭터별 행동정보 |
 | `triggers` | `object` | 발생조건 (아래 참조) |
 | `world_state` | `object` | 사건 시작 시점 세계 상태 |
 | `completion_effects` | `object` | 완료 효과 |

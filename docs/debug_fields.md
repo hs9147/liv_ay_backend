@@ -59,14 +59,14 @@ AI가 반환한 원본 상태 변화 (반영 전 raw 값)
       "relationship_delta": { "다른캐릭터_id": { "호의": 0, "악의": 0, "신뢰": 0, "두려움": 0 } },
       "location":           { "region": "string", "place": "string" },
       "appearance":         { "outfit": "string", "hair": "string" },
-      "goals":              ["string"],
-      "plans":              ["string"],
-      "tasks":              ["string"],
-      "reveal_secret":      "string"
+      "goals":              "string",
+      "plans":              "string",
+      "reveal_secret":      "string",
+      "reveal_name":        true
     }
   },
   "event_updates": {
-    "evt_002": { "activate": true }
+    "evt_002": { "activate": true, "onstage_characters": ["string"] }
   },
   "current_time": { "year": "", "date": "", "day_of_week": "", "time_period": "" },
   "current_site": { "region": "", "place": "" },
