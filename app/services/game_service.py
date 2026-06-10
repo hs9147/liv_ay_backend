@@ -1011,15 +1011,23 @@ class GameService:
                 entry["url"] = url
         return [entry]
 
-    _DIALOGUE_SPEAKER_RE = re.compile(r"^([A-Za-z0-9_]+):\s*", re.MULTILINE)
+    _CHAR_ID_RE = re.compile(r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)")
 
-    def _build_display_labels(self, scene_data: dict, characters: list[dict], char_states: dict) -> dict[str, str]:
+    def _build_display_labels(
+        self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
+    ) -> dict[str, str]:
         """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
         char_map = {c.get("character_id"): c for c in characters}
+        protagonist_id = next(
+            (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
+        )
         labels: dict[str, str] = {}
         for char_on_scene in scene_data.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
             if not cid or cid in labels:
+                continue
+            if player_nickname and cid == protagonist_id:
+                labels[cid] = player_nickname
                 continue
             temp_role = char_on_scene.get("temp_role")
             if temp_role:
@@ -1035,40 +1043,17 @@ class GameService:
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             name = static.get("name") if name_revealed else None
             labels[cid] = name or ("그녀" if static.get("gender") == "female" else "그")
+        if player_nickname and protagonist_id and protagonist_id not in labels:
+            labels[protagonist_id] = player_nickname
         return labels
 
-    def _render_situation(self, situation: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
-        """situation 텍스트에서 이름 미공개 캐릭터의 실명·호칭을 인칭대명사로 치환."""
-        if not situation:
-            return situation
-        char_map = {c.get("character_id"): c for c in characters}
-        result = situation
-        for char_on_scene in scene_data.get("characters_on_scene", []):
-            cid = char_on_scene.get("character_id", "")
-            if not cid or char_on_scene.get("temp_role"):
-                continue
-            char = char_map.get(cid)
-            if not char:
-                continue
-            static = char.get("static") or {}
-            state = char_states.get(cid, {})
-            name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-            if name_revealed:
-                continue
-            pronoun = "그녀" if static.get("gender") == "female" else "그"
-            real_name = static.get("name", "")
-            if real_name:
-                result = result.replace(real_name, pronoun)
-            for title in (static.get("titles") or []):
-                if title and title != pronoun:
-                    result = result.replace(title, pronoun)
-        return result
-
-    def _render_dialogue(self, dialogue: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
-        """dialogue의 'character_id: 대사' 화자 표기를 현재 상태에 맞는 표시 이름으로 치환."""
-        if not dialogue:
-            return dialogue
-        labels = self._build_display_labels(scene_data, characters, char_states)
+    def _apply_character_labels(
+        self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
+    ) -> str:
+        """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/대명사/role_hint/닉네임)으로 치환."""
+        if not text:
+            return text
+        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname)
         char_map = {c.get("character_id"): c for c in characters}
 
         def _replace(match: re.Match) -> str:
@@ -1082,13 +1067,9 @@ class GameService:
                     name_revealed = state.get("name_revealed", static.get("name_revealed", True))
                     name = static.get("name") if name_revealed else None
                     label = name or ("그녀" if static.get("gender") == "female" else "그")
-            if label:
-                return f"{label}: "
-            if cid.startswith("char_") or cid.startswith("temp_"):
-                return ""
-            return match.group(0)
+            return label or ""
 
-        return self._DIALOGUE_SPEAKER_RE.sub(_replace, dialogue)
+        return self._CHAR_ID_RE.sub(_replace, text)
 
     def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
         char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
@@ -1199,25 +1180,6 @@ class GameService:
                 except Exception as e:
                     logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
-        _chars = priv_data.get("characters", [])
-        _states = layer2_state.get("char_states", {})
-        scene_data["situation"] = self._render_situation(
-            scene_data.get("situation", ""), scene_data, _chars, _states,
-        )
-        scene_data["dialogue"] = self._render_dialogue(
-            scene_data.get("dialogue", ""), scene_data, _chars, _states,
-        )
-
-        # 프론트 전달 텍스트에만 닉네임 적용 (프롬프트/로직은 원본 이름 유지)
-        if player_nickname:
-            for _c in _chars:
-                if _c.get("is_protagonist"):
-                    _orig = (_c.get("static") or {}).get("name", "")
-                    if _orig and _orig != player_nickname:
-                        scene_data["situation"] = scene_data["situation"].replace(_orig, player_nickname)
-                        scene_data["dialogue"] = scene_data["dialogue"].replace(_orig, player_nickname)
-                    break
-
         state_changes = scene_data.pop("state_changes", {})
 
         if len(temp_cache) > 50:
@@ -1239,13 +1201,27 @@ class GameService:
             "updated_at": _now(),
         })
 
-        # 프론트 응답에서만 dialogue = 선택지 입력 내용 + dialogue로 합성 (Firestore에는 개별 저장)
-        player_action = (choice_text or "").strip()
-        dialogue = scene_data.get("dialogue", "")
+        # 프론트 응답에서만 character_id를 표시 이름으로 치환하고
+        # dialogue = 선택지 입력 내용 + dialogue로 합성 (Firestore에는 원문 그대로 저장됨)
+        _chars = priv_data.get("characters", [])
+        _states = layer2_state.get("char_states", {})
+        scene_data["situation"] = self._apply_character_labels(
+            scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname,
+        )
+        player_action = self._apply_character_labels(
+            (choice_text or "").strip(), scene_data, _chars, _states, player_nickname,
+        )
+        dialogue = self._apply_character_labels(
+            scene_data.get("dialogue", ""), scene_data, _chars, _states, player_nickname,
+        )
         scene_data["dialogue"] = (
             f"{player_action}\n{dialogue}" if player_action and dialogue
             else (player_action or dialogue)
         )
+        scene_data["choices"] = [
+            {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname)}
+            for c in scene_data.get("choices", [])
+        ]
 
         scene_data["state_changes"] = state_changes
         return scene_data
