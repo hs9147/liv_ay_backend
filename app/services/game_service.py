@@ -805,19 +805,6 @@ class GameService:
                 active_strs.append(f"{eid}({stage_name})")
             if active_strs:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
-        history = layer2_state.get("choices_history", [])
-        recent = history[-2:] if len(history) >= 2 else history
-        turn_lines: list[str] = []
-        for h in recent:
-            situation = str(h.get("situation", ""))[:40]
-            dialogue = str(h.get("dialogue", ""))[:80]
-            action = str(h.get("user_action", ""))[:30]
-            line = f"[{h.get('turn')}턴] {situation} → {action}"
-            if dialogue:
-                line += f"\n    dialog: {dialogue}"
-            turn_lines.append(line)
-        if turn_lines:
-            parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
         return "\n".join(parts)
 
