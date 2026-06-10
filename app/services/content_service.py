@@ -1411,8 +1411,6 @@ class ContentService:
             "eval_score": total,
             "updated_at": now,
         }
-        if total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
-            pub_updates["status"] = ContentStatus.REGISTERED.value
         if is_published:
             pub_updates["status"] = ContentStatus.PUBLISHED.value
             pub_updates["is_published"] = True
@@ -1438,7 +1436,7 @@ class ContentService:
         elif is_published:
             msg = "공개 등록되었습니다."
         elif total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
-            msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
+            msg = "작품등록 가능한 점수입니다. '작품 등록'을 눌러 등록할 수 있습니다."
         elif pub_data.get("is_appropriate") is False:
             msg = f"콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다."
         else:
