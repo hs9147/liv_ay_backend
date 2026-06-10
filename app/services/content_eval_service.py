@@ -11,7 +11,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 EVAL_PROMPT_TEMPLATE = """당신은 비주얼 노벨 게임 콘텐츠를 심사하는 전문 편집자입니다.
-아래 구조화된 콘텐츠 정보를 바탕으로 4개 항목을 각각 0~25점으로 채점하세요.
+아래 구조화된 콘텐츠 정보를 바탕으로 4개 항목을 각각 0~25점으로 채점하고, 적합성을 판별하세요.
 
 [등장인물]
 {characters_info}
@@ -28,8 +28,11 @@ EVAL_PROMPT_TEMPLATE = """당신은 비주얼 노벨 게임 콘텐츠를 심사�
 3. 캐릭터 매력(25점): 등장인물의 외모·성격·배경·인물관계가 입체적인가?
 4. 상호작용성(25점): 사건 구성이 유저의 선택과 개입 여지를 충분히 제공하는가?
 
+[적합성 판별]
+위 콘텐츠에 성인 전용 내용(성적 묘사, 과도한 폭력, 성인물 주제)이 포함되어 있으면 is_adult_content를 true로 표시하세요.
+
 반드시 아래 JSON 형식으로만 응답하세요:
-{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "reason": "<평가 이유 1~2줄>"}}"""
+{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<평가 이유 1~2줄>"}}"""
 
 
 class ContentEvalService:
@@ -47,6 +50,7 @@ class ContentEvalService:
             return {
                 "originality": 0, "immersion": 0,
                 "character_appeal": 0, "interactivity": 0,
+                "is_appropriate": True,
                 "total": 0, "reason": "평가 오류",
             }
 
@@ -129,8 +133,9 @@ class ContentEvalService:
             "immersion":        clamp(data.get("immersion")),
             "character_appeal": clamp(data.get("character_appeal")),
             "interactivity":    clamp(data.get("interactivity")),
+            "is_appropriate":   not bool(data.get("is_adult_content", False)),
             "reason":           str(data.get("reason", ""))[:200],
         }
 
     def _mock_response(self) -> str:
-        return '{"originality": 20, "immersion": 18, "character_appeal": 22, "interactivity": 19, "reason": "Mock 평가"}'
+        return '{"originality": 20, "immersion": 18, "character_appeal": 22, "interactivity": 19, "is_adult_content": false, "reason": "Mock 평가"}'

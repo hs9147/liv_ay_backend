@@ -518,8 +518,6 @@ class ContentService:
             for s in raw_scenes
         ]
 
-        is_appropriate = extraction_result.get("is_appropriate")
-
         pub_data = {
             "content_id": content_id,
             "author_uid": uid,
@@ -530,8 +528,6 @@ class ContentService:
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
-        if is_appropriate is not None:
-            pub_data["is_appropriate"] = is_appropriate
         # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
         # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
         # _resolve()로 정규화된 실명으로 통일한다. (active_chars/onstage_characters
@@ -1392,6 +1388,7 @@ class ContentService:
         now = _now()
         next_eval = now + timedelta(minutes=cooldown_minutes)
         total = scores["total"]
+        is_appropriate = True if pub_data.get("is_adult") else scores.get("is_appropriate", True)
 
         is_featured = total >= EVAL_MIN_FEATURED
         is_creator = tier in ("creator", "pro_creator", "pro_user")
@@ -1409,6 +1406,7 @@ class ContentService:
 
         pub_updates: dict = {
             "eval_score": total,
+            "is_appropriate": is_appropriate,
             "updated_at": now,
         }
         if is_published:
@@ -1435,9 +1433,9 @@ class ContentService:
             msg = "오늘의 기대작으로 등록되었습니다!"
         elif is_published:
             msg = "공개 등록되었습니다."
-        elif total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
+        elif total >= EVAL_MIN_PUBLISH and is_appropriate:
             msg = "작품등록 가능한 점수입니다. '작품 등록'을 눌러 등록할 수 있습니다."
-        elif pub_data.get("is_appropriate") is False:
+        elif not is_appropriate:
             msg = f"콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다."
         else:
             msg = f"점수 미달({total}점). 60점 이상 필요합니다."
