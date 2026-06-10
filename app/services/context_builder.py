@@ -27,11 +27,12 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 {player_identity}
 
 [장면 묘사 규칙]
-- situation은 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택의 한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
+- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
+- situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
+- situation은 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택의 대한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - dialogue는 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택에 대해 [씬 원문]에 따른 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
-- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
@@ -427,15 +428,17 @@ class ContextBuilder:
         if chars_to_show:
             active_char_names = {(c.get("static") or {}).get("name", "") for c in chars_to_show}
 
-        if memory_summary:
-            recent = history[-2:] if len(history) > 2 else history
-        else:
-            recent = history[-5:] if len(history) > 5 else history
+        last_situation = history[-1].get("situation", "") if history else ""
+        recent = history[-5:] if len(history) > 5 else history
 
         player_label = player_nickname or "주인공"
         history_text = ""
         for h in recent:
-            history_text += f"\n  [{h.get('turn')}턴] {h.get('situation', '')} → {player_label}: {h.get('user_action', '')}"
+            dialogue = h.get("dialogue", "")
+            history_text += f"\n  [{h.get('turn')}턴]"
+            if dialogue:
+                history_text += f" dialog: {dialogue}"
+            history_text += f" → {player_label}: {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -534,7 +537,8 @@ class ContextBuilder:
 [현재 상태]
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
-{memory_section}- 최근 이야기:{history_text if history_text else " (게임 시작)"}
+{memory_section}- 최근 상황: {last_situation if last_situation else "(게임 시작)"}
+- 최근 5턴:{history_text if history_text else " (게임 시작)"}
 {char_text}
 {event_text}
 """
