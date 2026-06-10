@@ -467,6 +467,7 @@ class GameService:
                 player_nickname=session_data.get("player_nickname", ""),
                 is_multiplayer=session_data.get("max_players", 1) > 1,
                 prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
+                prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
             )
 
             state_changes = scene.pop("state_changes", {})
@@ -477,6 +478,7 @@ class GameService:
                 estimated_change=selected_estimated_change,
                 estimated_risk=selected_estimated_risk,
                 actor_id=uid,
+                characters_on_scene=scene.get("characters_on_scene"),
             )
 
             if stage_advances:
@@ -1116,6 +1118,7 @@ class GameService:
         player_nickname: str = "",
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
+        prev_characters_on_scene: Optional[list[dict]] = None,
     ) -> tuple[dict, str, str]:
         """반환: (scene_data, raw_situation, raw_dialogue). raw_*는 character_id 기준 원문(choices_history 저장용)."""
         turn_count = layer2_state.get("turn_count", 0)
@@ -1163,6 +1166,7 @@ class GameService:
             game_language=game_language,
             player_nickname=player_nickname,
             is_multiplayer=is_multiplayer,
+            prev_characters_on_scene=prev_characters_on_scene,
         )
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)

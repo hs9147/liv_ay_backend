@@ -324,6 +324,7 @@ class StoryManager:
         world_state: dict,
         char_states: dict,
         name_to_id: dict | None = None,
+        active_chars: set[str] | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -331,17 +332,19 @@ class StoryManager:
                   required_characters, forbidden_characters
         미사용: event_results, character_locations, current_time (서버 사이드 미지원)
         정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
+
+        active_chars: 현재 장면(characters_on_scene) 기준 등장인물 이름 집합.
+        미전달 시 active_event_ids의 onstage_characters 합집합으로 폴백.
         """
         events_state = world_state.get("events", {})
-        active_ids = set(world_state.get("active_event_ids", []))
 
         event_map = {e.get("event_id", ""): e for e in events}
-        active_chars: set[str] = set()
-        for eid in active_ids:
-            ev = event_map.get(eid, {})
-            ev_state = events_state.get(eid, {})
-            onstage = ev_state.get("onstage_characters", [])
-            active_chars.update(onstage)
+        if active_chars is None:
+            active_ids = set(world_state.get("active_event_ids", []))
+            active_chars = set()
+            for eid in active_ids:
+                ev_state = events_state.get(eid, {})
+                active_chars.update(ev_state.get("onstage_characters", []))
 
         possible = []
         for event in events:
@@ -420,6 +423,7 @@ class StoryManager:
         estimated_change: int = 10,
         estimated_risk: int = 10,
         actor_id: str | None = None,
+        characters_on_scene: list[dict] | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -442,6 +446,8 @@ class StoryManager:
         stage_delta가 있는 경우 events 파라미터로 재계산됨.
 
         characters: AI 응답의 character_id 키를 char_states 이름 키로 변환하는 데 사용.
+        characters_on_scene: 이번 장면의 등장인물 목록(scene_data["characters_on_scene"]).
+        required/forbidden_characters 판정 및 사건 활성화 시 onstage_characters 초기값으로 사용.
         """
 
         logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
@@ -450,6 +456,12 @@ class StoryManager:
             state_changes = {}
 
         name_to_id = build_name_to_id(characters or [])
+        id_to_name = {cid: name for name, cid in name_to_id.items()}
+        scene_active_chars: set[str] = {
+            id_to_name[c.get("character_id", "")]
+            for c in (characters_on_scene or [])
+            if c.get("character_id", "") in id_to_name
+        }
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
@@ -545,24 +557,13 @@ class StoryManager:
             actor_id, possible_event_ids, active_event_ids
         )
 
-        # ── AI onstage update: 사건별 현재 무대 인물 갱신 ───────────
-        for event_id, updates in state_changes.get("event_updates", {}).items():
-            if "onstage_characters" not in updates:
-                continue
-            if event_id not in events_state:
-                events_state[event_id] = {
-                    "stage": 0.0,
-                    "stage_summary": "", "similarity": 0.0,
-                }
-            events_state[event_id]["onstage_characters"] = updates.get("onstage_characters")
-
         # ── AI activate: 가능한 사건 → 활성화 ──────────────────
         event_updates = state_changes.get("event_updates", {})
 
         for event_id, updates in event_updates.items():
             is_activate_requested = updates.get("activate")
             is_in_possible = event_id in possible_event_ids
-            
+
             # AI가 활성화를 요청했으나 실패하는 경우
             if is_activate_requested:
                 if not is_in_possible:
@@ -580,6 +581,8 @@ class StoryManager:
                 ev = events_state[event_id]
                 prev_stage = int(ev.get("stage", 0.0))
                 ev["stage"] = 1.0
+                if scene_active_chars:
+                    ev["onstage_characters"] = sorted(scene_active_chars)
                 possible_event_ids.remove(event_id)
                 if event_id not in active_event_ids:
                     active_event_ids.append(event_id)
@@ -670,7 +673,8 @@ class StoryManager:
         # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
         if events is not None and stage_advances:
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states, name_to_id=name_to_id
+                events, world_state, char_states, name_to_id=name_to_id,
+                active_chars=scene_active_chars or None,
             )
 
         if _actor_state is not None:
