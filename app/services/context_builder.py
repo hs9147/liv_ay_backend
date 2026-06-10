@@ -33,6 +33,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - dialogue는 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택에 대해 [씬 원문]에 따른 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
+- situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
@@ -71,7 +72,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
 - 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
 - 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
-- 사건의 onstage_characters는 현재 등장 중인 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -109,7 +109,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
       }
     },
     "event_updates": {
-      "evt_002": {"activate": true, "onstage_characters": ["현재 등장 중인 인물 이름"]}
+      "evt_002": {"activate": true}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
@@ -138,12 +138,14 @@ class ContextBuilder:
         player_nickname: str = "",
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
+        prev_characters_on_scene: list[dict] | None = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
-            characters, events or [], active_event_ids, scenes_meta
+            characters, events or [], active_event_ids, scenes_meta,
+            prev_characters_on_scene, player_character_ids,
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -171,7 +173,23 @@ class ContextBuilder:
         events: list[dict],
         active_event_ids: set,
         scenes_meta: list[dict] | None,
+        prev_characters_on_scene: list[dict] | None = None,
+        player_character_ids: list[str] | None = None,
     ) -> list[dict]:
+        if prev_characters_on_scene:
+            onstage_ids = {c.get("character_id", "") for c in prev_characters_on_scene}
+
+            if player_character_ids:
+                onstage_ids |= set(player_character_ids)
+            else:
+                protagonist = next((c for c in characters if c.get("is_protagonist")), None)
+                if protagonist:
+                    onstage_ids.add(protagonist["character_id"])
+
+            resolved = [c for c in characters if c.get("character_id", "") in onstage_ids]
+            if resolved:
+                return resolved
+
         if scenes_meta:
             canon_names: set[str] = {
                 name
@@ -304,8 +322,6 @@ class ContextBuilder:
             # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
             if behavioral.get("background"):
                 lines.append(f"- [행동] 배경: {behavioral['background']}")
-            if behavioral.get("goals"):
-                lines.append(f"- [행동] 목적: {behavioral['goals']}")
             if behavioral.get("values"):
                 lines.append(f"- [행동] 가치관: {behavioral['values']}")
             if behavioral.get("restrictions"):
@@ -338,13 +354,8 @@ class ContextBuilder:
             ev_lines = [f"\n{label}"]
             for e in events_to_use:
                 priority = e.get("priority", 1)
-                onstage_chars = e.get("onstage_characters", [])
                 allow_repeat = e.get("allow_repeat", False)
                 triggers = e.get("triggers", {})
-                if onstage_chars:
-                    onstage_str = f", 무대인물:{','.join(onstage_chars)}"
-                else:
-                    onstage_str = ""
                 repeat_str = " [반복가능]" if allow_repeat else ""
                 trigger_parts = []
                 for es in triggers.get("event_stages", []):
@@ -370,7 +381,7 @@ class ContextBuilder:
                     )
                 trigger_str = f" (발생조건: {', '.join(trigger_parts)})" if trigger_parts else ""
                 ev_lines.append(
-                    f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}{onstage_str}): "
+                    f"- [{e.get('event_id')}] {e.get('name')}{repeat_str} (우선도:{priority}): "
                     f"{e.get('description')}{trigger_str}"
                 )
             event_section = "\n".join(ev_lines)

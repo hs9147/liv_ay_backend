@@ -1,8 +1,8 @@
 # Liv-ay Backend — 프로젝트 현황 문서
 
-> 작성일: 2026-05-21  
-> 버전: v2.31  
-> 브랜치: `claude/v2.3-storage-architecture-oGP9S` → PR #27
+> 작성일: 2026-06-10  
+> 버전: v2.94  
+> 브랜치: `claude/dialog-choice-flow-check-on5n38`
 
 ---
 
@@ -541,7 +541,8 @@ tests/
 | v2.0 | 멀티플레이 Room/Party 시스템, SSE 스트림, 투표/채팅 |
 | v2.1 | GCS context 분리, RAG publish 연동, 14일 정산 룰 |
 | v2.3 | RAG 사건 ID 중심 재설계, context GCS 저장, 직접 계산 제거 |
-| **v2.31** | **구조화 EventTriggers, 서버사이드 possible_event_ids, AI 가중치 RAG, 관계 4축** |
+| v2.31 | 구조화 EventTriggers, 서버사이드 possible_event_ids, AI 가중치 RAG, 관계 4축 |
+| **v2.94** | **characters_on_scene 기반 [등장인물]/트리거 정합화, 목적 중복 제거, onstage_characters 1회성 스냅샷화** |
 
 ---
 
