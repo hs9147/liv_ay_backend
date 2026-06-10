@@ -194,6 +194,23 @@ class ContextBuilder:
             or (c.get("static", {}).get("name", "") in canon_names)
         ] or characters
 
+    def _map_names_to_ids(self, text: str, chars_to_show: list[dict]) -> str:
+        """텍스트 내 캐릭터 실명·호칭을 character_id로 치환 (프롬프트 입력 전처리: custom_text, scene_chunk)."""
+        if not text:
+            return text
+        label_to_id: dict[str, str] = {}
+        for char in chars_to_show:
+            cid = char.get("character_id", "")
+            if not cid:
+                continue
+            static = char.get("static") or {}
+            for label in [static.get("name", ""), *(static.get("titles") or [])]:
+                if label:
+                    label_to_id.setdefault(label, cid)
+        for label in sorted(label_to_id, key=len, reverse=True):
+            text = text.replace(label, label_to_id[label])
+        return text
+
     def _build_system(
         self,
         chars_to_show: list[dict],
@@ -367,21 +384,12 @@ class ContextBuilder:
 
         scene_section = ""
         if scene_chunks:
-            lines = ["\n[관련 씬 원문 (서사 참고)]"]
-            # 호칭→정규화 실명 매핑 (씬 텍스트 내 호칭 해석용)
-            alias_pairs = []
-            for char in chars_to_show:
-                static = char.get("static") or {}
-                cname = static.get("name", "")
-                for title in (static.get("titles") or []):
-                    if title != cname:
-                        alias_pairs.append(f"{title}→{cname}")
-            if alias_pairs:
-                lines.append(f"※ 호칭 매핑: {', '.join(alias_pairs)}")
+            lines = ["\n[관련 씬 원문 (서사 참고) — 등장인물은 character_id로 표기됨]"]
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
                 text = (c.get("text") or "")[:500]
+                text = self._map_names_to_ids(text, chars_to_show)
                 lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
             scene_section = "\n".join(lines)
 
@@ -536,9 +544,10 @@ class ContextBuilder:
 """
 
         if choice_text:
+            mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
             last_dialogue = history[-1].get("dialogue", "") if history else ""
             prev_dialogue_block = f"\n[이전 dialog]\n{last_dialogue}" if last_dialogue else ""
-            action = f"{prev_dialogue_block}\n[{player_label} 반응]\n{choice_text}"
+            action = f"{prev_dialogue_block}\n[{player_label} 반응]\n{mapped_choice_text}"
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
