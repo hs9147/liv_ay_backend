@@ -1228,6 +1228,14 @@ class GameService:
             "updated_at": _now(),
         })
 
+        # 프론트 응답에서만 dialogue = ai_understood + dialogue로 합성 (Firestore에는 개별 저장)
+        ai_understood = (scene_data.get("ai_understood") or "").strip()
+        dialogue = scene_data.get("dialogue", "")
+        scene_data["dialogue"] = (
+            f"{ai_understood}\n{dialogue}" if ai_understood and dialogue
+            else (ai_understood or dialogue)
+        )
+
         scene_data["state_changes"] = state_changes
         return scene_data
 
