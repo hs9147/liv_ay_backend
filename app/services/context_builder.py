@@ -178,21 +178,15 @@ class ContextBuilder:
     ) -> list[dict]:
         if prev_characters_on_scene:
             onstage_ids = {c.get("character_id", "") for c in prev_characters_on_scene}
-            resolved = [c for c in characters if c.get("character_id", "") in onstage_ids]
-            resolved_ids = onstage_ids
 
             if player_character_ids:
-                must_include_ids = set(player_character_ids)
+                onstage_ids |= set(player_character_ids)
             else:
                 protagonist = next((c for c in characters if c.get("is_protagonist")), None)
-                must_include_ids = {protagonist["character_id"]} if protagonist else set()
+                if protagonist:
+                    onstage_ids.add(protagonist["character_id"])
 
-            for c in characters:
-                cid = c.get("character_id", "")
-                if cid in must_include_ids and cid not in resolved_ids:
-                    resolved.append(c)
-                    resolved_ids.add(cid)
-
+            resolved = [c for c in characters if c.get("character_id", "") in onstage_ids]
             if resolved:
                 return resolved
 
