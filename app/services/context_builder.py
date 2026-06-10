@@ -39,6 +39,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
+- choices의 행동·대사 주체는 player({player_ref})로 한정하며, 다른 character_id의 행동·대사·반응을 포함하지 마세요.
 - choices 텍스트에서 등장인물을 지칭할 때도 character_id를 사용하세요.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
@@ -138,6 +139,7 @@ class ContextBuilder:
         game_language: str = "ko",
         player_nickname: str = "",
         is_multiplayer: bool = False,
+        player_character_ids: list[str] | None = None,
     ) -> tuple[str, str]:
         world_state = layer2_state.get("world_state", {})
         active_event_ids = set(world_state.get("active_event_ids", []))
@@ -154,6 +156,7 @@ class ContextBuilder:
             char_states=layer2_state.get("char_states", {}),
             is_multiplayer=is_multiplayer,
             player_nickname=player_nickname,
+            player_character_ids=player_character_ids,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -203,13 +206,18 @@ class ContextBuilder:
         char_states: dict | None = None,
         is_multiplayer: bool = False,
         player_nickname: str = "",
+        player_character_ids: list[str] | None = None,
     ) -> str:
         label = player_nickname or "주인공"
         protagonist_id = next(
             (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
             "",
         )
-        player_ref = protagonist_id or label  # id 우선, 없으면 label 폴백
+        if is_multiplayer and player_character_ids:
+            # 파티/멀티: 주인공이 아닌 각 player가 조작 중인 캐릭터로 한정
+            player_ref = ", ".join(player_character_ids)
+        else:
+            player_ref = protagonist_id or label  # id 우선, 없으면 label 폴백
         if is_multiplayer:
             player_identity = (
                 f"player는 {label}(으)로 플레이합니다.\n"
@@ -382,6 +390,7 @@ class ContextBuilder:
             SYSTEM_PROMPT
             .replace("{player_identity}", player_identity)
             .replace("{dialogue_rule}", dialogue_rule)
+            .replace("{player_ref}", player_ref)
         )
         return f"""{system_prompt}
 {rules_section}

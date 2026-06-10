@@ -747,6 +747,9 @@ class PartyService:
             if summary.strip():
                 memory_summary = summary
 
+        player_character_ids = [
+            ma.get("character_id") for ma in members_actions if ma.get("character_id")
+        ]
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -758,6 +761,8 @@ class PartyService:
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            is_multiplayer=True,
+            player_character_ids=player_character_ids,
         )
 
         scene_data = await ai_service.generate_scene(system_prompt, user_msg)
@@ -936,6 +941,8 @@ class PartyService:
             memory_summary=_build_memory_summary(layer2_state, priv_data.get("characters", [])),
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            is_multiplayer=True,
+            player_character_ids=[member.character_id] if member.character_id else None,
         )
 
         scene_data = await ai_service.generate_scene(system_prompt, user_msg)
