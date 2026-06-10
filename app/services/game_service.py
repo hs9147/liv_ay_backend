@@ -1042,7 +1042,10 @@ class GameService:
             state = char_states.get(cid, {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
             name = static.get("name") if name_revealed else None
-            labels[cid] = name or ("그녀" if static.get("gender") == "female" else "그")
+            titles = static.get("titles") or []
+            labels[cid] = name or (titles[0] if titles else None) or (
+                "그녀" if static.get("gender") == "female" else "그"
+            )
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
         return labels
@@ -1050,7 +1053,7 @@ class GameService:
     def _apply_character_labels(
         self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
     ) -> str:
-        """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/대명사/role_hint/닉네임)으로 치환."""
+        """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/호칭/대명사/role_hint/닉네임)으로 치환."""
         if not text:
             return text
         labels = self._build_display_labels(scene_data, characters, char_states, player_nickname)
@@ -1066,7 +1069,10 @@ class GameService:
                     state = char_states.get(cid, {})
                     name_revealed = state.get("name_revealed", static.get("name_revealed", True))
                     name = static.get("name") if name_revealed else None
-                    label = name or ("그녀" if static.get("gender") == "female" else "그")
+                    titles = static.get("titles") or []
+                    label = name or (titles[0] if titles else None) or (
+                        "그녀" if static.get("gender") == "female" else "그"
+                    )
             return label or ""
 
         return self._CHAR_ID_RE.sub(_replace, text)
