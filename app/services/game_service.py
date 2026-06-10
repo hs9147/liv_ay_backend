@@ -196,7 +196,7 @@ class GameService:
         }
         self._session_ref(session_id).set(session_doc)
 
-        first_scene = await self._generate_scene(
+        first_scene, _, _ = await self._generate_scene(
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -307,7 +307,7 @@ class GameService:
         })
 
         layer2_state = session_data.get("layer2_state", {})
-        first_scene = await self._generate_scene(
+        first_scene, _, _ = await self._generate_scene(
             session_id=req.session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -457,7 +457,7 @@ class GameService:
 
         try:
             temp_cache = layer2.get("temp_char_cache", {})
-            scene = await self._generate_scene(
+            scene, raw_situation, raw_dialogue = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
@@ -499,8 +499,8 @@ class GameService:
             history = layer2.get("choices_history", [])
             history.append({
                 "turn": turn,
-                "situation": scene.get("situation", ""),
-                "dialogue": scene.get("dialogue", ""),
+                "situation": raw_situation,
+                "dialogue": raw_dialogue,
                 "user_action": choice_text or "",
             })
 
@@ -1129,7 +1129,8 @@ class GameService:
         player_nickname: str = "",
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
-    ) -> dict:
+    ) -> tuple[dict, str, str]:
+        """반환: (scene_data, raw_situation, raw_dialogue). raw_*는 character_id 기준 원문(choices_history 저장용)."""
         turn_count = layer2_state.get("turn_count", 0)
 
         memory_summary: Optional[str] = None
@@ -1222,6 +1223,10 @@ class GameService:
             "updated_at": _now(),
         })
 
+        # choices_history 저장용 원문(character_id 기준) situation/dialogue
+        raw_situation = scene_data.get("situation", "")
+        raw_dialogue = scene_data.get("dialogue", "")
+
         # 프론트 응답에서만 character_id를 표시 이름으로 치환 (Firestore에는 원문 그대로 저장됨)
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
@@ -1240,7 +1245,7 @@ class GameService:
         ) or None
 
         scene_data["state_changes"] = state_changes
-        return scene_data
+        return scene_data, raw_situation, raw_dialogue
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
