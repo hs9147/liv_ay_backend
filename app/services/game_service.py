@@ -403,7 +403,7 @@ class GameService:
             current = session_data.get("current_scene", {})
             for c in current.get("choices", []):
                 if c.get("id") == _resolved.choice_id:
-                    choice_text = c.get("choice_text", "")
+                    choice_text = c.get("text", "")
                     selected_choice_type = c.get("choice_type")
                     selected_estimated_change = c.get("estimated_change") or (
                         0 if c.get("choice_type") == "move" else 10
