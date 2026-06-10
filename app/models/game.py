@@ -56,7 +56,6 @@ class GameScene(BaseModel):
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
     dialogue: str = ""
     choices: list[Choice] = Field(default_factory=list)
-    ai_understood: Optional[str] = None
     background_image_url: Optional[str] = None
     coin_spent: int = 0
     outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사

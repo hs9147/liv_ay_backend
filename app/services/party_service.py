@@ -207,7 +207,6 @@ class PartyService:
             "turn": turn,
             "situation": scene.get("situation", ""),
             "user_action": choice_text or "",
-            "ai_understood": scene.get("ai_understood", ""),
         })
         layer2_state["turn_count"] = turn
         layer2_state["choices_history"] = history[-20:]
@@ -1048,7 +1047,6 @@ class PartyService:
                 "turn": turn,
                 "situation": scene.get("situation", ""),
                 "user_action": choice_text,
-                "ai_understood": scene.get("ai_understood", ""),
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
             update_payload.update({

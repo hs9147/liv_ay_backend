@@ -487,7 +487,6 @@ class GameService:
                 "situation": scene.get("situation", ""),
                 "dialogue": scene.get("dialogue", ""),
                 "user_action": choice_text or "",
-                "ai_understood": scene.get("ai_understood", ""),
             })
 
             audio_settings = priv_data.get("audio_settings", {})
@@ -1240,12 +1239,12 @@ class GameService:
             "updated_at": _now(),
         })
 
-        # 프론트 응답에서만 dialogue = ai_understood + dialogue로 합성 (Firestore에는 개별 저장)
-        ai_understood = (scene_data.get("ai_understood") or "").strip()
+        # 프론트 응답에서만 dialogue = 선택지 입력 내용 + dialogue로 합성 (Firestore에는 개별 저장)
+        player_action = (choice_text or "").strip()
         dialogue = scene_data.get("dialogue", "")
         scene_data["dialogue"] = (
-            f"{ai_understood}\n{dialogue}" if ai_understood and dialogue
-            else (ai_understood or dialogue)
+            f"{player_action}\n{dialogue}" if player_action and dialogue
+            else (player_action or dialogue)
         )
 
         scene_data["state_changes"] = state_changes
