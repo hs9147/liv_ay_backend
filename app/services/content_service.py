@@ -546,7 +546,7 @@ class ContentService:
             "author_uid": uid,
             "title": title or "",
             "synopsis": synopsis or "",
-            "status": "draft",
+            "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
