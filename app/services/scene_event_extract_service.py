@@ -793,7 +793,6 @@ class SceneEventExtractService:
         accumulated_summary: str,
         scene_ids: list[str],
         event_id: str,
-        onstage_characters: set[str],
     ) -> tuple[dict, str]:
         """누적 요약 1500자↑ 시 중간 메타 추출 + 500자로 압축."""
         user = (

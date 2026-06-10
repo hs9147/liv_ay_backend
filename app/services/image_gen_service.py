@@ -734,6 +734,7 @@ class ImageGenService:
             image_base64 = data["images"][0]
             file_name = f"{uuid.uuid4()}.png"
             file_path = f"static/generated/{file_name}"
+            Path("static/generated").mkdir(parents=True, exist_ok=True)
             with open(file_path, "wb") as f:
                 f.write(base64.b64decode(image_base64))
             return f"{settings.base_path}/{file_path}"
@@ -852,6 +853,7 @@ class ImageGenService:
 
         file_name = f"{uuid.uuid4()}.png"
         file_path = f"static/generated/{file_name}"
+        Path("static/generated").mkdir(parents=True, exist_ok=True)
         with open(file_path, "wb") as f:
             f.write(img_bytes)
         return f"{settings.base_path}/{file_path}"

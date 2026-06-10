@@ -363,13 +363,12 @@ class ContentService:
         synopsis: str,
         context: str,
         extraction_result: dict,
-        content_id: Optional[str] = None,
+        content_id: str,
         context_url: Optional[str] = None,
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
-        - content_id 제공 시 해당 문서 업데이트 (프론트가 draft 선생성 후 전달)
-        - 미제공 시 기존 draft 재사용 또는 신규 생성
+        - content_id 문서 업데이트 (prepare_extraction에서 선생성된 draft)
         - contents_public / contents_private: batch로 원자적 저장
         - extraction_raw: AI 원본 캐릭터 별도 컬렉션
         - context: GCS 업로드 실패 시 RuntimeError 발생 (호출자에게 전달)
@@ -377,38 +376,18 @@ class ContentService:
         """
         now = _now()
 
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        if not pub_doc.exists:
+            raise ValueError(f"Content not found: {content_id}")
+        existing_pub_data = pub_doc.to_dict() or {}
+        if existing_pub_data.get("author_uid") != uid:
+            raise PermissionError("Not your content")
         existing_chars_by_name: dict[str, dict] = {}
-        existing_pub_data: dict = {}
-        if content_id:
-            pub_doc = self.db.collection("contents_public").document(content_id).get()
-            if not pub_doc.exists:
-                raise ValueError(f"Content not found: {content_id}")
-            existing_pub_data = pub_doc.to_dict() or {}
-            if existing_pub_data.get("author_uid") != uid:
-                raise PermissionError("Not your content")
-            priv = self.db.collection("contents_private").document(content_id).get()
-            for char in (priv.to_dict() or {}).get("characters", []):
-                name = (char.get("static") or {}).get("name")
-                if name:
-                    existing_chars_by_name[name] = char
-        else:
-            # 기존 draft 재사용 (Option A: 덮어쓰기)
-            existing_drafts = (
-                self.db.collection("contents_public")
-                .where("author_uid", "==", uid)
-                .where("status", "==", "draft")
-                .where("is_hidden", "==", False)
-                .limit(1)
-                .get()
-            )
-            content_id = existing_drafts[0].id if existing_drafts else _new_content_id()
-            if existing_drafts:
-                existing_pub_data = existing_drafts[0].to_dict() or {}
-                priv = self.db.collection("contents_private").document(content_id).get()
-                for char in (priv.to_dict() or {}).get("characters", []):
-                    name = (char.get("static") or {}).get("name")
-                    if name:
-                        existing_chars_by_name[name] = char
+        priv = self.db.collection("contents_private").document(content_id).get()
+        for char in (priv.to_dict() or {}).get("characters", []):
+            name = (char.get("static") or {}).get("name")
+            if name:
+                existing_chars_by_name[name] = char
 
         if not context_url:
             context_url = self._upload_context_to_storage(
@@ -546,7 +525,7 @@ class ContentService:
             "author_uid": uid,
             "title": title or "",
             "synopsis": synopsis or "",
-            "status": "draft",
+            "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
@@ -1432,8 +1411,6 @@ class ContentService:
             "eval_score": total,
             "updated_at": now,
         }
-        if total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
-            pub_updates["status"] = ContentStatus.REGISTERED.value
         if is_published:
             pub_updates["status"] = ContentStatus.PUBLISHED.value
             pub_updates["is_published"] = True
@@ -1459,7 +1436,7 @@ class ContentService:
         elif is_published:
             msg = "공개 등록되었습니다."
         elif total >= EVAL_MIN_PUBLISH and pub_data.get("is_appropriate") is not False:
-            msg = "작품등록(비공개) 상태로 전환되었습니다. 공개 게시할 수 있습니다."
+            msg = "작품등록 가능한 점수입니다. '작품 등록'을 눌러 등록할 수 있습니다."
         elif pub_data.get("is_appropriate") is False:
             msg = f"콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다."
         else:

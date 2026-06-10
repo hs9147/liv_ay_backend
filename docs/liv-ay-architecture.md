@@ -199,7 +199,7 @@ class ApiClient {
 ```json
 {
   "scene_id": "scene_042",
-  "session_id": "sess_abc",
+  "status": "ready",
   "situation": "이준혁이 당신을 날카롭게 응시하며 팔짱을 낀다.",
   "characters_on_scene": [
     {
@@ -225,28 +225,23 @@ class ApiClient {
       "image_url": "https://cdn.liv-ay.com/chars/char_002_nervous.webp"
     }
   ],
-  "dialogue": [
-    {
-      "character_id": "char_001",
-      "text": "어디서 왔다 하였느냐. 다시 한번 말해보아라."
-    }
-  ],
+  "dialogue": "이준혁: \"어디서 왔다 하였느냐. 다시 한번 말해보아라.\"",
   "choices": [
     { "id": 1, "text": "당당하게 눈을 마주치며 대답한다" },
     { "id": 2, "text": "시선을 피하며 작은 목소리로 답한다" },
     { "id": 3, "text": "직접 입력" }
   ],
-  "ai_understood": null,
   "background_image_url": "https://cdn.liv-ay.com/bg/bg_joseon_night.webp",
   "coin_spent": 0
 }
 ```
 
+> `dialogue`는 단일 문자열입니다 (캐릭터명 포함). `status`는 `ready` / `processing` / `error` 중 하나입니다.
+
 #### GameInput (유저 → 서버)
 ```json
 {
   "session_id": "sess_abc",
-  "content_id": "cnt_001",
   "choice_id": 3,
   "custom_text": "저는 한양에서 온 상인이옵니다."
 }
@@ -257,8 +252,7 @@ class ApiClient {
 {
   "content_id": "cnt_001",
   "character_id": "char_001",
-  "style": "anime",
-  "prompt_override": null
+  "style": "anime"
 }
 ```
 
@@ -267,7 +261,8 @@ class ApiClient {
 {
   "image_url": "https://cdn.liv-ay.com/generated/img_xyz.webp",
   "gem_spent": 1,
-  "gem_balance": 2
+  "gem_balance": 2,
+  "style": "anime"
 }
 ```
 

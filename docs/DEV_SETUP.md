@@ -68,8 +68,6 @@ firebase use YOUR_PROJECT_ID
 firebase deploy --only firestore:rules
 
 # Indexes 배포 (인덱스는 빌드에 수 분 소요)
-# firestore.indexes.json의 주석 제거 후 실행
-sed '/\/\//d' firestore.indexes.json > firestore.indexes.clean.json
 firebase deploy --only firestore:indexes
 ```
 
@@ -115,14 +113,19 @@ APP_ENV=development
 DEBUG=true
 ```
 
-> **Vertex AI**: 로컬에서는 `vertexai` 패키지 미설치 시 자동으로 Mock 응답을 반환합니다.
-> 실제 AI 테스트가 필요하면 아래를 추가로 실행하세요.
+> **Firebase / ADC**: `app/core/firebase.py`는 환경에 관계없이 항상 ADC(Application Default
+> Credentials)로 초기화합니다. `secrets/serviceAccountKey.json`(`FIREBASE_CREDENTIAL_PATH`)은
+> 현재 사용되지 않으므로, 로컬에서 서버를 띄우려면 아래 ADC 설정이 필수입니다.
 
 ```bash
-# ADC 설정 (Vertex AI 로컬 테스트용)
+# ADC 설정 (Firebase / Vertex AI 로컬 인증용 — 필수)
 gcloud auth application-default login
 gcloud auth application-default set-quota-project YOUR_PROJECT_ID
 ```
+
+> **Vertex AI**: `vertexai` 패키지는 `requirements.txt`에 포함되어 기본 설치되므로,
+> 위 ADC 설정을 마치면 Mock이 아닌 실제 Gemini 응답을 사용합니다.
+> ADC 미설정 등으로 호출이 실패하면 일부 서비스는 자동으로 Mock 응답을 반환합니다.
 
 ### 3-3. Cloud Storage 버킷 생성 (최초 1회)
 
@@ -153,7 +156,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ```
 INFO: Starting Liv-ay backend [development]
-INFO: Firebase initialized with service account key (dev)
+INFO: Firebase initialized with ADC (production)
 INFO: Uvicorn running on http://0.0.0.0:8000
 ```
 
@@ -321,10 +324,10 @@ gcloud firestore indexes composite list
 
 | 서비스 | Mock 조건 | Mock 동작 |
 |------|---------|---------|
-| Vertex AI (게임 장면) | `vertexai` 미설치 | 고정 Mock 장면 반환 |
-| Vertex AI (흥행 평가) | `vertexai` 미설치 | 79점 반환 (등록 가능) |
-| Replicate (이미지) | `REPLICATE_API_TOKEN` 미설정 | Placeholder 이미지 URL |
+| Vertex AI (게임 장면) | `vertexai` 미설치 또는 ADC 미인증 | 고정 Mock 장면 반환 |
+| Vertex AI (흥행 평가) | `vertexai` 미설치 또는 ADC 미인증 | 79점 반환 (등록 가능) |
+| Replicate (이미지) | `REPLICATE_API_TOKEN` 미설정 | 오류 반환 (보석 환불 처리, Placeholder 없음) |
 | App Store 영수증 | `APP_ENV=development` | 항상 통과 |
 | Google Play 영수증 | `APP_ENV=development` | 항상 통과 |
 
-> Vertex AI 실제 호출 테스트: `gcloud auth application-default login` 후 `vertexai` 패키지 설치 필요
+> Vertex AI 실제 호출 테스트: `gcloud auth application-default login` 필요 (`vertexai`는 기본 설치됨)

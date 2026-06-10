@@ -65,34 +65,47 @@ Firestore                          Vertex AI (Gemini)
 |--------|------|------|
 | POST | `/auth/register` | Firebase 가입 후 Firestore 프로필 생성 |
 | GET | `/auth/me` | 내 프로필 조회 |
-| POST | `/auth/phone-verify` | 전화번호 인증 + 50코인 지급 |
+| POST | `/auth/phone-verify` | 전화번호 인증 + 5보석 지급 (기기/번호 첫 계정만) |
 | POST | `/auth/daily-coin` | 매일 50코인 (24시간 1회) |
 | POST | `/auth/ad-watch` | 광고 시청 20코인 (하루 3회) |
 | POST | `/auth/gem-to-coin` | 보석→코인 교환 (1보석=50코인) |
 | PATCH | `/auth/nickname` | 닉네임 변경 (30일 1회) |
 | POST | `/auth/adult-verify` | 성인 인증 플래그 설정 |
+| POST | `/auth/nsfw-filter` | NSFW 표시 여부 설정 (성인 인증 필요) |
+| PATCH | `/auth/language` | UI/게임 언어 설정 |
 | POST | `/auth/fcm-token` | FCM 푸시 토큰 등록 |
 | POST | `/auth/withdraw` | 탈퇴 요청 (24시간 보류) |
 | DELETE | `/auth/withdraw` | 탈퇴 취소 |
+| GET | `/auth/creator-status` | 크리에이터 등급 현황 및 승급 진행도 |
+| POST | `/auth/claim-monthly-gem` | PRO 구독 월정액 60보석 수령 |
+| GET | `/auth/usage` | 오늘 AI 사용량 조회 (등급별 한도) |
 
 ### 3.2 콘텐츠 (`/content`)
 
 | 메서드 | 경로 | 설명 |
 |--------|------|------|
 | POST | `/content/extract-structure` | Context → 캐릭터/관계/사건 AI 추출 (429 rate limit) |
+| POST | `/content/extract-structure-stream` | 위와 동일 (SSE 스트리밍) |
+| GET | `/content/search/trending` | 트렌딩 검색어 |
+| GET | `/content/authors/trending` | 트렌딩 작가 목록 |
 | GET | `/content/list` | 콘텐츠 목록 (페이지네이션, 키워드 검색, 성인 필터) |
 | GET | `/content/me/list` | 내 콘텐츠 목록 (미공개 포함) |
 | POST | `/content/draft` | 콘텐츠 임시저장 (`status=draft`, 미완성 데이터 허용) |
+| GET | `/content/me/{content_id}` | 내 콘텐츠 상세 (편집용) |
 | GET | `/content/{content_id}` | 콘텐츠 상세 (게임 시작용) |
 | POST | `/content` | 콘텐츠 생성 + RAG 백그라운드 인덱싱 |
 | PATCH | `/content/{content_id}` | 콘텐츠 수정 (퍼블리시 전만) |
+| POST | `/content/{content_id}/duplicate` | 콘텐츠 복제 |
 | DELETE | `/content/{content_id}` | 콘텐츠 삭제 |
 | POST | `/content/{content_id}/evaluate` | 흥행 기대치 AI 평가 (60점+ 공개 가능) |
+| POST | `/content/{content_id}/register` | 비공개 등록 (status=registered) |
 | POST | `/content/{content_id}/publish` | 수동 퍼블리시 |
 | POST | `/content/{content_id}/unpublish` | 작품등록(비공개)으로 전환 |
 | POST | `/content/rate` | 별점 평가 (1~5점) |
+| POST | `/content/{content_id}/share` | 공유 기록 |
 | POST | `/content/{content_id}/report` | 신고 |
-| POST | `/content/{content_id}/generate-cover` | 표지 이미지 생성 (1보석) |
+| POST | `/content/{content_id}/characters/merge` | 캐릭터 병합 |
+| POST | `/content/generate/cover` | 표지 이미지 생성 (1보석) |
 
 ### 3.3 게임 (`/game`)
 
