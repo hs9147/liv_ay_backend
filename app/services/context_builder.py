@@ -144,7 +144,8 @@ class ContextBuilder:
         active_event_ids = set(world_state.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
-            characters, events or [], active_event_ids, scenes_meta, prev_characters_on_scene
+            characters, events or [], active_event_ids, scenes_meta,
+            prev_characters_on_scene, player_character_ids,
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -173,13 +174,25 @@ class ContextBuilder:
         active_event_ids: set,
         scenes_meta: list[dict] | None,
         prev_characters_on_scene: list[dict] | None = None,
+        player_character_ids: list[str] | None = None,
     ) -> list[dict]:
         if prev_characters_on_scene:
             onstage_ids = {c.get("character_id", "") for c in prev_characters_on_scene}
             resolved = [c for c in characters if c.get("character_id", "") in onstage_ids]
-            protagonist = next((c for c in characters if c.get("is_protagonist")), None)
-            if protagonist and protagonist not in resolved:
-                resolved.append(protagonist)
+            resolved_ids = onstage_ids
+
+            if player_character_ids:
+                must_include_ids = set(player_character_ids)
+            else:
+                protagonist = next((c for c in characters if c.get("is_protagonist")), None)
+                must_include_ids = {protagonist["character_id"]} if protagonist else set()
+
+            for c in characters:
+                cid = c.get("character_id", "")
+                if cid in must_include_ids and cid not in resolved_ids:
+                    resolved.append(c)
+                    resolved_ids.add(cid)
+
             if resolved:
                 return resolved
 
