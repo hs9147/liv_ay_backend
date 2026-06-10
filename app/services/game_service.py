@@ -350,10 +350,25 @@ class GameService:
         if req.choice_id is None and not req.custom_text:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
+            _, priv_data = self._load_content(content_id)
+            _chars = priv_data.get("characters", [])
+            _states = layer2.get("char_states", {})
+            _player_nickname = session_data.get("player_nickname", "")
             return {
                 **current_scene,
-                "situation": current_scene.get("situation") or "",
-                "dialogue": current_scene.get("dialogue") or "",
+                "situation": self._apply_character_labels(
+                    current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname,
+                ),
+                "dialogue": self._apply_character_labels(
+                    current_scene.get("dialogue") or "", current_scene, _chars, _states, _player_nickname,
+                ),
+                "choices": [
+                    {**c, "text": self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname)}
+                    for c in current_scene.get("choices", [])
+                ],
+                "outcome_description": self._apply_character_labels(
+                    current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname,
+                ) or None,
                 "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
