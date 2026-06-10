@@ -64,6 +64,12 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
 
+[장면 묘사 규칙]
+- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
+- situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
+- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
+- dialogue는 situation, [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택에 대해 반응한 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 [사건 단계 시스템]
 사건은 0~6 단계로 진행됩니다:
 0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
@@ -540,9 +546,7 @@ class ContextBuilder:
 
         if choice_text:
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            last_dialogue = history[-1].get("dialogue", "") if history else ""
-            prev_dialogue_block = f"\n[이전 dialog]\n{last_dialogue}" if last_dialogue else ""
-            action = f"{prev_dialogue_block}\n[{player_label} 반응]\n{mapped_choice_text}"
+            action = f"\n[{player_label} 반응]\n{mapped_choice_text}"
         else:
             action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
 
