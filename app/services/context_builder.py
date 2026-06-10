@@ -68,6 +68,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
 
 [장면 묘사 규칙]
+- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
 - situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - dialogue는 situation, 이전 dialogue, player의 선택/행동 입력에 대한 무대 위 등장인물들의 반응입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
