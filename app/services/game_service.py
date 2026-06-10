@@ -1024,7 +1024,9 @@ class GameService:
                 continue
             temp_role = char_on_scene.get("temp_role")
             if temp_role:
-                labels[cid] = temp_role.get("role_hint", cid)
+                labels[cid] = temp_role.get("role_hint") or (
+                    "그녀" if temp_role.get("gender") == "female" else "그"
+                )
                 continue
             char = char_map.get(cid)
             if not char:
@@ -1032,10 +1034,8 @@ class GameService:
             static = char.get("static") or {}
             state = char_states.get(cid, {})
             name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-            if name_revealed:
-                labels[cid] = static.get("name", "") or cid
-            else:
-                labels[cid] = "그녀" if static.get("gender") == "female" else "그"
+            name = static.get("name") if name_revealed else None
+            labels[cid] = name or ("그녀" if static.get("gender") == "female" else "그")
         return labels
 
     def _render_situation(self, situation: str, scene_data: dict, characters: list[dict], char_states: dict) -> str:
@@ -1070,12 +1070,24 @@ class GameService:
         if not dialogue:
             return dialogue
         labels = self._build_display_labels(scene_data, characters, char_states)
-        if not labels:
-            return dialogue
+        char_map = {c.get("character_id"): c for c in characters}
 
         def _replace(match: re.Match) -> str:
-            label = labels.get(match.group(1))
-            return f"{label}: " if label else match.group(0)
+            cid = match.group(1)
+            label = labels.get(cid)
+            if not label:
+                char = char_map.get(cid)
+                if char:
+                    static = char.get("static") or {}
+                    state = char_states.get(cid, {})
+                    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
+                    name = static.get("name") if name_revealed else None
+                    label = name or ("그녀" if static.get("gender") == "female" else "그")
+            if label:
+                return f"{label}: "
+            if cid.startswith("char_") or cid.startswith("temp_"):
+                return ""
+            return match.group(0)
 
         return self._DIALOGUE_SPEAKER_RE.sub(_replace, dialogue)
 

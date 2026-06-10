@@ -38,6 +38,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 사건의 onstage_characters는 현재 무대 위에 있는 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
 [선택지 규칙]
+- choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
