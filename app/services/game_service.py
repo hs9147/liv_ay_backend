@@ -813,8 +813,12 @@ class GameService:
         turn_lines: list[str] = []
         for h in recent:
             situation = str(h.get("situation", ""))[:40]
+            dialogue = str(h.get("dialogue", ""))[:80]
             action = str(h.get("user_action", ""))[:30]
-            turn_lines.append(f"[{h.get('turn')}턴] {situation} → {action}")
+            line = f"[{h.get('turn')}턴] {situation} → {action}"
+            if dialogue:
+                line += f"\n    dialog: {dialogue}"
+            turn_lines.append(line)
         if turn_lines:
             parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
