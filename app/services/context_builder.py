@@ -26,16 +26,11 @@ STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "�
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
 {player_identity}
 
-[원작 해석]
-원작 콘텐츠는 확정된 시계열이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합입니다.
-실제 스토리는 기본설정·등장인물·사건들이 유기적으로 연계하여 유동적으로 생성됩니다.
-
-[사건 단계 시스템]
-사건은 0~6 단계로 진행됩니다:
-0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
-- 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
-- 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
-- 사건의 onstage_characters는 현재 등장 중인 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
+[장면 묘사 규칙]
+- situation는 상황과 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하며, 대화문은 포함하지 말고 500자 이내로 간결히 작성합니다.
+- dialogue는 situation, 이전 dialogue, player의 선택에 대해 씬 원문에 비추어 예상되는 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
+- character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
@@ -69,12 +64,12 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 스토리 전체에서 반드시 유지
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
 
-[장면 묘사 규칙]
-- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
-- situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
-- dialogue는 situation, 이전 dialogue, player의 선택에 대해 반응한 등장인물의 행동이나 발화입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
-- character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
+[사건 단계 시스템]
+사건은 0~6 단계로 진행됩니다:
+0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
+- 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
+- 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
+- 사건의 onstage_characters는 현재 등장 중인 주요 인물 목록입니다. 사건 단계가 바뀌거나 등장/퇴장이 있으면 event_updates에 onstage_characters를 반환하세요.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -384,11 +379,11 @@ class ContextBuilder:
 
         scene_section = ""
         if scene_chunks:
-            lines = ["\n[관련 씬 원문 (서사 참고) — 등장인물은 character_id로 표기됨]"]
+            lines = ["\n[씬 원문 — 등장인물은 character_id로 표기됨]"]
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
-                text = (c.get("text") or "")[:500]
+                text = (c.get("text") or "")[:1200]
                 text = self._map_names_to_ids(text, chars_to_show)
                 lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
             scene_section = "\n".join(lines)
