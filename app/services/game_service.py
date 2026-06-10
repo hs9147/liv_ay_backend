@@ -1214,6 +1214,9 @@ class GameService:
             {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname)}
             for c in scene_data.get("choices", [])
         ]
+        scene_data["outcome_description"] = self._apply_character_labels(
+            scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname,
+        ) or None
 
         scene_data["state_changes"] = state_changes
         return scene_data
