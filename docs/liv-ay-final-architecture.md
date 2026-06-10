@@ -106,7 +106,7 @@ contents_public/{contentId}             ← Flutter 직접 구독
 
 contents_private/{contentId}            ← 완전 차단 (백엔드만)
   ├── context: string                    AI Layer1 프롬프트
-  ├── characters: array                  external + internal 전체
+  ├── characters: array                  static + behavioral + dynamic 전체
   ├── background: map
   ├── eval_detail: map                   상세 점수 (originality 등)
   ├── revenue_rate: number               5 | 10 | 20 | 30
@@ -124,13 +124,12 @@ gameSessions/{uid}_{contentId}          ← Flutter Stream 구독 (본인만)
   │   ├── characters_on_scene: array
   │   ├── dialogue: string
   │   ├── choices: array
-  │   ├── ai_understood: string | null
   │   └── background_image_url: string | null
   ├── layer2_state
-  │   ├── location: string
   │   ├── turn_count: number
   │   ├── rating_popup_count: number     0~3 (서버 관리)
-  │   ├── unlocked_characters: array
+  │   ├── char_states: map               캐릭터별 감정/관계/위치 상태
+  │   ├── world_state: map                현재 시간/장소/사건 진행도
   │   ├── choices_history: array         최근 20턴
   │   └── session_started_at: timestamp
   └── updated_at: timestamp
@@ -183,7 +182,8 @@ Content-Type: application/json
 #### POST /auth/register
 ```json
 Request:  { "nickname": "string", "device_id": "string | unknown_device" }
-Response: { "message": "string", "uid": "string" }
+Response: { "uid": "string", "nickname": "string", "coin": 0, "gem": 0 }
+// 멱등 — 이미 가입된 경우 기존 프로필 그대로 반환
 ```
 
 #### GET /auth/me
@@ -201,16 +201,13 @@ Response: {
 
 #### POST /auth/phone-verify
 ```json
-Request:  { "phone_number": "+821012345678" }
-// E.164 또는 국내형 둘 다 허용 — 백엔드에서 자동 정규화
+// 클라이언트가 Firebase Phone Auth로 인증/연결 후 토큰을 갱신하고 호출 (별도 바디 불필요)
 
 Response 200: {
-  "message": "string",
-  "reward_granted": true,    // true면 50코인 지급됨
-  "coin_balance": 200        // 현재 잔액 (프론트 동기화용)
+  "reward_granted": true,    // true면 5보석 지급됨 (기기/번호당 첫 계정만)
+  "gem_balance": 5           // 현재 잔액 (프론트 동기화용)
 }
-Error 409: { "detail": "인증할 수 없는 번호입니다. 다른 번호를 사용해 주세요." }
-// 이유 불문 동일 메시지 (어뷰징 정보 미노출)
+Error 409: { "detail": "이미 사용 중인 전화번호입니다." }
 ```
 
 #### POST /auth/daily-coin
@@ -221,13 +218,15 @@ Error 429: 이미 수령
 
 #### POST /auth/ad-watch
 ```json
-Response: { "message": "string", "coin_balance": 170 }
-Error 429: 하루 5회 초과
+Response: { "message": "string", "coin_balance": 120 }
+// 광고 시청 1회당 20코인, 하루 3회 한도
+Error 429: 하루 3회 초과
 ```
 
 #### POST /auth/gem-to-coin?gem_amount=2
 ```json
-Response: { "message": "string", "coin_balance": 250 }
+Response: { "coin_balance": 250, "gem_balance": 1 }
+// 1보석 = 50코인
 Error 400: 보석 부족
 ```
 
@@ -282,8 +281,10 @@ Response: {
   "context": "string",          // AI 프롬프트 포함 (API 경유만 제공)
   "characters": [{
     "character_id": "string",
-    "external": { "name": "string", "gender": "string", "age": 28 },
-    "internal": { "appearance": "string", "mood": "string", ... },
+    "static": { "name": "string", "gender": "string", "age": 28, ... },
+    "behavioral": { "background": "string", "goals": "string", ... },
+    "dynamic": { ... },
+    "relationships": { ... },
     "is_protagonist": false
   }],
   "background": { "era": "string", "time_of_day": "string", ... },
@@ -300,11 +301,11 @@ Request: {
   "title": "string (1~100자)",
   "synopsis": "string (10~500자)",
   "context": "string (50자 이상)",
-  "characters": [{ "external": {...}, "internal": {...} }],
+  "characters": [{ "static": {...}, "behavioral": {...} }],
   "background": { "era": "string", "time_of_day": "string", "special": "string", "description": "string" },
   "is_adult": false
 }
-Response 201: { "content_id": "string", "message": "string" }
+Response 201: { "content_id": "string", "status": "saved", "message": "string" }
 ```
 
 #### POST /content/{content_id}/evaluate
@@ -317,7 +318,7 @@ Response: {
   "interactivity": 21,
   "is_published": true,
   "is_featured": false,
-  "next_eval_allowed_at": "ISO8601",
+  "next_evaluation_at": "ISO8601",
   "message": "string"
 }
 Error 429: 1시간 미경과
@@ -336,7 +337,7 @@ Error 409: 이미 평가함
 
 #### POST /game/start
 ```json
-Request: { "content_id": "string", "slot": 1, "force_new": false }
+Request: { "content_id": "string", "slot": 1, "is_my_content": false }
 Response: {
   "session_id": "string",
   "slot": 1,
@@ -344,16 +345,15 @@ Response: {
   "first_scene": { ...GameScene }
 }
 Error 409: 슬롯 3개 꽉 참
-// Flutter: DELETE /game/sessions/{content_id} 후 재요청
+// Flutter: DELETE /game/sessions/{session_id} 후 재요청
 ```
 
 #### POST /game/next  ⭐ 핵심
 ```json
 Request: {
   "session_id": "string",
-  "content_id": "string",
-  "choice_id": 1,              // 선택지 ID (1~N)
-  "custom_text": "string"      // choice_id=custom일 때만 — 10코인 차감
+  "choice_id": 1,              // 선택지 ID (1~N) — 2코인 차감
+  "custom_text": "string"      // 직접 입력 시 — 10코인 차감 (200자 이하)
 }
 
 Response: {
@@ -376,13 +376,12 @@ Response: {
   "choices": [
     { "id": 1, "text": "string", "is_custom": false },
     { "id": 2, "text": "string", "is_custom": false },
-    { "id": 3, "text": "직접 입력", "is_custom": true }
+    { "id": 3, "text": "string", "is_custom": false }
   ],
-  "ai_understood": "string | null",
   "background_image_url": "string | null",
 
   // 서버 통제 필드 ← Flutter는 이 값으로만 동작
-  "coin_spent": 10,             // 이번 요청에서 차감된 코인 (0 or 10)
+  "coin_spent": 2,               // 이번 요청에서 차감된 코인 (0: 재조회 / 2: 일반 선택 / 10: 직접 입력)
   "coin_balance": 140,          // 차감 후 현재 잔액 → 프론트 잔액 덮어씌우기
   "should_show_rating": false,  // true면 즉시 평가 팝업 표시
   "turn_count": 6               // 현재 턴 수 (서버 기준)
@@ -406,16 +405,9 @@ Response: {
 }
 ```
 
-#### DELETE /game/sessions/{content_id}
+#### DELETE /game/sessions/{session_id}
 ```json
 Response: { "message": "string" }
-```
-
-#### POST /game/chat/{character_id}
-```json
-Request:  { "content_id": "string", "message": "string (200자 이하)" }
-Response: { "character_id": "string", "reply": "string", "character_mood": "string" }
-Error 403: 해금되지 않은 캐릭터
 ```
 
 ---
@@ -426,29 +418,26 @@ Error 403: 해금되지 않은 캐릭터
 ```json
 Response: {
   "styles": [
-    { "id": "anime", "label": "애니메이션", "preview_url": "string | null" },
-    { "id": "watercolor", "label": "수채화", "preview_url": "string | null" },
-    { "id": "sketch", "label": "스케치", "preview_url": "string | null" },
-    { "id": "realistic", "label": "실사", "preview_url": "string | null" }
+    { "id": "anime", "label": "애니", "model": "string", "preview_url": "string | null" },
+    { "id": "webtoon", "label": "웹툰", "model": "string", "preview_url": "string | null" },
+    { "id": "semi_realistic", "label": "세미리얼", "model": "string", "preview_url": "string | null" },
+    { "id": "realistic", "label": "리얼", "model": "string", "preview_url": "string | null" }
   ]
 }
 ```
 
-#### POST /image/generate
+#### POST /image/generate/character
 ```json
 Request: {
   "content_id": "string",
-  "target": "character | background",
-  "character_id": "string",    // target=character 시 필수
-  "style": "anime",
-  "prompt_override": "string | null"
+  "character_id": "string",
+  "style": "anime"
 }
 Response: {
-  "image_url": "string",       // WebP CDN URL
-  "gem_spent": 1,              // 0이면 캐시 히트
+  "image_url": "string",       // WebP, 배경 투명, 세로형 (832×1216)
+  "gem_spent": 1,
   "gem_balance": 2,            // 차감 후 현재 보석 잔액
-  "style": "anime",
-  "is_cached": false
+  "style": "anime"
 }
 Error 402: 보석 부족 → 상점 팝업
 Error 429: 일일 20회 초과
