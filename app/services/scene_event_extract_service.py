@@ -478,7 +478,7 @@ class SceneEventExtractService:
         await _push({"type": "progress", "stage": "event_relationship"})
 
         # 💡 수정: 변수 스코프 버그 해결을 위해 relations를 이 단계에서 한 번에 전달받음
-        events, characters, scene_canonical_map, relations = await self._second_pass(
+        events, characters, scene_canonical_map, relations, scene_character_titles = await self._second_pass(
             events_raw, summarized, char_identity_map
         )
 
@@ -486,8 +486,8 @@ class SceneEventExtractService:
         events = sorted(events, key=lambda e: e.priority)[:max_events]
         characters = characters[:max_characters]
 
-        # 씬에 event_id / stage_labels / canonical_characters 부여
-        final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map)
+        # 씬에 event_id / stage_labels / canonical_characters / character_titles 부여
+        final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map, scene_character_titles)
 
         return {
             "scenes": [s.model_dump() for s in final_scenes],
@@ -804,7 +804,7 @@ class SceneEventExtractService:
         events_raw: list[dict],
         scenes: list[dict],
         char_identity_map: dict[str, str] | None = None,
-    ) -> tuple[list, list, dict, list[dict]]:
+    ) -> tuple[list, list, dict, list[dict], dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
             SceneExtractedEvent, SceneExtractedCharacter,
@@ -812,7 +812,7 @@ class SceneEventExtractService:
         )
 
         if not events_raw:
-            return [], [], {}
+            return [], [], {}, [], {}
 
         _BEHAVIORAL_KEYS = {"background", "values", "restrictions", "desires", "abilities", "trauma"}
         _SECRET_KEYS = {"secret", "hidden", "forbidden"}
@@ -823,6 +823,7 @@ class SceneEventExtractService:
         _identity = char_identity_map or {}
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
+        scene_titles_map: dict[str, dict[str, set[str]]] = {}
 
         for scene in scenes:
             sid = scene["scene_id"]
@@ -834,17 +835,21 @@ class SceneEventExtractService:
                         continue
                     canonical = _identity.get(ref, ref)
                     char_scenes.setdefault(canonical, []).append(scene)
+                    scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
                     for t in (char_obj.get("title") or []):
                         if t and t != canonical:
                             char_titles.setdefault(canonical, set()).add(t)
+                            scene_titles.add(t)
                     for a in (char_obj.get("alias") or []):
                         if a and a != canonical:
                             char_titles.setdefault(canonical, set()).add(a)
+                            scene_titles.add(a)
                     gn = char_obj.get("given_name")
                     fn = char_obj.get("full_name")
                     for alt in [gn, fn]:
                         if alt and alt != canonical:
                             char_titles.setdefault(canonical, set()).add(alt)
+                            scene_titles.add(alt)
                 logger.debug(
                     "[extract] scene=%s | chars=%s",
                     sid, [_get_char_ref(c) for c in char_objs],
@@ -863,6 +868,14 @@ class SceneEventExtractService:
         # 호칭 전용 항목 제거: char_titles에만 있고 char_scenes에 독립 등장하지 않는 것
         all_titles = {t for ts in char_titles.values() for t in ts} - set(char_scenes.keys())
         char_scenes = {n: v for n, v in char_scenes.items() if n not in all_titles}
+
+        # 씬별 호칭: 호칭 전용 항목 제거 후 정렬된 리스트로 변환
+        scene_character_titles: dict[str, dict[str, list[str]]] = {}
+        for sid, names in scene_titles_map.items():
+            for name, titles in names.items():
+                if name in all_titles or not titles:
+                    continue
+                scene_character_titles.setdefault(sid, {})[name] = sorted(titles)
 
         # 병합 결과 디버그
         logger.debug("[extract] merge result:")
@@ -1148,8 +1161,8 @@ class SceneEventExtractService:
                 "fear": _clamp_local(r.get("fear"))
             })
 
-        # ── 💡 반환값에 relations 추가
-        return events, characters, scene_canonical_map, relations
+        # ── 💡 반환값에 relations, scene_character_titles 추가
+        return events, characters, scene_canonical_map, relations, scene_character_titles
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 
@@ -1159,6 +1172,7 @@ class SceneEventExtractService:
         scene_event_map: dict[str, str],
         events: list,
         scene_canonical_map: dict[str, list[str]] | None = None,
+        scene_character_titles: dict[str, dict[str, list[str]]] | None = None,
     ) -> list:
         from app.models.content import SceneInfo
 
@@ -1192,7 +1206,7 @@ class SceneEventExtractService:
                 summary=s["summary"],
                 characters=s.get("characters") or [],
                 canonical_characters=(scene_canonical_map or {}).get(sid, []),
-                character_titles=s.get("character_titles") or {},
+                character_titles=(scene_character_titles or {}).get(sid) or s.get("character_titles") or {},
                 event_id=eid,
                 event_stage=event_stage,
                 event_stage_labels=stage_labels,

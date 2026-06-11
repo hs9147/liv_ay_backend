@@ -350,6 +350,11 @@ class ContextBuilder:
 
             char_descriptions.append("\n".join(lines))
 
+        scene_titles: dict[str, set[str]] = {}
+        for chunk in (scene_chunks or []):
+            for cname, ctitles in (chunk.get("character_titles") or {}).items():
+                scene_titles.setdefault(cname, set()).update(ctitles)
+
         roster_section = ""
         if all_characters:
             lines = ["\n[전체 캐릭터 목록 — character_id/이름/호칭]"]
@@ -357,7 +362,10 @@ class ContextBuilder:
                 cid = c.get("character_id", "")
                 static = c.get("static") or {}
                 name = static.get("name", "")
-                titles = [t for t in (static.get("titles") or []) if t and t != name]
+                if scene_titles.get(name):
+                    titles = sorted(scene_titles[name])
+                else:
+                    titles = [t for t in (static.get("titles") or []) if t and t != name]
                 title_str = ", ".join(titles) if titles else "없음"
                 lines.append(f"- {cid}: {name} (호칭: {title_str})")
             roster_section = "\n".join(lines)

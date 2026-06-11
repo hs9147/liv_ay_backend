@@ -14,7 +14,7 @@ class RagService:
 
     # ── scene_chunks (Firestore) ──────────────────────────────────────────
     # Collection: scene_chunks/{content_id}/scenes/{scene_id}
-    # Fields: scene_id, event_id, event_stage, offset, size
+    # Fields: scene_id, event_id, event_stage, offset, size, character_titles
 
     async def index_scene_chunks(self, content_id: str, scenes: list) -> None:
         """씬 메타데이터를 Firestore scene_chunks 서브컬렉션에 upsert."""
@@ -29,12 +29,14 @@ class RagService:
             estage = scene.event_stage if hasattr(scene, "event_stage") else scene.get("event_stage", 0.0)
             offset = scene.offset if hasattr(scene, "offset") else scene.get("offset", 0)
             size = scene.size if hasattr(scene, "size") else scene.get("size", 0)
+            char_titles = scene.character_titles if hasattr(scene, "character_titles") else scene.get("character_titles", {})
             batch.set(col.document(sid), {
                 "scene_id": sid,
                 "event_id": eid,
                 "event_stage": estage,
                 "offset": offset,
                 "size": size,
+                "character_titles": char_titles or {},
             })
             count += 1
             if count % 500 == 0:
@@ -84,5 +86,6 @@ class RagService:
                     "event_stage": c["event_stage"],
                     "offset": c["offset"],
                     "size": c["size"],
+                    "character_titles": c.get("character_titles") or {},
                 })
         return result
