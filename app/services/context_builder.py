@@ -576,11 +576,13 @@ class ContextBuilder:
 
         if choice_text:
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            action = f"\n[{player_label} 반응]\n{mapped_choice_text}"
+            action = f"\n[{player_label} 응답]\n{mapped_choice_text}"
+            instruction = f"\n\n[{player_label} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
         else:
-            action = "\n[게임 시작 - 첫 장면을 시작해주세요]"
+            action = ""
+            instruction = "\n\n첫 장면을 생성하세요."
 
-        return state_text + action + "\n\n위 상황에 이어 다음 장면을 JSON으로 생성하세요."
+        return state_text + action + instruction
 
     def build_hint_prompt(
         self,
