@@ -464,9 +464,10 @@ class ContextBuilder:
         history_text = ""
         for h in recent:
             dialogue = h.get("dialogue", "")
-            history_text += f"\n  [{h.get('turn')}턴] {player_label}: {h.get('user_action', '')}"
+            history_text += f"\n  [{h.get('turn')}턴]"
             if dialogue:
-                history_text += f" → dialog: {dialogue}"
+                history_text += f" dialog: {dialogue} →"
+            history_text += f" {player_label}: {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
