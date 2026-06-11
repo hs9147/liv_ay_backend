@@ -505,7 +505,11 @@ class GameService:
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
-            tts_configs = self._compute_tts_configs(priv_data, layer2, scene)
+            tts_configs = self._compute_tts_configs(
+                priv_data, layer2, scene, raw_dialogue,
+                player_nickname=session_data.get("player_nickname", ""),
+                game_language=session_data.get("game_language", "ko"),
+            )
 
             session_ref.update({
                 "layer2_state.turn_count": turn,
@@ -1081,25 +1085,56 @@ class GameService:
 
         return self._CHAR_ID_RE.sub(_replace, text)
 
-    def _compute_tts_configs(self, priv_data: dict, layer2: dict, scene: dict) -> list[dict]:
-        char_map = {c["character_id"]: c for c in priv_data.get("characters", [])}
+    def _compute_tts_configs(
+        self, priv_data: dict, layer2: dict, scene: dict, raw_dialogue: str,
+        player_nickname: str = "", game_language: str = "ko",
+    ) -> list[dict]:
+        characters = priv_data.get("characters", [])
+        char_map = {c["character_id"]: c for c in characters}
         char_states = layer2.get("char_states", {})
+
+        # raw_dialogue를 화자(character_id)별 대사로 분리
+        lines_by_char: dict[str, list[str]] = {}
+        last_cid: Optional[str] = None
+        for raw_line in raw_dialogue.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            m = self._CHAR_ID_RE.match(line)
+            if m and ":" in line:
+                last_cid = m.group(1)
+                lines_by_char.setdefault(last_cid, []).append(line.split(":", 1)[1].strip())
+            elif last_cid:
+                lines_by_char[last_cid].append(line)
+
         configs = []
         for char_on_scene in scene.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
+            char_lines = lines_by_char.get(cid)
+            if not char_lines:
+                continue
+            text = self._apply_character_labels(
+                "\n".join(char_lines), scene, characters, char_states, player_nickname,
+            )
+
             char = char_map.get(cid, {})
             static = char.get("static") if isinstance(char, dict) else getattr(char, "static", None)
-            voice = None
+            voice_profile = None
             if isinstance(static, dict):
-                voice = static.get("voice_profile")
+                voice_profile = static.get("voice_profile")
             elif static:
                 vp = getattr(static, "voice_profile", None)
                 if vp:
-                    voice = vp.model_dump() if hasattr(vp, "model_dump") else dict(vp)
+                    voice_profile = vp.model_dump() if hasattr(vp, "model_dump") else dict(vp)
+            voice_profile = voice_profile or {}
+
             configs.append({
                 "character_id": cid,
-                "text": scene.get("dialogue", ""),
-                "voice_profile": voice,
+                "text": text,
+                "tone": voice_profile.get("tone", "활발"),
+                "pitch": voice_profile.get("pitch", 0.0),
+                "speed": voice_profile.get("speed", 1.0),
+                "language": game_language,
                 "emotion": (char_on_scene.get("current_state") or {}).get("mood", "neutral"),
             })
         return configs
