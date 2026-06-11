@@ -462,17 +462,15 @@ class ContextBuilder:
         if chars_to_show:
             active_char_names = {(c.get("static") or {}).get("name", "") for c in chars_to_show}
 
-        last_situation = history[-1].get("situation", "") if history else ""
         recent = history[-5:] if len(history) > 5 else history
 
         player_label = player_nickname or "주인공"
         history_text = ""
         for h in recent:
             dialogue = h.get("dialogue", "")
-            history_text += f"\n  [{h.get('turn')}턴]"
+            history_text += f"\n  [{h.get('turn')}턴] {player_label}: {h.get('user_action', '')}"
             if dialogue:
-                history_text += f" dialog: {dialogue}"
-            history_text += f" → {player_label}: {h.get('user_action', '')}"
+                history_text += f" → dialog: {dialogue}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -571,8 +569,7 @@ class ContextBuilder:
 [현재 상태]
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
-{memory_section}- 최근 상황: {last_situation if last_situation else "(게임 시작)"}
-- 최근 5턴:{history_text if history_text else " (게임 시작)"}
+{memory_section}- 최근 5턴:{history_text if history_text else " (게임 시작)"}
 {char_text}
 {event_text}
 """

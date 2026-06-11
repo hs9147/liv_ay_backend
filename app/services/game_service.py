@@ -455,7 +455,7 @@ class GameService:
 
         try:
             temp_cache = layer2.get("temp_char_cache", {})
-            scene, raw_situation, raw_dialogue = await self._generate_scene(
+            scene, _, raw_dialogue = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
@@ -498,7 +498,6 @@ class GameService:
             history = layer2.get("choices_history", [])
             history.append({
                 "turn": turn,
-                "situation": raw_situation,
                 "dialogue": raw_dialogue,
                 "user_action": choice_text or "",
             })
@@ -867,7 +866,7 @@ class GameService:
 
         # 최근 5턴 히스토리 텍스트화
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[{h.get('turn')}턴] {str(h.get('user_action', ''))[:40]} → {str(h.get('dialogue', ''))[:60]}"
             for h in history[-5:]
         )
 

@@ -67,9 +67,8 @@ def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
     recent = history[-2:] if len(history) >= 2 else history
     turn_lines: list[str] = []
     for h in recent:
-        situation = str(h.get("situation", ""))[:40]
         action = str(h.get("user_action", ""))[:30]
-        turn_lines.append(f"[{h.get('turn')}턴] {situation} → {action}")
+        turn_lines.append(f"[{h.get('turn')}턴] → {action}")
     if turn_lines:
         parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
 
@@ -205,7 +204,7 @@ class PartyService:
         history = layer2_state.get("choices_history", [])
         history.append({
             "turn": turn,
-            "situation": scene.get("situation", ""),
+            "dialogue": scene.get("dialogue", ""),
             "user_action": choice_text or "",
         })
         layer2_state["turn_count"] = turn
@@ -1052,7 +1051,7 @@ class PartyService:
             )
             history.append({
                 "turn": turn,
-                "situation": scene.get("situation", ""),
+                "dialogue": scene.get("dialogue", ""),
                 "user_action": choice_text,
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
