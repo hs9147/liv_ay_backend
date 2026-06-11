@@ -524,9 +524,6 @@ class StoryManager:
                     rels[other_id] = current
                 state["relationships"] = rels
 
-            for key in ("goals", "plans"):
-                if changes.get(key):
-                    state[key] = changes[key]
             if changes.get("reveal_secret"):
                 secret = changes["reveal_secret"]
                 if secret not in state["revealed_secrets"]:

@@ -88,8 +88,6 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
         "relationship_delta": {
           "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
-        "goals": null,
-        "plans": null,
         "reveal_secret": null,
         "reveal_name": null
       }
@@ -244,7 +242,6 @@ class ContextBuilder:
         char_descriptions = []
         for char in chars_to_show:
             static = char.get("static") or {}
-            behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
 
             # 이름 공개 여부: char_states 동적 값 우선, 없으면 static 초기값
@@ -285,19 +282,6 @@ class ContextBuilder:
             if app_parts:
                 lines.append(f"- 외모: {' | '.join(app_parts)}")
 
-            # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
-            if behavioral.get("background"):
-                lines.append(f"- 배경: {behavioral['background']}")
-            if behavioral.get("values"):
-                lines.append(f"- 가치관: {behavioral['values']}")
-            if behavioral.get("restrictions"):
-                lines.append(f"- 제약: {behavioral['restrictions']}")
-            if behavioral.get("desires"):
-                lines.append(f"- 욕망: {behavioral['desires']}")
-            if behavioral.get("abilities"):
-                lines.append(f"- 능력: {behavioral['abilities']}")
-            if behavioral.get("trauma"):
-                lines.append(f"- 트라우마: {behavioral['trauma']}")
             if static.get("forbidden"):
                 lines.append(f"- 절대금지: {static['forbidden']}")
 
