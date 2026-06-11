@@ -260,7 +260,7 @@ class ContextBuilder:
             )
             dialogue_rule = (
                 "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
-                "단, player의 이전 발화나 행동을 그대로 반복하지 마세요."
+                "단, 이전 발화나 행동을 그대로 반복하지 마세요."
             )
         else:
             player_identity = (
@@ -269,7 +269,7 @@ class ContextBuilder:
             )
             dialogue_rule = (
                 f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
-                f"player의 혼잣말이나 이전 발화의 반복은 dialogue에 포함하지 마세요."
+                f"player의 혼잣말은 dialogue에 포함하지 말고, 이전 발화의 반복도 포함하지 마세요."
             )
 
         events_to_use = [
