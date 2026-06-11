@@ -433,6 +433,50 @@ class ContextBuilder:
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
+        char_states = layer2_state.get("char_states", {})
+        show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
+        char_text = ""
+        for cid, s in char_states.items():
+            if show_ids is not None and cid not in show_ids:
+                continue
+            emotion = s.get("emotion", {})
+            emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items()) if isinstance(emotion, dict) else str(emotion)
+            mental = s.get("mental", {})
+            physical = s.get("physical", {})
+            location = s.get("location", {})
+            appearance = s.get("appearance", {})
+            rels = s.get("relationships", {})
+
+            line = f"\n  {cid}: 감정=({emo_str})"
+            if mental:
+                line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
+            if physical:
+                line += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
+            loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
+            if loc_str:
+                line += f", 위치={loc_str}"
+            app_parts = []
+            if appearance.get("outfit"):
+                app_parts.append(f"의상:{appearance['outfit']}")
+            if appearance.get("hair"):
+                app_parts.append(f"헤어:{appearance['hair']}")
+            if app_parts:
+                line += f", 외관=({', '.join(app_parts)})"
+            if isinstance(rels, dict) and rels:
+                rel_str = ", ".join(
+                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                    if isinstance(v, dict) else f"{other_id}:{v:+d}"
+                    for other_id, v in rels.items()
+                )
+                line += f", 관계=({rel_str})"
+            if s.get("goals"):
+                line += f", 목표={s['goals']}"
+            if s.get("plans"):
+                line += f", 계획={s['plans']}"
+            char_text += line
+
+        char_section = f"\n[등장인물 현재 상태]{char_text}\n" if char_text else ""
+
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
@@ -440,7 +484,7 @@ class ContextBuilder:
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
 {memory_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
-"""
+{char_section}"""
 
         if choice_text:
             protagonist_id = next(
