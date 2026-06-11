@@ -310,12 +310,14 @@ class ContextBuilder:
             if static.get("hidden"):
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
 
-            # ── 호칭 목록 (AI가 관계 단계에 맞게 선택) ───────────────────────
+            char_text = self._map_names_to_ids("\n".join(lines), chars_to_show)
+
+            # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
             if titles:
-                lines.append(f"- [호칭 목록] {', '.join(titles)} (현재 관계·상황에 맞는 호칭을 선택해 사용)")
+                char_text += f"\n- [호칭 목록] {', '.join(titles)} (현재 관계·상황에 맞는 호칭을 선택해 사용)"
 
-            char_descriptions.append("\n".join(lines))
+            char_descriptions.append(char_text)
 
         scene_titles: dict[str, set[str]] = {}
         for chunk in (scene_chunks or []):
