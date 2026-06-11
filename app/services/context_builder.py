@@ -157,6 +157,7 @@ class ContextBuilder:
             is_multiplayer=is_multiplayer,
             player_nickname=player_nickname,
             player_character_ids=player_character_ids,
+            all_characters=characters,
         )
         user_msg = self._build_user_message(
             layer2_state, events or [], choice_text,
@@ -240,6 +241,7 @@ class ContextBuilder:
         is_multiplayer: bool = False,
         player_nickname: str = "",
         player_character_ids: list[str] | None = None,
+        all_characters: list[dict] | None = None,
     ) -> str:
         label = player_nickname or "주인공"
         protagonist_id = next(
@@ -348,6 +350,18 @@ class ContextBuilder:
 
             char_descriptions.append("\n".join(lines))
 
+        roster_section = ""
+        if all_characters:
+            lines = ["\n[전체 캐릭터 목록 — character_id/이름/호칭]"]
+            for c in all_characters:
+                cid = c.get("character_id", "")
+                static = c.get("static") or {}
+                name = static.get("name", "")
+                titles = [t for t in (static.get("titles") or []) if t and t != name]
+                title_str = ", ".join(titles) if titles else "없음"
+                lines.append(f"- {cid}: {name} (호칭: {title_str})")
+            roster_section = "\n".join(lines)
+
         event_section = ""
         if events_to_use:
             label = "[진행 중인 사건]"
@@ -417,6 +431,7 @@ class ContextBuilder:
 
 [등장인물]
 {''.join(char_descriptions)}
+{roster_section}
 {event_section}{scene_section}{adult_note}{lang_section}"""
 
     def _build_user_message(
