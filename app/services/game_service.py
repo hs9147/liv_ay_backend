@@ -834,12 +834,42 @@ class GameService:
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
             event_info = events_info.get(event_id, {})
             event_name = event_info.get("name", event_id)
-            ev_state = layer2.setdefault("world_state", {}).setdefault("events", {}).setdefault(event_id, {})
+            world_state = layer2.setdefault("world_state", {})
+            events_state = world_state.setdefault("events", {})
+            ev_state = events_state.setdefault(event_id, {})
 
-            (summary, similarity) = await self._generate_stage_summary(event_name, prev_stage, curr_stage, history_so_far)
+            active_ids = set(world_state.get("active_event_ids", []))
+            possible_events = [
+                {
+                    "event_id": pid,
+                    "name": (events_info.get(pid) or {}).get("name", pid),
+                    "description": (events_info.get(pid) or {}).get("description", ""),
+                }
+                for pid in world_state.get("possible_event_ids", [])
+                if pid not in active_ids
+            ]
+
+            (summary, similarity, activate_event_id) = await self._generate_stage_summary(
+                event_name, prev_stage, curr_stage, history_so_far, possible_events=possible_events,
+            )
             if summary:
                 ev_state["stage_summary"] = summary
                 ev_state["similarity"] = similarity
+
+            if activate_event_id and activate_event_id in {e["event_id"] for e in possible_events}:
+                new_ev_state = events_state.setdefault(activate_event_id, {})
+                new_ev_state["stage"] = 1.0
+                id_to_name = build_id_to_name(priv_data.get("characters", []))
+                onstage_names = sorted({id_to_name.get(cid, cid) for cid in scene_char_ids if cid})
+                if onstage_names:
+                    new_ev_state["onstage_characters"] = onstage_names
+                possible_ids = world_state.get("possible_event_ids", [])
+                if activate_event_id in possible_ids:
+                    possible_ids.remove(activate_event_id)
+                active_list = world_state.setdefault("active_event_ids", [])
+                if activate_event_id not in active_list:
+                    active_list.append(activate_event_id)
+                logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE (via stage-advance check)", activate_event_id)
 
             await self._update_char_goals(
                 char_states=layer2.get("char_states", {}),
@@ -858,8 +888,9 @@ class GameService:
         prev_stage: int,
         curr_stage: int,
         history: list[dict],
-    ) -> tuple[str, int]:  # 반환 타입을 Tuple로 정의하여 언패킹 호환성 확보
-        
+        possible_events: list[dict] | None = None,
+    ) -> tuple[str, int, str]:  # 반환 타입을 Tuple로 정의하여 언패킹 호환성 확보
+
         import json
         import re
         from app.services.story_manager import STAGE_NAMES
@@ -874,37 +905,52 @@ class GameService:
             for h in history[-5:]
         )
 
+        possible_section = ""
+        activate_field = ""
+        if possible_events:
+            ev_lines = "\n".join(
+                f"- {e['event_id']}: {e['name']} — {e.get('description', '')}"
+                for e in possible_events
+            )
+            possible_section = (
+                f"\n\n발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
+                f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id를, 없으면 null을 activate_event_id로 반환하세요."
+            )
+            activate_field = ', "activate_event_id": null'
+
         prompt = (
             f"비주얼 노벨 게임의 장면 요약자입니다.\n"
             f"사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.\n"
             f"최근 진행:\n{history_text or '(없음)'}\n\n"
             f"summary: 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
-            f"similarity: 원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요.\n"
-            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)", "similarity": 85}}'
+            f"similarity: 원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요."
+            f"{possible_section}\n\n"
+            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)", "similarity": 85{activate_field}}}'
         )
 
         try:
             raw = await self.ai_service.generate_summary(prompt)
-            
+
             # 정규표현식으로 JSON 블록 추출
             match = re.search(r'\{.*?\}', raw, re.DOTALL)
-            
+
             if match:
                 parsed_data = json.loads(match.group())
-                
+
                 summary = str(parsed_data.get("summary", ""))[:500]
                 similarity = max(0, min(100, parsed_data.get("similarity", 0)))
-                
+                activate_event_id = str(parsed_data.get("activate_event_id") or "")
+
                 # 호출부에서 바로 언패킹할 수 있도록 소괄호 튜플()로 반환합니다.
-                return (summary, similarity)
-                
+                return (summary, similarity, activate_event_id)
+
         except json.JSONDecodeError as e:
             logger.warning(f"Stage summary JSON parse failed for {event_name}: {e}\nRaw: {raw}")
         except Exception as e:
             logger.warning(f"Stage summary generation failed for {event_name}: {e}")
 
         # 실패 시 기본값 튜플 반환
-        return ("", 0.0)
+        return ("", 0.0, "")
 
     async def _update_char_goals(
         self,

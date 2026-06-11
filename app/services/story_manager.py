@@ -438,7 +438,6 @@ class StoryManager:
               ...
             }
           },
-          "event_updates": { "evt_001": { "stage_delta": 1 } },
           "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
           "current_place": "..."
         }
@@ -556,38 +555,6 @@ class StoryManager:
             "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
             actor_id, possible_event_ids, active_event_ids
         )
-
-        # ── AI activate: 가능한 사건 → 활성화 ──────────────────
-        event_updates = state_changes.get("event_updates", {})
-
-        for event_id, updates in event_updates.items():
-            is_activate_requested = updates.get("activate")
-            is_in_possible = event_id in possible_event_ids
-
-            # AI가 활성화를 요청했으나 실패하는 경우
-            if is_activate_requested:
-                if not is_in_possible:
-                    logger.warning(
-                        "  ⚠️ [ACTIVATE_FAILED] AI requested activation for '%s', but it is NOT in possible_event_ids!",
-                        event_id
-                    )
-
-            if is_activate_requested and is_in_possible:
-                if event_id not in events_state:
-                    events_state[event_id] = {
-                        "stage": 0.0,
-                        "stage_summary": "", "similarity": 0.0,
-                    }
-                ev = events_state[event_id]
-                prev_stage = int(ev.get("stage", 0.0))
-                ev["stage"] = 1.0
-                if scene_active_chars:
-                    ev["onstage_characters"] = sorted(scene_active_chars)
-                possible_event_ids.remove(event_id)
-                if event_id not in active_event_ids:
-                    active_event_ids.append(event_id)
-                    logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", event_id)
-                stage_advances.append((event_id, prev_stage, 1))
 
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
