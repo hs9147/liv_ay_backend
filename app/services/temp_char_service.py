@@ -12,6 +12,9 @@ from google.cloud.firestore import Client
 
 logger = logging.getLogger(__name__)
 
+_VALID_TEMP_GENDERS = {"male", "female", "unknown"}
+_VALID_TEMP_TYPES = {"A", "B", "C"}
+
 
 class TempCharService:
     # 프로세스 공유 클래스 레벨 캐시 — 인스턴스가 새로 생성돼도 유지됨
@@ -71,12 +74,10 @@ class TempCharService:
                 continue
 
             # 단역 감지 — AI가 임의로 생성한 character_id
-            role_hint = char.get("temp_role", {}).get("role_hint", "")         # AI 응답에 포함된 배역 힌트
-            gender = char.get("temp_role", {}).get("gender", "female")  #
-            char_type = char.get("temp_role", {}).get("suffix", "A")        # AI가 판단한 등급
+            role_hint, gender, char_type = self._normalize_temp_role(char.get("temp_role"))
 
             # role_hint + gender + suffix 조합으로 canonical ID 생성 → 세션 내 동일 인물 일관성
-            safe_hint = role_hint.replace(" ", "_")[:20]
+            safe_hint = role_hint.replace(" ", "_")[:20] or "stranger"
             canonical_id = f"temp_{safe_hint}_{gender}_{char_type}"
             char["character_id"] = canonical_id
 
@@ -170,6 +171,27 @@ class TempCharService:
             if kw.lower() in role_hint or role_hint in kw.lower():
                 return True
         return False
+
+    def _normalize_temp_role(self, temp_role: object) -> tuple[str, str, str]:
+        """AI 응답의 temp_role을 (role_hint, gender, char_type)으로 정규화.
+
+        temp_role이 없거나 dict가 아니거나, gender/suffix가 허용 값을 벗어나면
+        기본값으로 대체하여 canonical_id가 항상 유효한 형태가 되도록 한다.
+        """
+        if not isinstance(temp_role, dict):
+            temp_role = {}
+
+        role_hint = str(temp_role.get("role_hint") or "").strip()
+
+        gender = temp_role.get("gender")
+        if gender not in _VALID_TEMP_GENDERS:
+            gender = "female"
+
+        char_type = temp_role.get("suffix")
+        if char_type not in _VALID_TEMP_TYPES:
+            char_type = "A"
+
+        return role_hint, gender, char_type
 
     # ── 어드민: 풀 CRUD ──────────────────────────────────
     def add_to_pool(self, data: dict) -> str:
