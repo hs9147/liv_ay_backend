@@ -1078,7 +1078,7 @@ class GameService:
                     label = name or (titles[0] if titles else None) or (
                         "그녀" if static.get("gender") == "female" else "그"
                     )
-            return label or ""
+            return label or "??"
 
         return self._CHAR_ID_RE.sub(_replace, text)
 
