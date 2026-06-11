@@ -25,14 +25,16 @@ STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "�
 
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
 {player_identity}
+[스토리 생성 규칙]
+- 원작 컨텐츠는 확정된 시계열 확정사항이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합으로 이루어진 사례들의 세트이다
+- 실제 스토리는 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다
 
 [장면 묘사 규칙]
-- situation은 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 반응에 대한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- dialogue는 situation일 때 player의 반응에 대해 [씬 원문]을 참조한 [등장인물 현재 상태]인 [등장인물]의 다음 발화나 행동입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- situation은 player의 반응에 대한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
+- dialogue는 [최근 5턴]의 player의 반응에 대한 [등장인물 현재 상태]인 [등장인물]의 발화나 행동입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
-- situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
@@ -254,7 +256,7 @@ class ContextBuilder:
         if is_multiplayer:
             player_identity = (
                 f"player는 {label}(으)로 플레이합니다.\n"
-                f"player의 선택지와 입력은 선택 캐릭터({player_ref})의 말 또는 행동입니다."
+                f"player의 반응은 선택 캐릭터({player_ref})의 말 또는 행동입니다."
             )
             dialogue_rule = (
                 "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
@@ -262,7 +264,7 @@ class ContextBuilder:
         else:
             player_identity = (
                 f"player는 항상 주인공({player_ref})이며 절대 다른 인물로 바뀌지 않습니다.\n"
-                f"player의 선택지와 입력은 주인공({player_ref})의 말 또는 행동입니다."
+                f"player의 반응은 주인공({player_ref})의 말 또는 행동입니다."
             )
             dialogue_rule = (
                 f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
@@ -295,17 +297,17 @@ class ContextBuilder:
             if not name_revealed:
                 lines.append(f"- 이름 미공개: 실명은 '{name}'. 이 캐릭터가 스스로 이름을 밝히기 전까지는 이름 대신 인칭대명사를 사용할 것. 이름을 밝힐 때 reveal_name: true 반환.")
             lines.append(
-                f"- [고정] 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
+                f"- 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
                 + (f"({static['age_group']})" if static.get("age_group") else "")
             )
             if static.get("personality"):
-                lines.append(f"- [고정] 성격: {static['personality']}")
+                lines.append(f"- 성격: {static['personality']}")
             if static.get("speech_style"):
-                lines.append(f"- [고정] 말투: {static['speech_style']}")
+                lines.append(f"- 말투: {static['speech_style']}")
             if static.get("job"):
-                lines.append(f"- [고정] 직업: {static['job']}")
+                lines.append(f"- 직업: {static['job']}")
             if static.get("talent"):
-                lines.append(f"- [고정] 재능: {static['talent']}")
+                lines.append(f"- 재능: {static['talent']}")
 
             app_parts = [p for p in [
                 static.get("appearance") or "",
@@ -315,23 +317,23 @@ class ContextBuilder:
                 f"분위기:{static['atmosphere']}" if static.get("atmosphere") else "",
             ] if p]
             if app_parts:
-                lines.append(f"- [고정] 외모: {' | '.join(app_parts)}")
+                lines.append(f"- 외모: {' | '.join(app_parts)}")
 
             # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
             if behavioral.get("background"):
-                lines.append(f"- [행동] 배경: {behavioral['background']}")
+                lines.append(f"- 배경: {behavioral['background']}")
             if behavioral.get("values"):
-                lines.append(f"- [행동] 가치관: {behavioral['values']}")
+                lines.append(f"- 가치관: {behavioral['values']}")
             if behavioral.get("restrictions"):
-                lines.append(f"- [행동] 제약: {behavioral['restrictions']}")
+                lines.append(f"- 제약: {behavioral['restrictions']}")
             if behavioral.get("desires"):
-                lines.append(f"- [행동] 욕망: {behavioral['desires']}")
+                lines.append(f"- 욕망: {behavioral['desires']}")
             if behavioral.get("abilities"):
-                lines.append(f"- [행동] 능력: {behavioral['abilities']}")
+                lines.append(f"- 능력: {behavioral['abilities']}")
             if behavioral.get("trauma"):
-                lines.append(f"- [행동] 트라우마: {behavioral['trauma']}")
+                lines.append(f"- 트라우마: {behavioral['trauma']}")
             if static.get("forbidden"):
-                lines.append(f"- [행동] 절대금지: {static['forbidden']}")
+                lines.append(f"- 절대금지: {static['forbidden']}")
 
             # ── 비밀 정보 ──────────────────────────────────────────────────
             if static.get("secret"):
