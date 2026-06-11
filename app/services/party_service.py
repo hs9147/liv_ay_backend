@@ -776,6 +776,7 @@ class PartyService:
         )
 
         state_changes = scene_data.pop("state_changes", {})
+        scene_data.pop("referenced_scene_id", None)
 
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": scene_data,

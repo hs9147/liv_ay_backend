@@ -1285,19 +1285,25 @@ class GameService:
             if summary.strip():
                 memory_summary = summary
 
-        world_state_for_rag = layer2_state.get("world_state", {})
+        world_state_for_rag = layer2_state.setdefault("world_state", {})
         active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
 
         # active 사건의 씬 청크 (현재 stage 근접 순)
-        events_state = world_state_for_rag.get("events", {})
+        events_state = world_state_for_rag.setdefault("events", {})
         current_stage = float(max(
             (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
             default=1,
         ))
+        last_scene_ids = {
+            eid: events_state[eid]["last_scene_id"]
+            for eid in active_event_ids_rag
+            if events_state.get(eid, {}).get("last_scene_id") is not None
+        }
         scene_chunks = await self.rag_service.fetch_scene_chunks(
             content_id=content_id,
             event_ids=active_event_ids_rag,
             current_stage=current_stage,
+            last_scene_ids=last_scene_ids,
         )
         # offset/size → 원본 context 텍스트 복원
         context_text = priv_data.get("context", "")
@@ -1327,6 +1333,16 @@ class GameService:
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
+
+        # 참고한 씬 원문을 사건 상태에 기록 → 다음 턴 씬 청크 선택에 반영
+        referenced_scene_id = scene_data.pop("referenced_scene_id", None)
+        if referenced_scene_id:
+            referenced_chunk = next(
+                (c for c in scene_chunks if c.get("scene_id") == referenced_scene_id), None,
+            )
+            if referenced_chunk:
+                ev_state = events_state.setdefault(referenced_chunk["event_id"], {})
+                ev_state["last_scene_id"] = referenced_scene_id
 
         content_char_ids = [
             c.get("character_id", "") for c in priv_data.get("characters", [])
