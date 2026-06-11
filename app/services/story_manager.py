@@ -637,8 +637,8 @@ class StoryManager:
         world_state["events"] = events_state
         world_state["finished_event_ids"] = finished_event_ids
 
-        # stage 전환 또는 시간/장소 변경 시 possible_event_ids 재계산
-        if events is not None and stage_advances:
+        # stage 전환 또는 시간/장소 변경 시, 혹은 진행 중인 사건이 없을 때 possible_event_ids 재계산
+        if events is not None and (stage_advances or not active_event_ids):
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, name_to_id=name_to_id,
                 active_chars=scene_active_chars or None,
