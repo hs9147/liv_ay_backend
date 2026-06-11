@@ -21,8 +21,6 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "zh": "请用中文回复所有内容。",
 }
 
-STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
-
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
 {player_identity}
 [스토리 생성 규칙]
@@ -160,8 +158,7 @@ class ContextBuilder:
             all_characters=characters,
         )
         user_msg = self._build_user_message(
-            layer2_state, events or [], choice_text,
-            characters=characters,
+            layer2_state, choice_text,
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
             player_nickname=player_nickname,
@@ -443,22 +440,14 @@ class ContextBuilder:
     def _build_user_message(
         self,
         layer2_state: dict,
-        events: list[dict],
         choice_text: Optional[str],
-        characters: list[dict] | None = None,
         chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
         player_nickname: str = "",
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
-        char_states = layer2_state.get("char_states", {})
         world_state = layer2_state.get("world_state", {})
-        char_map = {c.get("character_id", ""): c for c in (characters or [])}
-
-        active_char_names: set[str] | None = None
-        if chars_to_show:
-            active_char_names = {(c.get("static") or {}).get("name", "") for c in chars_to_show}
 
         recent = history[-5:] if len(history) > 5 else history
 
@@ -486,82 +475,6 @@ class ContextBuilder:
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
-        char_text = ""
-        if char_states:
-            char_text = "\n[등장인물 현재 상태]"
-            for cid, s in char_states.items():
-                _c = char_map.get(cid, {})
-                name = (_c.get("static") or {}).get("name", cid) if _c else cid
-                if active_char_names is not None and name not in active_char_names:
-                    continue
-                emotion = s.get("emotion", {})
-                if isinstance(emotion, dict):
-                    emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
-                else:
-                    emo_str = str(emotion)
-
-                rels = s.get("relationships", {})
-                if isinstance(rels, dict) and rels:
-                    parts = []
-                    for other_id, v in rels.items():
-                        _oc = char_map.get(other_id, {})
-                        other_name = (_oc.get("static") or {}).get("name", other_id) if _oc else other_id
-                        if isinstance(v, dict):
-                            parts.append(
-                                f"{other_name}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}"
-                                f"/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
-                            )
-                        else:
-                            parts.append(f"{other_name}:{v:+d}")
-                    rel_str = ", ".join(parts)
-                else:
-                    rel_str = "없음"
-
-                mental = s.get("mental", {})
-                physical = s.get("physical", {})
-                location = s.get("location", {})
-                appearance = s.get("appearance", {})
-
-                char_text += f"\n  {name}: 감정=({emo_str})"
-                if mental:
-                    char_text += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
-                if physical:
-                    char_text += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
-                loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
-                if loc_str:
-                    char_text += f", 위치={loc_str}"
-                app_parts = []
-                if appearance.get("outfit"):
-                    app_parts.append(f"의상:{appearance['outfit']}")
-                if appearance.get("hair"):
-                    app_parts.append(f"헤어:{appearance['hair']}")
-                if app_parts:
-                    char_text += f", 외관=({', '.join(app_parts)})"
-                char_text += f", 관계=({rel_str})"
-                for key, label in [("goals", "목적"), ("plans", "계획")]:
-                    if s.get(key):
-                        char_text += f", {label}={s[key]}"
-
-        event_text = ""
-        events_state = world_state.get("events", {})
-        possible_ids = set(world_state.get("possible_event_ids", []))
-
-        if events and events_state:
-            event_text = "\n[사건 진행 현황]"
-            events_map = {e.get("event_id", ""): e for e in events}
-            for eid, ev_state in events_state.items():
-                stage = ev_state.get("stage", 0.0)
-                stage_idx = int(stage)
-                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
-                name = events_map.get(eid, {}).get("name", eid)
-                summaries = ev_state.get("stage_summaries", [])
-                last_summary = f" (요약: {summaries[-1][:80]})" if summaries else ""
-                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage:.1f}){last_summary}"
-
-            if possible_ids:
-                possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
-                event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
-
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
@@ -569,8 +482,6 @@ class ContextBuilder:
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
 {memory_section}- 최근 5턴:{history_text if history_text else " (게임 시작)"}
-{char_text}
-{event_text}
 """
 
         if choice_text:
