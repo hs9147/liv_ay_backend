@@ -104,7 +104,7 @@ def get_style_list() -> list[StyleInfo]:
     return [
         StyleInfo(id=ImageStyle.ANIME,          label="애니",     model=s.image_model_anime),
         StyleInfo(id=ImageStyle.WEBTOON,        label="웹툰",     model=s.image_model_webtoon),
+        StyleInfo(id=ImageStyle.COMICS,         label="코믹스",   model=s.image_model_comics),
         StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
-        StyleInfo(id=ImageStyle.COMICS,         label="코믹스",   model=s.image_model_comics),
     ]
