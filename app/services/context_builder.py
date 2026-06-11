@@ -480,9 +480,13 @@ class ContextBuilder:
 """
 
         if choice_text:
+            protagonist_id = next(
+                (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
+                "",
+            ) or player_label
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            action = f"\n[{player_label} 응답]\n{mapped_choice_text}"
-            instruction = f"\n\n[{player_label} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
+            action = f"\n[{protagonist_id} 응답]\n{mapped_choice_text}"
+            instruction = f"\n\n[{protagonist_id} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
             instruction = "\n\n첫 장면을 생성하세요."
