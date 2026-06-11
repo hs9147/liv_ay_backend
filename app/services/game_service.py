@@ -1320,7 +1320,6 @@ class GameService:
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
             game_language=game_language,
-            player_nickname=player_nickname,
             is_multiplayer=is_multiplayer,
             prev_characters_on_scene=prev_characters_on_scene,
         )
