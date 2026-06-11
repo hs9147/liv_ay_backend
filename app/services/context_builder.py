@@ -364,7 +364,7 @@ class ContextBuilder:
 
         scene_section = ""
         if scene_chunks:
-            lines = ["\n[씬 원문 — 등장인물은 character_id로 표기됨]"]
+            lines = ["\n[씬 원문]"]
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
@@ -410,17 +410,13 @@ class ContextBuilder:
         recent = history[-5:] if len(history) > 5 else history
 
         player_label = player_nickname or "주인공"
-        protagonist_id = next(
-            (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
-            "",
-        ) or player_label
         history_text = ""
         for h in recent:
             dialogue = h.get("dialogue", "")
             history_text += f"\n  [{h.get('turn')}턴]"
             if dialogue:
                 history_text += f" dialog: {dialogue} →"
-            history_text += f" {protagonist_id}: {h.get('user_action', '')}"
+            history_text += f" {player_label}: {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -491,6 +487,10 @@ class ContextBuilder:
 {char_section}"""
 
         if choice_text:
+            protagonist_id = next(
+                (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
+                "",
+            ) or player_label
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
             action = f"\n[{protagonist_id} 응답]\n{mapped_choice_text}"
             instruction = f"\n\n[{protagonist_id} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
