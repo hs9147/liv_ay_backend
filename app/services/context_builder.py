@@ -26,6 +26,8 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - [씬 원문]은 스토리의 원재료입니다. situation과 dialogue는 씬 원문을 바탕으로 생성되며, player의 반응에 따라 유동적으로 변화합니다.
 - situation은 [씬 원문] 중의 진행 상황을 반영하며, [등장인물]의 외모·표정·포즈 등 시각적 묘사를 포함합니다.
 - situation과 dialogue의 주된 근거가 된 [씬 원문]의 scene_id를 referenced_scene_id로 반환하세요 (해당하는 것이 없으면 null).
+- situation이 referenced_scene_id 씬 원문의 어느 위치에 해당하는지 0.0(시작)~1.0(끝) 사이 값으로 referenced_scene_position에 반환하세요 (referenced_scene_id가 null이면 null).
+- [씬 원문]에 "이전 진행 위치"가 표시된 경우, situation은 해당 위치 이후의 전개를 우선 반영합니다.
 - dialogue는 situation과 [현재 상태]의 흐름에서 마지막 player({player_ref})의 반응에 대한 [등장인물]의 발화나 행동입니다. player({player_ref}) 자신의 발화나 행동은 dialogue에 포함하지 않습니다. [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
@@ -64,6 +66,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 {
   "situation": "현재 상황 묘사",
   "referenced_scene_id": "참고한 [씬 원문]의 scene_id (없으면 null)",
+  "referenced_scene_position": "situation의 씬 원문 내 위치 0.0~1.0 (referenced_scene_id가 null이면 null)",
   "characters_on_scene": [
     {
       "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
@@ -369,7 +372,9 @@ class ContextBuilder:
                 estage = c.get("event_stage", 0.0)
                 text = (c.get("text") or "")[:1200]
                 text = self._map_names_to_ids(text, chars_to_show)
-                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
+                last_position = c.get("last_position")
+                pos_str = f" 이전 진행 위치:{last_position:.2f}" if last_position is not None else ""
+                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}{pos_str}\n{text}")
             scene_section = "\n".join(lines)
 
         lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
