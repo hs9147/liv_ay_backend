@@ -24,18 +24,18 @@ _LANG_INSTRUCTION: dict[str, str] = {
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
 
 [스토리 생성 규칙]
-- situation과 dialogue는 [씬 원문]의 흐름에 따라 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다
+- situation과 dialogue는 [씬 원문]의 흐름에 따라 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다.
 
 [장면 묘사 규칙]
-- situation은 [대화 이력]의 결과로 나타난 현재 상황이다. [등장인물]의 현재 상태 및 외관(의상, 표정, 포즈 등) 묘사를 포함한다.
-- dialogue는 이전 dialogue 이후 player의 반응에 대한 결과로 나타난 [등장인물]의 발화나 행동이다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분한다.
-- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
+- situation은 대화 이력의 결과로 나타난 현재 상황이다. [등장인물]의 현재 상태 및 외관(의상, 표정, 포즈 등) 묘사를 포함한다.
+- dialogue는 이전 dialogue 이후 player의 반응에 대한 결과로 나타난 [등장인물]의 발화나 행동이다. 각 발화 앞에 화자의 character_id를 붙인다. (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분한다.
+- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리한다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
-- situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
+- situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따른다.
 
 [선택지 규칙]
-- choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지입니다.
-- choices의 주체는 {player_ref}이기 때문에 항상 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용하세요.
+- choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
+- choices의 주체는 {player_ref}이기 때문에 항상 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
@@ -451,7 +451,7 @@ class ContextBuilder:
 [현재 상태]
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
-{memory_section}- 최근 5턴:{history_text if history_text else " (게임 시작)"}
+{memory_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
 """
 
         if choice_text:
