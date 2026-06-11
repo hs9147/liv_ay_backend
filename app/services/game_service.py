@@ -866,7 +866,7 @@ class GameService:
 
         # 최근 5턴 히스토리 텍스트화
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {str(h.get('situation', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[{h.get('turn')}턴] {str(h.get('user_action', ''))[:40]} → {str(h.get('dialogue', ''))[:60]}"
             for h in history[-5:]
         )
 
