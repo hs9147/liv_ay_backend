@@ -22,22 +22,21 @@ _LANG_INSTRUCTION: dict[str, str] = {
 }
 
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
-{player_identity}
+
 [스토리 생성 규칙]
 - [씬 원문]은 확정된 시계열 확정사항이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합으로 이루어진 사례들의 세트이다
 - situation과 dialogue는 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다
 
 [장면 묘사 규칙]
 - situation은 [최근 5턴]에 대한 [씬 원문]에 따른 현재 상황이다. [등장인물]의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함한다.
-- dialogue는 [최근 5턴]의 player의 반응에 대한 [등장인물]의 발화나 행동이다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분한다.
+- dialogue는 [최근 5턴]의 player의 반응에 대한 결과로 나타난 [등장인물]의 발화나 행동이다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분한다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
 
 [선택지 규칙]
-- choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
-- choices의 행동·대사 주체는 player({player_ref})로 한정하며, 다른 character_id의 행동·대사·반응을 포함하지 마세요.
-- choices 텍스트에서 등장인물을 지칭할 때도 character_id를 사용하세요.
+- choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지입니다.
+- choices의 주체는 {player_ref}이기 때문에 항상 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용하세요.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
@@ -52,7 +51,7 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: 캐릭터 카드의 [호칭 목록]에서 현재 관계 단계에 맞는 호칭을 선택해 대화에 사용할 것 (처음 만남→성씨, 친해진 후→이름, 등)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
-- outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
+- outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
 
 [단역 캐릭터 규칙]
@@ -63,11 +62,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [캐릭터 일관성 규칙]
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 반드시 유지
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
-
-[사건 단계 시스템]
-사건은 0~6 단계로 진행됩니다:
-0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
-- 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -245,22 +239,6 @@ class ContextBuilder:
             player_ref = ", ".join(player_character_ids)
         else:
             player_ref = protagonist_id or label  # id 우선, 없으면 label 폴백
-        if is_multiplayer:
-            player_identity = (
-                f"player는 {label}(으)로 플레이합니다.\n"
-                f"player의 반응은 선택 캐릭터({player_ref})의 말 또는 행동입니다."
-            )
-            dialogue_rule = (
-                "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
-            )
-        else:
-            player_identity = (
-                f"player는 항상 주인공({player_ref})이며 절대 다른 인물로 바뀌지 않습니다.\n"
-                f"player의 반응은 주인공({player_ref})의 말 또는 행동입니다."
-            )
-            dialogue_rule = (
-                f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
-            )
 
         events_to_use = [
             e for e in events
@@ -417,8 +395,6 @@ class ContextBuilder:
         lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
         system_prompt = (
             SYSTEM_PROMPT
-            .replace("{player_identity}", player_identity)
-            .replace("{dialogue_rule}", dialogue_rule)
             .replace("{player_ref}", player_ref)
         )
         return f"""{system_prompt}
