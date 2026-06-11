@@ -496,12 +496,21 @@ class GameService:
 
             turn = layer2.get("turn_count", 0) + 1
             history = layer2.get("choices_history", [])
+            mapped_user_action = choice_text or ""
+            protagonist_id = next(
+                (c.get("character_id", "") for c in priv_data.get("characters", []) if c.get("is_protagonist")),
+                "",
+            )
+            player_label = session_data.get("player_nickname", "") or "주인공"
+            if protagonist_id and player_label:
+                mapped_user_action = mapped_user_action.replace(player_label, protagonist_id)
+            mapped_user_action = self.context_builder._map_names_to_ids(
+                mapped_user_action, priv_data.get("characters", [])
+            )
             history.append({
                 "turn": turn,
                 "dialogue": raw_dialogue,
-                "user_action": self.context_builder._map_names_to_ids(
-                    choice_text or "", priv_data.get("characters", [])
-                ),
+                "user_action": mapped_user_action,
             })
 
             audio_settings = priv_data.get("audio_settings", {})
