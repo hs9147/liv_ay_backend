@@ -165,6 +165,7 @@ class ContextBuilder:
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
             player_nickname=player_nickname,
+            scene_chunks=scene_chunks,
         )
         return system, user_msg
 
@@ -412,17 +413,6 @@ class ContextBuilder:
         adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
         rules_section = f"\n[게임 규칙]\n{game_rules}" if game_rules else ""
 
-        scene_section = ""
-        if scene_chunks:
-            lines = ["\n[씬 원문 — 등장인물은 character_id로 표기됨]"]
-            for c in scene_chunks:
-                eid = c.get("event_id", "")
-                estage = c.get("event_stage", 0.0)
-                text = (c.get("text") or "")[:1200]
-                text = self._map_names_to_ids(text, chars_to_show)
-                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
-            scene_section = "\n".join(lines)
-
         lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
         lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
         system_prompt = (
@@ -440,7 +430,7 @@ class ContextBuilder:
 [등장인물]
 {''.join(char_descriptions)}
 {roster_section}
-{event_section}{scene_section}{adult_note}{lang_section}"""
+{event_section}{adult_note}{lang_section}"""
 
     def _build_user_message(
         self,
@@ -451,6 +441,7 @@ class ContextBuilder:
         chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
         player_nickname: str = "",
+        scene_chunks: list[dict] | None = None,
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
@@ -582,7 +573,18 @@ class ContextBuilder:
             action = ""
             instruction = "\n\n첫 장면을 생성하세요."
 
-        return state_text + action + instruction
+        scene_section = ""
+        if scene_chunks:
+            lines = ["\n[씬 원문 — 등장인물은 character_id로 표기됨]"]
+            for c in scene_chunks:
+                eid = c.get("event_id", "")
+                estage = c.get("event_stage", 0.0)
+                text = (c.get("text") or "")[:1200]
+                text = self._map_names_to_ids(text, chars_to_show or [])
+                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}\n{text}")
+            scene_section = "\n".join(lines) + "\n"
+
+        return state_text + action + scene_section + instruction
 
     def build_hint_prompt(
         self,
