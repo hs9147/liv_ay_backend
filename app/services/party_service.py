@@ -204,6 +204,7 @@ class PartyService:
         history = layer2_state.get("choices_history", [])
         history.append({
             "turn": turn,
+            "dialogue": scene.get("dialogue", ""),
             "user_action": choice_text or "",
         })
         layer2_state["turn_count"] = turn
@@ -1050,6 +1051,7 @@ class PartyService:
             )
             history.append({
                 "turn": turn,
+                "dialogue": scene.get("dialogue", ""),
                 "user_action": choice_text,
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
