@@ -499,7 +499,9 @@ class GameService:
             history.append({
                 "turn": turn,
                 "dialogue": raw_dialogue,
-                "user_action": choice_text or "",
+                "user_action": self.context_builder._map_names_to_ids(
+                    choice_text or "", priv_data.get("characters", [])
+                ),
             })
 
             audio_settings = priv_data.get("audio_settings", {})
