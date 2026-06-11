@@ -396,16 +396,21 @@ class ContextBuilder:
             SYSTEM_PROMPT
             .replace("{player_ref}", player_ref)
         )
-        return f"""{system_prompt}
+        header_section = f"""{system_prompt}
 {rules_section}
 [배경]
 시대: {bg.get('era', '')}
 {bg.get('description', '')}
 
 [등장인물]
-{''.join(char_descriptions)}
-{roster_section}
+"""
+        footer_section = f"""
 {event_section}{scene_section}{adult_note}{lang_section}"""
+
+        header_section = self._map_names_to_ids(header_section, chars_to_show)
+        footer_section = self._map_names_to_ids(footer_section, chars_to_show)
+
+        return header_section + ''.join(char_descriptions) + "\n" + roster_section + footer_section
 
     def _build_user_message(
         self,
@@ -466,7 +471,7 @@ class ContextBuilder:
             action = ""
             instruction = "\n\n첫 장면을 생성하세요."
 
-        return state_text + action + instruction
+        return self._map_names_to_ids(state_text + action + instruction, chars_to_show or [])
 
     def build_hint_prompt(
         self,
