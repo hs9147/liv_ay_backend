@@ -28,7 +28,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 
 [장면 묘사 규칙]
 - situation과 dialogue를 합쳐 최대 1200자 이내로 작성하세요.
-- situation에는 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - situation은 [기억 요약]과 [현재 상태]에 나타난 직전 흐름, player의 선택의 대한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
 - dialogue는 situation과 player의 응답에 대해 [씬 원문]을 참조한 등장인물들의 다음 발화나 행동입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
@@ -38,7 +37,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
 - choices의 행동·대사 주체는 player({player_ref})로 한정하며, 다른 character_id의 행동·대사·반응을 포함하지 마세요.
-- choices는 항상 player의 행동/대사이므로 "character_id:" 같은 주체 표시를 붙이지 마세요.
 - choices 텍스트에서 등장인물을 지칭할 때도 character_id를 사용하세요.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
@@ -260,7 +258,6 @@ class ContextBuilder:
             )
             dialogue_rule = (
                 "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
-                "단, 이전 발화나 행동을 그대로 반복하지 마세요."
             )
         else:
             player_identity = (
@@ -269,7 +266,6 @@ class ContextBuilder:
             )
             dialogue_rule = (
                 f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
-                f"player의 혼잣말은 dialogue에 포함하지 말고, 이전 발화의 반복도 포함하지 마세요."
             )
 
         events_to_use = [
