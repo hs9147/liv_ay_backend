@@ -25,14 +25,14 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 [스토리 생성 규칙]
 - [씬 원문]은 스토리의 원재료입니다. situation과 dialogue는 씬 원문을 바탕으로 생성되며, player의 반응에 따라 유동적으로 변화합니다.
 - situation은 [씬 원문] 중의 진행 상황을 반영하며, [등장인물]의 외모·표정·포즈 등 시각적 묘사를 포함합니다.
-- dialogue는 situation과 [최근 5턴]의 흐름에서 마지막 player의 반응에 대한 [등장인물]의 발화나 행동입니다. [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- dialogue는 situation과 [현재 상태]의 흐름에서 마지막 player({player_ref})의 반응에 대한 [등장인물]의 발화나 행동입니다. [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
-- choices의 주체는 {player_ref}이기 때문에 항상 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
+- choices의 주체와 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
@@ -88,8 +88,6 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
         "relationship_delta": {
           "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
-        "goals": null,
-        "plans": null,
         "reveal_secret": null,
         "reveal_name": null
       }
@@ -118,7 +116,6 @@ class ContextBuilder:
         game_rules: str = "",
         scenes_meta: list[dict] | None = None,
         game_language: str = "ko",
-        player_nickname: str = "",
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
         prev_characters_on_scene: list[dict] | None = None,
@@ -138,7 +135,6 @@ class ContextBuilder:
             game_language=game_language,
             char_states=layer2_state.get("char_states", {}),
             is_multiplayer=is_multiplayer,
-            player_nickname=player_nickname,
             player_character_ids=player_character_ids,
             all_characters=characters,
         )
@@ -146,7 +142,8 @@ class ContextBuilder:
             layer2_state, choice_text,
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
-            player_nickname=player_nickname,
+            is_multiplayer=is_multiplayer,
+            player_character_ids=player_character_ids,
         )
         return system, user_msg
 
@@ -221,11 +218,9 @@ class ContextBuilder:
         game_language: str = "ko",
         char_states: dict | None = None,
         is_multiplayer: bool = False,
-        player_nickname: str = "",
         player_character_ids: list[str] | None = None,
         all_characters: list[dict] | None = None,
     ) -> str:
-        label = player_nickname or "주인공"
         protagonist_id = next(
             (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
             "",
@@ -234,7 +229,7 @@ class ContextBuilder:
             # 파티/멀티: 주인공이 아닌 각 player가 조작 중인 캐릭터로 한정
             player_ref = ", ".join(player_character_ids)
         else:
-            player_ref = protagonist_id or label  # id 우선, 없으면 label 폴백
+            player_ref = protagonist_id
 
         events_to_use = [
             e for e in events
@@ -244,7 +239,6 @@ class ContextBuilder:
         char_descriptions = []
         for char in chars_to_show:
             static = char.get("static") or {}
-            behavioral = char.get("behavioral") or {}
             name = static.get("name", "")
 
             # 이름 공개 여부: char_states 동적 값 우선, 없으면 static 초기값
@@ -285,19 +279,6 @@ class ContextBuilder:
             if app_parts:
                 lines.append(f"- 외모: {' | '.join(app_parts)}")
 
-            # ── 행동정보 (추출값 전체 반영) ──────────────────────────────
-            if behavioral.get("background"):
-                lines.append(f"- 배경: {behavioral['background']}")
-            if behavioral.get("values"):
-                lines.append(f"- 가치관: {behavioral['values']}")
-            if behavioral.get("restrictions"):
-                lines.append(f"- 제약: {behavioral['restrictions']}")
-            if behavioral.get("desires"):
-                lines.append(f"- 욕망: {behavioral['desires']}")
-            if behavioral.get("abilities"):
-                lines.append(f"- 능력: {behavioral['abilities']}")
-            if behavioral.get("trauma"):
-                lines.append(f"- 트라우마: {behavioral['trauma']}")
             if static.get("forbidden"):
                 lines.append(f"- 절대금지: {static['forbidden']}")
 
@@ -380,7 +361,7 @@ class ContextBuilder:
 
         scene_section = ""
         if scene_chunks:
-            lines = ["\n[씬 원문 — 등장인물은 character_id로 표기됨]"]
+            lines = ["\n[씬 원문]"]
             for c in scene_chunks:
                 eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
@@ -417,22 +398,39 @@ class ContextBuilder:
         choice_text: Optional[str],
         chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
-        player_nickname: str = "",
+        is_multiplayer: bool = False,
+        player_character_ids: list[str] | None = None,
     ) -> str:
+        
+        protagonist_id = next(
+            (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
+            "",
+        )
+        if is_multiplayer and player_character_ids:
+            # 파티/멀티: 주인공이 아닌 각 player가 조작 중인 캐릭터로 한정
+            player_ref = ", ".join(player_character_ids)
+        else:
+            player_ref = protagonist_id
+        
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
         world_state = layer2_state.get("world_state", {})
 
         recent = history[-5:] if len(history) > 5 else history
 
-        player_label = player_nickname or "주인공"
+        if choice_text:
+            protagonist_id = next(
+                (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
+                "",
+            )
+
         history_text = ""
         for h in recent:
             dialogue = h.get("dialogue", "")
             history_text += f"\n  [{h.get('turn')}턴]"
             if dialogue:
-                history_text += f" dialog: {dialogue} →"
-            history_text += f" {player_label}: {h.get('user_action', '')}"
+                history_text += f"{dialogue} →"
+            history_text += f"{player_ref}: {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -449,6 +447,50 @@ class ContextBuilder:
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
+        char_states = layer2_state.get("char_states", {})
+        show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
+        char_text = ""
+        for cid, s in char_states.items():
+            if show_ids is not None and cid not in show_ids:
+                continue
+            emotion = s.get("emotion", {})
+            emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items()) if isinstance(emotion, dict) else str(emotion)
+            mental = s.get("mental", {})
+            physical = s.get("physical", {})
+            location = s.get("location", {})
+            appearance = s.get("appearance", {})
+            rels = s.get("relationships", {})
+
+            line = f"\n  {cid}: 감정=({emo_str})"
+            if mental:
+                line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
+            if physical:
+                line += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
+            loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
+            if loc_str:
+                line += f", 위치={loc_str}"
+            app_parts = []
+            if appearance.get("outfit"):
+                app_parts.append(f"의상:{appearance['outfit']}")
+            if appearance.get("hair"):
+                app_parts.append(f"헤어:{appearance['hair']}")
+            if app_parts:
+                line += f", 외관=({', '.join(app_parts)})"
+            if isinstance(rels, dict) and rels:
+                rel_str = ", ".join(
+                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                    if isinstance(v, dict) else f"{other_id}:{v:+d}"
+                    for other_id, v in rels.items()
+                )
+                line += f", 관계=({rel_str})"
+            if s.get("goals"):
+                line += f", 목표={s['goals']}"
+            if s.get("plans"):
+                line += f", 계획={s['plans']}"
+            char_text += line
+
+        char_section = f"\n[등장인물 현재 상태]{char_text}\n" if char_text else ""
+
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
@@ -456,19 +498,15 @@ class ContextBuilder:
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
 {memory_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
-"""
+{char_section}"""
 
         if choice_text:
-            protagonist_id = next(
-                (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
-                "",
-            ) or player_label
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            action = f"\n[{protagonist_id} 응답]\n{mapped_choice_text}"
-            instruction = f"\n\n[{protagonist_id} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
+            action = f"\n[{player_ref} 응답]\n{mapped_choice_text}"
+            instruction = f"\n\n[{player_ref} 응답]에 대한 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
-            instruction = "\n\n첫 장면을 생성하세요."
+            instruction = "\n\n스토리의 첫 장면을 생성하세요."
 
         return self._map_names_to_ids(state_text + action + instruction, chars_to_show or [])
 
