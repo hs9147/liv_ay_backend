@@ -51,11 +51,12 @@ class RagService:
         content_id: str,
         event_ids: list[str],
         current_stage: float,
-        top_k: int = 3,
+        last_scene_ids: dict[str, str] | None = None,
+        top_k: int = 2,
     ) -> list[dict]:
         """
-        active/possible 사건의 씬 청크를 현재 stage와 근접한 순으로 반환.
-        event_id별 top_k개.
+        active/possible 사건의 씬 청크를 반환.
+        event_id별로 직전에 참고한 씬(last_scene_ids)과 현재 stage에 인접한 top_k개 씬의 집합을 반환.
         """
         if not event_ids or not content_id:
             return []
@@ -76,10 +77,19 @@ class RagService:
         grouped: dict[str, list] = defaultdict(list)
         for r in rows:
             grouped[r["event_id"]].append(r)
+        last_scene_ids = last_scene_ids or {}
         result = []
         for eid, chunks in grouped.items():
-            chunks.sort(key=lambda c: abs(c["event_stage"] - current_stage))
-            for c in chunks[:top_k]:
+            selected = []
+            last_sid = last_scene_ids.get(eid)
+            if last_sid:
+                prev = next((c for c in chunks if c["scene_id"] == last_sid), None)
+                if prev:
+                    selected.append(prev)
+            remaining = [c for c in chunks if c["scene_id"] != last_sid]
+            remaining.sort(key=lambda c: abs(c["event_stage"] - current_stage))
+            selected.extend(remaining[:top_k])
+            for c in selected:
                 result.append({
                     "scene_id": c["scene_id"],
                     "event_id": c["event_id"],
