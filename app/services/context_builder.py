@@ -21,25 +21,21 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "zh": "请用中文回复所有内容。",
 }
 
-STAGE_NAMES = ["미시작", "도입", "전개", "위기", "절정", "결말", "종료"]
-
 SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 지휘자입니다.
-{player_identity}
+
 [스토리 생성 규칙]
-- 원작 컨텐츠는 확정된 시계열 확정사항이 아닌, 동일 상황에서 발생 가능성이 높은 개별 사건의 조합으로 이루어진 사례들의 세트이다
-- 실제 스토리는 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다
+- situation과 dialogue는 [씬 원문]의 흐름에 따라 기본설정, 등장인물, 인물관계, 사건들이 유기적으로 연계하여 유동적으로 생성된다.
 
 [장면 묘사 규칙]
-- situation은 player의 반응에 대한 [씬 원문]에 따른 현재 상황입니다. 등장인물의 현재 외관(의상, 표정, 포즈 등) 묘사를 포함하세요.
-- dialogue는 [최근 5턴]의 player의 반응에 대한 [등장인물 현재 상태]인 [등장인물]의 발화나 행동입니다. {dialogue_rule} 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
-- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
+- situation은 [기억 요약]과 대화 이력에 따른 [현재 상태]로 나타난 현재 상황이다. [등장인물]의 현재 상태 및 외관(의상, 표정, 포즈 등) 묘사를 포함한다.
+- dialogue는 대화 이력에 따른 player({player_ref})의 반응에 대한 상대방 캐릭터의 발화나 행동이다. 각 발화 앞에 화자의 character_id를 붙인다. (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분한다.
+- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리한다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
-- situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
+- situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따른다.
 
 [선택지 규칙]
-- choices는 situation과 dialogue에 대한 player의 다음 반응(대사/행동) 선택지입니다.
-- choices의 행동·대사 주체는 player({player_ref})로 한정하며, 다른 character_id의 행동·대사·반응을 포함하지 마세요.
-- choices 텍스트에서 등장인물을 지칭할 때도 character_id를 사용하세요.
+- choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
+- choices의 주체는 {player_ref}이기 때문에 항상 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
@@ -53,9 +49,8 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 - 외관: outfit(의상)/hair(헤어) 텍스트, 변화 시만 포함 (appearance)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: 캐릭터 카드의 [호칭 목록]에서 현재 관계 단계에 맞는 호칭을 선택해 대화에 사용할 것 (처음 만남→성씨, 친해진 후→이름, 등)
-- stage가 6인 사건은 [반복가능]이 아닌 한 절대 다시 발생시키지 말 것
 - state_changes를 통해 변화 내용을 정확히 반환할 것
-- outcome_description: 이전 행동 결과를 간접·우회적으로 2-3문장 묘사
+- outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
 
 [단역 캐릭터 규칙]
@@ -66,12 +61,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
 [캐릭터 일관성 규칙]
 - 캐릭터 카드에 명시된 성격·말투·가치관·절대금지는 반드시 유지
 - 절대금지(forbidden) 항목은 어떤 상황에서도 하지 않음
-
-[사건 단계 시스템]
-사건은 0~6 단계로 진행됩니다:
-0=미시작, 1=도입, 2=전개, 3=위기, 4=절정, 5=결말, 6=종료(완전히 끝난 사건)
-- 가능한 사건 중 시간, 장소, 사건의 결과가 일치하면 event_updates에 activate: true를 반환하세요.
-- 우선도(priority): 0=긴급, 1=메인, 2=서브, 3=일상. 긴급 사건은 반드시 진행해야 합니다.
 
 [JSON 응답 형식 — 반드시 이 형식만 사용]
 {
@@ -107,9 +96,6 @@ SYSTEM_PROMPT = """당신은 스토리텔링 오케스트라의 마에스트로 
         "reveal_secret": null,
         "reveal_name": null
       }
-    },
-    "event_updates": {
-      "evt_002": {"activate": true}
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
@@ -160,8 +146,7 @@ class ContextBuilder:
             all_characters=characters,
         )
         user_msg = self._build_user_message(
-            layer2_state, events or [], choice_text,
-            characters=characters,
+            layer2_state, choice_text,
             chars_to_show=chars_to_show,
             memory_summary=memory_summary,
             player_nickname=player_nickname,
@@ -253,22 +238,6 @@ class ContextBuilder:
             player_ref = ", ".join(player_character_ids)
         else:
             player_ref = protagonist_id or label  # id 우선, 없으면 label 폴백
-        if is_multiplayer:
-            player_identity = (
-                f"player는 {label}(으)로 플레이합니다.\n"
-                f"player의 반응은 선택 캐릭터({player_ref})의 말 또는 행동입니다."
-            )
-            dialogue_rule = (
-                "dialogue는 씬에 등장하는 모든 캐릭터(player 포함)의 발화를 포함합니다. "
-            )
-        else:
-            player_identity = (
-                f"player는 항상 주인공({player_ref})이며 절대 다른 인물로 바뀌지 않습니다.\n"
-                f"player의 반응은 주인공({player_ref})의 말 또는 행동입니다."
-            )
-            dialogue_rule = (
-                f"dialogue는 player({player_ref})를 제외한 등장인물의 발화입니다. "
-            )
 
         events_to_use = [
             e for e in events
@@ -341,12 +310,14 @@ class ContextBuilder:
             if static.get("hidden"):
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
 
-            # ── 호칭 목록 (AI가 관계 단계에 맞게 선택) ───────────────────────
+            char_text = self._map_names_to_ids("\n".join(lines), chars_to_show)
+
+            # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
             if titles:
-                lines.append(f"- [호칭 목록] {', '.join(titles)} (현재 관계·상황에 맞는 호칭을 선택해 사용)")
+                char_text += f"\n- [호칭 목록] {', '.join(titles)} (현재 관계·상황에 맞는 호칭을 선택해 사용)"
 
-            char_descriptions.append("\n".join(lines))
+            char_descriptions.append(char_text)
 
         scene_titles: dict[str, set[str]] = {}
         for chunk in (scene_chunks or []):
@@ -425,40 +396,35 @@ class ContextBuilder:
         lang_section = f"\n[언어]\n{lang_instruction}\n" if lang_instruction else ""
         system_prompt = (
             SYSTEM_PROMPT
-            .replace("{player_identity}", player_identity)
-            .replace("{dialogue_rule}", dialogue_rule)
             .replace("{player_ref}", player_ref)
         )
-        return f"""{system_prompt}
+        header_section = f"""{system_prompt}
 {rules_section}
 [배경]
 시대: {bg.get('era', '')}
 {bg.get('description', '')}
 
 [등장인물]
-{''.join(char_descriptions)}
-{roster_section}
+"""
+        footer_section = f"""
 {event_section}{scene_section}{adult_note}{lang_section}"""
+
+        header_section = self._map_names_to_ids(header_section, chars_to_show)
+        footer_section = self._map_names_to_ids(footer_section, chars_to_show)
+
+        return header_section + ''.join(char_descriptions) + "\n" + roster_section + footer_section
 
     def _build_user_message(
         self,
         layer2_state: dict,
-        events: list[dict],
         choice_text: Optional[str],
-        characters: list[dict] | None = None,
         chars_to_show: list[dict] | None = None,
         memory_summary: Optional[str] = None,
         player_nickname: str = "",
     ) -> str:
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
-        char_states = layer2_state.get("char_states", {})
         world_state = layer2_state.get("world_state", {})
-        char_map = {c.get("character_id", ""): c for c in (characters or [])}
-
-        active_char_names: set[str] | None = None
-        if chars_to_show:
-            active_char_names = {(c.get("static") or {}).get("name", "") for c in chars_to_show}
 
         recent = history[-5:] if len(history) > 5 else history
 
@@ -486,102 +452,28 @@ class ContextBuilder:
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "미설정"
 
-        char_text = ""
-        if char_states:
-            char_text = "\n[등장인물 현재 상태]"
-            for cid, s in char_states.items():
-                _c = char_map.get(cid, {})
-                name = (_c.get("static") or {}).get("name", cid) if _c else cid
-                if active_char_names is not None and name not in active_char_names:
-                    continue
-                emotion = s.get("emotion", {})
-                if isinstance(emotion, dict):
-                    emo_str = ", ".join(f"{k}:{v}" for k, v in emotion.items())
-                else:
-                    emo_str = str(emotion)
-
-                rels = s.get("relationships", {})
-                if isinstance(rels, dict) and rels:
-                    parts = []
-                    for other_id, v in rels.items():
-                        _oc = char_map.get(other_id, {})
-                        other_name = (_oc.get("static") or {}).get("name", other_id) if _oc else other_id
-                        if isinstance(v, dict):
-                            parts.append(
-                                f"{other_name}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}"
-                                f"/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
-                            )
-                        else:
-                            parts.append(f"{other_name}:{v:+d}")
-                    rel_str = ", ".join(parts)
-                else:
-                    rel_str = "없음"
-
-                mental = s.get("mental", {})
-                physical = s.get("physical", {})
-                location = s.get("location", {})
-                appearance = s.get("appearance", {})
-
-                char_text += f"\n  {name}: 감정=({emo_str})"
-                if mental:
-                    char_text += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
-                if physical:
-                    char_text += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
-                loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
-                if loc_str:
-                    char_text += f", 위치={loc_str}"
-                app_parts = []
-                if appearance.get("outfit"):
-                    app_parts.append(f"의상:{appearance['outfit']}")
-                if appearance.get("hair"):
-                    app_parts.append(f"헤어:{appearance['hair']}")
-                if app_parts:
-                    char_text += f", 외관=({', '.join(app_parts)})"
-                char_text += f", 관계=({rel_str})"
-                for key, label in [("goals", "목적"), ("plans", "계획")]:
-                    if s.get(key):
-                        char_text += f", {label}={s[key]}"
-
-        event_text = ""
-        events_state = world_state.get("events", {})
-        possible_ids = set(world_state.get("possible_event_ids", []))
-
-        if events and events_state:
-            event_text = "\n[사건 진행 현황]"
-            events_map = {e.get("event_id", ""): e for e in events}
-            for eid, ev_state in events_state.items():
-                stage = ev_state.get("stage", 0.0)
-                stage_idx = int(stage)
-                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
-                name = events_map.get(eid, {}).get("name", eid)
-                summaries = ev_state.get("stage_summaries", [])
-                last_summary = f" (요약: {summaries[-1][:80]})" if summaries else ""
-                event_text += f"\n  [{eid}] {name}: {stage_name}(단계{stage:.1f}){last_summary}"
-
-            if possible_ids:
-                possible_names = [events_map.get(eid, {}).get("name", eid) for eid in possible_ids]
-                event_text += f"\n  [발생가능 사건]: {', '.join(possible_names)}"
-
         memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
 
         state_text = f"""
 [현재 상태]
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
-{memory_section}- 최근 5턴:{history_text if history_text else " (게임 시작)"}
-{char_text}
-{event_text}
+{memory_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
 """
 
         if choice_text:
+            protagonist_id = next(
+                (c.get("character_id", "") for c in (chars_to_show or []) if c.get("is_protagonist")),
+                "",
+            ) or player_label
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            action = f"\n[{player_label} 응답]\n{mapped_choice_text}"
-            instruction = f"\n\n[{player_label} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
+            action = f"\n[{protagonist_id} 응답]\n{mapped_choice_text}"
+            instruction = f"\n\n[{protagonist_id} 응답]에 이어서 다음 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
             instruction = "\n\n첫 장면을 생성하세요."
 
-        return state_text + action + instruction
+        return self._map_names_to_ids(state_text + action + instruction, chars_to_show or [])
 
     def build_hint_prompt(
         self,
