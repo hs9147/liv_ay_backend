@@ -32,6 +32,7 @@ _STYLE_NAMES = {
     ImageStyle.WEBTOON:        "webtoon (Korean cartoon)",
     ImageStyle.SEMI_REALISTIC: "semi-realistic illustration",
     ImageStyle.REALISTIC:      "photorealistic",
+    ImageStyle.COMICS:         "american comics illustration",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}

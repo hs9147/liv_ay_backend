@@ -9,6 +9,7 @@ class ImageStyle(str, Enum):
     WEBTOON = "webtoon"
     SEMI_REALISTIC = "semi_realistic"
     REALISTIC = "realistic"
+    COMICS = "comics"
 
 
 class ImageProvider(str, Enum):
@@ -48,6 +49,7 @@ STYLE_PROMPT_MAP = {
     ImageStyle.WEBTOON:        "illustration",
     ImageStyle.SEMI_REALISTIC: "semi-realistic",
     ImageStyle.REALISTIC:      "photo-realistic",
+    ImageStyle.COMICS:         "american comics illustration style",
 }
 
 STYLE_NEGATIVE_MAP = {
@@ -55,6 +57,7 @@ STYLE_NEGATIVE_MAP = {
     ImageStyle.WEBTOON:        "",
     ImageStyle.SEMI_REALISTIC: "",
     ImageStyle.REALISTIC:      "",
+    ImageStyle.COMICS:         "",
 }
 
 
@@ -64,6 +67,7 @@ STYLE_MODEL_MAP = {
     ImageStyle.WEBTOON:        "stabilityai/stable-diffusion-xl-base-1.0",
     ImageStyle.SEMI_REALISTIC: "runwayml/stable-diffusion-v1-5",
     ImageStyle.REALISTIC:      "SG161222/Realistic_Vision_V5.1_noVAE",
+    ImageStyle.COMICS:         "stabilityai/stable-diffusion-xl-base-1.0",
 }
 
 
@@ -102,4 +106,5 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.WEBTOON,        label="웹툰",     model=s.image_model_webtoon),
         StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
+        StyleInfo(id=ImageStyle.COMICS,         label="코믹스",   model=s.image_model_comics),
     ]
