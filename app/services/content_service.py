@@ -233,6 +233,7 @@ class ContentService:
         pub_data = {
             "content_id": content_id,
             "author_uid": author_uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": req.title,
             "synopsis": req.synopsis,
             "status": ContentStatus.SAVED.value,
@@ -335,6 +336,7 @@ class ContentService:
         batch.set(self._pub_ref(content_id), {
             "content_id": content_id,
             "author_uid": uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title or "",
             "synopsis": synopsis or "",
             "status": ContentStatus.DRAFT.value,
@@ -678,6 +680,7 @@ class ContentService:
         pub_payload = {
             "content_id": content_id,
             "author_uid": author_uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title,
             "synopsis": synopsis,
             "status": ContentStatus.DRAFT.value,
@@ -798,17 +801,13 @@ class ContentService:
         start = (page - 1) * size
         paged = docs[start:start + size]
 
-        author_uids = {doc.to_dict()["author_uid"] for doc in paged}
-        user_refs = [self.db.collection("users").document(uid) for uid in author_uids]
-        nicknames = {d.id: (d.to_dict() or {}).get("nickname", "") for d in self.db.get_all(user_refs) if d.exists}
-
         items = []
         for doc in paged:
             d = doc.to_dict()
             items.append({
                 "content_id": d["content_id"],
                 "author_uid": d["author_uid"],
-                "author_nickname": nicknames.get(d["author_uid"], ""),
+                "author_nickname": d.get("author_nickname", ""),
                 "title": d["title"],
                 "synopsis": d["synopsis"],
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
