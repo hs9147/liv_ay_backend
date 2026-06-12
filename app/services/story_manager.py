@@ -520,7 +520,11 @@ class StoryManager:
 
         # ── 사건 단계 ───────────────────────────────────────────
         # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
+        # (party_states[actor_id]에 current_time 등 individual_activity 전용 키가 있을 때만 actor별 상태로 취급 —
+        #  단일 플레이어 세션은 party_states[uid]에 consecutive만 있으므로 world_state를 그대로 사용)
         _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
+        if _actor_state is not None and "current_time" not in _actor_state:
+            _actor_state = None
         events_state = world_state.get("events", {})  # stage는 항상 공유
         # if _actor_state is not None:
         #     active_event_ids: list = list(_actor_state.get("active_event_ids", []))
@@ -597,10 +601,10 @@ class StoryManager:
             logger.debug("  no_active_primary_event | active_event_ids is empty")
 
         # ── 시간/장소 ────────────────────────────────────────────
-        # actor_id가 있고 party_states가 있으면 해당 actor 전용 상태에 반영
+        # individual_activity_allowed 환경에서만 actor 전용 상태에 반영
         _time_target = world_state
-        if actor_id and layer2.get("party_states", {}).get(actor_id) is not None:
-            _time_target = layer2["party_states"][actor_id]
+        if _actor_state is not None:
+            _time_target = _actor_state
 
         ct = state_changes.get("current_time")
         if ct:
