@@ -1326,11 +1326,17 @@ class GameService:
             for eid in active_event_ids_rag
             if events_state.get(eid, {}).get("last_scene_id") is not None
         }
+        # 직전 턴에서 전개가 정체된 사건은 다음 단계 씬을 강제로 공급
+        force_advance_event_ids = {
+            eid for eid in active_event_ids_rag
+            if events_state.get(eid, {}).get("stuck_count", 0) >= 1
+        }
         scene_chunks = await self.rag_service.fetch_scene_chunks(
             content_id=content_id,
             event_ids=active_event_ids_rag,
             current_stage=current_stage,
             last_scene_ids=last_scene_ids,
+            force_advance_event_ids=force_advance_event_ids,
         )
         # offset/size → 원본 context 텍스트 복원
         context_text = priv_data.get("context", "")
@@ -1378,9 +1384,24 @@ class GameService:
             )
             if referenced_chunk:
                 ev_state = events_state.setdefault(referenced_chunk["event_id"], {})
+                prev_scene_id = ev_state.get("last_scene_id")
+                prev_position = ev_state.get("last_scene_position")
+                new_position = (
+                    max(0.0, min(1.0, float(referenced_scene_position)))
+                    if isinstance(referenced_scene_position, (int, float)) else None
+                )
+                # 같은 씬을 진행 없이 다시 참조하면 정체로 간주 → 다음 턴 다음 단계 씬 강제 공급
+                if (
+                    referenced_scene_id == prev_scene_id
+                    and new_position is not None and prev_position is not None
+                    and new_position <= prev_position
+                ):
+                    ev_state["stuck_count"] = ev_state.get("stuck_count", 0) + 1
+                else:
+                    ev_state["stuck_count"] = 0
                 ev_state["last_scene_id"] = referenced_scene_id
-                if isinstance(referenced_scene_position, (int, float)):
-                    ev_state["last_scene_position"] = max(0.0, min(1.0, float(referenced_scene_position)))
+                if new_position is not None:
+                    ev_state["last_scene_position"] = new_position
 
         content_char_ids = [
             c.get("character_id", "") for c in priv_data.get("characters", [])

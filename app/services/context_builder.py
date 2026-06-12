@@ -27,8 +27,10 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - situation은 [씬 원문] 중의 진행 상황을 반영하며, [등장인물]의 외모·표정·포즈 등 시각적 묘사를 포함합니다.
 - situation과 dialogue의 주된 근거가 된 [씬 원문]의 scene_id를 referenced_scene_id로 반환하세요 (해당하는 것이 없으면 null).
 - situation이 referenced_scene_id 씬 원문의 어느 위치에 해당하는지 0.0(시작)~1.0(끝) 사이 값으로 referenced_scene_position에 반환하세요 (referenced_scene_id가 null이면 null).
-- [씬 원문]에 "이전 진행 위치"가 표시된 경우, situation은 해당 위치 이후의 전개를 우선 반영합니다.
+- [씬 원문]에 "이전 진행 위치"가 표시된 경우, situation과 dialogue는 해당 위치 이후의 전개를 우선 반영합니다.
 - dialogue는 situation과 [현재 상태]의 흐름에서 마지막 player({player_ref})의 반응에 대한 [등장인물]의 발화나 행동입니다. player({player_ref}) 자신의 발화나 행동은 dialogue에 포함하지 않습니다. [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- [{player_ref} 응답]은 player가 이미 완료한 행동입니다. 이를 그대로 인용·재서술하거나 다른 등장인물이 따라 말하게 하지 마세요.
+- [현재 상태]의 대화 이력에 등장한 dialogue를 그대로 반복하지 마세요. 매 턴 situation과 dialogue는 이전 턴과 다른 새로운 전개를 제시해야 합니다.
 - situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
@@ -436,8 +438,8 @@ class ContextBuilder:
             dialogue = h.get("dialogue", "")
             history_text += f"\n  [{h.get('turn')}턴]"
             if dialogue:
-                history_text += f"{dialogue} →"
-            history_text += f"{player_ref}: {h.get('user_action', '')}"
+                history_text += f"\n{dialogue}"
+            history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
