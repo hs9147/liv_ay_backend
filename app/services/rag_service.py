@@ -52,11 +52,14 @@ class RagService:
         event_ids: list[str],
         current_stage: float,
         last_scene_ids: dict[str, str] | None = None,
+        force_advance_event_ids: set[str] | None = None,
         top_k: int = 2,
     ) -> list[dict]:
         """
         active/possible 사건의 씬 청크를 반환.
         event_id별로 직전에 참고한 씬(last_scene_ids)과 현재 stage에 인접한 top_k개 씬의 집합을 반환.
+        force_advance_event_ids에 포함된 event_id는, 직전 참고 씬 대신 그 다음 단계의 씬을 기준으로 삼는다
+        (같은 씬에서 전개가 정체될 때 다음 전개를 강제로 공급).
         """
         if not event_ids or not content_id:
             return []
@@ -78,15 +81,27 @@ class RagService:
         for r in rows:
             grouped[r["event_id"]].append(r)
         last_scene_ids = last_scene_ids or {}
+        force_advance_event_ids = force_advance_event_ids or set()
         result = []
         for eid, chunks in grouped.items():
             selected = []
+            anchor = None
             last_sid = last_scene_ids.get(eid)
             if last_sid:
                 prev = next((c for c in chunks if c["scene_id"] == last_sid), None)
                 if prev:
-                    selected.append(prev)
-            remaining = [c for c in chunks if c["scene_id"] != last_sid]
+                    anchor = prev
+                    if eid in force_advance_event_ids:
+                        later = sorted(
+                            (c for c in chunks if (c["event_stage"], c["offset"]) > (prev["event_stage"], prev["offset"])),
+                            key=lambda c: (c["event_stage"], c["offset"]),
+                        )
+                        if later:
+                            anchor = later[0]
+            if anchor:
+                selected.append(anchor)
+            anchor_sid = anchor["scene_id"] if anchor else None
+            remaining = [c for c in chunks if c["scene_id"] != anchor_sid]
             remaining.sort(key=lambda c: abs(c["event_stage"] - current_stage))
             selected.extend(remaining[:top_k])
             for c in selected:
