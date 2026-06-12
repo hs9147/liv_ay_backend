@@ -28,7 +28,7 @@ def _char_portrait_info(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
 _STYLE_NAMES = {
-    ImageStyle.ANIME:          "japanese anime",
+    ImageStyle.ANIME:          "japanese animation",
     ImageStyle.WEBTOON:        "webtoon (Korean cartoon)",
     ImageStyle.SEMI_REALISTIC: "semi-realistic illustration",
     ImageStyle.REALISTIC:      "photorealistic",
@@ -141,7 +141,7 @@ class PromptGenService:
             attr_parts.append(era)
 
         if is_vertex:
-            # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "japanese anime")) + _adult_clause(is_adult)
+            # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
             # try:
             #     data = await self._call(system, ..., max_tokens=512)
             #     return data.get("positive", "").strip(), ""
@@ -151,11 +151,11 @@ class PromptGenService:
             positive = (
                 f"A solo full-body portrait of a {gender_word} character"
                 + (f", {detail_str}" if detail_str else "")
-                + f", plain background, {_STYLE_NAMES.get(style, 'japanese anime')} style."
+                + f", plain background, {_STYLE_NAMES.get(style, 'japanese animation')} style."
             )
             return positive, ""
 
-        # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "japanese anime")) + _adult_clause(is_adult)
+        # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
         # try:
         #     data = await self._call(system, ..., max_tokens=512)
         #     pos = f"{style_tag}, 1{gender_word}, solo, white background, full body, standing, {data['positive']}".strip(", ")
@@ -186,7 +186,7 @@ class PromptGenService:
         user_data: dict = {
             "situation": scene.get("situation", "")[:500],
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "japanese anime"),
+            "style": _STYLE_NAMES.get(style, "japanese animation"),
         }
         if era:
             user_data["era"] = era
@@ -211,7 +211,7 @@ class PromptGenService:
             "title": title,
             "synopsis": synopsis[:400],
             "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "japanese anime"),
+            "style": _STYLE_NAMES.get(style, "japanese animation"),
         }, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
         return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
@@ -228,7 +228,7 @@ class PromptGenService:
             "situation": scene.get("situation", "")[:500],
             "location": scene.get("location", ""),
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "japanese anime"),
+            "style": _STYLE_NAMES.get(style, "japanese animation"),
         }, ensure_ascii=False)
         data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=512)
         return (
