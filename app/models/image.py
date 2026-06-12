@@ -45,7 +45,7 @@ MAX_CHAR_REFS = 3   # img2img 및 AI 프롬프트에 전달하는 최대 캐릭�
 # }
 
 STYLE_PROMPT_MAP = {
-    ImageStyle.ANIME:          "japanese anime style",
+    ImageStyle.ANIME:          "japanese animation style",
     ImageStyle.WEBTOON:        "illustration",
     ImageStyle.SEMI_REALISTIC: "semi-realistic",
     ImageStyle.REALISTIC:      "photo-realistic",
