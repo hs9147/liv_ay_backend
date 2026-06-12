@@ -819,6 +819,7 @@ class ContentService:
                 "is_featured": d.get("is_featured", False),
                 "is_trending": d.get("is_trending", False),
                 "play_count": d.get("play_count", 0),
+                "max_players": d.get("max_players", 1),
                 "created_at": d.get("created_at"),
             })
 
