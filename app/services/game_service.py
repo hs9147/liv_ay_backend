@@ -201,6 +201,7 @@ class GameService:
             "current_scene": {},
             "layer2_state": {
                 "choices_history": [],
+                "history_summary": "",
                 "turn_count": 0,
                 "session_started_at": now,
                 "temp_char_cache": {},
@@ -537,6 +538,12 @@ class GameService:
                 "user_action": mapped_user_action,
             })
 
+            history_summary = layer2.get("history_summary", "")
+            while len(history) >= 5:
+                chunk, history = history[:5], history[5:]
+                history_summary = await self._compress_history_chunk(history_summary, chunk)
+            layer2["history_summary"] = history_summary
+
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
@@ -549,6 +556,7 @@ class GameService:
             session_ref.update({
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history[-20:],
+                "layer2_state.history_summary": history_summary,
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
                 f"layer2_state.party_states.{uid}.consecutive": (
@@ -828,6 +836,25 @@ class GameService:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
 
         return "\n".join(parts)
+
+    async def _compress_history_chunk(self, previous_summary: str, chunk: list[dict]) -> str:
+        """choices_history 5턴 청크를 이전 요약과 합쳐 누적 요약으로 재압축."""
+        chunk_text = "\n".join(
+            f"[{h.get('turn')}턴]\n{h.get('dialogue', '')}\n(player 응답) {h.get('user_action', '')}"
+            for h in chunk
+        )
+        prev_section = f"이전 진행 요약:\n{previous_summary}\n\n" if previous_summary else ""
+        prompt = (
+            "비주얼 노벨 게임의 진행 이력 요약자입니다.\n"
+            f"{prev_section}"
+            f"새로 진행된 대화:\n{chunk_text}\n\n"
+            "위 내용을 종합하여 이후 장면 생성에 참고할 전체 진행 요약을 핵심만 간결하게 작성하세요 (800자 이내)."
+        )
+        try:
+            return await self.ai_service.generate_summary(prompt, max_output_tokens=2048, max_chars=800)
+        except Exception as e:
+            logger.warning(f"History chunk compression failed: {e}")
+            return previous_summary
 
     async def _process_stage_advances(
         self,
