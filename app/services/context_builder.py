@@ -37,8 +37,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [선택지 규칙]
 - choices는 situation과 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
-- choices의 주체는 반드시 player({player_ref})입니다. 다른 등장인물의 행동이나 발화를 선택지에 포함하지 마세요.
-- choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
+- choices의 주체는 항상 {player_ref}이기 때문에 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
