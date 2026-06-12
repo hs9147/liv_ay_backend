@@ -113,7 +113,6 @@
 | `stage_range` | `string[]` | 사건의 서사 단계 범위 |
 | `scene_stages` | `{ [scene_id]: string[] }` | 씬별 서사 단계 |
 | `first_occurrence_condition` | `{ time, character_changes } \| null` | 1차 발생조건 |
-| `onstage_characters` | `string[]` | 현재/초기 무대 위 등장 인물 |
 | `character_behavioral` | `{ [이름]: { background, values, ... } }` | 캐릭터별 행동정보 |
 | `triggers` | `object` | 발생조건 (아래 참조) |
 | `world_state` | `object` | 사건 시작 시점 세계 상태 |

@@ -117,7 +117,7 @@ def _check_trigger_conditions(
 
     char_states는 character_id 키. triggers의 character_name/char_a/char_b는 이름이므로
     name_to_id로 변환 후 조회한다.
-    active_chars는 onstage_characters 기반 이름 집합.
+    active_chars는 characters_on_scene 기반 이름 집합.
     character_name/char_a/char_b가 비어있으면 '누군가(anyone)' 조건으로 간주하여
     무대 위 등장자(active_chars) 중 조건을 만족하는 대상이 하나라도 있으면 통과시킨다.
     """
@@ -299,8 +299,6 @@ class StoryManager:
                 "stage": 1.0 if e["event_id"] == intro_id else 0.0,
                 "stage_summary": "",
                 "similarity": 0.0,
-                "onstage_characters": 
-                    e.get("onstage_characters", [])
             }
             for e in events
         }
@@ -338,17 +336,11 @@ class StoryManager:
         정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
 
         active_chars: 현재 장면(characters_on_scene) 기준 등장인물 이름 집합.
-        미전달 시 active_event_ids의 onstage_characters 합집합으로 폴백.
         """
         events_state = world_state.get("events", {})
 
         event_map = {e.get("event_id", ""): e for e in events}
-        if active_chars is None:
-            active_ids = set(world_state.get("active_event_ids", []))
-            active_chars = set()
-            for eid in active_ids:
-                ev_state = events_state.get(eid, {})
-                active_chars.update(ev_state.get("onstage_characters", []))
+        active_chars = active_chars or set()
 
         possible = []
         for event in events:
@@ -450,7 +442,7 @@ class StoryManager:
 
         characters: AI 응답의 character_id 키를 char_states 이름 키로 변환하는 데 사용.
         characters_on_scene: 이번 장면의 등장인물 목록(scene_data["characters_on_scene"]).
-        required/forbidden_characters 판정 및 사건 활성화 시 onstage_characters 초기값으로 사용.
+        required/forbidden_characters 판정에 사용.
         """
 
         logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
@@ -633,7 +625,7 @@ class StoryManager:
         if events is not None and (stage_advances or not active_event_ids):
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, name_to_id=name_to_id,
-                active_chars=scene_active_chars or None,
+                active_chars=scene_active_chars,
             )
 
         if _actor_state is not None:

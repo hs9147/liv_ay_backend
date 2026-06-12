@@ -278,8 +278,7 @@ world_state = {
   "current_time": {"year": str, "date": str, "day_of_week": str, "time_period": str},
   "current_site": {"region": str, "place": str},
   "events": {
-    "evt_id": {"stage": float(0~6), "stage_summary": str, "similarity": float,
-               "onstage_characters": list[str]}
+    "evt_id": {"stage": float(0~6), "stage_summary": str, "similarity": float}
   },
   "active_event_ids": list[str],
   "finished_event_ids": list[str],

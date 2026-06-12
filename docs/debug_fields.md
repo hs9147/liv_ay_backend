@@ -65,9 +65,6 @@ AI가 반환한 원본 상태 변화 (반영 전 raw 값)
       "reveal_name":        true
     }
   },
-  "event_updates": {
-    "evt_002": { "activate": true, "onstage_characters": ["string"] }
-  },
   "current_time": { "year": "", "date": "", "day_of_week": "", "time_period": "" },
   "current_site": { "region": "", "place": "" },
   "outcome_description": "string"

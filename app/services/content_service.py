@@ -421,7 +421,6 @@ class ContentService:
                     "character_states": e.get("character_states", []),
                     "character_relations": e.get("character_relations", []),
                 },
-                "onstage_characters": e.get("onstage_characters", []),
                 "world_state": e.get("world_state") or {},
                 "completion_effects": e.get("completion_effects") or {},
             }
@@ -528,8 +527,8 @@ class ContentService:
         }
         # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
         # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
-        # _resolve()로 정규화된 실명으로 통일한다. (active_chars/onstage_characters
-        # 등 이름 기반 컨텍스트와 일관성을 유지하기 위해 id로는 변환하지 않음)
+        # _resolve()로 정규화된 실명으로 통일한다. (active_chars 등 이름 기반
+        # 컨텍스트와 일관성을 유지하기 위해 id로는 변환하지 않음)
 
         # 이름 → char_id (충돌 없는 이름만 포함)
         _name_to_id = build_name_to_id(characters)
@@ -1090,7 +1089,7 @@ class ContentService:
 
         - A의 호칭·미보유 static/behavioral 정보를 B로 이전
         - 관계(relationships, initial_relations)에서 A → B 교체
-        - 이벤트 onstage/트리거 내 A 이름 참조를 B로 교체
+        - 이벤트 트리거 내 A 이름 참조를 B로 교체
         """
         if char_a_id == char_b_id:
             raise ValueError("Cannot merge a character with itself")
@@ -1187,7 +1186,6 @@ class ContentService:
             return result
 
         for event in events:
-            event["onstage_characters"] = _rename_list(event.get("onstage_characters") or [])
             triggers: dict = dict(event.get("triggers") or {})
             triggers["required_characters"] = _rename_list(triggers.get("required_characters") or [])
             triggers["forbidden_characters"] = _rename_list(triggers.get("forbidden_characters") or [])

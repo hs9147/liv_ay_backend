@@ -255,7 +255,6 @@ class Event(BaseModel):
     description: str
     triggers: EventTriggers = Field(default_factory=EventTriggers)
     priority: EventPriority = Field(default=EventPriority.메인)  # 0=긴급, 1=메인, 2=서브, 3=일상
-    onstage_characters: list[str] = Field(default_factory=list)  # 현재/초기 무대 위 등장 인물
     allow_repeat: bool = False  # True이면 stage 6 완료 후 stage 0으로 리셋되어 재발생 가능
 
     # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
@@ -464,7 +463,6 @@ class SceneExtractedEvent(BaseModel):
     scene_ids: list[str] = Field(default_factory=list)
     scene_stages: dict[str, list[str]] = Field(default_factory=dict)
     stage_range: list[str] = Field(default_factory=list)
-    onstage_characters: list[str] = Field(default_factory=list)
     first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
     second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
     trigger_required_characters: list[str] = Field(default_factory=list)
@@ -478,7 +476,7 @@ class SceneExtractedEvent(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _migrate_required_characters(cls, values: dict) -> dict:
-        if isinstance(values, dict) and "onstage_characters" not in values and "required_characters" in values:
+        if isinstance(values, dict) and "required_characters" in values:
             values = dict(values)
             values["trigger_required_characters"] = values.get("required_characters") or []
         return values

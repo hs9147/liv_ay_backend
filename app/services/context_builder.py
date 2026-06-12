@@ -129,7 +129,7 @@ class ContextBuilder:
         active_event_ids = set(world_state.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
-            characters, events or [], active_event_ids, scenes_meta,
+            characters, active_event_ids, scenes_meta,
             prev_characters_on_scene, player_character_ids,
         )
         system = self._build_system(
@@ -154,7 +154,6 @@ class ContextBuilder:
     def _resolve_active_characters(
         self,
         characters: list[dict],
-        events: list[dict],
         active_event_ids: set,
         scenes_meta: list[dict] | None,
         prev_characters_on_scene: list[dict] | None = None,
@@ -183,9 +182,6 @@ class ContextBuilder:
             }
         else:
             canon_names = set()
-            for e in events:
-                if e.get("event_id") in active_event_ids:
-                    canon_names.update((e.get("onstage_characters") or {}).keys())
 
         return [
             c for c in characters
