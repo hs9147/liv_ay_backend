@@ -798,12 +798,17 @@ class ContentService:
         start = (page - 1) * size
         paged = docs[start:start + size]
 
+        author_uids = {doc.to_dict()["author_uid"] for doc in paged}
+        user_refs = [self.db.collection("users").document(uid) for uid in author_uids]
+        nicknames = {d.id: (d.to_dict() or {}).get("nickname", "") for d in self.db.get_all(user_refs) if d.exists}
+
         items = []
         for doc in paged:
             d = doc.to_dict()
             items.append({
                 "content_id": d["content_id"],
                 "author_uid": d["author_uid"],
+                "author_nickname": nicknames.get(d["author_uid"], ""),
                 "title": d["title"],
                 "synopsis": d["synopsis"],
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
