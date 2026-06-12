@@ -93,32 +93,80 @@ _CHAR_ID_RE = re.compile(
 )
 
 
-def _apply_nickname_labels(text: str, id_to_nickname: dict[str, str]) -> str:
-    """텍스트 내 플레이어 character_id를 닉네임으로 치환 (표시용, 별도 저장)."""
-    if not text or not id_to_nickname:
+def _npc_label(char: dict, state: dict) -> str:
+    """NPC character_id의 표시 이름: name_revealed면 실명, 아니면 호칭/대명사."""
+    static = char.get("static") or {}
+    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
+    name = static.get("name") if name_revealed else None
+    titles = static.get("titles") or []
+    return name or (titles[0] if titles else None) or (
+        "그녀" if static.get("gender") == "female" else "그"
+    )
+
+
+def _build_display_labels_mp(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+) -> dict[str, str]:
+    """멀티플레이용 character_id → 표시 이름 매핑.
+    플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 이름/호칭/대명사."""
+    char_map = {c.get("character_id"): c for c in characters}
+    labels: dict[str, str] = {}
+    for char_on_scene in scene_data.get("characters_on_scene", []):
+        cid = char_on_scene.get("character_id", "")
+        if not cid or cid in labels:
+            continue
+        if cid in id_to_nickname:
+            labels[cid] = id_to_nickname[cid]
+            continue
+        temp_role = char_on_scene.get("temp_role")
+        if temp_role:
+            labels[cid] = temp_role.get("role_hint") or (
+                "그녀" if temp_role.get("gender") == "female" else "그"
+            )
+            continue
+        char = char_map.get(cid)
+        if not char:
+            continue
+        labels[cid] = _npc_label(char, char_states.get(cid, {}))
+    for cid, nickname in id_to_nickname.items():
+        labels.setdefault(cid, nickname)
+    return labels
+
+
+def _apply_display_labels(
+    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict,
+) -> str:
+    """텍스트 내 character_id를 표시 이름(닉네임/호칭/역할 등)으로 치환."""
+    if not text:
         return text
 
     def _replace(match: re.Match) -> str:
         cid = match.group(1)
-        nickname = id_to_nickname.get(cid)
-        if not nickname:
-            return match.group(0)
-        return nickname + _select_josa(nickname, match.group(2) or "")
+        particle = match.group(2) or ""
+        label = labels.get(cid)
+        if not label:
+            char = char_map.get(cid)
+            if char:
+                label = _npc_label(char, char_states.get(cid, {}))
+        label = label or "??"
+        return label + _select_josa(label, particle)
 
     return _CHAR_ID_RE.sub(_replace, text)
 
 
-def _build_display_scene(scene_data: dict, id_to_nickname: dict[str, str]) -> dict:
-    """플레이어 character_id를 닉네임으로 치환한 표시용 씬 (current_scene과 별도 저장)."""
-    if not id_to_nickname:
-        return scene_data
+def _build_display_scene(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+) -> dict:
+    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
+    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname)
+    char_map = {c.get("character_id"): c for c in characters}
     display = dict(scene_data)
     for field in ("situation", "dialogue", "outcome_description"):
         if display.get(field):
-            display[field] = _apply_nickname_labels(display[field], id_to_nickname)
+            display[field] = _apply_display_labels(display[field], labels, char_map, char_states)
     if display.get("choices"):
         display["choices"] = [
-            {**c, "text": _apply_nickname_labels(c.get("text", ""), id_to_nickname)}
+            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states)}
             for c in display["choices"]
         ]
     return display
@@ -832,9 +880,11 @@ class PartyService:
         scene_data.pop("referenced_scene_id", None)
         scene_data.pop("referenced_scene_position", None)
 
-        # 플레이어 캐릭터의 character_id를 닉네임으로 치환한 표시용 씬을 별도 저장
+        # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
-        display_scene = _build_display_scene(scene_data, id_to_nickname)
+        display_scene = _build_display_scene(
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+        )
 
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": scene_data,
@@ -1033,7 +1083,9 @@ class PartyService:
             })
 
         id_to_nickname = self._id_to_nickname_map(room)
-        display_scene = _build_display_scene(scene_data, id_to_nickname)
+        display_scene = _build_display_scene(
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+        )
 
         self.db.collection(_COLLECTION).document(instance_id)\
             .collection("solo_scenes").document(uid).set({
