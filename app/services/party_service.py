@@ -9,6 +9,7 @@
 """
 import uuid
 import random
+import re
 import string
 import logging
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
+from app.services.game_service import _select_josa
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,90 @@ def _now() -> datetime:
 
 def _generate_room_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
+
+
+_CHAR_ID_RE = re.compile(
+    r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
+)
+
+
+def _npc_label(char: dict, state: dict) -> str:
+    """NPC character_id의 표시 이름: name_revealed면 실명, 아니면 호칭/대명사."""
+    static = char.get("static") or {}
+    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
+    name = static.get("name") if name_revealed else None
+    titles = static.get("titles") or []
+    return name or (titles[0] if titles else None) or (
+        "그녀" if static.get("gender") == "female" else "그"
+    )
+
+
+def _build_display_labels_mp(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+) -> dict[str, str]:
+    """멀티플레이용 character_id → 표시 이름 매핑.
+    플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 이름/호칭/대명사."""
+    char_map = {c.get("character_id"): c for c in characters}
+    labels: dict[str, str] = {}
+    for char_on_scene in scene_data.get("characters_on_scene", []):
+        cid = char_on_scene.get("character_id", "")
+        if not cid or cid in labels:
+            continue
+        if cid in id_to_nickname:
+            labels[cid] = id_to_nickname[cid]
+            continue
+        temp_role = char_on_scene.get("temp_role")
+        if temp_role:
+            labels[cid] = temp_role.get("role_hint") or (
+                "그녀" if temp_role.get("gender") == "female" else "그"
+            )
+            continue
+        char = char_map.get(cid)
+        if not char:
+            continue
+        labels[cid] = _npc_label(char, char_states.get(cid, {}))
+    for cid, nickname in id_to_nickname.items():
+        labels.setdefault(cid, nickname)
+    return labels
+
+
+def _apply_display_labels(
+    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict,
+) -> str:
+    """텍스트 내 character_id를 표시 이름(닉네임/호칭/역할 등)으로 치환."""
+    if not text:
+        return text
+
+    def _replace(match: re.Match) -> str:
+        cid = match.group(1)
+        particle = match.group(2) or ""
+        label = labels.get(cid)
+        if not label:
+            char = char_map.get(cid)
+            if char:
+                label = _npc_label(char, char_states.get(cid, {}))
+        label = label or "??"
+        return label + _select_josa(label, particle)
+
+    return _CHAR_ID_RE.sub(_replace, text)
+
+
+def _build_display_scene(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+) -> dict:
+    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
+    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname)
+    char_map = {c.get("character_id"): c for c in characters}
+    display = dict(scene_data)
+    for field in ("situation", "dialogue", "outcome_description"):
+        if display.get(field):
+            display[field] = _apply_display_labels(display[field], labels, char_map, char_states)
+    if display.get("choices"):
+        display["choices"] = [
+            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states)}
+            for c in display["choices"]
+        ]
+    return display
 
 
 def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None) -> str | None:
@@ -199,6 +285,7 @@ class PartyService:
     def _commit_party_turn(
         self, instance_id: str, party_id: str, party: "Party",
         layer2_state: dict, scene: dict, choice_text: str | None, priv_data: dict,
+        display_scene: dict | None = None,
     ) -> dict:
         turn = layer2_state.get("turn_count", 0) + 1
         history = layer2_state.get("choices_history", [])
@@ -226,7 +313,7 @@ class PartyService:
             update_payload[f"parties.{party_id}.members.{member_uid}.action_submitted"] = False
             update_payload[f"parties.{party_id}.members.{member_uid}.submitted_action"] = None
         self._room_ref(instance_id).update(update_payload)
-        return {**scene, "turn_count": turn, "waiting": False}
+        return {**scene, "display_scene": display_scene or scene, "turn_count": turn, "waiting": False}
 
     def _room_ref(self, instance_id: str):
         return self.db.collection(_COLLECTION).document(instance_id)
@@ -257,6 +344,17 @@ class PartyService:
         if user_doc.exists:
             return user_doc.to_dict().get("nickname", uid[:8])
         return uid[:8]
+
+    def _id_to_nickname_map(self, room: "MultiInstance") -> dict[str, str]:
+        """character_id → 플레이어 닉네임 매핑 (룸 전체 기준)."""
+        mapping: dict[str, str] = {}
+        for party in room.parties.values():
+            for player_uid, member in party.members.items():
+                if member.character_id:
+                    player = room.room_players.get(player_uid)
+                    if player:
+                        mapping[member.character_id] = player.nickname
+        return mapping
 
     # ── Room CRUD ─────────────────────────────────────────────
 
@@ -644,6 +742,7 @@ class PartyService:
                         assignment[member_uid] = pool[i].get("character_id", "")
                 for member_uid, char_id in assignment.items():
                     party_updates[f"parties.{party_id}.members.{member_uid}.character_id"] = char_id
+                    party.members[member_uid].character_id = char_id
 
         # 모든 파티 status=active, 인스턴스 status=active
         for party_id in room.parties:
@@ -682,6 +781,7 @@ class PartyService:
                     priv_data=priv_data,
                     layer2_state=layer2_state,
                     members_actions=[],
+                    room=room,
                     is_first=True,
                 )
             except Exception as e:
@@ -704,6 +804,7 @@ class PartyService:
         priv_data: dict,
         layer2_state: dict,
         members_actions: list[dict],
+        room: "MultiInstance",
         is_first: bool = False,
     ) -> dict:
         """파티 전용 AI 장면 생성 → Firestore parties.{party_id}.current_scene 업데이트.
@@ -779,12 +880,19 @@ class PartyService:
         scene_data.pop("referenced_scene_id", None)
         scene_data.pop("referenced_scene_position", None)
 
+        # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
+        id_to_nickname = self._id_to_nickname_map(room)
+        display_scene = _build_display_scene(
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+        )
+
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": scene_data,
+            f"parties.{party_id}.display_scene": display_scene,
             "updated_at": _now(),
         })
 
-        return {"scene": scene_data, "state_changes": state_changes}
+        return {"scene": scene_data, "display_scene": display_scene, "state_changes": state_changes}
 
     # ── 행동 제출 ─────────────────────────────────────────────
 
@@ -887,6 +995,7 @@ class PartyService:
                 priv_data=priv_data,
                 layer2_state=layer2_state,
                 members_actions=[{"uid": uid, "character_id": member.character_id, "choice_text": choice_text}],
+                room=room,
             )
         except Exception:
             self._room_ref(instance_id).update({
@@ -902,7 +1011,10 @@ class PartyService:
                 characters=priv_data.get("characters", []),
             )
 
-        return self._commit_party_turn(instance_id, party_id, party, layer2_state, scene, choice_text, priv_data)
+        return self._commit_party_turn(
+            instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
+            display_scene=result.get("display_scene"),
+        )
 
     async def _process_solo_turn(
         self, uid: str, instance_id: str, party_id: str,
@@ -970,15 +1082,21 @@ class PartyService:
                 "updated_at": _now(),
             })
 
+        id_to_nickname = self._id_to_nickname_map(room)
+        display_scene = _build_display_scene(
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+        )
+
         self.db.collection(_COLLECTION).document(instance_id)\
             .collection("solo_scenes").document(uid).set({
                 "uid": uid,
                 "party_id": party_id,
                 "scene": scene_data,
+                "display_scene": display_scene,
                 "updated_at": _now(),
             })
 
-        return {**scene_data, "is_solo": True}
+        return {**scene_data, "display_scene": display_scene, "is_solo": True}
 
     async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
         """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리"""
@@ -1013,6 +1131,7 @@ class PartyService:
                     priv_data=priv_data,
                     layer2_state=copy.deepcopy(snapshot),
                     members_actions=item.get("members_actions", []),
+                    room=room,
                 )
                 return pid, party, result, None
             except Exception as e:
@@ -1077,7 +1196,12 @@ class PartyService:
         # 요청한 파티의 씬만 반환
         for pid, party, result, err in results:
             if pid == party_id and result:
-                return {**result["scene"], "turn_count": turn, "waiting": False}
+                return {
+                    **result["scene"],
+                    "display_scene": result.get("display_scene"),
+                    "turn_count": turn,
+                    "waiting": False,
+                }
         return {"turn_count": turn, "waiting": False}
 
     # ── 타임아웃 처리 ─────────────────────────────────────────
@@ -1136,6 +1260,7 @@ class PartyService:
                 priv_data=priv_data,
                 layer2_state=layer2_state,
                 members_actions=[{"uid": "", "character_id": None, "choice_text": timeout_hint}],
+                room=room,
             )
         return {"consecutive_no_response": consecutive, "paused": False}
 
