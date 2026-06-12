@@ -31,7 +31,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - dialogue는 situation과 [현재 상태]의 흐름에서 마지막 player({player_ref})의 반응에 대한 [등장인물]의 발화나 행동입니다. player({player_ref}) 자신의 발화나 행동은 dialogue에 포함하지 않습니다. [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다. 각 발화 앞에 화자의 character_id를 붙이세요 (예: "char_a1b2c3d4: 대사와 행동"). 화자가 여러 명이면 줄바꿈으로 구분합니다.
 - [{player_ref} 응답]은 player가 이미 완료한 행동입니다. 이를 그대로 인용·재서술하거나 다른 등장인물이 따라 말하게 하지 마세요.
 - [현재 상태]의 대화 이력에 등장한 dialogue를 그대로 반복하지 마세요. 매 턴 situation과 dialogue는 이전 턴과 다른 새로운 전개를 제시해야 합니다.
-- situation과 dialogue에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
+- situation, dialogue, outcome_description에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
 
@@ -96,8 +96,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
         "relationship_delta": {
           "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
         },
-        "reveal_secret": null,
-        "reveal_name": null
+        "reveal_secret": null
       }
     },
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
@@ -262,8 +261,6 @@ class ContextBuilder:
 
             # ── 고정정보 ───────────────────────────────────────────────────
             lines = [f"\n[캐릭터: {display_name} / ID: {char.get('character_id')}]"]
-            if not name_revealed:
-                lines.append(f"- 이름 미공개: 실명은 '{name}'. 이 캐릭터가 스스로 이름을 밝히기 전까지는 이름 대신 인칭대명사를 사용할 것. 이름을 밝힐 때 reveal_name: true 반환.")
             lines.append(
                 f"- 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
                 + (f"({static['age_group']})" if static.get("age_group") else "")
@@ -297,6 +294,10 @@ class ContextBuilder:
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
 
             char_text = self._map_names_to_ids("\n".join(lines), chars_to_show)
+
+            # ── 이름 미공개 안내 (ID 치환 제외) ──────────────────────────────
+            if not name_revealed:
+                char_text += f"\n- 이름 미공개: 실명은 '{name}'. 이 캐릭터가 스스로 이름을 밝히기 전까지는 이름 대신 인칭대명사를 사용할 것. 이름을 밝히는 경우 dialogue에 실명 '{name}'을 포함할 것."
 
             # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
