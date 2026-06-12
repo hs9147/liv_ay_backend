@@ -59,7 +59,6 @@
 | `atmosphere` | `string` | 분위기 |
 | `speech_style` | `string` | 말투 |
 | `talent` | `string` | 재능/특기 |
-| `name_revealed` | `boolean` | 주인공에게 실명 공개 여부 (기본값 `true`) |
 | `secret` | `string` | 게임 중 드러날 수 있는 비밀 |
 | `hidden` | `string` | AI만 인지하는 내부 정보 |
 | `forbidden` | `string` | 절대 금지 행동/발언 |

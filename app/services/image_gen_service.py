@@ -636,8 +636,8 @@ class ImageGenService:
         """장면 등장 캐릭터의 static 정보 + 현재 상태(outfit/hair/mood) 반환.
 
         우선순위:
-        - outfit: scene.current_state.outfit > char_states.appearance.outfit > static.initial_outfit
-        - hair:   char_states.appearance.hair > static.initial_hair
+        - outfit: scene.current_state.outfit > static.initial_outfit
+        - hair:   static.initial_hair
         - mood:   scene.current_state.mood > char_states.emotion 최대값
         """
         try:
@@ -683,16 +683,15 @@ class ImageGenService:
             info = dict(char_map[cid])
             scene_cs = scene_cs_map.get(cid, {})
             dyn = (char_states or {}).get(cid, {})
-            dyn_app = dyn.get("appearance") or {}
 
-            # outfit: scene current_state > char_states.appearance > static.initial_outfit
-            outfit = scene_cs.get("outfit") or dyn_app.get("outfit") or info.get("initial_outfit", "")
+            # outfit: scene current_state > static.initial_outfit
+            outfit = scene_cs.get("outfit") or info.get("initial_outfit", "")
             if outfit:
                 info["outfit"] = outfit
                 info.pop("initial_outfit", None)
 
-            # hair: char_states.appearance > static.initial_hair
-            hair = dyn_app.get("hair") or info.get("initial_hair", "")
+            # hair: static.initial_hair
+            hair = info.get("initial_hair", "")
             if hair:
                 info["hair"] = hair
                 info.pop("initial_hair", None)

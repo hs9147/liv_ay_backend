@@ -261,10 +261,6 @@ class StoryManager:
                     "region": init.get("region") or "",
                     "place": init.get("place") or "",
                 },
-                "appearance": {
-                    "outfit": init.get("outfit") or "",
-                    "hair": init.get("hair") or "",
-                },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
                 "mental": {"평온": 50, "이성": 50, "의지": 50},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
@@ -511,15 +507,6 @@ class StoryManager:
                 if location.get("place") is not None:
                     cur_loc["place"] = location["place"]
                 state["location"] = cur_loc
-
-            appearance = changes.get("appearance", {})
-            if appearance:
-                cur_app = state.get("appearance", {"outfit": "", "hair": ""})
-                if appearance.get("outfit") is not None:
-                    cur_app["outfit"] = appearance["outfit"]
-                if appearance.get("hair") is not None:
-                    cur_app["hair"] = appearance["hair"]
-                state["appearance"] = cur_app
 
             rel_delta = changes.get("relationship_delta", {})
             if rel_delta:

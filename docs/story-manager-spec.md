@@ -260,7 +260,6 @@ char_states = {
     "goals": str,
     "plans": str,
     "location": {"region": str, "place": str},
-    "appearance": {"outfit": str, "hair": str},
     "emotion": {"희": 0-100, "노": 0-100, "애": 0-100, "락": 0-100},
     "mental": {"평온": 0-100, "이성": 0-100, "의지": 0-100},
     "physical": {"체력": 0-100, "피로": 0-100, "부상": 0-100},

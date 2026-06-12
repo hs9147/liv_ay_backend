@@ -211,7 +211,6 @@ class CharacterStatic(BaseModel):
     talent: str = ""
     age_group: CharacterAgeGroup = CharacterAgeGroup.불명
     voice_profile: Optional["VoiceProfile"] = None
-    name_revealed: bool = True          # False: 주인공에게 이름이 아직 공개되지 않음
     required_appearance: bool = False  # 멀티플레이: 등장 필수 여부
     is_playable: bool = True           # 멀티플레이: 플레이어 선택 가능 여부
 

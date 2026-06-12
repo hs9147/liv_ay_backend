@@ -492,8 +492,6 @@ class ContentService:
                     "trauma": b.get("trauma", ""),
                 },
                 "initial_state": {
-                    "outfit": s.get("initial_outfit") or "",
-                    "hair": s.get("initial_hair") or "",
                     "region": s.get("initial_region") or "",
                     "place": s.get("initial_place") or "",
                 },
