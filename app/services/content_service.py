@@ -233,6 +233,7 @@ class ContentService:
         pub_data = {
             "content_id": content_id,
             "author_uid": author_uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": req.title,
             "synopsis": req.synopsis,
             "status": ContentStatus.SAVED.value,
@@ -335,6 +336,7 @@ class ContentService:
         batch.set(self._pub_ref(content_id), {
             "content_id": content_id,
             "author_uid": uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title or "",
             "synopsis": synopsis or "",
             "status": ContentStatus.DRAFT.value,
@@ -678,6 +680,7 @@ class ContentService:
         pub_payload = {
             "content_id": content_id,
             "author_uid": author_uid,
+            "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title,
             "synopsis": synopsis,
             "status": ContentStatus.DRAFT.value,
@@ -804,6 +807,7 @@ class ContentService:
             items.append({
                 "content_id": d["content_id"],
                 "author_uid": d["author_uid"],
+                "author_nickname": d.get("author_nickname", ""),
                 "title": d["title"],
                 "synopsis": d["synopsis"],
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
@@ -815,6 +819,7 @@ class ContentService:
                 "is_featured": d.get("is_featured", False),
                 "is_trending": d.get("is_trending", False),
                 "play_count": d.get("play_count", 0),
+                "max_players": d.get("max_players", 1),
                 "created_at": d.get("created_at"),
             })
 
@@ -851,9 +856,12 @@ class ContentService:
 
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
 
+        author_data = self.db.collection("users").document(pub_data["author_uid"]).get().to_dict() or {}
+
         return {
             "content_id": content_id,
             "author_uid": pub_data["author_uid"],
+            "author_nickname": author_data.get("nickname", ""),
             "title": pub_data["title"],
             "synopsis": pub_data["synopsis"],
             "status": pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value),

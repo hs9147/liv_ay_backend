@@ -20,6 +20,10 @@ def _get_request_ip() -> str:
 WITHDRAW_HOLD_HOURS = 24
 
 
+class NicknameTakenError(ValueError):
+    """이미 사용 중인 닉네임"""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -63,6 +67,18 @@ class UserService:
         )
         return len(docs) == 0  # 기존 계정 없으면 첫 계정
 
+    # ── 닉네임 중복 확인 ────────────────────────────────────
+    def _nickname_taken(self, nickname: str, exclude_uid: Optional[str] = None) -> bool:
+        """다른 사용자가 이미 사용 중인 닉네임인지 확인"""
+        docs = (
+            self.db.collection("users")
+            .where("nickname", "==", nickname)
+            .where("is_withdrawn", "==", False)
+            .limit(2)
+            .get()
+        )
+        return any(doc.id != exclude_uid for doc in docs)
+
     def is_reward_eligible(self, uid: str) -> bool:
         """
         출석 외 보상 지급 자격 확인
@@ -101,6 +117,9 @@ class UserService:
         existing = user_ref.get()
         if existing.exists:
             return existing.to_dict()
+
+        if self._nickname_taken(nickname):
+            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService
@@ -291,6 +310,9 @@ class UserService:
         nickname = new_nickname.strip()
         if len(nickname) < 2 or len(nickname) > 20:
             raise ValueError("닉네임은 2~20자 이내여야 합니다.")
+
+        if self._nickname_taken(nickname, exclude_uid=uid):
+            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
 
         user_ref = self._user_ref(uid)
         data = user_ref.get().to_dict() or {}
