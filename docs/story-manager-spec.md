@@ -667,6 +667,7 @@ completed_event_ids = {
       "current_state": {
         "mood": "suspicious",
         "outfit": "검은 코트",
+        "appearance": "헝클어진 머리, 지친 표정",
         "position": "center",
         "position_index": 0
       },

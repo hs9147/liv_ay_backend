@@ -633,12 +633,13 @@ class ImageGenService:
     def _get_scene_chars_info(
         self, content_id: str, scene_data: dict, char_states: dict | None = None
     ) -> list[dict]:
-        """장면 등장 캐릭터의 static 정보 + 현재 상태(outfit/hair/mood) 반환.
+        """장면 등장 캐릭터의 static 정보 + 현재 상태(outfit/appearance/hair/mood) 반환.
 
         우선순위:
-        - outfit: scene.current_state.outfit > static.initial_outfit
-        - hair:   static.initial_hair
-        - mood:   scene.current_state.mood > char_states.emotion 최대값
+        - outfit:     scene.current_state.outfit > static.initial_outfit
+        - appearance: scene.current_state.appearance > static.appearance
+        - hair:       static.initial_hair
+        - mood:       scene.current_state.mood > char_states.emotion 최대값
         """
         try:
             return self._get_scene_chars_info_inner(content_id, scene_data, char_states)
@@ -689,6 +690,11 @@ class ImageGenService:
             if outfit:
                 info["outfit"] = outfit
                 info.pop("initial_outfit", None)
+
+            # appearance: scene current_state > static.appearance
+            appearance = scene_cs.get("appearance") or info.get("appearance", "")
+            if appearance:
+                info["appearance"] = appearance
 
             # hair: static.initial_hair
             hair = info.get("initial_hair", "")

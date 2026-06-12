@@ -48,6 +48,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 정신: 평온/이성/의지 각 0-100 범위 (mental_delta) — 0:나쁨, 100:좋음
 - 신체: 체력/피로/부상 각 0-100 범위 (physical_delta) — 0:나쁨, 100:좋음
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
+- 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(최초값 그/그녀)을 대화에서 사용. 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌면 캐릭터 카드의 [호칭 목록]을 참고해 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
@@ -72,7 +73,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     {
       "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
       "index": 0,
-      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "position": "center", "position_index": 0},
+      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center", "position_index": 0},
       "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
       "image_url": null
     }
