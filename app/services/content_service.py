@@ -856,9 +856,12 @@ class ContentService:
 
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
 
+        author_data = self.db.collection("users").document(pub_data["author_uid"]).get().to_dict() or {}
+
         return {
             "content_id": content_id,
             "author_uid": pub_data["author_uid"],
+            "author_nickname": author_data.get("nickname", ""),
             "title": pub_data["title"],
             "synopsis": pub_data["synopsis"],
             "status": pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value),
