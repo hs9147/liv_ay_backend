@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
-from app.services.user_service import UserService
+from app.services.user_service import UserService, NicknameTakenError
 from app.services.credit_engine import CreditEngine
 from app.models.transaction import TransactionType, CurrencyType
 
@@ -63,15 +63,18 @@ async def register(
     )
 
     svc = get_user_service()
-    profile = svc.create_user_profile(
-        uid=current_user.uid,
-        email=current_user.email,
-        nickname=body.nickname,
-        device_id=body.device_id,
-        signup_ip=signup_ip,
-        sign_in_provider=current_user.sign_in_provider,
-        device_locale=body.device_locale,
-    )
+    try:
+        profile = svc.create_user_profile(
+            uid=current_user.uid,
+            email=current_user.email,
+            nickname=body.nickname,
+            device_id=body.device_id,
+            signup_ip=signup_ip,
+            sign_in_provider=current_user.sign_in_provider,
+            device_locale=body.device_locale,
+        )
+    except NicknameTakenError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     credits = profile.get("credits", {}) or {}
     return {
         "uid": profile["uid"],
@@ -190,6 +193,8 @@ async def update_nickname(
     svc = get_user_service()
     try:
         return svc.update_nickname(current_user.uid, body.nickname)
+    except NicknameTakenError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
 
