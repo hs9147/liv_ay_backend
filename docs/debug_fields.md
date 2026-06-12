@@ -45,6 +45,17 @@
 }
 ```
 
+### `events[event_id].stage`
+
+해당 사건의 진행도를 나타내는 실수값입니다.
+
+- **정수부**: 현재 진행 중인 단계 번호 (1부터 시작)
+- **소수부**: 그 단계 내에서의 진행률 (0.0~1.0)
+- 매 턴 AI가 추정한 위험도(`estimated_risk`, 0~100)에 비례해 `stage_inc = estimated_risk / 100.0`만큼 증가 (한 턴 최대 +1.0)
+- 정수 경계를 넘으면(예: 1.7 → 2.3) `stage_advances`에 기록되고 `stage_summary`/`similarity`가 갱신됨
+- `stage >= max_stage + 1`(기본 6)이 되면 사건이 종료되어 `active_event_ids`에서 빠지고, `allow_repeat`이면 `stage`가 0.0으로 리셋되어 재발동 가능, 아니면 `finished_event_ids`로 이동
+- 사건 시작 전(`possible_event_ids`에만 있는 상태)에는 `stage = 0.0`
+
 ---
 
 ## state_changes
