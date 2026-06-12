@@ -64,6 +64,29 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_JOSA_PAIRS: dict[str, tuple[str, str]] = {}
+for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("으로", "로")):
+    _JOSA_PAIRS[_batchim] = (_batchim, _no_batchim)
+    _JOSA_PAIRS[_no_batchim] = (_batchim, _no_batchim)
+
+
+def _select_josa(label: str, particle: str) -> str:
+    """label 마지막 글자의 받침 유무에 따라 조사(은/는, 이/가, 을/를, 과/와, 으로/로)를 보정."""
+    if not particle:
+        return ""
+    pair = _JOSA_PAIRS.get(particle)
+    if not pair:
+        return particle
+    batchim_form, no_batchim_form = pair
+    last = label[-1] if label else ""
+    if not ("가" <= last <= "힣"):
+        return particle
+    jong = (ord(last) - 0xAC00) % 28
+    if batchim_form == "으로":
+        return "로" if jong in (0, 8) else "으로"
+    return batchim_form if jong != 0 else no_batchim_form
+
+
 class GameService:
     def __init__(self, db: Client):
         self.db = db
@@ -1141,7 +1164,9 @@ class GameService:
                 entry["url"] = url
         return [entry]
 
-    _CHAR_ID_RE = re.compile(r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)")
+    _CHAR_ID_RE = re.compile(
+        r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
+    )
 
     def _build_display_labels(
         self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
@@ -1191,6 +1216,7 @@ class GameService:
 
         def _replace(match: re.Match) -> str:
             cid = match.group(1)
+            particle = match.group(2) or ""
             label = labels.get(cid)
             if not label:
                 char = char_map.get(cid)
@@ -1203,7 +1229,8 @@ class GameService:
                     label = name or (titles[0] if titles else None) or (
                         "그녀" if static.get("gender") == "female" else "그"
                     )
-            return label or "??"
+            label = label or "??"
+            return label + _select_josa(label, particle)
 
         return self._CHAR_ID_RE.sub(_replace, text)
 
