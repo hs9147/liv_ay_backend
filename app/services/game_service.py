@@ -530,9 +530,10 @@ class GameService:
             mapped_user_action = self.context_builder._map_names_to_ids(
                 mapped_user_action, priv_data.get("characters", [])
             )
+            prev_scene = session_data.get("current_scene") or {}
             history.append({
                 "turn": turn,
-                "dialogue": raw_dialogue,
+                "dialogue": prev_scene.get("dialogue", ""),
                 "user_action": mapped_user_action,
             })
 
