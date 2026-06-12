@@ -82,7 +82,7 @@ GET /api/v1/multi/room/{instance_id}/stream     (SSE)
 | character_id 종류 | 치환 결과 |
 |---|---|
 | 플레이어가 조작 중인 캐릭터 (`party.members[uid].character_id`) | 해당 플레이어의 **닉네임** (`room_players[uid].nickname`) |
-| 일반 NPC | `name_revealed` 여부에 따라 **실명** 또는 **호칭/대명사**(예: "그녀") |
+| 일반 NPC | 관계 상태의 현재 **호칭** (최초값 "그"/"그녀", AI가 이름 공개·관계 변화에 따라 갱신) |
 | 단역(temp_*) 캐릭터 | `temp_role.role_hint`(역할, 예: "여종업원") 또는 대명사 |
 
 - 조사(은/는, 이/가, 을/를, 과/와, 으로/로)는 치환된 단어의 받침 유무에 맞게 서버에서 자동 보정되어 있다. 프론트에서 추가 조사 처리는 불필요.

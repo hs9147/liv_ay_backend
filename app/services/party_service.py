@@ -93,13 +93,17 @@ _CHAR_ID_RE = re.compile(
 )
 
 
-def _npc_label(char: dict, state: dict) -> str:
-    """NPC character_id의 표시 이름: name_revealed면 실명, 아니면 호칭/대명사."""
+def _relationship_for(char_states: dict, viewer_id: Optional[str], cid: str) -> dict:
+    """viewer_id(대표 플레이어 캐릭터)가 cid에 대해 가진 관계 상태(호칭 포함)."""
+    if not viewer_id:
+        return {}
+    return char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {})
+
+
+def _npc_label(char: dict, rel: dict) -> str:
+    """NPC character_id의 표시 이름: 관계 상태의 호칭(최초값 그/그녀)."""
     static = char.get("static") or {}
-    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-    name = static.get("name") if name_revealed else None
-    titles = static.get("titles") or []
-    return name or (titles[0] if titles else None) or (
+    return rel.get("호칭") or static.get("name") or (
         "그녀" if static.get("gender") == "female" else "그"
     )
 
@@ -108,8 +112,9 @@ def _build_display_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
 ) -> dict[str, str]:
     """멀티플레이용 character_id → 표시 이름 매핑.
-    플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 이름/호칭/대명사."""
+    플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 호칭/대명사."""
     char_map = {c.get("character_id"): c for c in characters}
+    viewer_id = next(iter(id_to_nickname), None)
     labels: dict[str, str] = {}
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
@@ -127,14 +132,14 @@ def _build_display_labels_mp(
         char = char_map.get(cid)
         if not char:
             continue
-        labels[cid] = _npc_label(char, char_states.get(cid, {}))
+        labels[cid] = _npc_label(char, _relationship_for(char_states, viewer_id, cid))
     for cid, nickname in id_to_nickname.items():
         labels.setdefault(cid, nickname)
     return labels
 
 
 def _apply_display_labels(
-    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict,
+    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict, viewer_id: Optional[str],
 ) -> str:
     """텍스트 내 character_id를 표시 이름(닉네임/호칭/역할 등)으로 치환."""
     if not text:
@@ -147,7 +152,7 @@ def _apply_display_labels(
         if not label:
             char = char_map.get(cid)
             if char:
-                label = _npc_label(char, char_states.get(cid, {}))
+                label = _npc_label(char, _relationship_for(char_states, viewer_id, cid))
         label = label or "??"
         return label + _select_josa(label, particle)
 
@@ -160,13 +165,14 @@ def _build_display_scene(
     """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
     labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname)
     char_map = {c.get("character_id"): c for c in characters}
+    viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
     for field in ("situation", "dialogue", "outcome_description"):
         if display.get(field):
-            display[field] = _apply_display_labels(display[field], labels, char_map, char_states)
+            display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id)
     if display.get("choices"):
         display["choices"] = [
-            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states)}
+            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id)}
             for c in display["choices"]
         ]
     return display

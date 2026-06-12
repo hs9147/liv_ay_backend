@@ -98,7 +98,6 @@ B에 값이 없는 필드만 A 값으로 채운다.
 
 | 이벤트 필드 | 설명 |
 |-------------|------|
-| `onstage_characters[]` | 무대 위 인물 목록 |
 | `triggers.required_characters[]` | 필수 등장 조건 |
 | `triggers.forbidden_characters[]` | 금지 등장 조건 |
 | `triggers.character_states[].character_name` | 캐릭터 상태 조건 |

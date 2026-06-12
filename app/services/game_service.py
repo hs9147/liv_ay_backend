@@ -530,9 +530,10 @@ class GameService:
             mapped_user_action = self.context_builder._map_names_to_ids(
                 mapped_user_action, priv_data.get("characters", [])
             )
+            prev_scene = session_data.get("current_scene") or {}
             history.append({
                 "turn": turn,
-                "dialogue": raw_dialogue,
+                "dialogue": prev_scene.get("dialogue", ""),
                 "user_action": mapped_user_action,
             })
 
@@ -681,12 +682,11 @@ class GameService:
         scene_data: dict,
         char_a_id: str,
         char_b_id: str,
-        priv_data: dict,
     ) -> None:
         """next_scene 내부에서 AI가 판단한 temp→real 병합 수행.
 
         - stat 수치(emotion/mental/physical): A의 기본값 대비 변화된 값만 B에 반영, 나머지 B 우선
-        - 관계·revealed_secrets·onstage_characters: 합집합
+        - 관계·revealed_secrets: 합집합
         - 나머지(location, appearance, goals 등): B 우선, 전이 없음
         """
         if char_a_id == char_b_id:
@@ -744,10 +744,6 @@ class GameService:
 
         # ── scene_data.characters_on_scene: A → B 교체 ──
         chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
-        char_a_role_hint: str | None = next(
-            ((c.get("temp_role") or {}).get("role_hint") for c in chars_on_scene if c.get("character_id") == char_a_id),
-            None,
-        )
         new_on_scene: list = []
         for ch in chars_on_scene:
             if ch.get("character_id") == char_a_id:
@@ -758,22 +754,6 @@ class GameService:
             else:
                 new_on_scene.append(ch)
         scene_data["characters_on_scene"] = new_on_scene
-
-        # ── world_state events onstage_characters: 합집합 ──
-        char_b_name: str | None = next(
-            ((c.get("static") or {}).get("name") for c in priv_data.get("characters", []) if c.get("character_id") == char_b_id),
-            None,
-        )
-        for ev_state in (layer2.get("world_state") or {}).get("events", {}).values():
-            onstage = ev_state.get("onstage_characters")
-            if not isinstance(onstage, list):
-                continue
-            new_onstage = list(onstage)
-            if char_a_role_hint and char_a_role_hint in new_onstage:
-                new_onstage.remove(char_a_role_hint)
-            if char_b_name and char_b_name not in new_onstage:
-                new_onstage.append(char_b_name)
-            ev_state["onstage_characters"] = new_onstage
 
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
@@ -886,10 +866,6 @@ class GameService:
                 return False
             new_ev_state = events_state.setdefault(activate_event_id, {})
             new_ev_state["stage"] = 1.0
-            id_to_name = build_id_to_name(priv_data.get("characters", []))
-            onstage_names = sorted({id_to_name.get(cid, cid) for cid in scene_char_ids if cid})
-            if onstage_names:
-                new_ev_state["onstage_characters"] = onstage_names
             possible_ids = world_state.get("possible_event_ids", [])
             if activate_event_id in possible_ids:
                 possible_ids.remove(activate_event_id)
@@ -1168,6 +1144,15 @@ class GameService:
         r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
+    def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str]) -> str:
+        """주인공의 관계 상태에 기록된 호칭(최초값 그/그녀)을 NPC의 표시 이름으로 사용."""
+        static = char.get("static") or {}
+        cid = char.get("character_id", "")
+        rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
+        return rel.get("호칭") or static.get("name") or (
+            "그녀" if static.get("gender") == "female" else "그"
+        )
+
     def _build_display_labels(
         self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
     ) -> dict[str, str]:
@@ -1193,14 +1178,7 @@ class GameService:
             char = char_map.get(cid)
             if not char:
                 continue
-            static = char.get("static") or {}
-            state = char_states.get(cid, {})
-            name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-            name = static.get("name") if name_revealed else None
-            titles = static.get("titles") or []
-            labels[cid] = name or (titles[0] if titles else None) or (
-                "그녀" if static.get("gender") == "female" else "그"
-            )
+            labels[cid] = self._npc_display_label(char, char_states, protagonist_id)
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
         return labels
@@ -1213,6 +1191,9 @@ class GameService:
             return text
         labels = self._build_display_labels(scene_data, characters, char_states, player_nickname)
         char_map = {c.get("character_id"): c for c in characters}
+        protagonist_id = next(
+            (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
+        )
 
         def _replace(match: re.Match) -> str:
             cid = match.group(1)
@@ -1221,14 +1202,7 @@ class GameService:
             if not label:
                 char = char_map.get(cid)
                 if char:
-                    static = char.get("static") or {}
-                    state = char_states.get(cid, {})
-                    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-                    name = static.get("name") if name_revealed else None
-                    titles = static.get("titles") or []
-                    label = name or (titles[0] if titles else None) or (
-                        "그녀" if static.get("gender") == "female" else "그"
-                    )
+                    label = self._npc_display_label(char, char_states, protagonist_id)
             label = label or "??"
             return label + _select_josa(label, particle)
 
@@ -1419,7 +1393,7 @@ class GameService:
             real_id = link.get("real_char_id", "")
             if temp_id and real_id and temp_id != real_id:
                 try:
-                    self._merge_char_state(layer2_state, scene_data, temp_id, real_id, priv_data)
+                    self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
                 except Exception as e:
                     logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 

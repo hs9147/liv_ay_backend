@@ -59,7 +59,6 @@
 | `atmosphere` | `string` | 분위기 |
 | `speech_style` | `string` | 말투 |
 | `talent` | `string` | 재능/특기 |
-| `name_revealed` | `boolean` | 주인공에게 실명 공개 여부 (기본값 `true`) |
 | `secret` | `string` | 게임 중 드러날 수 있는 비밀 |
 | `hidden` | `string` | AI만 인지하는 내부 정보 |
 | `forbidden` | `string` | 절대 금지 행동/발언 |
@@ -114,7 +113,6 @@
 | `stage_range` | `string[]` | 사건의 서사 단계 범위 |
 | `scene_stages` | `{ [scene_id]: string[] }` | 씬별 서사 단계 |
 | `first_occurrence_condition` | `{ time, character_changes } \| null` | 1차 발생조건 |
-| `onstage_characters` | `string[]` | 현재/초기 무대 위 등장 인물 |
 | `character_behavioral` | `{ [이름]: { background, values, ... } }` | 캐릭터별 행동정보 |
 | `triggers` | `object` | 발생조건 (아래 참조) |
 | `world_state` | `object` | 사건 시작 시점 세계 상태 |
