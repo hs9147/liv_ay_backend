@@ -237,6 +237,14 @@ class StoryManager:
         initial_relations: list[dict] | None = None,
     ) -> dict:
         char_ids = [c.get("character_id", "") for c in characters]
+        gender_by_id = {
+            c.get("character_id", ""): (c.get("static") or {}).get("gender", "")
+            for c in characters
+        }
+
+        def _default_title(other_id: str) -> str:
+            return "그녀" if gender_by_id.get(other_id) == "female" else "그"
+
         char_states: dict = {}
         for char in characters:
             cid = char.get("character_id", "")
@@ -249,7 +257,6 @@ class StoryManager:
                 "is_protagonist": is_protagonist,
                 "goals": "",
                 "plans": "",
-                "name_revealed": False,
                 "location": {
                     "region": init.get("region") or "",
                     "place": init.get("place") or "",
@@ -262,7 +269,7 @@ class StoryManager:
                 "mental": {"평온": 50, "이성": 50, "의지": 50},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
-                    other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0}
+                    other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": _default_title(other_id)}
                     for other_id in char_ids if other_id != cid
                 },
                 "revealed_secrets": [],
@@ -280,6 +287,7 @@ class StoryManager:
                         "악의": rel.get("hostility", 0),
                         "신뢰": rel.get("trust", 0),
                         "두려움": rel.get("fear", 0),
+                        "호칭": _default_title(id_b),
                     }
 
         return char_states
@@ -517,10 +525,12 @@ class StoryManager:
             if rel_delta:
                 rels = state.get("relationships", {})
                 for other_id, delta in rel_delta.items():
-                    current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0})
+                    current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": "그"})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
+                    if delta.get("호칭"):
+                        current["호칭"] = delta["호칭"]
                     rels[other_id] = current
                 state["relationships"] = rels
 

@@ -259,14 +259,15 @@ char_states = {
     "is_protagonist": bool,
     "goals": str,
     "plans": str,
-    "name_revealed": bool,
     "location": {"region": str, "place": str},
     "appearance": {"outfit": str, "hair": str},
     "emotion": {"희": 0-100, "노": 0-100, "애": 0-100, "락": 0-100},
     "mental": {"평온": 0-100, "이성": 0-100, "의지": 0-100},
     "physical": {"체력": 0-100, "피로": 0-100, "부상": 0-100},
     "relationships": {
-      "다른캐릭터_id": {"호의": 0-100, "악의": 0-100, "신뢰": 0-100, "두려움": 0-100}
+      # "호칭"은 키의 캐릭터가 다른캐릭터_id를 부르는 호칭. 최초값은 그/그녀(성별 기반),
+      # AI가 relationship_delta로 이름 공개·관계 변화에 따라 갱신
+      "다른캐릭터_id": {"호의": 0-100, "악의": 0-100, "신뢰": 0-100, "두려움": 0-100, "호칭": str}
     },
     "revealed_secrets": list[str]
   }

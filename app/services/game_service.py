@@ -1168,6 +1168,15 @@ class GameService:
         r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
+    def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str]) -> str:
+        """주인공의 관계 상태에 기록된 호칭(최초값 그/그녀)을 NPC의 표시 이름으로 사용."""
+        static = char.get("static") or {}
+        cid = char.get("character_id", "")
+        rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
+        return rel.get("호칭") or static.get("name") or (
+            "그녀" if static.get("gender") == "female" else "그"
+        )
+
     def _build_display_labels(
         self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
     ) -> dict[str, str]:
@@ -1193,14 +1202,7 @@ class GameService:
             char = char_map.get(cid)
             if not char:
                 continue
-            static = char.get("static") or {}
-            state = char_states.get(cid, {})
-            name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-            name = static.get("name") if name_revealed else None
-            titles = static.get("titles") or []
-            labels[cid] = name or (titles[0] if titles else None) or (
-                "그녀" if static.get("gender") == "female" else "그"
-            )
+            labels[cid] = self._npc_display_label(char, char_states, protagonist_id)
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
         return labels
@@ -1213,6 +1215,9 @@ class GameService:
             return text
         labels = self._build_display_labels(scene_data, characters, char_states, player_nickname)
         char_map = {c.get("character_id"): c for c in characters}
+        protagonist_id = next(
+            (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
+        )
 
         def _replace(match: re.Match) -> str:
             cid = match.group(1)
@@ -1221,14 +1226,7 @@ class GameService:
             if not label:
                 char = char_map.get(cid)
                 if char:
-                    static = char.get("static") or {}
-                    state = char_states.get(cid, {})
-                    name_revealed = state.get("name_revealed", static.get("name_revealed", True))
-                    name = static.get("name") if name_revealed else None
-                    titles = static.get("titles") or []
-                    label = name or (titles[0] if titles else None) or (
-                        "그녀" if static.get("gender") == "female" else "그"
-                    )
+                    label = self._npc_display_label(char, char_states, protagonist_id)
             label = label or "??"
             return label + _select_josa(label, particle)
 

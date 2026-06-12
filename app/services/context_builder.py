@@ -50,7 +50,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외관: outfit(의상)/hair(헤어) 텍스트, 변화 시만 포함 (appearance)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
-- 호칭: 캐릭터 카드의 [호칭 목록]에서 현재 관계 단계에 맞는 호칭을 선택해 대화에 사용할 것 (처음 만남→성씨, 친해진 후→이름, 등)
+- 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(최초값 그/그녀)을 대화에서 사용. 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌면 캐릭터 카드의 [호칭 목록]을 참고해 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
@@ -93,7 +93,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
         "location": {"region": "지역명", "place": "장소명"},
         "appearance": {"outfit": "의상 설명", "hair": "헤어 설명"},
         "relationship_delta": {
-          "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0}
+          "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0, "호칭": "변경 시에만 포함"}
         },
         "reveal_secret": null
       }
@@ -139,7 +139,6 @@ class ContextBuilder:
             scene_chunks=scene_chunks,
             game_rules=game_rules,
             game_language=game_language,
-            char_states=layer2_state.get("char_states", {}),
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
             all_characters=characters,
@@ -222,7 +221,6 @@ class ContextBuilder:
         scene_chunks: list[dict] | None = None,
         game_rules: str = "",
         game_language: str = "ko",
-        char_states: dict | None = None,
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
         all_characters: list[dict] | None = None,
@@ -246,20 +244,10 @@ class ContextBuilder:
         for char in chars_to_show:
             static = char.get("static") or {}
             name = static.get("name", "")
-
-            # 이름 공개 여부: char_states 동적 값 우선, 없으면 static 초기값
             cid = char.get("character_id", "")
-            name_revealed = (char_states or {}).get(cid, {}).get(
-                "name_revealed", static.get("name_revealed", True)
-            )
-            if name_revealed:
-                display_name = name
-            else:
-                gender = static.get("gender", "")
-                display_name = "그녀" if gender == "female" else "그"
 
             # ── 고정정보 ───────────────────────────────────────────────────
-            lines = [f"\n[캐릭터: {display_name} / ID: {char.get('character_id')}]"]
+            lines = []
             lines.append(
                 f"- 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
                 + (f"({static['age_group']})" if static.get("age_group") else "")
@@ -292,11 +280,7 @@ class ContextBuilder:
             if static.get("hidden"):
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
 
-            char_text = self._map_names_to_ids("\n".join(lines), chars_to_show)
-
-            # ── 이름 미공개 안내 (ID 치환 제외) ──────────────────────────────
-            if not name_revealed:
-                char_text += f"\n- 이름 미공개: 실명은 '{name}'. 이 캐릭터가 스스로 이름을 밝히기 전까지는 이름 대신 인칭대명사를 사용할 것. 이름을 밝히는 경우 dialogue에 실명 '{name}'을 포함할 것."
+            char_text = f"\n[캐릭터: {name} / ID: {cid}]\n" + self._map_names_to_ids("\n".join(lines), chars_to_show)
 
             # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
@@ -488,7 +472,7 @@ class ContextBuilder:
                 line += f", 외관=({', '.join(app_parts)})"
             if isinstance(rels, dict) and rels:
                 rel_str = ", ".join(
-                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭', '그')})"
                     if isinstance(v, dict) else f"{other_id}:{v:+d}"
                     for other_id, v in rels.items()
                 )
