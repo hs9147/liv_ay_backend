@@ -504,6 +504,17 @@ class GameService:
                 characters_on_scene=scene.get("characters_on_scene"),
             )
 
+            # dialogue에 캐릭터의 실명이 등장하면 이름 노출 처리 (서버 판단, AI 판단 아님)
+            char_states = layer2.get("char_states", {})
+            for char in priv_data.get("characters", []):
+                cid = char.get("character_id", "")
+                state = char_states.get(cid)
+                if not state or state.get("name_revealed"):
+                    continue
+                name = (char.get("static") or {}).get("name", "")
+                if name and name in raw_dialogue:
+                    state["name_revealed"] = True
+
             if stage_advances or not layer2.get("world_state", {}).get("active_event_ids"):
                 await self._process_stage_advances(
                     layer2=layer2,

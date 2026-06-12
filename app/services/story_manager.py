@@ -249,7 +249,7 @@ class StoryManager:
                 "is_protagonist": is_protagonist,
                 "goals": "",
                 "plans": "",
-                "name_revealed": bool(static.get("name_revealed", True)),
+                "name_revealed": False,
                 "location": {
                     "region": init.get("region") or "",
                     "place": init.get("place") or "",
@@ -528,8 +528,6 @@ class StoryManager:
                 secret = changes["reveal_secret"]
                 if secret not in state["revealed_secrets"]:
                     state["revealed_secrets"].append(secret)
-            if changes.get("reveal_name"):
-                state["name_revealed"] = True
 
         # ── 사건 단계 ───────────────────────────────────────────
         # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
