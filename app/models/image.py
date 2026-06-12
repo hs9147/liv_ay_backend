@@ -10,6 +10,7 @@ class ImageStyle(str, Enum):
     SEMI_REALISTIC = "semi_realistic"
     REALISTIC = "realistic"
     COMICS = "comics"
+    DIORAMA = "diorama"
 
 
 class ImageProvider(str, Enum):
@@ -50,6 +51,7 @@ STYLE_PROMPT_MAP = {
     ImageStyle.SEMI_REALISTIC: "semi-realistic",
     ImageStyle.REALISTIC:      "photo-realistic",
     ImageStyle.COMICS:         "american comics illustration style",
+    ImageStyle.DIORAMA:        "Diorama style with figures",
 }
 
 STYLE_NEGATIVE_MAP = {
@@ -58,6 +60,7 @@ STYLE_NEGATIVE_MAP = {
     ImageStyle.SEMI_REALISTIC: "",
     ImageStyle.REALISTIC:      "",
     ImageStyle.COMICS:         "",
+    ImageStyle.DIORAMA:        "",
 }
 
 
@@ -68,6 +71,7 @@ STYLE_MODEL_MAP = {
     ImageStyle.SEMI_REALISTIC: "runwayml/stable-diffusion-v1-5",
     ImageStyle.REALISTIC:      "SG161222/Realistic_Vision_V5.1_noVAE",
     ImageStyle.COMICS:         "stabilityai/stable-diffusion-xl-base-1.0",
+    ImageStyle.DIORAMA:        "stabilityai/stable-diffusion-xl-base-1.0",
 }
 
 
@@ -107,4 +111,5 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.COMICS,         label="코믹스",   model=s.image_model_comics),
         StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
+        StyleInfo(id=ImageStyle.DIORAMA,        label="디오라마", model=s.image_model_diorama),
     ]
