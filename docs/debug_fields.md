@@ -7,7 +7,9 @@
   "debug": {
     "world_state": { ... },
     "state_changes": { ... },
-    "stage_advances": [ ... ]
+    "stage_advances": [ ... ],
+    "referenced_scene_id": "scene_001",
+    "referenced_scene_position": 0.42
   }
 }
 ```
@@ -82,6 +84,13 @@ AI가 반환한 원본 상태 변화 (반영 전 raw 값)
   { "event_id": "evt_001", "prev_stage": 1, "curr_stage": 2 }
 ]
 ```
+
+---
+
+## referenced_scene_id / referenced_scene_position
+
+이번 장면 생성 시 AI가 참고한 원작 씬의 `scene_id`와, situation이 해당 씬 원문에서 어느 위치(0.0~시작 ~ 1.0~끝)에 해당하는지를 나타내는 진행도.
+참고한 씬이 없으면 둘 다 `null`.
 
 ---
 

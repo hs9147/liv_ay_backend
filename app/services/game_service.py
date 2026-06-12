@@ -219,7 +219,7 @@ class GameService:
         }
         self._session_ref(session_id).set(session_doc)
 
-        first_scene, _, _ = await self._generate_scene(
+        first_scene, _, _, _, _ = await self._generate_scene(
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -329,7 +329,7 @@ class GameService:
         })
 
         layer2_state = session_data.get("layer2_state", {})
-        first_scene, _, _ = await self._generate_scene(
+        first_scene, _, _, _, _ = await self._generate_scene(
             session_id=req.session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -478,7 +478,7 @@ class GameService:
 
         try:
             temp_cache = layer2.get("temp_char_cache", {})
-            scene, _, raw_dialogue = await self._generate_scene(
+            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
@@ -585,6 +585,8 @@ class GameService:
                         {"event_id": eid, "prev_stage": ps, "curr_stage": cs}
                         for eid, ps, cs in stage_advances
                     ],
+                    "referenced_scene_id": referenced_scene_id,
+                    "referenced_scene_position": referenced_scene_position,
                 },
             }
 
@@ -1276,8 +1278,8 @@ class GameService:
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
-    ) -> tuple[dict, str, str]:
-        """반환: (scene_data, raw_situation, raw_dialogue). raw_*는 character_id 기준 원문(choices_history 저장용)."""
+    ) -> tuple[dict, str, str, Optional[str], Optional[float]]:
+        """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position). raw_*는 character_id 기준 원문(choices_history 저장용)."""
         turn_count = layer2_state.get("turn_count", 0)
 
         memory_summary: Optional[str] = None
@@ -1440,7 +1442,7 @@ class GameService:
         ) or None
 
         scene_data["state_changes"] = state_changes
-        return scene_data, raw_situation, raw_dialogue
+        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
