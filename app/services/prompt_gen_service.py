@@ -248,9 +248,9 @@ class PromptGenService:
     async def _call(self, system: str, user: str, max_tokens: int = 512) -> dict:
         from vertexai.generative_models import GenerativeModel
         from app.core.config import get_settings
-        from app.services.vertex_ai_service import _ensure_vertexai_init
+        from app.services.vertex_ai_service import _ensure_genai_init
 
-        _ensure_vertexai_init()
+        _ensure_genai_init()
         settings = get_settings()
         model = GenerativeModel(
             model_name=settings.vertex_ai_model,
