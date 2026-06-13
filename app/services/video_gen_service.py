@@ -175,10 +175,15 @@ class VideoGenService:
             gs_url = self._firebase_url_to_gs(raw_url)
             return raw_url, gs_url
 
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.get(raw_url)
-            resp.raise_for_status()
-            image_bytes = resp.content
+        if raw_url.startswith("file://"):
+            local_path = raw_url[7:]
+            with open(local_path, "rb") as f:
+                image_bytes = f.read()
+        else:
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.get(raw_url)
+                resp.raise_for_status()
+                image_bytes = resp.content
 
         path = f"media/keyframes/{uid}/{content_id}/{uuid.uuid4().hex}.jpg"
         https_url = await self._upload_to_storage(image_bytes, path, "image/jpeg")

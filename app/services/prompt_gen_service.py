@@ -151,9 +151,10 @@ class PromptGenService:
             #     logger.warning(f"AI character prompt failed, using fallback: {e}")
             detail_str = ", ".join(attr_parts)
             positive = (
-                f"A solo full-body portrait of a {gender_word} character"
+                f"{_STYLE_NAMES.get(style, 'japanese animation')}, "
+                + f"A solo full-body portrait of a {gender_word} character"
                 + (f", {detail_str}" if detail_str else "")
-                + f", plain background, {_STYLE_NAMES.get(style, 'japanese animation')} style."
+                + f", white background."
             )
             return positive, ""
 
@@ -186,9 +187,8 @@ class PromptGenService:
         time_period = current_time.get("time_period", "")
 
         user_data: dict = {
-            "situation": scene.get("situation", "")[:500],
+            "situation": scene.get("situation", "")[-500:],
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "japanese animation"),
         }
         if era:
             user_data["era"] = era
@@ -197,9 +197,11 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
+        style_tag = _STYLE_NAMES.get(style, "japanese animation")
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=512)
-        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024)
+
+        return style_tag + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -209,14 +211,16 @@ class PromptGenService:
         style: ImageStyle,
         is_adult: bool = False,
     ) -> tuple[str, str]:
+        
+        style_tag = _STYLE_NAMES.get(style, "japanese animation")
         user = json.dumps({
             "title": title,
             "synopsis": synopsis[:400],
             "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
-            "style": _STYLE_NAMES.get(style, "japanese animation"),
         }, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
-        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        
+        return style_tag + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -227,16 +231,16 @@ class PromptGenService:
     ) -> tuple[str, str, str]:
         """장면 비디오용 이미지+모션 프롬프트 생성. Returns (image_positive, negative, video_prompt)"""
         user = json.dumps({
-            "situation": scene.get("situation", "")[:500],
+            "situation": scene.get("situation", "")[-500:],
             "location": scene.get("location", ""),
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
             "style": _STYLE_NAMES.get(style, "japanese animation"),
         }, ensure_ascii=False)
-        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=512)
+        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024)
         return (
             data.get("image_positive", ""),
             data.get("image_negative", STYLE_NEGATIVE_MAP.get(style, "")),
-            data.get("video_prompt", scene.get("situation", "")[:200]),
+            data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
     # ── Vertex AI 호출 ────────────────────────────────────
