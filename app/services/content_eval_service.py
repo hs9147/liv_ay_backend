@@ -102,20 +102,35 @@ class ContentEvalService:
 
     async def _call_vertex_ai(self, prompt: str) -> str:
         try:
-            import vertexai
-            from vertexai.generative_models import GenerativeModel
+            # 1. 차세대 통합 SDK 임포트
+            from google import genai
             from app.core.config import get_settings
 
             settings = get_settings()
-            vertexai.init(project=settings.gcp_project_id, location=settings.vertex_ai_location)
-            model = GenerativeModel(settings.vertex_ai_model)
-            response = model.generate_content(prompt)
+            
+            # 2. Vertex AI 호환 클라이언트 초기화
+            client = genai.Client(
+                vertexai=True,
+                project=settings.gcp_project_id,
+                location=settings.vertex_ai_location
+            )
+            
+            # 3. 네이티브 비동기(.aio) 텍스트 생성 호출
+            # 기존의 블로킹(Blocking) 동작이 진정한 비동기로 개선됩니다.
+            response = await client.aio.models.generate_content(
+                model=settings.vertex_ai_model,  # 예: 'gemini-2.5-flash' 등
+                contents=prompt
+            )
+            
             return response.text
 
         except ImportError:
-            logger.warning("vertexai not installed, using mock response")
+            logger.warning("google-genai not installed, using mock response")
             return self._mock_response()
-
+        except Exception as e:
+            logger.error(f"Vertex AI call failed: {e}")
+            raise e
+            
     def _parse_scores(self, raw: str) -> dict:
         raw = raw.strip()
         json_match = re.search(r'\{.*\}', raw, re.DOTALL)

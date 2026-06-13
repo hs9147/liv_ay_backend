@@ -34,6 +34,8 @@ from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
 
+from google import genai
+from google.genai import types
 import replicate
 
 logger = logging.getLogger(__name__)
@@ -826,47 +828,45 @@ class ImageGenService:
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
-        from vertexai.preview.vision_models import ImageGenerationModel
-        import vertexai
 
         project = settings.gcp_project_id
         location = settings.gcp_region
-        model = settings.vertex_imagen_model
+        model_name = settings.vertex_imagen_model
 
-        # Vertex AI 초기화      
-        vertexai.init(project=project, location=location)
-
-        # 1. 설정에 지정된 모델 로드
-        model = ImageGenerationModel.from_pretrained(model)
+        # 1. Google GenAI 클라이언트 초기화 (Vertex AI 활성화)
+        client = genai.Client(
+            vertexai=True,
+            project=project,
+            location=location
+        )
         
-        # 2.이미지 생성 호출 (SDK가 내부적으로 predict 호출 및 Protobuf 변환 처리)
-        import asyncio
-        loop = asyncio.get_running_loop()
-        
-        # run_in_executor를 통해 동기 함수인 generate_images를 비동기로 실행
-        images = await loop.run_in_executor(
-            None,
-            lambda: model.generate_images(
-                prompt=positive,
+        # 2. 이미지 생성 비동기 호출 
+        # SDK가 자체적으로 비동기(.aio)를 지원하므로 run_in_executor가 필요 없습니다.
+        response = await client.aio.models.generate_images(
+            model=model_name,
+            prompt=positive,
+            config=types.GenerateImagesConfig(
                 number_of_images=1,
                 aspect_ratio="9:16",
-                # 필요한 추가 파라미터가 있다면 여기에 추가
+                # 성인 이미지 생성 제한 해제 등이 필요하다면 아래 옵션 추가 가능
+                # person_generation="ALLOW_ADULT" 
             )
         )
 
-        if not images:
+        if not response or not response.generated_images:
             raise ValueError("Vertex Imagen returned no images")
 
-        # 3. 결과 데이터 추출 (이미지 객체에서 바로 base64 또는 bytes 추출 가능)
-        # SDK의 Image 객체는 _as_base64_string() 등의 편리한 메서드를 제공합니다.
-        image = images[0]
-        img_bytes = image._image_bytes
+        # 3. 결과 데이터 추출 
+        # 차세대 SDK에서는 구조화된 퍼블릭 속성(.image.image_bytes)으로 제공됩니다.
+        generated_image = response.generated_images[0]
+        img_bytes = generated_image.image.image_bytes
 
         file_name = f"{uuid.uuid4()}.png"
         file_path = f"static/generated/{file_name}"
         Path("static/generated").mkdir(parents=True, exist_ok=True)
         with open(file_path, "wb") as f:
             f.write(img_bytes)
+            
         return f"{settings.base_path}/{file_path}"
 
     # ── Storage 저장 ──────────────────────────────────────

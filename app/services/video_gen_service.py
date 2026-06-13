@@ -27,6 +27,10 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
 
+from google import genai
+from google.genai import types
+
+
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
@@ -271,63 +275,49 @@ class VideoGenService:
         self, positive: str, negative: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
-        from vertexai.preview.vision_models import VideoGenerationModel, Image
-        import vertexai
 
-        # 0. 설정값 및 초기화 (제시해주신 패턴 적용)
-        project = settings.gcp_project_id
-        location = settings.gcp_region
-        model_name = settings.veo_model  # 예: "veo-3.0-generate-preview" 또는 "veo-2"
-
-        vertexai.init(project=project, location=location)
-
-        # 1. 비디오 생성 모델 로드
-        model = VideoGenerationModel.from_pretrained(model_name)
+        # 1. 차세대 GenAI 클라이언트 초기화 (vertexai=True 설정으로 Vertex AI 리소스 사용)
+        client = genai.Client(
+            vertexai=True,
+            project=settings.gcp_project_id,
+            location=settings.gcp_region
+        )
         
-        # 2. 구글이 직접 영상을 저장할 GCS 목적지 주소 설정
+        # 2. 결과 영상 저장 위치 설정
         gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
 
-        # 3. 비디오 생성에 필요한 아규먼트 빌드
-        video_args = {
-            "prompt": positive,
-            "negative_prompt": negative,
+        # 3. 비디오 생성 설정 조립
+        config_params = {
             "aspect_ratio": "9:16",
+            "negative_prompt": negative,
             "duration_seconds": 8,
-            "output_gcs_uri": target_gcs_uri,  # 로컬 다운로드 차단 및 GCS 직접 저장
-            # 모델 버전 및 권한에 따라 성인 생성 제한 해제가 필요하다면 추가
-            # "person_generation": "allow_adult", 
+            "output_gcs_uri": target_gcs_uri, # GCS 직접 저장 (로컬 다운로드 차단)
+            "person_generation": "allow_adult",
         }
 
-        # 4. 이미지 가이던스(Keyframe) 처리
+        # 4. 키프레임(Image-to-Video) 이미지 바인딩
         if keyframe_gs_url:
-            # SDK 내장 Image.load_from_file은 로컬 경로뿐만 아니라 "gs://" GCS 주소도 자체적으로 인식하여 로드합니다.
-            video_args["image"] = Image.load_from_file(keyframe_gs_url)
+            config_params["input_image"] = types.Image(gcs_uri=keyframe_gs_url)
 
-        # 5. 비동기 루프 및 executor 실행
-        loop = asyncio.get_running_loop()
-        
         try:
-            # [Step A] 비동기 쓰레드에서 비디오 생성 요청 호출 (LRO Operation 객체가 반환됨)
-            operation = await loop.run_in_executor(
-                None,
-                lambda: model.generate_video(**video_args)
+            # 5. SDK 내장 비동기 클라이언트(.aio)를 활용하여 즉시 호출
+            # 더 이상 loop.run_in_executor를 쓸 필요가 없습니다.
+            operation = await client.aio.models.generate_videos(
+                model=settings.veo_model, # 예: "veo-2.0-generate-001"
+                prompt=positive,
+                config=types.GenerateVideosConfig(**config_params)
             )
             
-            # [Step B] 비디오 생성은 장시간(수십초~수분) 소요되므로, 
-            # operation.result() 블로킹 메서드를 run_in_executor로 감싸 완료될 때까지 안전하게 대기합니다.
-            await loop.run_in_executor(
-                None,
-                lambda: operation.result()
-            )
+            # 6. 비동기로 영상 생성 완료 대기 (LRO 폴링 자동 처리)
+            await operation.result()
             
-            # 6. 작업이 성공적으로 완료되면 영상이 target_gcs_uri 하위에 생성되므로 해당 경로를 반환합니다.
             return target_gcs_uri
 
         except Exception as e:
-            logger.error(f"Veo video generation failed: {e}")
+            logger.error(f"Veo video generation failed via google-genai: {e}")
             raise e
-                
+                        
     # ── Kling img2vid ─────────────────────────────────────────
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:

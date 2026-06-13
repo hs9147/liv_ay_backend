@@ -13,8 +13,12 @@ import json
 import logging
 import re
 from collections import OrderedDict
-from functools import partial
 from typing import Callable
+
+from google import genai
+from google.genai import types
+from app.core.config import get_settings
+
 
 logger = logging.getLogger(__name__)
 
@@ -359,78 +363,75 @@ def _parse_json(raw: str) -> dict:
 
 
 async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2) -> str:
-    # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
-    cache_key = hashlib.sha256(
-        f"{system}\x00{user}\x00{max_tokens}".encode()
-    ).hexdigest()
-    if cache_key in _AI_CACHE:
-        logger.debug(f"AI cache hit (key={cache_key[:8]})")
-        return _AI_CACHE[cache_key]
+        # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
+        cache_key = hashlib.sha256(
+            f"{system}\x00{user}\x00{max_tokens}".encode()
+        ).hexdigest()
+        if cache_key in _AI_CACHE:
+            logger.debug(f"AI cache hit (key={cache_key[:8]})")
+            return _AI_CACHE[cache_key]
 
-    try:
-        import vertexai
-        from vertexai.generative_models import GenerativeModel
-        from app.core.config import get_settings
-
-        settings = get_settings()
-        vertexai.init(project=settings.gcp_project_id, location=settings.vertex_ai_location)
-        model = GenerativeModel(
-            model_name=settings.vertex_ai_model,
-            system_instruction=system,
-        )
-        loop = asyncio.get_event_loop()
-    except ImportError:
-        logger.warning("vertexai not available")
-        return "{}"
-
-    last_exc: Exception = RuntimeError("AI call did not execute")
-    for attempt in range(retries + 1):
         try:
-            response = await loop.run_in_executor(
-                None,
-                partial(
-                    model.generate_content,
-                    user,
-                    generation_config={
-                        "temperature": 0.0,
-                        "max_output_tokens": max_tokens,
-                        "response_mime_type": "application/json",
-                    },
-                ),
+            # 1. 차세대 통합 SDK 임포트
+
+            settings = get_settings()
+            
+            # 2. Vertex AI 모드로 클라이언트 초기화 (루프 외부에서 1회만 실행)
+            client = genai.Client(
+                vertexai=True,
+                project=settings.gcp_project_id,
+                location=settings.vertex_ai_location
             )
-            # 토큰 초과로 응답이 잘렸는지 감지
-            if response.candidates:
-                finish_reason = getattr(response.candidates[0], 'finish_reason', None)
-                try:
-                    from vertexai.generative_models import FinishReason
-                    if finish_reason == FinishReason.MAX_TOKENS:
+            
+            # 3. 시스템 지침 및 제너레이션 설정을 하나로 결합
+            config = types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=0.0,
+                max_output_tokens=max_tokens,
+                response_mime_type="application/json",
+            )
+        except ImportError:
+            logger.warning("google-genai not available")
+            return "{}"
+
+        last_exc: Exception = RuntimeError("AI call did not execute")
+        for attempt in range(retries + 1):
+            try:
+                # 4. 네이티브 비동기(.aio) 호출로 블로킹 제거
+                response = await client.aio.models.generate_content(
+                    model=settings.vertex_ai_model,
+                    contents=user,
+                    config=config
+                )
+                
+                # 토큰 초과로 응답이 잘렸는지 감지
+                if response.candidates:
+                    finish_reason = response.candidates[0].finish_reason
+                    if finish_reason == types.FinishReason.MAX_TOKENS:
                         logger.warning(
                             f"AI output truncated (max_tokens={max_tokens}, "
                             f"response_len={len(response.text)}): {response.text[:80]}..."
                         )
-                except (ImportError, AttributeError):
-                    pass
 
-            text = response.text
-            # 성공 시 캐시 저장 (FIFO, 최대 500개)
-            if len(_AI_CACHE) >= _AI_CACHE_MAX:
-                _AI_CACHE.popitem(last=False)
-            _AI_CACHE[cache_key] = text
-            return text
+                text = response.text
+                # 성공 시 캐시 저장 (FIFO, 최대 500개)
+                if len(_AI_CACHE) >= _AI_CACHE_MAX:
+                    _AI_CACHE.popitem(last=False)
+                _AI_CACHE[cache_key] = text
+                return text
 
-        except Exception as e:
-            last_exc = e
-            if attempt < retries:
-                wait = 2 ** attempt  # 1s, 2s
-                logger.warning(
-                    f"AI call failed (attempt {attempt + 1}/{retries + 1}), "
-                    f"retry in {wait}s: {e}"
-                )
-                await asyncio.sleep(wait)
+            except Exception as e:
+                last_exc = e
+                if attempt < retries:
+                    wait = 2 ** attempt  # 1s, 2s, 4s...
+                    logger.warning(
+                        f"AI call failed (attempt {attempt + 1}/{retries + 1}), "
+                        f"retry in {wait}s: {e}"
+                    )
+                    await asyncio.sleep(wait)
 
-    logger.error(f"AI call failed after {retries + 1} attempts: {last_exc}")
-    raise last_exc
-
+        logger.error(f"AI call failed after {retries + 1} attempts: {last_exc}")
+        raise last_exc
 
 # ── 서비스 ────────────────────────────────────────────────────
 

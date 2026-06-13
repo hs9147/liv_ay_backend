@@ -20,24 +20,36 @@ _CHOICE_RANGES = {
     "progressive":  {"estimated_change": (15, 20), "estimated_risk": (15, 30)},
 }
 
+from typing import Optional
+from google import genai
+from google.genai import types
+from app.core.config import get_settings
 
-def _ensure_vertexai_init() -> None:
-    global _vertexai_initialized
-    if _vertexai_initialized:
-        return
+# 기존의 bool 플래그 대신, 실제 클라이언트 인스턴스를 전역으로 관리합니다.
+_genai_client: Optional["genai.Client"] = None
+
+def _ensure_genai_init() -> Optional["genai.Client"]:
+    global _genai_client
+    
+    # 이미 초기화되어 있다면 기존 클라이언트를 즉시 반환
+    if _genai_client is not None:
+        return _genai_client
+        
     try:
-        import vertexai
-        from app.core.config import get_settings
         settings = get_settings()
-        vertexai.init(
+        
+        # 전역 init 대신, 설정값이 주입된 Client 인스턴스를 생성하여 보관합니다.
+        _genai_client = genai.Client(
+            vertexai=True,
             project=settings.gcp_project_id,
             location=settings.vertex_ai_location,
         )
-        _vertexai_initialized = True
-        logger.info("Vertex AI initialized")
+        logger.info("Google GenAI Client (Vertex AI mode) initialized")
+        return _genai_client
+        
     except ImportError:
-        logger.warning("vertexai not installed — mock mode active")
-
+        logger.warning("google-genai not installed — mock mode active")
+        return None
 
 class VertexAIService:
 
@@ -60,34 +72,33 @@ class VertexAIService:
 
     async def _call_gemini(self, system_prompt: str, user_message: str, max_output_tokens: int = 2048) -> str:
         try:
-            from vertexai.generative_models import GenerativeModel
-            from app.core.config import get_settings
+            # 1. 차세대 통합 SDK 타입 및 설정 임포트
 
-            _ensure_vertexai_init()
+            # 앞서 개편한 초기화 함수로부터 공유 클라이언트 인스턴스를 확보합니다.
+            client = _ensure_genai_init()
+            if client is None:
+                raise ImportError("google-genai client not available")
+
             settings = get_settings()
 
-            model = GenerativeModel(
-                model_name=settings.vertex_ai_model,
+            # 2. 시스템 프롬프트와 하이퍼파라미터를 Config 객체로 통합
+            config = types.GenerateContentConfig(
                 system_instruction=system_prompt,
+                temperature=0.9,
+                max_output_tokens=max_output_tokens,
+                response_mime_type="application/json",
             )
 
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                partial(
-                    model.generate_content,
-                    user_message,
-                    generation_config={
-                        "temperature": 0.9,
-                        "max_output_tokens": max_output_tokens,
-                        "response_mime_type": "application/json",
-                    },
-                ),
+            # 3. 네이티브 비동기(.aio) 호출로 쓰레드 오버헤드 없이 실행
+            response = await client.aio.models.generate_content(
+                model=settings.vertex_ai_model,
+                contents=user_message,
+                config=config,
             )
             return response.text
 
         except ImportError:
-            logger.warning("vertexai not installed — using mock response")
+            logger.warning("google-genai not installed — using mock response")
             return json.dumps(self._mock_scene())
 
     # ── 파싱 ───────────────────────────────────────────────────

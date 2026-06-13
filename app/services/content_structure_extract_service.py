@@ -9,6 +9,11 @@ import re
 from functools import partial
 from typing import Any
 
+from google import genai
+from google.genai import types
+from app.core.config import get_settings
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -170,49 +175,47 @@ class ContentStructureExtractService:
 
     async def _call_ai_simple(self, prompt: str) -> str:
         try:
-            import vertexai
-            from vertexai.generative_models import GenerativeModel
-            from app.core.config import get_settings
+            # 1. 차세대 통합 SDK 임포트
 
             settings = get_settings()
-            vertexai.init(
+            
+            # 2. Vertex AI 모드로 클라이언트 초기화
+            client = genai.Client(
+                vertexai=True,
                 project=settings.gcp_project_id,
                 location=settings.vertex_ai_location,
             )
-            model = GenerativeModel(
-                model_name=settings.vertex_ai_model,
+
+            # 3. 시스템 프롬프트 및 생성 옵션을 단일 설정 객체로 통합
+            config = types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
+                temperature=0.0,
+                max_output_tokens=8192,
+                response_mime_type="application/json",
             )
 
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                partial(
-                    model.generate_content,
-                    prompt,
-                    generation_config={
-                        "temperature": 0.0,
-                        "max_output_tokens": 8192,
-                        "response_mime_type": "application/json",
-                    },
-                ),
+            # 4. 네이티브 비동기(.aio) 호출로 블로킹 없이 실행
+            response = await client.aio.models.generate_content(
+                model=settings.vertex_ai_model,
+                contents=prompt,
+                config=config,
             )
 
+            # 5. 응답 잘림(Truncated) 상태 체크 로직
             if response.candidates:
-                finish_reason = getattr(response.candidates[0], "finish_reason", None)
-                try:
-                    from vertexai.generative_models import FinishReason
-                    if finish_reason == FinishReason.MAX_TOKENS:
-                        logger.warning(
-                            f"AI output truncated (max_tokens=8192, "
-                            f"response_len={len(response.text)}): {response.text[:80]}..."
-                        )
-                except (ImportError, AttributeError):
-                    pass
+                finish_reason = response.candidates[0].finish_reason
+                
+                # 새 SDK에서는 types.FinishReason 이넘(Enum)으로 직관적으로 비교합니다.
+                if finish_reason == types.FinishReason.MAX_TOKENS:
+                    logger.warning(
+                        f"AI output truncated (max_tokens=8192, "
+                        f"response_len={len(response.text)}): {response.text[:80]}..."
+                    )
 
             return response.text
+            
         except ImportError:
-            logger.warning("vertexai not available")
+            logger.warning("google-genai not available")
             return "{}"
         except Exception as e:
             logger.error(f"Vertex AI structure extraction call failed: {e}")
