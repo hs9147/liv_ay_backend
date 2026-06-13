@@ -27,10 +27,6 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
 
-from google import genai
-from google.genai import types
-
-
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
@@ -175,22 +171,10 @@ class VideoGenService:
             positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
         )
 
-        if "firebasestorage.googleapis.com" in raw_url:
-            gs_url = self._firebase_url_to_gs(raw_url)
-            return raw_url, gs_url
-        elif raw_url.startswith("file://"):
-            local_path = raw_url[7:]
-            with open(local_path, "rb") as f:
-                image_bytes = f.read()
-        else:
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.get(raw_url)
-                resp.raise_for_status()
-                image_bytes = resp.content
+        webp_bytes = await img_svc._load_from_url(raw_url)
+        https_url = await img_svc._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE, None, style)
+        gs_url = self._firebase_url_to_gs(https_url)
 
-        path = f"media/keyframes/{uid}/{content_id}/{uuid.uuid4().hex}.jpg"
-        https_url = await self._upload_to_storage(image_bytes, path, "image/jpeg")
-        gs_url = f"gs://{settings.gcs_bucket_name}/{path}"
         return https_url, gs_url
 
     @staticmethod
@@ -275,49 +259,58 @@ class VideoGenService:
         self, positive: str, negative: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
-
-        # 1. 차세대 GenAI 클라이언트 초기화 (vertexai=True 설정으로 Vertex AI 리소스 사용)
-        client = genai.Client(
-            vertexai=True,
-            project=settings.gcp_project_id,
-            location=settings.gcp_region
-        )
+        import vertexai
+        from vertexai.vision_models import VideoGenerationModel, Image
         
-        # 2. 결과 영상 저장 위치 설정
+        project = settings.gcp_project_id
+        location = settings.gcp_region
+        model_name = settings.veo_model  # 예: "veo-2.0-generate-001"
+
+        # 1. Vertex AI 초기화
+        vertexai.init(project=project, location=location)
+
+        # 2. 올바른 경로에서 비디오 생성 모델 로드
+        model = VideoGenerationModel.from_pretrained(model_name)
+        
+        # 3. 저장될 GCS 목적지 주소 설정
         gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
 
-        # 3. 비디오 생성 설정 조립
-        config_params = {
-            "aspect_ratio": "9:16",
+        # 4. 동기 함수에 인자로 넘길 매개변수 딕셔너리 구성
+        video_args = {
+            "prompt": positive,
             "negative_prompt": negative,
+            "aspect_ratio": "9:16",
             "duration_seconds": 8,
-            "output_gcs_uri": target_gcs_uri, # GCS 직접 저장 (로컬 다운로드 차단)
-            "person_generation": "allow_adult",
+            "output_gcs_uri": target_gcs_uri,
         }
 
-        # 4. 키프레임(Image-to-Video) 이미지 바인딩
+        # 5. 이미지 가이던스(Keyframe)가 있을 때만 top-level 'image' 파라미터로 주입
         if keyframe_gs_url:
-            config_params["input_image"] = types.Image(gcs_uri=keyframe_gs_url)
+            video_args["image"] = Image.load_from_file(keyframe_gs_url)
 
+        # 6. 원래 사용하시던 안전한 비동기 executor 패턴 적용
+        loop = asyncio.get_running_loop()
+        
         try:
-            # 5. SDK 내장 비동기 클라이언트(.aio)를 활용하여 즉시 호출
-            # 더 이상 loop.run_in_executor를 쓸 필요가 없습니다.
-            operation = await client.aio.models.generate_videos(
-                model=settings.veo_model, # 예: "veo-2.0-generate-001"
-                prompt=positive,
-                config=types.GenerateVideosConfig(**config_params)
+            # [Step A] 비동기 쓰레드에서 비디오 생성 작업(LRO) 시작
+            operation = await loop.run_in_executor(
+                None,
+                lambda: model.generate_video(**video_args)
             )
             
-            # 6. 비동기로 영상 생성 완료 대기 (LRO 폴링 자동 처리)
-            await operation.result()
+            # [Step B] 영상이 완전히 구워질 때까지 비동기로 대기 (블로킹 방지)
+            await loop.run_in_executor(
+                None,
+                lambda: operation.result()
+            )
             
             return target_gcs_uri
 
         except Exception as e:
-            logger.error(f"Veo video generation failed via google-genai: {e}")
+            logger.error(f"Veo video generation failed: {e}")
             raise e
-                        
+                                
     # ── Kling img2vid ─────────────────────────────────────────
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:

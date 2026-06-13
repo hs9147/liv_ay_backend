@@ -128,7 +128,7 @@ class PromptGenService:
         is_adult: bool = False,
     ) -> tuple[str, str]:
         gender_word = _gender_word(static)
-        style_tag = STYLE_PROMPT_MAP.get(style, "")
+        style_tags = STYLE_PROMPT_MAP.get(style, "")
 
         attr_parts: list[str] = []
         for field in ("age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere"):
@@ -165,7 +165,7 @@ class PromptGenService:
         #     return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         # except Exception as e:
         #     logger.warning(f"AI character prompt failed, using fallback: {e}")
-        parts = [style_tag, f"1{gender_word}", "solo", "white background", "full body", "standing"] + attr_parts
+        parts = [style_tags, f"1{gender_word}", "solo", "white background", "full body", "standing"] + attr_parts
         positive = ", ".join(p for p in parts if p)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
@@ -197,11 +197,11 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        style_tag = _STYLE_NAMES.get(style, "japanese animation")
+        style_name = _STYLE_NAMES.get(style, "japanese animation")
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024)
 
-        return style_tag + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -212,7 +212,7 @@ class PromptGenService:
         is_adult: bool = False,
     ) -> tuple[str, str]:
         
-        style_tag = _STYLE_NAMES.get(style, "japanese animation")
+        style_name = _STYLE_NAMES.get(style, "japanese animation")
         user = json.dumps({
             "title": title,
             "synopsis": synopsis[:400],
@@ -220,7 +220,7 @@ class PromptGenService:
         }, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
         
-        return style_tag + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
