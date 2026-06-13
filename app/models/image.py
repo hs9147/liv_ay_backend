@@ -117,5 +117,5 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
         StyleInfo(id=ImageStyle.DIORAMA,        label="디오라마", model=s.image_model_diorama),
-        StyleInfo(id=ImageStyle.PIXEL_ART,      label="픽셀 아트", model=s.image_model_pixel_art),
+        StyleInfo(id=ImageStyle.PIXEL_ART,      label="픽셀아트", model=s.image_model_pixel_art),
     ]

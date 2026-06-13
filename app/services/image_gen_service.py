@@ -468,6 +468,7 @@ class ImageGenService:
             ImageStyle.REALISTIC:      settings.image_model_realistic,
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
+            ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
         }
         return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
 
@@ -533,6 +534,7 @@ class ImageGenService:
             ImageStyle.REALISTIC:      settings.sdwebui_model_realistic,
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,
+            ImageStyle.PIXEL_ART:      settings.sdwebui_model_pixel_art,
         }.get(style)
 
     async def _call_sd_webui_img2img(
