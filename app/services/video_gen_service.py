@@ -174,8 +174,7 @@ class VideoGenService:
         if "firebasestorage.googleapis.com" in raw_url:
             gs_url = self._firebase_url_to_gs(raw_url)
             return raw_url, gs_url
-
-        if raw_url.startswith("file://"):
+        elif raw_url.startswith("file://"):
             local_path = raw_url[7:]
             with open(local_path, "rb") as f:
                 image_bytes = f.read()
