@@ -30,10 +30,11 @@ def _char_portrait_info(c: dict) -> dict:
 _STYLE_NAMES = {
     ImageStyle.ANIME:          "japanese animation",
     ImageStyle.WEBTOON:        "webtoon (Korean cartoon)",
-    ImageStyle.SEMI_REALISTIC: "semi-realistic illustration",
-    ImageStyle.REALISTIC:      "photorealistic",
+    ImageStyle.SEMI_REALISTIC: "semi-realistic",
+    ImageStyle.REALISTIC:      "realistic",
     ImageStyle.COMICS:         "american comics illustration",
     ImageStyle.DIORAMA:        "diorama style with figures",
+    ImageStyle.PIXEL_ART:      "2d pixel art",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
