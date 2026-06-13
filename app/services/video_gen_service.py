@@ -271,64 +271,63 @@ class VideoGenService:
         self, positive: str, negative: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
-        import google.auth
-        import google.auth.transport.requests as ga_requests
+        from vertexai.preview.vision_models import VideoGenerationModel, Image
+        import vertexai
 
-        creds, _ = google.auth.default(
-            scopes=["https://www.googleapis.com/auth/cloud-platform"]
-        )
+        # 0. 설정값 및 초기화 (제시해주신 패턴 적용)
+        project = settings.gcp_project_id
+        location = settings.gcp_region
+        model_name = settings.veo_model  # 예: "veo-3.0-generate-preview" 또는 "veo-2"
 
-        # 2. 구글이 직접 영상을 저장할 GCS 목적지 주소 설정
-        file_name = f"veo_{uuid.uuid4().hex}.mp4"
-        gcs_folder_path = f"media/videos/{uid}/{content_id}/"
+        vertexai.init(project=project, location=location)
+
+        # 1. 비디오 생성 모델 로드
+        model = VideoGenerationModel.from_pretrained(model_name)
         
-        # Veo는 지정한 GCS URI 프리픽스 하위에 결과물 파일을 직접 생성합니다.
+        # 2. 구글이 직접 영상을 저장할 GCS 목적지 주소 설정
+        gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
 
-        # 3. 비동기 영상 생성 요청 (output_gcs_uri 추가)
-        operation = await client.aio.models.generate_videos(
-            model=settings.veo_model,
-            prompt=positive,
-            config=types.GenerateVideosConfig(
-                aspect_ratio="9:16",
-                negative_prompt=negative,
-                person_generation="allow_adult",
-                output_gcs_uri=target_gcs_uri  # 이 한 줄로 로컬 다운로드/추출 과정이 원천 차단됩니다.
-            )
-        )
+        # 3. 비디오 생성에 필요한 아규먼트 빌드
+        video_args = {
+            "prompt": positive,
+            "negative_prompt": negative,
+            "aspect_ratio": "9:16",
+            "duration_seconds": 8,
+            "output_gcs_uri": target_gcs_uri,  # 로컬 다운로드 차단 및 GCS 직접 저장
+            # 모델 버전 및 권한에 따라 성인 생성 제한 해제가 필요하다면 추가
+            # "person_generation": "allow_adult", 
+        }
 
-        instance: dict = {"prompt": positive}
+        # 4. 이미지 가이던스(Keyframe) 처리
         if keyframe_gs_url:
-            instance["referenceImages"] = [
-                {
-                    "referenceType": "REFERENCE_TYPE_SUBJECT",
-                    "referenceImage": {"gcsUri": keyframe_gs_url},
-                }
-            ]
+            # SDK 내장 Image.load_from_file은 로컬 경로뿐만 아니라 "gs://" GCS 주소도 자체적으로 인식하여 로드합니다.
+            video_args["image"] = Image.load_from_file(keyframe_gs_url)
 
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.post(
-                predict_url,
-                headers=auth_headers,
-                json={
-                    "instances": [instance],
-                    "parameters": {
-                        "aspectRatio": "9:16",
-                        "negativePrompt": negative,
-                        "durationSeconds": 8,
-                        "sampleCount": 1,
-                    },
-                },
+        # 5. 비동기 루프 및 executor 실행
+        loop = asyncio.get_running_loop()
+        
+        try:
+            # [Step A] 비동기 쓰레드에서 비디오 생성 요청 호출 (LRO Operation 객체가 반환됨)
+            operation = await loop.run_in_executor(
+                None,
+                lambda: model.generate_video(**video_args)
             )
-            resp.raise_for_status()
-            op_name = resp.json().get("name", "")
+            
+            # [Step B] 비디오 생성은 장시간(수십초~수분) 소요되므로, 
+            # operation.result() 블로킹 메서드를 run_in_executor로 감싸 완료될 때까지 안전하게 대기합니다.
+            await loop.run_in_executor(
+                None,
+                lambda: operation.result()
+            )
+            
+            # 6. 작업이 성공적으로 완료되면 영상이 target_gcs_uri 하위에 생성되므로 해당 경로를 반환합니다.
+            return target_gcs_uri
 
-        
-        # 방법 B: 자체 백엔드 도메인/CDN을 거쳐 서빙할 경우
-        # result_url = f"{settings.base_url}/{actual_path}"
-
-        return gs_url
-        
+        except Exception as e:
+            logger.error(f"Veo video generation failed: {e}")
+            raise e
+                
     # ── Kling img2vid ─────────────────────────────────────────
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
