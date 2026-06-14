@@ -24,6 +24,21 @@ class NicknameTakenError(ValueError):
     """이미 사용 중인 닉네임"""
 
 
+class AgeRestrictionError(ValueError):
+    """만 14세 미만 가입 시도"""
+
+
+MIN_SIGNUP_AGE = 14
+
+
+def _calc_age(birth_date: str, now: datetime) -> int:
+    born = datetime.strptime(birth_date, "%Y-%m-%d")
+    age = now.year - born.year
+    if (now.month, now.day) < (born.month, born.day):
+        age -= 1
+    return age
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -104,12 +119,13 @@ class UserService:
         signup_ip: Optional[str] = None,
         sign_in_provider: Optional[str] = None,
         device_locale: Optional[str] = None,
+        birth_date: Optional[str] = None,
     ) -> dict:
         """
         Firebase Auth 가입 후 Firestore 프로필 생성
         - TrustScoreService로 어비징 신뢰 점수 산출
         - 점수 낮으면 is_reward_eligible=False 강제 (보상 차단)
-        - 가입 자체는 항상 허용
+        - 가입 자체는 항상 허용 (단, 만 14세 미만은 AgeRestrictionError)
         - 프로필이 이미 존재하면 멱등 처리 (Google/Apple 재로그인 대응)
         """
         user_ref = self._user_ref(uid)
@@ -120,6 +136,9 @@ class UserService:
 
         if self._nickname_taken(nickname):
             raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
+
+        if birth_date and _calc_age(birth_date, _now()) < MIN_SIGNUP_AGE:
+            raise AgeRestrictionError("만 14세 미만은 가입할 수 없습니다.")
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService
@@ -143,6 +162,7 @@ class UserService:
             "nickname": nickname,
             "device_id": device_id,
             "sign_in_provider": sign_in_provider,
+            "birth_date": birth_date,
             "phone_number": None,
             "is_reward_eligible": initial_eligible,  # 신뢰 점수 기반 초기값
             "trust_score": trust_result["trust_score"],

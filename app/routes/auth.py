@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
-from app.services.user_service import UserService, NicknameTakenError
+from app.services.user_service import UserService, NicknameTakenError, AgeRestrictionError
 from app.services.credit_engine import CreditEngine
 from app.models.transaction import TransactionType, CurrencyType
 
@@ -18,6 +18,7 @@ class RegisterRequest(BaseModel):
     nickname: str
     device_id: Optional[str] = None
     device_locale: Optional[str] = None
+    birth_date: Optional[str] = None
 
 
 class NicknameUpdateRequest(BaseModel):
@@ -72,9 +73,12 @@ async def register(
             signup_ip=signup_ip,
             sign_in_provider=current_user.sign_in_provider,
             device_locale=body.device_locale,
+            birth_date=body.birth_date,
         )
     except NicknameTakenError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except AgeRestrictionError:
+        raise HTTPException(status_code=409, detail="AGE_RESTRICTION")
     credits = profile.get("credits", {}) or {}
     return {
         "uid": profile["uid"],

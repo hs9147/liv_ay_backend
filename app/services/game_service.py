@@ -108,6 +108,17 @@ class GameService:
     def _content_pub_ref(self, content_id: str):
         return self.db.collection("contents_public").document(content_id)
 
+    @staticmethod
+    def _world_state_debug(world_state: dict) -> dict:
+        """디버그용 world_state 사본에 최상위 stage(진행 중인 사건의 최대 stage)를 추가."""
+        events_state = world_state.get("events", {})
+        active_event_ids = world_state.get("active_event_ids", [])
+        stage = float(max(
+            (events_state.get(eid, {}).get("stage", 0.0) for eid in active_event_ids),
+            default=0.0,
+        ))
+        return {**world_state, "stage": stage}
+
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
         docs = (
@@ -261,7 +272,7 @@ class GameService:
             "first_scene": first_scene,
             "char_states": layer2_after.get("char_states", {}),
             "debug": {
-                "world_state": layer2_after.get("world_state", {}),
+                "world_state": self._world_state_debug(layer2_after.get("world_state", {})),
             },
         }
 
@@ -401,7 +412,7 @@ class GameService:
                 "bgm_hint": current_scene.get("bgm_hint"),
                 "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": [],
-                "debug": {"world_state": layer2.get("world_state", {})},
+                "debug": {"world_state": self._world_state_debug(layer2.get("world_state", {}))},
             }
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
@@ -575,7 +586,7 @@ class GameService:
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
             coin_balance = coin_tx["balance_after"]
 
-            debug_world = layer2.get("world_state", {})
+            debug_world = self._world_state_debug(layer2.get("world_state", {}))
             return {
                 **scene,
                 "coin_spent": coin_spent,

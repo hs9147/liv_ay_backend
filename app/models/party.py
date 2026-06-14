@@ -113,6 +113,7 @@ class MultiInstance(BaseModel):
     parties: dict[str, Party] = Field(default_factory=dict)
     individual_activity_allowed: bool = False
     temp_solo_allowed: bool = False
+    conflict_resolution: str = "host"
     turn_queue: list[dict] = Field(default_factory=list)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
@@ -131,6 +132,9 @@ class RoomCreateRequest(BaseModel):
     allow_party_change: bool = True
     character_selection: str = "player"
     character_selection_public: bool = True
+    individual_activity_allowed: bool = False
+    temp_solo_allowed: bool = False
+    conflict_resolution: str = "host"
 
 
 class CharacterSelectRequest(BaseModel):

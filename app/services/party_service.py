@@ -393,8 +393,9 @@ class PartyService:
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
             "character_selection_public": req.character_selection_public,
-            "individual_activity_allowed": False,
-            "temp_solo_allowed": False,
+            "individual_activity_allowed": req.individual_activity_allowed,
+            "temp_solo_allowed": req.temp_solo_allowed,
+            "conflict_resolution": req.conflict_resolution,
             "turn_queue": [],
             "layer2_state": {},
             "room_players": {
