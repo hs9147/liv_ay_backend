@@ -1260,10 +1260,12 @@ class GameService:
                 lines_by_char[last_cid].append(line)
 
         configs = []
-        for char_on_scene in scene.get("characters_on_scene", []):
-            cid = char_on_scene.get("character_id", "")
-            char_lines = lines_by_char.get(cid)
-            if not char_lines:
+        char_on_scene_map = {
+            c.get("character_id", ""): c for c in scene.get("characters_on_scene", [])
+        }
+        for cid, char_lines in lines_by_char.items():
+            char_on_scene = char_on_scene_map.get(cid)
+            if char_on_scene is None:
                 continue
             text = self._apply_character_labels(
                 "\n".join(char_lines), scene, characters, char_states, player_nickname,
