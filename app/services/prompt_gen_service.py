@@ -125,7 +125,7 @@ class PromptGenService:
         static: dict,
         style: ImageStyle,
         era: str = "",
-        is_vertex: bool = False,
+        use_natural_language: bool = False,
         is_adult: bool = False,
     ) -> tuple[str, str]:
         gender_word = _gender_word(static)
@@ -143,7 +143,7 @@ class PromptGenService:
         if era:
             attr_parts.append(era)
 
-        if is_vertex:
+        if use_natural_language:
             # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
             # try:
             #     data = await self._call(system, ..., max_tokens=512)
