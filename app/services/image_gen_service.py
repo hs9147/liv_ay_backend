@@ -621,13 +621,11 @@ class ImageGenService:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
-                f"https://fal.run/{settings.fal_ip_adapter_model}",
+                f"https://fal.run/{settings.fal_img2img_model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": positive,
-                    "negative_prompt": negative,
                     "image_url": ref_urls[0],
-                    "width": int(w), "height": int(h),
                     "num_inference_steps": 28,
                 },
             )
@@ -794,11 +792,10 @@ class ImageGenService:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
-                "https://fal.run/fal-ai/fast-animagine",
+                f"https://fal.run/{settings.fal_model_id}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": positive,
-                    "negative_prompt": negative,
                     "image_size": {"width": w, "height": h},
                     "num_inference_steps": 28,
                 },

@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")
     upstash_redis_token: str | None = Field(default=None, env="UPSTASH_REDIS_TOKEN")
 
+    # TTS — provider 선택 (kokoro | chirp3 | elevenlabs)
+    tts_provider: str = Field(default="kokoro", env="TTS_PROVIDER")
+    elevenlabs_api_key: str | None = Field(default=None, env="ELEVENLABS_API_KEY")
+
     # Image Generation — provider routing (타입별 분리; 미설정 시 IMAGE_PROVIDER 공통값 사용)
     image_provider: str | None = Field(default=None, env="IMAGE_PROVIDER")
     image_provider_character: str | None = Field(default=None, env="IMAGE_PROVIDER_CHARACTER")
@@ -72,7 +76,8 @@ class Settings(BaseSettings):
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
     sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
     replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
-    fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
+    fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
+    fal_img2img_model: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL")
 
     # Image Generation — style-specific models (SD WebUI checkpoint)
     sdwebui_model_anime: str | None = Field(default=None, env="SDWEBUI_MODEL_ANIME")
