@@ -76,7 +76,8 @@ class Settings(BaseSettings):
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
     sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
     replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
-    fal_ip_adapter_model: str = Field(default="fal-ai/ip-adapter-face-id-plus", env="FAL_IP_ADAPTER_MODEL")
+    fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
+    fal_img2img_model: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL")
 
     # Image Generation — style-specific models (SD WebUI checkpoint)
     sdwebui_model_anime: str | None = Field(default=None, env="SDWEBUI_MODEL_ANIME")
