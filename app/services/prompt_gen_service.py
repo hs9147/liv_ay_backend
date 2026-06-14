@@ -35,6 +35,7 @@ _STYLE_NAMES = {
     ImageStyle.COMICS:         "american comics illustration",
     ImageStyle.DIORAMA:        "diorama style with figures",
     ImageStyle.PIXEL_ART:      "2d pixel art",
+    ImageStyle.GAME_CUTSCENE:  "3d game cut scene",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
