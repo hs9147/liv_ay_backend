@@ -258,7 +258,7 @@ class GameService:
         }
         self._session_ref(session_id).set(session_doc)
 
-        first_scene, _, _, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _ = await self._generate_scene(
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -280,6 +280,11 @@ class GameService:
                 event_name=intro_events[0].get("name", ""),
                 curr_stage=1,
             )
+
+        first_scene["tts_configs"] = self._compute_tts_configs(
+            priv_data, layer2_init, first_scene, raw_dialogue,
+            player_nickname=player_nickname, game_language=game_language,
+        )
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
         session_update: dict = {"layer2_state.char_states": layer2_init.get("char_states", {})}
@@ -368,7 +373,7 @@ class GameService:
         })
 
         layer2_state = session_data.get("layer2_state", {})
-        first_scene, _, _, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _ = await self._generate_scene(
             session_id=req.session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -380,6 +385,12 @@ class GameService:
         )
 
         self._increment_play_stats(uid, content_id, is_new_session=True)
+
+        first_scene["tts_configs"] = self._compute_tts_configs(
+            priv_data, layer2_state, first_scene, raw_dialogue,
+            player_nickname=session_data.get("player_nickname", ""),
+            game_language=session_data.get("game_language", "ko"),
+        )
 
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
