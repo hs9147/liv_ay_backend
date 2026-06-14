@@ -25,7 +25,7 @@ async def synthesize_tts(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    캐릭터 대사 TTS 합성 (Kokoro-82M ONNX).
+    캐릭터 대사 TTS 합성 (TTS_PROVIDER 설정에 따라 Kokoro / Chirp 3 / ElevenLabs 중 사용).
     game/next 응답의 tts_configs 항목을 그대로 전달하면 됩니다.
     반환: audio/wav 바이트 (Cache-Control: 24h)
     """
