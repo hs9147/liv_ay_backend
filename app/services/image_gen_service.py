@@ -765,38 +765,56 @@ class ImageGenService:
         model_id = self._get_model_for_style(style)
         MODEL_CONFIGS = {
             "animagine": {
-                "supports_steps": True,
-                "supports_guidance": True,
+                "negative_prompt": True,
+                "size": "wh",
+                "num_inference_steps": 28,
+                "guidance_scale": 7.0,
+            },
+            "sdxl": {
+                "negative_prompt": True,
+                "size": "wh",
                 "num_inference_steps": 28,
                 "guidance_scale": 7.0,
             },
             "flux": {
-                "supports_steps": False,
-                "supports_guidance": False,
+                "negative_prompt": False,
+                "size": "aspect_ratio",
+                "num_inference_steps": 28,
+            },
+            "imagen": {
+                "negative_prompt": False,
+                "size": "aspect_ratio",
             },
         }
 
-        input_data = {
-            "prompt": positive,
-            "negative_prompt": negative,
-            "width": int(w),
-            "height": int(h),
-        }
-
-        model_key ="flux"
-        if "animagine" in model_id.lower():
+        model_lower = model_id.lower()
+        if "animagine" in model_lower:
             model_key = "animagine"
+        elif "flux" in model_lower:
+            model_key = "flux"
+        elif "imagen" in model_lower:
+            model_key = "imagen"
+        else:
+            model_key = "sdxl"
 
         config = MODEL_CONFIGS[model_key]
 
-        if config.get("supports_steps"):
+        input_data: dict = {"prompt": positive}
+
+        if config["negative_prompt"]:
+            input_data["negative_prompt"] = negative
+
+        if config["size"] == "wh":
+            input_data["width"] = int(w)
+            input_data["height"] = int(h)
+        else:
+            input_data["aspect_ratio"] = "9:16"
+
+        if "num_inference_steps" in config:
             input_data["num_inference_steps"] = config["num_inference_steps"]
 
-        if config.get("supports_guidance"):
+        if "guidance_scale" in config:
             input_data["guidance_scale"] = config["guidance_scale"]
-
-        if config.get("quality_selector"):
-            input_data["quality_selector"] = config["quality_selector"]
 
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
