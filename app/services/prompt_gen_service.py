@@ -4,11 +4,9 @@ AI 기반 이미지/비디오 프롬프트 생성 서비스
 - 캐릭터/표지/장면 이미지, 장면 비디오 프롬프트 생성
 - AI 실패 시 template 폴백
 """
-import asyncio
 import json
 import logging
 import re
-from functools import partial
 
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 
@@ -270,28 +268,25 @@ class PromptGenService:
     # ── Vertex AI 호출 ────────────────────────────────────
 
     async def _call(self, system: str, user: str, max_tokens: int = 512) -> dict:
-        from vertexai.generative_models import GenerativeModel
+        from google.genai import types
         from app.core.config import get_settings
         from app.services.vertex_ai_service import _ensure_genai_init
 
-        _ensure_genai_init()
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
         settings = get_settings()
-        model = GenerativeModel(
-            model_name=settings.vertex_ai_model,
+        config = types.GenerateContentConfig(
             system_instruction=system,
+            temperature=0.4,
+            max_output_tokens=max_tokens,
+            response_mime_type="application/json",
         )
-        loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(
-            None,
-            partial(
-                model.generate_content,
-                user,
-                generation_config={
-                    "temperature": 0.4,
-                    "max_output_tokens": max_tokens,
-                    "response_mime_type": "application/json",
-                },
-            ),
+        response = await client.aio.models.generate_content(
+            model=settings.vertex_ai_model,
+            contents=user,
+            config=config,
         )
         text = response.text.strip()
         match = re.search(r'\{.*\}', text, re.DOTALL)
