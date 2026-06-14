@@ -215,7 +215,7 @@ class TTSService:
         """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
         from app.core.config import get_settings
         provider = get_settings().tts_provider
-        sync_fn = _PROVIDERS.get(provider, _synthesize_kokoro_sync)
+        sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
 
         key = _cache_key(provider, text, tone, pitch, speed, language)
         if key in _cache:
