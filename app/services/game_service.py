@@ -1272,13 +1272,18 @@ class GameService:
             char = char_map.get(cid, {})
             static = char.get("static") if isinstance(char, dict) else getattr(char, "static", None)
             voice_profile = None
+            gender = None
             if isinstance(static, dict):
                 voice_profile = static.get("voice_profile")
+                gender = static.get("gender")
             elif static:
                 vp = getattr(static, "voice_profile", None)
                 if vp:
                     voice_profile = vp.model_dump() if hasattr(vp, "model_dump") else dict(vp)
+                gender = getattr(static, "gender", None)
             voice_profile = voice_profile or {}
+            gender = getattr(gender, "value", gender)
+            gender = gender if gender in ("male", "female") else "female"
 
             configs.append({
                 "character_id": cid,
@@ -1287,6 +1292,7 @@ class GameService:
                 "pitch": voice_profile.get("pitch", 0.0),
                 "speed": voice_profile.get("speed", 1.0),
                 "language": game_language,
+                "gender": gender,
                 "emotion": (char_on_scene.get("current_state") or {}).get("mood", "neutral"),
             })
         return configs

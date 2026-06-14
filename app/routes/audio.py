@@ -17,6 +17,7 @@ class TTSRequest(BaseModel):
     pitch: float = Field(default=0.0, ge=-3.0, le=3.0)
     speed: float = Field(default=1.0, ge=0.85, le=1.15)
     language: str = Field(default="ko")
+    gender: str = Field(default="female")
 
 
 @router.post("/tts")
@@ -37,6 +38,7 @@ async def synthesize_tts(
             pitch=body.pitch,
             speed=body.speed,
             language=body.language,
+            gender=body.gender,
         )
     except Exception as e:
         logger.error(f"TTS synthesis failed: {e}")
