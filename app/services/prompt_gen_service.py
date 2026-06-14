@@ -78,7 +78,7 @@ _SYS_CHARACTER = (
 _SYS_CHARACTER_VERTEX = (
     "You are an expert prompt engineer for modern text-to-image models like Imagen. "
     "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
-    "natural-language English description of the character for a {style} solo full-body portrait on a plain background. "
+    "natural-language English description of the character for a solo full-body portrait on a plain background. "
     "Describe hair, eyes, skin tone, build, outfit, and expression, and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive solo portrait prompt>"}}'
@@ -144,15 +144,20 @@ class PromptGenService:
             attr_parts.append(era)
 
         if use_natural_language:
-            # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
-            # try:
-            #     data = await self._call(system, ..., max_tokens=512)
-            #     return data.get("positive", "").strip(), ""
-            # except Exception as e:
-            #     logger.warning(f"AI character prompt failed, using fallback: {e}")
+            style_name = _STYLE_NAMES.get(style, "japanese animation")
+            user_data = _char_portrait_info(static)
+            if era:
+                user_data["era"] = era
+            try:
+                system = _SYS_CHARACTER_VERTEX + _adult_clause(is_adult)
+                data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512)
+                positive = f"{style_name}, {data.get('positive', '').strip()}".strip(", ")
+                return positive, ""
+            except Exception as e:
+                logger.warning(f"AI character prompt failed, using fallback: {e}")
             detail_str = ", ".join(attr_parts)
             positive = (
-                f"{_STYLE_NAMES.get(style, 'japanese animation')}, "
+                f"{style_name}, "
                 + f"A solo full-body portrait of a {gender_word} character"
                 + (f", {detail_str}" if detail_str else "")
                 + f", white background."
