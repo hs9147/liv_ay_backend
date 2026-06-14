@@ -110,6 +110,7 @@ class MultiInstance(BaseModel):
     character_selection_public: bool = True
     layer2_state: dict = Field(default_factory=dict)
     room_players: dict[str, RoomPlayer] = Field(default_factory=dict)
+    player_uids: list[str] = Field(default_factory=list)
     parties: dict[str, Party] = Field(default_factory=dict)
     individual_activity_allowed: bool = False
     temp_solo_allowed: bool = False

@@ -38,6 +38,20 @@ class LanguageUpdateRequest(BaseModel):
     game_language: Optional[str] = None
 
 
+class AdultVerifyStartRequest(BaseModel):
+    method: str  # "pass" | "card"
+
+
+class AdultVerifyRequest(BaseModel):
+    method: str  # "pass" | "card"
+    verification_id: str
+
+
+class AdultVerifyCallbackRequest(BaseModel):
+    verification_id: str
+    status: str  # "verified" | "failed"
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
 
@@ -203,19 +217,55 @@ async def update_nickname(
         raise HTTPException(status_code=429, detail=str(e))
 
 
+@router.post("/adult-verify/start")
+async def start_adult_verify(
+    body: AdultVerifyStartRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    PASS/카드 성인 인증 시작
+    - method(pass|card)에 따른 인증 세션을 생성하고 verification_url을 발급한다.
+    - 실제 PASS/PG 제공사 연동 전까지는 placeholder URL을 반환하는 Mock 구현이다.
+    """
+    svc = get_user_service()
+    try:
+        return svc.start_adult_verification(current_user.uid, body.method)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/adult-verify")
 async def adult_verify(
+    body: AdultVerifyRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
     성인 인증 완료 처리
-    - 외부 PASS/NICE 인증 SDK 완료 후 앱에서 호출
-    - 현재는 플래그만 업데이트 (실제 외부 검증은 P2 백로그)
-    - 이미 인증된 경우 멱등 처리 (200)
+    - /adult-verify/start로 발급받은 verification_id와 method를 전달
+    - 인증 제공사 콜백(/adult-verify/callback)으로 status가 "verified"가 된 경우에만 완료 처리
     """
     svc = get_user_service()
-    svc.mark_adult_verified(current_user.uid)
+    try:
+        svc.confirm_adult_verification(current_user.uid, body.verification_id, body.method)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
+
+
+@router.post("/adult-verify/callback")
+async def adult_verify_callback(body: AdultVerifyCallbackRequest):
+    """
+    PASS/카드 인증 제공사 콜백/웹훅 수신
+    - 인증 세션의 결과(verified|failed)를 기록한다.
+    """
+    svc = get_user_service()
+    try:
+        svc.handle_adult_verification_callback(body.verification_id, body.status)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"message": "콜백이 처리되었습니다."}
 
 
 @router.post("/nsfw-filter")

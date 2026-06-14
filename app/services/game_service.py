@@ -136,16 +136,26 @@ class GameService:
                 seen.add(sid)
                 session_list.append(doc)
 
-        if not session_list:
+        room_docs = (
+            self.db.collection("multiInstances")
+            .where("player_uids", "array_contains", uid)
+            .get()
+        )
+        room_list = [d.to_dict() for d in room_docs]
+
+        if not session_list and not room_list:
             return []
 
-        content_ids = [d["content_id"] for d in session_list]
+        content_ids = [d["content_id"] for d in session_list] + [r["content_id"] for r in room_list]
         pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
-        return [
+
+        result = [
             {
                 "slot": d.get("slot"),
                 "session_id": d.get("session_id"),
+                "instance_id": None,
+                "status": None,
                 "content_id": d["content_id"],
                 "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
@@ -154,6 +164,23 @@ class GameService:
             }
             for d in session_list
         ]
+        for r in room_list:
+            party_id = (r.get("room_players", {}).get(uid) or {}).get("party_id")
+            party = (r.get("parties", {}).get(party_id) or {}) if party_id else {}
+            result.append({
+                "slot": None,
+                "session_id": None,
+                "instance_id": r.get("instance_id"),
+                "status": r.get("status"),
+                "content_id": r["content_id"],
+                "content_title": pub_docs.get(r["content_id"], {}).get("title", ""),
+                "turn_count": party.get("turn_count", 0),
+                "is_my_content": False,
+                "updated_at": r.get("updated_at"),
+            })
+
+        result.sort(key=lambda x: x.get("updated_at") or 0, reverse=True)
+        return result
 
     def delete_session(self, uid: str, session_id: str) -> None:
         ref = self._session_ref(session_id)
@@ -173,7 +200,7 @@ class GameService:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
         game_language = user_data.get("game_language", "ko")
-        current_sessions = self.get_sessions(uid)
+        current_sessions = [s for s in self.get_sessions(uid) if s.get("session_id")]
         if len(current_sessions) >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
 

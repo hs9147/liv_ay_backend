@@ -7,6 +7,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
+import uuid
 
 from google.cloud.firestore import Client
 from firebase_admin import auth
@@ -18,6 +19,7 @@ def _get_request_ip() -> str:
     return "unknown"
 
 WITHDRAW_HOLD_HOURS = 24
+ADULT_VERIFY_METHODS = {"pass", "card"}
 
 
 class NicknameTakenError(ValueError):
@@ -362,6 +364,60 @@ class UserService:
             "updated_at": _now(),
         })
         logger.info(f"Adult verified: {uid}")
+
+    def start_adult_verification(self, uid: str, method: str) -> dict:
+        """
+        PASS/카드 성인 인증 시작 — 인증 세션을 생성하고 verification_url을 발급한다.
+        실제 PASS/PG 연동 전까지는 placeholder URL을 반환하는 Mock 구현이다.
+        """
+        if method not in ADULT_VERIFY_METHODS:
+            raise ValueError("지원하지 않는 인증 방식입니다.")
+
+        verification_id = str(uuid.uuid4())
+        now = _now()
+        self.db.collection("adultVerifications").document(verification_id).set({
+            "verification_id": verification_id,
+            "uid": uid,
+            "method": method,
+            "status": "pending",
+            "created_at": now,
+            "updated_at": now,
+        })
+        return {
+            "verification_id": verification_id,
+            "method": method,
+            "verification_url": f"https://verify.example.com/{method}/{verification_id}",
+        }
+
+    def confirm_adult_verification(self, uid: str, verification_id: str, method: str) -> None:
+        """인증 결과를 검증하여 성인 인증을 완료 처리한다."""
+        ref = self.db.collection("adultVerifications").document(verification_id)
+        doc = ref.get()
+        if not doc.exists:
+            raise ValueError("인증 요청을 찾을 수 없습니다.")
+
+        data = doc.to_dict() or {}
+        if data.get("uid") != uid:
+            raise PermissionError("본인의 인증 요청이 아닙니다.")
+        if data.get("method") != method:
+            raise ValueError("인증 방식이 일치하지 않습니다.")
+        if data.get("status") != "verified":
+            raise ValueError("인증이 완료되지 않았습니다.")
+
+        self.mark_adult_verified(uid)
+
+    def handle_adult_verification_callback(self, verification_id: str, status: str) -> None:
+        """PASS/카드 인증 제공사의 콜백/웹훅을 수신하여 인증 결과를 기록한다."""
+        if status not in ("verified", "failed"):
+            raise ValueError("Invalid status")
+
+        ref = self.db.collection("adultVerifications").document(verification_id)
+        doc = ref.get()
+        if not doc.exists:
+            raise ValueError("인증 요청을 찾을 수 없습니다.")
+
+        ref.update({"status": status, "updated_at": _now()})
+        logger.info(f"Adult verification callback: {verification_id} -> {status}")
 
     # ── 탈퇴 요청 ───────────────────────────────────────────
     def request_withdraw(self, uid: str) -> dict:

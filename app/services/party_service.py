@@ -398,6 +398,7 @@ class PartyService:
             "conflict_resolution": req.conflict_resolution,
             "turn_queue": [],
             "layer2_state": {},
+            "player_uids": [uid],
             "room_players": {
                 uid: {
                     "uid": uid,
@@ -455,6 +456,7 @@ class PartyService:
         return [d.to_dict() for d in docs]
 
     def _join_room(self, uid: str, instance_id: str) -> dict:
+        from google.cloud.firestore import ArrayUnion
         room = self._get_room(instance_id)
         if uid in room.room_players:
             return {"instance_id": instance_id}
@@ -478,6 +480,7 @@ class PartyService:
                 "party_id": None,
                 "joined_at": now,
             },
+            "player_uids": ArrayUnion([uid]),
             "updated_at": now,
         })
         return {"instance_id": instance_id}
@@ -1265,12 +1268,22 @@ class PartyService:
         now = _now()
 
         if consecutive >= 3:
-            self._room_ref(instance_id).update({
+            update_payload = {
                 f"parties.{party_id}.consecutive_no_response": consecutive,
                 f"parties.{party_id}.status": "paused",
                 "updated_at": now,
-            })
-            return {"paused": True, "consecutive_no_response": consecutive}
+            }
+            ai_controlled_uids = [
+                m.uid for m in party.members.values() if m.status == MemberStatus.ACTIVE
+            ]
+            for member_uid in ai_controlled_uids:
+                update_payload[f"parties.{party_id}.members.{member_uid}.status"] = MemberStatus.AI_CONTROLLED.value
+            self._room_ref(instance_id).update(update_payload)
+            return {
+                "paused": True,
+                "consecutive_no_response": consecutive,
+                "ai_controlled_uids": ai_controlled_uids,
+            }
 
         self._room_ref(instance_id).update({
             f"parties.{party_id}.consecutive_no_response": consecutive,
