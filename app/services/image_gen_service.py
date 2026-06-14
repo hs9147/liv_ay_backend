@@ -781,6 +781,16 @@ class ImageGenService:
                 "negative_prompt": False,
                 "size": "aspect_ratio",
             },
+            "imagen": {
+                "provider": "replicate",
+                "model": "google/imagen-4-fast",
+                "supports_negative_prompt": False,
+                "supports_steps": False,
+                "supports_guidance": False,
+                "supports_width_height": False,
+                "supports_aspect_ratio": True,
+            }
+            
         }
 
         model_lower = model_id.lower()
