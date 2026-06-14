@@ -1275,17 +1275,23 @@ class GameService:
             static = char.get("static") if isinstance(char, dict) else getattr(char, "static", None)
             voice_profile = None
             gender = None
+            age_group = None
             if isinstance(static, dict):
                 voice_profile = static.get("voice_profile")
                 gender = static.get("gender")
+                age_group = static.get("age_group")
             elif static:
                 vp = getattr(static, "voice_profile", None)
                 if vp:
                     voice_profile = vp.model_dump() if hasattr(vp, "model_dump") else dict(vp)
                 gender = getattr(static, "gender", None)
+                age_group = getattr(static, "age_group", None)
             voice_profile = voice_profile or {}
             gender = getattr(gender, "value", gender)
             gender = gender if gender in ("male", "female") else "female"
+            age_group = getattr(age_group, "value", age_group)
+            if age_group not in ("불명", "아동", "청소년", "청년", "성인", "중년", "고령"):
+                age_group = "성인"
 
             configs.append({
                 "character_id": cid,
@@ -1295,6 +1301,7 @@ class GameService:
                 "speed": voice_profile.get("speed", 1.0),
                 "language": game_language,
                 "gender": gender,
+                "age_group": age_group,
                 "emotion": (char_on_scene.get("current_state") or {}).get("mood", "neutral"),
             })
         return configs

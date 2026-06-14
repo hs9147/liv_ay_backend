@@ -33,6 +33,18 @@ _TONE_SPEED: dict[str, float] = {
     "신비": 0.88,
 }
 
+# ── 연령대 → 추가 피치(semitone) 매핑 (provider 공통, 기본값: 성인) ──
+_AGE_PITCH: dict[str, float] = {
+    "아동": 3.0,
+    "청소년": 1.5,
+    "청년": 0.5,
+    "성인": 0.0,
+    "중년": -1.0,
+    "고령": -2.5,
+    "불명": 0.0,
+}
+_DEFAULT_AGE_GROUP = "성인"
+
 # ── 성별 → 보이스 매핑 (provider별, 기본값: female) ─────────────
 # Kokoro 한국어 보이스
 _KOKORO_VOICE: dict[str, str] = {"male": "km_jun", "female": "kf_bella"}
@@ -203,12 +215,14 @@ class TTSService:
         speed: float = 1.0,
         language: str = "ko",
         gender: str = "female",
+        age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
         """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
         from app.core.config import get_settings
         provider = get_settings().tts_provider
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         gender = gender if gender in ("male", "female") else "female"
+        pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
 
         key = _cache_key(provider, text, tone, pitch, speed, language, gender)
         if key in _cache:
