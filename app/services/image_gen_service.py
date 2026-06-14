@@ -763,20 +763,48 @@ class ImageGenService:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
         model_id = self._get_model_for_style(style)
+        MODEL_CONFIGS = {
+            "animagine": {
+                "supports_steps": True,
+                "supports_guidance": True,
+                "num_inference_steps": 28,
+                "guidance_scale": 7.0,
+            },
+            "flux": {
+                "supports_steps": False,
+                "supports_guidance": False,
+            },
+        }
+
+        input_data = {
+            "prompt": positive,
+            "negative_prompt": negative,
+            "width": int(w),
+            "height": int(h),
+        }
+
+        model_key ="flux"
+        if "animagine" in model_id.lower():
+            model_key = "animagine"
+
+        config = MODEL_CONFIGS[model_key]
+
+        if config.get("supports_steps"):
+            input_data["num_inference_steps"] = config["num_inference_steps"]
+
+        if config.get("supports_guidance"):
+            input_data["guidance_scale"] = config["guidance_scale"]
+
+        if config.get("quality_selector"):
+            input_data["quality_selector"] = config["quality_selector"]
+
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
                 model_id,
-                input={
-                    "prompt": positive,
-                    "negative_prompt": negative,
-                    "width": int(w),
-                    "height": int(h),
-                    "num_inference_steps": 28,
-                    "guidance_scale": 7.0,
-                    "quality_selector": "Standard v3.1",
-                },
+                input=input_data,
             )
+            
             if isinstance(output, list):
                 if not output:
                     raise ValueError("Replicate returned empty output")
