@@ -34,7 +34,7 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "realistic",
     ImageStyle.COMICS:         "american comics illustration",
     ImageStyle.DIORAMA:        "diorama style with figures",
-    ImageStyle.PIXEL_ART:      "2d pixel art",
+    ImageStyle.PIXEL_ART:      "SD pixel art (Chibi)",
     ImageStyle.GAME_CUTSCENE:  "3d game cut scene",
 }
 
