@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     upstash_redis_token: str | None = Field(default=None, env="UPSTASH_REDIS_TOKEN")
 
     # TTS — provider 선택 (kokoro | chirp3 | elevenlabs)
-    tts_provider: str = Field(default="kokoro", env="TTS_PROVIDER")
+    tts_provider: str = Field(default="chirp3", env="TTS_PROVIDER")
     elevenlabs_api_key: str | None = Field(default=None, env="ELEVENLABS_API_KEY")
 
     # Image Generation — provider routing (타입별 분리; 미설정 시 IMAGE_PROVIDER 공통값 사용)
