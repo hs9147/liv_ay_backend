@@ -70,7 +70,7 @@ _SYS_CHARACTER = (
     "Given character static info and the story's era as JSON (input may be in any language), write concise comma-separated English tag prompts. "
     "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression — and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. "
-    "Do NOT include: solo, white background, full body — these are added automatically. "
+    "Do NOT include: solo, white background — these are added automatically. "
     "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
@@ -162,11 +162,11 @@ class PromptGenService:
         # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
         # try:
         #     data = await self._call(system, ..., max_tokens=512)
-        #     pos = f"{style_tag}, 1{gender_word}, solo, white background, full body, standing, {data['positive']}".strip(", ")
+        #     pos = f"{style_tag}, 1{gender_word}, solo, white background, {data['positive']}".strip(", ")
         #     return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         # except Exception as e:
         #     logger.warning(f"AI character prompt failed, using fallback: {e}")
-        parts = [style_tags, f"1{gender_word}", "solo", "white background", "full body", "standing"] + attr_parts
+        parts = [style_tags, f"1{gender_word}", "solo", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
