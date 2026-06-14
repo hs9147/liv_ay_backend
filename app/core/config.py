@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     image_model_pixel_art: str = Field(
         default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_PIXEL_ART"
     )
+    image_model_game_cutscene: str = Field(
+        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_GAME_CUTSCENE"
+    )
 
     # Image Generation — img2img / IP-Adapter (provider별)
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
@@ -87,6 +90,7 @@ class Settings(BaseSettings):
     sdwebui_model_comics: str | None = Field(default=None, env="SDWEBUI_MODEL_COMICS")
     sdwebui_model_diorama: str | None = Field(default=None, env="SDWEBUI_MODEL_DIORAMA")
     sdwebui_model_pixel_art: str | None = Field(default=None, env="SDWEBUI_MODEL_PIXEL_ART")
+    sdwebui_model_game_cutscene: str | None = Field(default=None, env="SDWEBUI_MODEL_GAME_CUTSCENE")
     # Video Generation — img2vid 모델 (이미지→비디오)
     video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
     fal_video_img2vid_model: str = Field(default="fal-ai/stable-video", env="FAL_VIDEO_IMG2VID_MODEL")

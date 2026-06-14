@@ -12,6 +12,7 @@ class ImageStyle(str, Enum):
     COMICS = "comics"
     DIORAMA = "diorama"
     PIXEL_ART = "pixel_art"
+    GAME_CUTSCENE = "game_cutscene"
 
 
 class ImageProvider(str, Enum):
@@ -55,6 +56,7 @@ STYLE_MODEL_MAP = {
     ImageStyle.COMICS:         "stabilityai/stable-diffusion-xl-base-1.0",
     ImageStyle.DIORAMA:        "stabilityai/stable-diffusion-xl-base-1.0",
     ImageStyle.PIXEL_ART:      "stabilityai/stable-diffusion-xl-base-1.0",
+    ImageStyle.GAME_CUTSCENE:  "stabilityai/stable-diffusion-xl-base-1.0",
 
 }
 
@@ -97,4 +99,5 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
         StyleInfo(id=ImageStyle.DIORAMA,        label="디오라마", model=s.image_model_diorama),
         StyleInfo(id=ImageStyle.PIXEL_ART,      label="픽셀아트", model=s.image_model_pixel_art),
+        StyleInfo(id=ImageStyle.GAME_CUTSCENE,  label="게임컷씬", model=s.image_model_game_cutscene),
     ]

@@ -191,6 +191,17 @@ class VideoGenService:
 
         gs_url = self._firebase_url_to_gs(https_url)
 
+        if not gs_url and https_url.startswith("http"):
+            # 외부 프로바이더(replicate/fal 등) URL은 gcs_uri로 변환할 수 없으므로
+            # 이미지를 다운로드해 Firebase Storage에 재업로드한다 (Veo img2vid 등에서 사용).
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.get(https_url)
+                resp.raise_for_status()
+                image_bytes = resp.content
+            timestamp = int(datetime.now().timestamp())
+            https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
+            gs_url = self._firebase_url_to_gs(https_url)
+
         return https_url, gs_url
 
     @staticmethod
