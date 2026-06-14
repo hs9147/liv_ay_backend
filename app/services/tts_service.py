@@ -134,24 +134,24 @@ def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
 
 # ── Provider별 합성 함수 ──────────────────────────────────────
 
-def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
+def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
     effective_speed = tone_speed * float(speed)
     kokoro_lang = _LANG_MAP.get(lang, "ko")
-    voice = _KOKORO_VOICE.get(gender, _KOKORO_VOICE["female"])
+    voice = voice or _KOKORO_VOICE.get(gender, _KOKORO_VOICE["female"])
 
     model = _get_kokoro_model()
     samples, sr = model.create(text, voice=voice, speed=effective_speed, lang=kokoro_lang)
     return _finalize_wav(samples, sr, pitch)
 
 
-def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
+def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     from google.cloud import texttospeech
 
     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
     effective_speed = tone_speed * float(speed)
     lang_code = _CHIRP3_LANG_MAP.get(lang, "ko-KR")
-    voice_name = _CHIRP3_VOICE.get(gender, _CHIRP3_VOICE["female"])
+    voice_name = voice or _CHIRP3_VOICE.get(gender, _CHIRP3_VOICE["female"])
 
     client = _get_chirp3_client()
     response = client.synthesize_speech(
@@ -169,13 +169,13 @@ def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, la
     return _finalize_wav(samples, sr, pitch)
 
 
-def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
+def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     import httpx
     from app.core.config import get_settings
 
     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
     effective_speed = max(0.7, min(1.2, tone_speed * float(speed)))
-    voice_id = _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
+    voice_id = voice or _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
     settings = get_settings()
 
     response = httpx.post(
@@ -201,8 +201,8 @@ _PROVIDERS = {
 }
 
 
-def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> str:
-    raw = f"{provider}|{text}|{tone}|{pitch:.2f}|{speed:.2f}|{lang}|{gender}"
+def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> str:
+    raw = f"{provider}|{text}|{tone}|{pitch:.2f}|{speed:.2f}|{lang}|{gender}|{voice or ''}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -224,15 +224,16 @@ class TTSService:
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         gender = gender if gender in ("male", "female") else "female"
         pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
+        voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
 
-        key = _cache_key(provider, text, tone, pitch, speed, language, gender)
+        key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
         if key in _cache:
             return _cache[key]
 
         loop = asyncio.get_event_loop()
         wav = await loop.run_in_executor(
             _executor,
-            partial(sync_fn, text, tone, pitch, speed, language, gender),
+            partial(sync_fn, text, tone, pitch, speed, language, gender, voice),
         )
 
         if len(_cache) >= _CACHE_MAX:
