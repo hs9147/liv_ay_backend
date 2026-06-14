@@ -31,6 +31,11 @@ class Settings(BaseSettings):
 
     # TTS — provider 선택 (kokoro | chirp3 | elevenlabs)
     tts_provider: str = Field(default="chirp3", env="TTS_PROVIDER")
+    # TTS — 언어별 provider 오버라이드 (미설정 시 TTS_PROVIDER 공통값 사용)
+    tts_provider_ko: str | None = Field(default=None, env="TTS_PROVIDER_KO")
+    tts_provider_en: str | None = Field(default=None, env="TTS_PROVIDER_EN")
+    tts_provider_ja: str | None = Field(default=None, env="TTS_PROVIDER_JA")
+    tts_provider_zh: str | None = Field(default=None, env="TTS_PROVIDER_ZH")
     elevenlabs_api_key: str | None = Field(default=None, env="ELEVENLABS_API_KEY")
 
     # Image Generation — provider routing (타입별 분리; 미설정 시 IMAGE_PROVIDER 공통값 사용)

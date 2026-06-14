@@ -219,7 +219,8 @@ class TTSService:
     ) -> bytes:
         """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
         from app.core.config import get_settings
-        provider = get_settings().tts_provider
+        settings = get_settings()
+        provider = getattr(settings, f"tts_provider_{language}", None) or settings.tts_provider
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         gender = gender if gender in ("male", "female") else "female"
         pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
