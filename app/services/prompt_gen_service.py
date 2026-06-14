@@ -228,13 +228,30 @@ class PromptGenService:
         chars_info: list[dict],
         style: ImageStyle,
         is_adult: bool = False,
+        era: str = "",
+        world_state: dict | None = None,
     ) -> tuple[str, str, str]:
         """장면 비디오용 이미지+모션 프롬프트 생성. Returns (image_positive, negative, video_prompt)"""
-        user = json.dumps({
+        ws = world_state or {}
+        current_site = ws.get("current_site") or {}
+        current_time = ws.get("current_time") or {}
+        location_str = " ".join(filter(None, [
+            current_site.get("region", ""), current_site.get("place", ""),
+        ])) or scene.get("location", "")
+        time_period = current_time.get("time_period", "")
+
+        user_data: dict = {
             "situation": scene.get("situation", "")[-500:],
-            "location": scene.get("location", ""),
             "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
-        }, ensure_ascii=False)
+        }
+        if era:
+            user_data["era"] = era
+        if location_str:
+            user_data["location"] = location_str
+        if time_period:
+            user_data["time_period"] = time_period
+
+        user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024)
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 

@@ -76,7 +76,7 @@ class VideoGenService:
         scene_id: str,
         style: ImageStyle,
     ) -> dict:
-        scene_data, content_id = self._fetch_scene(session_id)
+        scene_data, content_id, layer2_state = self._fetch_scene(session_id)
         if not scene_data:
             raise ValueError("Scene data is empty")
 
@@ -100,14 +100,20 @@ class VideoGenService:
 
         try:
             # 1. AI 이미지+비디오 프롬프트 생성
-            chars_info = self._get_scene_chars_info(content_id, scene_data)
+            from app.services.image_gen_service import ImageGenService
+            img_svc = ImageGenService(self.db)
+            char_states = layer2_state.get("char_states", {})
+            chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
             image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
-                scene_data, chars_info, style, is_adult=self._get_is_adult(content_id)
+                scene_data, chars_info, style,
+                is_adult=self._get_is_adult(content_id),
+                era=img_svc._get_era(content_id),
+                world_state=layer2_state.get("world_state", {}),
             )
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, ref_urls)
+            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
             try:
@@ -163,6 +169,7 @@ class VideoGenService:
         content_id: str,
         positive: str,
         negative: str,
+        style: ImageStyle,
         ref_urls: list[str],
     ) -> tuple[str, str]:
         """키프레임 이미지 생성 → (https_url, gs_url) 반환."""
@@ -171,7 +178,7 @@ class VideoGenService:
 
         img_svc = ImageGenService(self.db)
         raw_url = await img_svc._call_provider(
-            positive, negative, ImageTarget.SCENE, ref_urls=ref_urls or None
+            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
         )
         https_url = raw_url
 
@@ -489,39 +496,17 @@ class VideoGenService:
 
     # ── 유틸리티 ──────────────────────────────────────────────
 
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str]:
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
-        return (data.get("current_scene") or {}), data.get("content_id", "")
+        content_id = data.get("content_id", "")
+        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {})
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
-
-    def _get_scene_chars_info(self, content_id: str, scene_data: dict) -> list[dict]:
-        """장면 등장 캐릭터의 static 정보(base_image_url 포함) 반환."""
-        chars_on_scene = (
-            scene_data.get("charactersOnScene")
-            or scene_data.get("characters_on_scene")
-            or []
-        )
-        char_ids = [
-            c.get("characterId") or c.get("character_id", "")
-            for c in chars_on_scene if isinstance(c, dict)
-        ]
-        char_ids = [cid for cid in char_ids if cid]
-        if not char_ids:
-            return []
-        priv_doc = self.db.collection("contents_private").document(content_id).get()
-        if not priv_doc.exists:
-            return []
-        char_map = {
-            c.get("character_id"): c.get("static", {})
-            for c in (priv_doc.to_dict() or {}).get("characters", [])
-        }
-        return [char_map[cid] for cid in char_ids if cid in char_map]
 
     async def _upload_to_storage(self, data: bytes, content_type: str, path: str = None) -> str:
         from google.cloud import storage as gcs
