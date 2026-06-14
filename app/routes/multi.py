@@ -200,6 +200,17 @@ async def leave_party(
     return _handle(lambda: svc.leave_party(current_user.uid, instance_id, party_id))
 
 
+@router.post("/{instance_id}/party/{party_id}/kick/{target_uid}")
+async def kick_from_party(
+    instance_id: str,
+    party_id: str,
+    target_uid: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.kick_from_party(current_user.uid, instance_id, party_id, target_uid))
+
+
 @router.post("/{instance_id}/party/{party_id}/solo")
 async def toggle_solo(
     instance_id: str,
