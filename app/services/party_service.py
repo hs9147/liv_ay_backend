@@ -538,7 +538,10 @@ class PartyService:
         return {"party_id": party_id}
 
     def request_join_party(self, uid: str, instance_id: str, party_id: str) -> dict:
-        """파티 합류 신청 → 투표 발의 (기존 파티원 과반수 동의 필요)"""
+        """파티 합류 신청
+        - 로비(대기 중)에서는 파티 선택/이동이 자유로워 투표 없이 즉시 합류한다.
+        - 게임 진행 중에는 기존 파티원 과반수 동의(투표)가 필요하다.
+        """
         room = self._get_room(instance_id)
         if uid not in room.room_players:
             raise PermissionError("Not in this room")
@@ -548,16 +551,23 @@ class PartyService:
             raise ValueError("Party not found")
 
         party = room.parties[party_id]
-        if len(party.members) >= room.party_size_limit:
-            raise ValueError("Party is full")
-        if not room.allow_party_change and room.status == InstanceStatus.ACTIVE:
-            raise ValueError("Party change not allowed during game")
-
-        # 현재 파티원이 없으면 즉시 합류
         active_members = [
             m for m in party.members.values()
             if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO)
         ]
+        if len(active_members) >= room.party_size_limit:
+            raise ValueError("Party is full")
+        if not room.allow_party_change and room.status == InstanceStatus.ACTIVE:
+            raise ValueError("Party change not allowed during game")
+
+        # 로비: 투표 없이 즉시 파티 이동/합류
+        if room.status == InstanceStatus.WAITING:
+            old_party_id = room.room_players[uid].party_id
+            if old_party_id and old_party_id in room.parties:
+                self._execute_leave_party(uid, instance_id, old_party_id)
+            return self._execute_join_party(uid, instance_id, party_id)
+
+        # 게임 진행 중 - 현재 파티원이 없으면 즉시 합류
         if not active_members:
             return self._execute_join_party(uid, instance_id, party_id)
 
@@ -606,13 +616,31 @@ class PartyService:
         if uid not in party.members:
             raise ValueError("Not in this party")
 
-        now = _now()
+        self._execute_leave_party(uid, instance_id, party_id)
+        return {"status": "left"}
+
+    def _execute_leave_party(self, uid: str, instance_id: str, party_id: str) -> None:
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.status": MemberStatus.LEFT.value,
             f"room_players.{uid}.party_id": None,
-            "updated_at": now,
+            "updated_at": _now(),
         })
-        return {"status": "left"}
+
+    def kick_from_party(self, requester_uid: str, instance_id: str, party_id: str, target_uid: str) -> dict:
+        """로비에서 호스트가 투표 없이 즉시 멤버를 파티에서 제외"""
+        room = self._get_room(instance_id)
+        if room.status != InstanceStatus.WAITING:
+            raise ValueError("Kick is only available in the lobby")
+        if requester_uid != room.host_uid:
+            raise PermissionError("Only the host can remove members")
+        if party_id not in room.parties:
+            raise ValueError("Party not found")
+        party = room.parties[party_id]
+        if target_uid not in party.members:
+            raise ValueError("Target not in this party")
+
+        self._execute_leave_party(target_uid, instance_id, party_id)
+        return {"status": "kicked"}
 
     def toggle_solo(self, uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
