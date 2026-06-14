@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # Image Generation — img2img / IP-Adapter (provider별)
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
     sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
-    replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
+    replicate_img2img_model: str = Field(default="black-forest-labs/flux-kontext-dev", env="REPLICATE_IMG2IMG_MODEL")
     fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
     fal_img2img_model: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL")
 

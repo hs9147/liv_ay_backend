@@ -108,6 +108,17 @@ class GameService:
     def _content_pub_ref(self, content_id: str):
         return self.db.collection("contents_public").document(content_id)
 
+    @staticmethod
+    def _world_state_debug(world_state: dict) -> dict:
+        """디버그용 world_state 사본에 최상위 stage(진행 중인 사건의 최대 stage)를 추가."""
+        events_state = world_state.get("events", {})
+        active_event_ids = world_state.get("active_event_ids", [])
+        stage = float(max(
+            (events_state.get(eid, {}).get("stage", 0.0) for eid in active_event_ids),
+            default=0.0,
+        ))
+        return {**world_state, "stage": stage}
+
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
         docs = (
@@ -125,16 +136,26 @@ class GameService:
                 seen.add(sid)
                 session_list.append(doc)
 
-        if not session_list:
+        room_docs = (
+            self.db.collection("multiInstances")
+            .where("player_uids", "array_contains", uid)
+            .get()
+        )
+        room_list = [d.to_dict() for d in room_docs]
+
+        if not session_list and not room_list:
             return []
 
-        content_ids = [d["content_id"] for d in session_list]
+        content_ids = [d["content_id"] for d in session_list] + [r["content_id"] for r in room_list]
         pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
-        return [
+
+        result = [
             {
                 "slot": d.get("slot"),
                 "session_id": d.get("session_id"),
+                "instance_id": None,
+                "status": None,
                 "content_id": d["content_id"],
                 "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
@@ -143,6 +164,23 @@ class GameService:
             }
             for d in session_list
         ]
+        for r in room_list:
+            party_id = (r.get("room_players", {}).get(uid) or {}).get("party_id")
+            party = (r.get("parties", {}).get(party_id) or {}) if party_id else {}
+            result.append({
+                "slot": None,
+                "session_id": None,
+                "instance_id": r.get("instance_id"),
+                "status": r.get("status"),
+                "content_id": r["content_id"],
+                "content_title": pub_docs.get(r["content_id"], {}).get("title", ""),
+                "turn_count": party.get("turn_count", 0),
+                "is_my_content": False,
+                "updated_at": r.get("updated_at"),
+            })
+
+        result.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        return result
 
     def delete_session(self, uid: str, session_id: str) -> None:
         ref = self._session_ref(session_id)
@@ -162,7 +200,7 @@ class GameService:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
         game_language = user_data.get("game_language", "ko")
-        current_sessions = self.get_sessions(uid)
+        current_sessions = [s for s in self.get_sessions(uid) if s.get("session_id")]
         if len(current_sessions) >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
 
@@ -261,7 +299,7 @@ class GameService:
             "first_scene": first_scene,
             "char_states": layer2_after.get("char_states", {}),
             "debug": {
-                "world_state": layer2_after.get("world_state", {}),
+                "world_state": self._world_state_debug(layer2_after.get("world_state", {})),
             },
         }
 
@@ -401,7 +439,7 @@ class GameService:
                 "bgm_hint": current_scene.get("bgm_hint"),
                 "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": [],
-                "debug": {"world_state": layer2.get("world_state", {})},
+                "debug": {"world_state": self._world_state_debug(layer2.get("world_state", {}))},
             }
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
@@ -575,7 +613,7 @@ class GameService:
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
             coin_balance = coin_tx["balance_after"]
 
-            debug_world = layer2.get("world_state", {})
+            debug_world = self._world_state_debug(layer2.get("world_state", {}))
             return {
                 **scene,
                 "coin_spent": coin_spent,
