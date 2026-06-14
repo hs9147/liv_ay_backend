@@ -471,7 +471,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
             ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
-            ImageStyle.GAME_CUTSCENE:  settings.image_model_game_cutscene,
+            ImageStyle.GAME_SCENE:      settings.image_model_game_scene,
         }
         return mapping.get(style)
 
@@ -538,7 +538,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,
             ImageStyle.PIXEL_ART:      settings.sdwebui_model_pixel_art,
-            ImageStyle.GAME_CUTSCENE:  settings.sdwebui_model_game_cutscene,
+            ImageStyle.GAME_SCENE:      settings.sdwebui_model_game_scene,
         }.get(style)
 
     async def _call_sd_webui_img2img(
@@ -774,6 +774,16 @@ class ImageGenService:
                 "supports_steps": False,
                 "supports_guidance": False,
             },
+            "imagen": {
+                "provider": "replicate",
+                "model": "google/imagen-4-fast",
+                "supports_negative_prompt": False,
+                "supports_steps": False,
+                "supports_guidance": False,
+                "supports_width_height": False,
+                "supports_aspect_ratio": True,
+            }
+            
         }
 
         input_data = {
@@ -783,9 +793,11 @@ class ImageGenService:
             "height": int(h),
         }
 
-        model_key ="flux"
+        model_key ="imagen"
         if "animagine" in model_id.lower():
             model_key = "animagine"
+        elif "flux" in model_id.lower():
+            model_key = "flux"
 
         config = MODEL_CONFIGS[model_key]
 
