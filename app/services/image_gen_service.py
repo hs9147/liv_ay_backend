@@ -593,19 +593,15 @@ class ImageGenService:
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = settings.replicate_img2img_model or self._get_model_for_style(style)
+        model = settings.replicate_img2img_model
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
                 model,
                 input={
                     "prompt": positive,
-                    "negative_prompt": negative,
-                    "image": ref_urls[0],
-                    "width": int(w), "height": int(h),
+                    "input_image": ref_urls[0],
                     "num_inference_steps": 28,
-                    "guidance_scale": 7.0,
-                    "strength": 0.75,
                 },
             )
             result = str(output[0]) if isinstance(output, list) else str(output)
