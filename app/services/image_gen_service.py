@@ -25,7 +25,7 @@ import urllib.parse
 from app.core.config import get_settings
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
-    STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, STYLE_MODEL_MAP,
+    STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
     MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
@@ -473,7 +473,7 @@ class ImageGenService:
             ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
             ImageStyle.GAME_CUTSCENE:  settings.image_model_game_cutscene,
         }
-        return mapping.get(style) or STYLE_MODEL_MAP.get(style, settings.replicate_model_id)
+        return mapping.get(style)
 
     # ── 이미지 제공자 라우팅 ─────────────────────────────
     def _resolve_provider(self, target: ImageTarget) -> str:

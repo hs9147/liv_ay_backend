@@ -51,28 +51,28 @@ class Settings(BaseSettings):
 
     # Image Generation — style-specific models (Replicate)
     image_model_anime: str = Field(
-        default="cagliostrolab/animagine-xl-3.1", env="IMAGE_MODEL_ANIME"
+        default="zsxkib/animagine-xl-4.0", env="IMAGE_MODEL_ANIME"
     )
     image_model_webtoon: str = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_WEBTOON"
-    )
-    image_model_semi_realistic: str = Field(
-        default="runwayml/stable-diffusion-v1-5", env="IMAGE_MODEL_SEMI_REALISTIC"
-    )
-    image_model_realistic: str = Field(
-        default="SG161222/Realistic_Vision_V5.1_noVAE", env="IMAGE_MODEL_REALISTIC"
+        default="zsxkib/animagine-xl-4.0", env="IMAGE_MODEL_WEBTOON"
     )
     image_model_comics: str = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_COMICS"
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_COMICS"
+    )
+    image_model_semi_realistic: str = Field(
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_SEMI_REALISTIC"
+    )
+    image_model_realistic: str = Field(
+        default="black-forest-labs/flux-pro", env="IMAGE_MODEL_REALISTIC"
     )
     image_model_diorama: str = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_DIORAMA"
+        default="black-forest-labs/flux-pro", env="IMAGE_MODEL_DIORAMA"
     )
     image_model_pixel_art: str = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_PIXEL_ART"
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_PIXEL_ART"
     )
     image_model_game_cutscene: str = Field(
-        default="stabilityai/stable-diffusion-xl-base-1.0", env="IMAGE_MODEL_GAME_CUTSCENE"
+        default="black-forest-labs/flux-pro", env="IMAGE_MODEL_GAME_CUTSCENE"
     )
 
     # Image Generation — img2img / IP-Adapter (provider별)

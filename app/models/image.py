@@ -47,20 +47,6 @@ STYLE_NEGATIVE_MAP = {
     ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry",
 }
 
-# ── 화풍별 AI 모델 매핑 (Replicate) ──────────────────────
-STYLE_MODEL_MAP = {
-    ImageStyle.ANIME:          "cagliostrolab/animagine-xl-3.1",
-    ImageStyle.WEBTOON:        "stabilityai/stable-diffusion-xl-base-1.0",
-    ImageStyle.SEMI_REALISTIC: "runwayml/stable-diffusion-v1-5",
-    ImageStyle.REALISTIC:      "SG161222/Realistic_Vision_V5.1_noVAE",
-    ImageStyle.COMICS:         "stabilityai/stable-diffusion-xl-base-1.0",
-    ImageStyle.DIORAMA:        "stabilityai/stable-diffusion-xl-base-1.0",
-    ImageStyle.PIXEL_ART:      "stabilityai/stable-diffusion-xl-base-1.0",
-    ImageStyle.GAME_CUTSCENE:  "stabilityai/stable-diffusion-xl-base-1.0",
-
-}
-
-
 # ── Request / Response ────────────────────────────────────
 
 class ImageGenerateRequest(BaseModel):
