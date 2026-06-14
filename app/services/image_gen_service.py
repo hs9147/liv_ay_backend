@@ -445,9 +445,13 @@ class ImageGenService:
             raise ValueError("Character not found")
         ch = char.get("static") or {}
         era = priv_data.get("background", {}).get("era", "")
-        is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
+        provider = self._resolve_provider(target)
+        use_natural_language = (
+            provider == ImageProvider.VERTEX.value
+            or (provider == ImageProvider.FAL.value and "flux" in (settings.fal_model_id or "").lower())
+        )
         return await self.prompt_gen.character_prompt(
-            ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
+            ch, style, era=era, use_natural_language=use_natural_language, is_adult=self._get_is_adult(content_id),
         )
 
     def _get_is_adult(self, content_id: str) -> bool:
