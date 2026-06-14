@@ -781,16 +781,11 @@ class ImageGenService:
                 "negative_prompt": False,
                 "size": "aspect_ratio",
             },
-            "imagen": {
-                "provider": "replicate",
-                "model": "google/imagen-4-fast",
-                "supports_negative_prompt": False,
-                "supports_steps": False,
-                "supports_guidance": False,
-                "supports_width_height": False,
-                "supports_aspect_ratio": True,
-            }
-            
+            "gpt_image": {
+                "negative_prompt": False,
+                "size": "gpt",
+                "quality": "low",
+            },
         }
 
         model_lower = model_id.lower()
@@ -800,6 +795,8 @@ class ImageGenService:
             model_key = "flux"
         elif "imagen" in model_lower:
             model_key = "imagen"
+        elif "gpt-image" in model_lower:
+            model_key = "gpt_image"
         else:
             model_key = "sdxl"
 
@@ -813,14 +810,19 @@ class ImageGenService:
         if config["size"] == "wh":
             input_data["width"] = int(w)
             input_data["height"] = int(h)
-        else:
+        elif config["size"] == "aspect_ratio":
             input_data["aspect_ratio"] = "9:16"
+        elif config["size"] == "gpt":
+            input_data["size"] = "1024x1536"
 
         if "num_inference_steps" in config:
             input_data["num_inference_steps"] = config["num_inference_steps"]
 
         if "guidance_scale" in config:
             input_data["guidance_scale"] = config["guidance_scale"]
+
+        if "quality" in config:
+            input_data["quality"] = config["quality"]
 
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
