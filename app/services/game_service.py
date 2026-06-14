@@ -179,7 +179,7 @@ class GameService:
                 "updated_at": r.get("updated_at"),
             })
 
-        result.sort(key=lambda x: x.get("updated_at") or 0, reverse=True)
+        result.sort(key=lambda x: x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         return result
 
     def delete_session(self, uid: str, session_id: str) -> None:
