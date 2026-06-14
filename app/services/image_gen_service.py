@@ -105,7 +105,7 @@ class ImageGenService:
             logger.debug("[prompt] character image: %s", positive)
             raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
             webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER, character_id, style)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
 
             try:
                 self._expire_previous_in_use(uid, "character", content_id, character_id or "")
@@ -207,7 +207,7 @@ class ImageGenService:
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
             webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER, None, style)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER)
            
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
 
@@ -276,7 +276,7 @@ class ImageGenService:
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
             webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE, None, style)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
 
             media_id = await self._save_media_metadata(
                 uid=uid,
@@ -500,7 +500,7 @@ class ImageGenService:
             if provider == "sdwebui":
                 return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "replicate":
-                return await self._call_replicate_img2img(positive, negative, w, h, style, ref_urls)
+                return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "fal":
                 return await self._call_fal_img2img(positive, negative, w, h, ref_urls)
             # elif provider == "vertex":
@@ -512,9 +512,9 @@ class ImageGenService:
         elif provider == "replicate":
             return await self._call_replicate(positive, negative, w, h, style)
         elif provider == "fal":
-            return await self._call_fal(positive, negative, w, h)
+            return await self._call_fal(positive, negative, w, h, style)
         elif provider == "huggingface":
-            return await self._call_huggingface(positive, negative, w, h)
+            return await self._call_huggingface(positive, negative, w, h, style)
         elif provider == "vertex":
             return await self._call_vertex_imagen(positive, w, h)
         else:
@@ -587,7 +587,7 @@ class ImageGenService:
             return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
-        self, positive: str, negative: str, w: int, h: int, style: ImageStyle, ref_urls: list[str]
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
@@ -789,7 +789,7 @@ class ImageGenService:
             logger.exception("Replicate generation failed")
             raise ValueError(f"Replicate error: {str(e)}")
 
-    async def _call_fal(self, positive: str, negative: str, w: int, h: int) -> str:
+    async def _call_fal(self, positive: str, negative: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=60) as client:
@@ -807,7 +807,7 @@ class ImageGenService:
             data = resp.json()
             return data["images"][0]["url"]
 
-    async def _call_huggingface(self, positive: str, negative: str, w: int, h: int) -> str:
+    async def _call_huggingface(self, positive: str, negative: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
         if not settings.huggingface_endpoint:
             raise ValueError("HUGGINGFACE_ENDPOINT not configured")
         async with httpx.AsyncClient(timeout=120) as client:
@@ -850,7 +850,7 @@ class ImageGenService:
                 aspect_ratio="9:16",
                 # 성인 이미지 생성 제한 해제 등이 필요하다면 아래 옵션 추가 가능
                 # person_generation="ALLOW_ADULT" 
-            )
+            ),
         )
 
         if not response or not response.generated_images:
@@ -876,18 +876,16 @@ class ImageGenService:
         uid: str,
         content_id: str,
         target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
     ) -> str:
         timestamp = int(datetime.now().timestamp())
         if target == ImageTarget.CHARACTER:
-            path = f"image/char/{uid}/{content_id}/{timestamp}_{character_id}_{style.value}.webp"
+            path = f"image/char/{uid}/{content_id}/{timestamp}.webp"
         elif target == ImageTarget.COVER:
-            path = f"image/cover/{uid}/{content_id}/{timestamp}_{style.value}.webp"
+            path = f"image/cover/{uid}/{content_id}/{timestamp}.webp"
         elif target == ImageTarget.SCENE:
-            path = f"image/scene/{uid}/{content_id}/{timestamp}_{style.value}.webp"
+            path = f"image/scene/{uid}/{content_id}/{timestamp}.webp"
         else:
-            path = f"image/{uid}/{content_id}/{timestamp}_{style.value}.webp"
+            path = f"image/{uid}/{content_id}/{timestamp}.webp"
 
         return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
 

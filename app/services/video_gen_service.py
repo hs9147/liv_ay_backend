@@ -27,6 +27,10 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
 
+from google import genai
+from google.cloud import storage
+
+
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
@@ -103,7 +107,7 @@ class VideoGenService:
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
+            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
             try:
@@ -159,7 +163,6 @@ class VideoGenService:
         content_id: str,
         positive: str,
         negative: str,
-        style: ImageStyle,
         ref_urls: list[str],
     ) -> tuple[str, str]:
         """키프레임 이미지 생성 → (https_url, gs_url) 반환."""
@@ -168,11 +171,17 @@ class VideoGenService:
 
         img_svc = ImageGenService(self.db)
         raw_url = await img_svc._call_provider(
-            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
+            positive, negative, ImageTarget.SCENE, ref_urls=ref_urls or None
         )
+        https_url = raw_url
 
-        webp_bytes = await img_svc._load_from_url(raw_url)
-        https_url = await img_svc._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE, None, style)
+        if raw_url.startswith("file://"):
+            local_path = raw_url[7:]
+            with open(local_path, "rb") as f:
+                image_bytes = f.read()
+            timestamp = int(datetime.now().timestamp())
+            https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
+
         gs_url = self._firebase_url_to_gs(https_url)
 
         return https_url, gs_url
@@ -259,58 +268,100 @@ class VideoGenService:
         self, positive: str, negative: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
-        import vertexai
-        from vertexai.vision_models import VideoGenerationModel, Image
-        
-        project = settings.gcp_project_id
-        location = settings.gcp_region
-        model_name = settings.veo_model  # 예: "veo-2.0-generate-001"
 
-        # 1. Vertex AI 초기화
-        vertexai.init(project=project, location=location)
-
-        # 2. 올바른 경로에서 비디오 생성 모델 로드
-        model = VideoGenerationModel.from_pretrained(model_name)
+        # 1. 차세대 GenAI 클라이언트 초기화 (vertexai=True 설정으로 Vertex AI 리소스 사용)
+        client = genai.Client(
+            vertexai=True,
+            project=settings.gcp_project_id,
+            location=settings.gcp_region
+        )
         
-        # 3. 저장될 GCS 목적지 주소 설정
+        # 2. 결과 영상 저장 위치 설정
         gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
 
-        # 4. 동기 함수에 인자로 넘길 매개변수 딕셔너리 구성
-        video_args = {
-            "prompt": positive,
-            "negative_prompt": negative,
+        # 3. 비디오 생성 설정 조립
+        config_params = {
             "aspect_ratio": "9:16",
             "duration_seconds": 8,
-            "output_gcs_uri": target_gcs_uri,
+            "output_gcs_uri": target_gcs_uri, # GCS 직접 저장 (로컬 다운로드 차단)
+            "person_generation": "allow_adult",
         }
 
-        # 5. 이미지 가이던스(Keyframe)가 있을 때만 top-level 'image' 파라미터로 주입
+        # 4. 이미지 입력 객체 생성 (★ 최종 수정: Veo 백엔드가 직접 읽을 수 있도록 순수 dict로 전달합니다)
+        image_input = None
         if keyframe_gs_url:
-            video_args["image"] = Image.load_from_file(keyframe_gs_url)
+            image_input = {
+                "gcs_uri": keyframe_gs_url,
+                "mime_type": "image/png"  # GCS에 저장된 실제 이미지 확장자에 맞게 설정 (e.g., image/jpeg, image/png)
+            }
 
-        # 6. 원래 사용하시던 안전한 비동기 executor 패턴 적용
-        loop = asyncio.get_running_loop()
+        # 5. 비동기(aio) 모델 호출 실행 (여기까지는 기존과 동일)
+        operation = await client.aio.models.generate_videos(
+            model=settings.veo_model,
+            prompt=positive,
+            image=image_input,
+            config=config_params,
+        )
+
+        # ========================================================
+        # 6. ★ 수정: 'operation.result()' 대신 비동기 폴링 루프 사용
+        # ========================================================
+        logger.debug(f"🎬 Veo 비디오 생성 작업 시작 (Operation ID: {operation.name})")
         
-        try:
-            # [Step A] 비동기 쓰레드에서 비디오 생성 작업(LRO) 시작
-            operation = await loop.run_in_executor(
-                None,
-                lambda: model.generate_video(**video_args)
-            )
+        while not operation.done:
+            # 비디오 생성은 시간이 걸리므로 15초 간격으로 폴링합니다.
+            await asyncio.sleep(15)
             
-            # [Step B] 영상이 완전히 구워질 때까지 비동기로 대기 (블로킹 방지)
-            await loop.run_in_executor(
-                None,
-                lambda: operation.result()
-            )
-            
-            return target_gcs_uri
+            # ★ 수정: name= 키워드를 제거하고 operation 객체를 직접 대입합니다.
+            operation = await client.aio.operations.get(operation)
+            logger.debug(f"⏳ 비디오 생성 중... (완료 여부: {operation.done})")
 
-        except Exception as e:
-            logger.error(f"Veo video generation failed: {e}")
-            raise e
-                                
+        # 7. 에러 처리 및 최종 결과 반환
+        if operation.error:
+            raise Exception(f"Veo 비디오 생성 실패: {operation.error}")
+
+        # 작업이 완료되면 operation.response 내부에 결과 데이터가 채워집니다.
+        if operation.response and hasattr(operation.response, "generated_videos"):
+            generated_video = operation.response.generated_videos[0]
+            gs_video_url = generated_video.video.uri
+
+            # ========================================================
+            # ★ 추가: 다운로드 없이, 이미 생성된 비디오에 파이어베이스 토큰 심기
+            # ========================================================
+            if gs_video_url.startswith("gs://"):
+                # gs://bucket_name/path/to/video.mp4 분리
+                bucket_name = gs_video_url.split("/")[2]
+                video_blob_path = "/".join(gs_video_url.split("/")[3:])
+                
+                # GCS blob 객체 가져오기
+                bucket_name = get_settings().gcs_bucket_name
+                client = storage.Client()
+                bucket = client.bucket(bucket_name)
+
+                blob = bucket.blob(video_blob_path)
+                
+                # 1) 새로운 UUID 토큰 생성 및 메타데이터 업데이트 (patch)
+                video_token = str(uuid.uuid4())
+                blob.metadata = {"firebaseStorageDownloadTokens": video_token}
+                blob.patch()  # 파일 다운로드 없이 클라우드 상에서 메타데이터만 싹 바꿉니다.
+                
+                # 2) 파이어베이스 스토리지 포맷으로 최종 HTTPS URL 조립
+                encoded_video_path = urllib.parse.quote(video_blob_path, safe="")
+                final_video_url = (
+                    f"https://firebasestorage.googleapis.com/v0/b/"
+                    f"{bucket_name}/o/"
+                    f"{encoded_video_path}"
+                    f"?alt=media&token={video_token}"
+                )
+            else:
+                final_video_url = gs_video_url
+
+            logger.info(f"Scene video generated with Firebase Token: {final_video_url}")
+            return final_video_url
+        
+        raise Exception("비디오 작업은 완료되었으나, 결과 URI를 찾을 수 없습니다.")
+                        
     # ── Kling img2vid ─────────────────────────────────────────
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
