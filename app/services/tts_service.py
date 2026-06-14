@@ -21,41 +21,29 @@ import soundfile as sf
 
 logger = logging.getLogger(__name__)
 
-# ── 톤 → 음성 파라미터 매핑 (provider별) ──────────────────────
-# Kokoro 한국어 보이스: kf_bella (여성), km_jun (남성)
-_TONE_CONFIG: dict[str, dict] = {
-    "활발": {"voice": "kf_bella", "speed": 1.15},
-    "냉정": {"voice": "km_jun",   "speed": 0.92},
-    "다정": {"voice": "kf_bella", "speed": 1.0},
-    "병약": {"voice": "kf_bella", "speed": 0.87},
-    "차분": {"voice": "km_jun",   "speed": 0.9},
-    "거침": {"voice": "km_jun",   "speed": 1.05},
-    "고상": {"voice": "kf_bella", "speed": 0.93},
-    "신비": {"voice": "kf_bella", "speed": 0.88},
+# ── 톤 → 속도 매핑 (provider 공통) ────────────────────────────
+_TONE_SPEED: dict[str, float] = {
+    "활발": 1.15,
+    "냉정": 0.92,
+    "다정": 1.0,
+    "병약": 0.87,
+    "차분": 0.9,
+    "거침": 1.05,
+    "고상": 0.93,
+    "신비": 0.88,
 }
+
+# ── 성별 → 보이스 매핑 (provider별, 기본값: female) ─────────────
+# Kokoro 한국어 보이스
+_KOKORO_VOICE: dict[str, str] = {"male": "km_jun", "female": "kf_bella"}
 
 # Google Cloud TTS Chirp 3 HD 보이스
-_CHIRP3_TONE_CONFIG: dict[str, dict] = {
-    "활발": {"voice": "Aoede",  "speed": 1.15},
-    "냉정": {"voice": "Charon", "speed": 0.92},
-    "다정": {"voice": "Aoede",  "speed": 1.0},
-    "병약": {"voice": "Aoede",  "speed": 0.87},
-    "차분": {"voice": "Charon", "speed": 0.9},
-    "거침": {"voice": "Charon", "speed": 1.05},
-    "고상": {"voice": "Aoede",  "speed": 0.93},
-    "신비": {"voice": "Aoede",  "speed": 0.88},
-}
+_CHIRP3_VOICE: dict[str, str] = {"male": "Charon", "female": "Aoede"}
 
-# ElevenLabs 기본 보이스 (eleven_multilingual_v2)
-_ELEVENLABS_TONE_CONFIG: dict[str, dict] = {
-    "활발": {"voice_id": "21m00Tcm4TlvDq8ikWAM", "speed": 1.15},  # Rachel (여)
-    "냉정": {"voice_id": "pNInz6obpgDQGcFmaJgB", "speed": 0.92},  # Adam (남)
-    "다정": {"voice_id": "21m00Tcm4TlvDq8ikWAM", "speed": 1.0},
-    "병약": {"voice_id": "21m00Tcm4TlvDq8ikWAM", "speed": 0.87},
-    "차분": {"voice_id": "pNInz6obpgDQGcFmaJgB", "speed": 0.9},
-    "거침": {"voice_id": "pNInz6obpgDQGcFmaJgB", "speed": 1.05},
-    "고상": {"voice_id": "21m00Tcm4TlvDq8ikWAM", "speed": 0.93},
-    "신비": {"voice_id": "21m00Tcm4TlvDq8ikWAM", "speed": 0.88},
+# ElevenLabs 보이스 (eleven_multilingual_v2)
+_ELEVENLABS_VOICE: dict[str, str] = {
+    "male": "pNInz6obpgDQGcFmaJgB",    # Adam
+    "female": "21m00Tcm4TlvDq8ikWAM",  # Rachel
 }
 _ELEVENLABS_SAMPLE_RATE = 24000
 
@@ -134,29 +122,31 @@ def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
 
 # ── Provider별 합성 함수 ──────────────────────────────────────
 
-def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str) -> bytes:
-    cfg = _TONE_CONFIG.get(tone, _TONE_CONFIG[_DEFAULT_TONE])
-    effective_speed = float(cfg["speed"]) * float(speed)
+def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
+    tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
+    effective_speed = tone_speed * float(speed)
     kokoro_lang = _LANG_MAP.get(lang, "ko")
+    voice = _KOKORO_VOICE.get(gender, _KOKORO_VOICE["female"])
 
     model = _get_kokoro_model()
-    samples, sr = model.create(text, voice=cfg["voice"], speed=effective_speed, lang=kokoro_lang)
+    samples, sr = model.create(text, voice=voice, speed=effective_speed, lang=kokoro_lang)
     return _finalize_wav(samples, sr, pitch)
 
 
-def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, lang: str) -> bytes:
+def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
     from google.cloud import texttospeech
 
-    cfg = _CHIRP3_TONE_CONFIG.get(tone, _CHIRP3_TONE_CONFIG[_DEFAULT_TONE])
-    effective_speed = float(cfg["speed"]) * float(speed)
+    tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
+    effective_speed = tone_speed * float(speed)
     lang_code = _CHIRP3_LANG_MAP.get(lang, "ko-KR")
+    voice_name = _CHIRP3_VOICE.get(gender, _CHIRP3_VOICE["female"])
 
     client = _get_chirp3_client()
     response = client.synthesize_speech(
         input=texttospeech.SynthesisInput(text=text),
         voice=texttospeech.VoiceSelectionParams(
             language_code=lang_code,
-            name=f"{lang_code}-Chirp3-HD-{cfg['voice']}",
+            name=f"{lang_code}-Chirp3-HD-{voice_name}",
         ),
         audio_config=texttospeech.AudioConfig(
             audio_encoding=texttospeech.AudioEncoding.LINEAR16,
@@ -167,16 +157,17 @@ def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, la
     return _finalize_wav(samples, sr, pitch)
 
 
-def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str) -> bytes:
+def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> bytes:
     import httpx
     from app.core.config import get_settings
 
-    cfg = _ELEVENLABS_TONE_CONFIG.get(tone, _ELEVENLABS_TONE_CONFIG[_DEFAULT_TONE])
-    effective_speed = max(0.7, min(1.2, float(cfg["speed"]) * float(speed)))
+    tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
+    effective_speed = max(0.7, min(1.2, tone_speed * float(speed)))
+    voice_id = _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
     settings = get_settings()
 
     response = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{cfg['voice_id']}",
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
         params={"output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}"},
         headers={"xi-api-key": settings.elevenlabs_api_key, "Content-Type": "application/json"},
         json={
@@ -198,8 +189,8 @@ _PROVIDERS = {
 }
 
 
-def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, lang: str) -> str:
-    raw = f"{provider}|{text}|{tone}|{pitch:.2f}|{speed:.2f}|{lang}"
+def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, lang: str, gender: str) -> str:
+    raw = f"{provider}|{text}|{tone}|{pitch:.2f}|{speed:.2f}|{lang}|{gender}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -211,20 +202,22 @@ class TTSService:
         pitch: float = 0.0,
         speed: float = 1.0,
         language: str = "ko",
+        gender: str = "female",
     ) -> bytes:
         """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
         from app.core.config import get_settings
         provider = get_settings().tts_provider
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
+        gender = gender if gender in ("male", "female") else "female"
 
-        key = _cache_key(provider, text, tone, pitch, speed, language)
+        key = _cache_key(provider, text, tone, pitch, speed, language, gender)
         if key in _cache:
             return _cache[key]
 
         loop = asyncio.get_event_loop()
         wav = await loop.run_in_executor(
             _executor,
-            partial(sync_fn, text, tone, pitch, speed, language),
+            partial(sync_fn, text, tone, pitch, speed, language, gender),
         )
 
         if len(_cache) >= _CACHE_MAX:
