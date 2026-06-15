@@ -204,18 +204,24 @@ class VideoGenService:
             timestamp = int(datetime.now().timestamp())
             https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
 
-        gs_url = self._firebase_url_to_gs(https_url)
-
-        if not gs_url and https_url.startswith("http"):
+        if not https_url.startswith("https://firebasestorage.googleapis.com"):
             # 외부 프로바이더(replicate/fal 등) URL은 gcs_uri로 변환할 수 없으므로
             # 이미지를 다운로드해 Firebase Storage에 재업로드한다 (Veo img2vid 등에서 사용).
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.get(https_url)
-                resp.raise_for_status()
-                image_bytes = resp.content
+            if raw_url.startswith("file://"):
+                local_path = raw_url[7:]
+                with open(local_path, "rb") as f:
+                    image_bytes = f.read()
+            else:
+                async with httpx.AsyncClient(timeout=60) as client:
+                    resp = await client.get(https_url)
+                    resp.raise_for_status()
+                    image_bytes = resp.content
+
             timestamp = int(datetime.now().timestamp())
             https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
-            gs_url = self._firebase_url_to_gs(https_url)
+            
+            
+        gs_url = self._firebase_url_to_gs(https_url)
 
         return https_url, gs_url
 
@@ -359,34 +365,62 @@ class VideoGenService:
             gs_video_url = generated_video.video.uri
 
             # ========================================================
-            # ★ 추가: 다운로드 없이, 이미 생성된 비디오에 파이어베이스 토큰 심기
+            # ★ 추가: 다운로드 없이, 주소 형태(gs 또는 http)에 상관없이 토큰 심기
             # ========================================================
-            if gs_video_url.startswith("gs://"):
-                # gs://bucket_name/path/to/video.mp4 분리
-                bucket_name = gs_video_url.split("/")[2]
-                video_blob_path = "/".join(gs_video_url.split("/")[3:])
+            # 1) urlparse를 이용해 주소 구조 분석
+            parsed_url = urllib.parse.urlparse(gs_video_url)
+            video_blob_path = None
+
+            if parsed_url.scheme == "gs":
+                # 예: gs://bucket_name/media/videos/file.mp4 -> 'media/videos/file.mp4'
+                video_blob_path = parsed_url.path.lstrip("/")
                 
-                # GCS blob 객체 가져오기
+            elif parsed_url.scheme in ("http", "https"):
+                if "storage.googleapis.com" in parsed_url.netloc:
+                    # 예: https://storage.googleapis.com/bucket_name/media/videos/file.mp4
+                    # path는 '/bucket_name/media/videos/file.mp4' 이므로 첫 번째 버킷명을 제외해야 합니다.
+                    path_parts = parsed_url.path.lstrip("/").split("/", 1)
+                    if len(path_parts) > 1:
+                        video_blob_path = path_parts[1]  # 실제 파일 경로만 추출
+                    else:
+                        video_blob_path = path_parts[0]
+                elif "firebasestorage.googleapis.com" in parsed_url.netloc:
+                    # 이미 파이어베이스 주소인데 토큰만 갱신하는 경우를 대비한 예외 처리
+                    if "/o/" in parsed_url.path:
+                        fb_path = parsed_url.path.split("/o/")[1]
+                        video_blob_path = urllib.parse.unquote(fb_path)
+                else:
+                    # 기타 일반 HTTP 경로일 경우 전체 패스를 경로로 시도
+                    video_blob_path = parsed_url.path.lstrip("/")
+
+            # 2) 파일 경로를 성공적으로 추출한 경우에만 토큰 발급 및 URL 조립 진행
+            if video_blob_path:
+                # GCS blob 객체 세팅
                 bucket_name = get_settings().gcs_bucket_name
                 client = storage.Client()
                 bucket = client.bucket(bucket_name)
-
                 blob = bucket.blob(video_blob_path)
                 
-                # 1) 새로운 UUID 토큰 생성 및 메타데이터 업데이트 (patch)
-                video_token = str(uuid.uuid4())
-                blob.metadata = {"firebaseStorageDownloadTokens": video_token}
-                blob.patch()  # 파일 다운로드 없이 클라우드 상에서 메타데이터만 싹 바꿉니다.
-                
-                # 2) 파이어베이스 스토리지 포맷으로 최종 HTTPS URL 조립
-                encoded_video_path = urllib.parse.quote(video_blob_path, safe="")
-                final_video_url = (
-                    f"https://firebasestorage.googleapis.com/v0/b/"
-                    f"{bucket_name}/o/"
-                    f"{encoded_video_path}"
-                    f"?alt=media&token={video_token}"
-                )
+                try:
+                    # 새로운 UUID 토큰 생성 및 메타데이터 업데이트 (patch)
+                    video_token = str(uuid.uuid4())
+                    blob.metadata = {"firebaseStorageDownloadTokens": video_token}
+                    blob.patch()  # 🔥 파일 본문 건드리지 않고 메타데이터만 원격 수정
+                    
+                    # 파이어베이스 스토리지 포맷으로 최종 HTTPS URL 조립
+                    encoded_video_path = urllib.parse.quote(video_blob_path, safe="")
+                    final_video_url = (
+                        f"https://firebasestorage.googleapis.com/v0/b/"
+                        f"{bucket_name}/o/"
+                        f"{encoded_video_path}"
+                        f"?alt=media&token={video_token}"
+                    )
+                except Exception as blob_e:
+                    # 혹시 우리 버킷에 없는 완전히 외부에 저장된 HTTP 주소인 경우 patch가 실패하므로 예외 처리
+                    logger.warning(f"GCS 원격 메타데이터 수정 실패(외부 URL 가능성): {blob_e}")
+                    final_video_url = gs_video_url
             else:
+                # 주소 해석에 실패한 경우 원래 주소 그대로 반환
                 final_video_url = gs_video_url
 
             logger.info(f"Scene video generated with Firebase Token: {final_video_url}")
