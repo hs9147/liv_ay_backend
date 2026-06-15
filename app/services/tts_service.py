@@ -46,8 +46,20 @@ _AGE_PITCH: dict[str, float] = {
 _DEFAULT_AGE_GROUP = "성인"
 
 # ── 성별 → 보이스 매핑 (provider별, 기본값: female) ─────────────
-# Kokoro 한국어 보이스
+# Kokoro 한국어 보이스 (로컬 ONNX)
 _KOKORO_VOICE: dict[str, str] = {"male": "km_jun", "female": "kf_bella"}
+
+# fal.ai Kokoro 보이스 (언어별 모델, 한국어는 미지원이라 로컬 ONNX 유지)
+_KOKORO_FAL_MODEL: dict[str, str] = {
+    "en": "fal-ai/kokoro/american-english",
+    "ja": "fal-ai/kokoro/japanese",
+    "zh": "fal-ai/kokoro/mandarin-chinese",
+}
+_KOKORO_FAL_VOICE: dict[str, dict[str, str]] = {
+    "en": {"male": "am_adam", "female": "af_bella"},
+    "ja": {"male": "jm_kumo", "female": "jf_alpha"},
+    "zh": {"male": "zm_yunjian", "female": "zf_xiaobei"},
+}
 
 # Google Cloud TTS Chirp 3 HD 보이스
 _CHIRP3_VOICE: dict[str, str] = {"male": "Charon", "female": "Aoede"}
@@ -140,11 +152,37 @@ def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
 def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
     effective_speed = tone_speed * float(speed)
+
+    fal_model = _KOKORO_FAL_MODEL.get(lang)
+    if fal_model:
+        from app.core.config import get_settings
+        settings = get_settings()
+        if settings.fal_api_key:
+            return _synthesize_kokoro_fal_sync(text, effective_speed, pitch, lang, gender, voice, fal_model, settings.fal_api_key)
+
     kokoro_lang = _LANG_MAP.get(lang, "ko")
     voice = voice or _KOKORO_VOICE.get(gender, _KOKORO_VOICE["female"])
 
     model = _get_kokoro_model()
     samples, sr = model.create(text, voice=voice, speed=effective_speed, lang=kokoro_lang)
+    return _finalize_wav(samples, sr, pitch)
+
+
+def _synthesize_kokoro_fal_sync(text: str, effective_speed: float, pitch: float, lang: str, gender: str, voice: str | None, fal_model: str, fal_api_key: str) -> bytes:
+    import httpx
+
+    voice_name = voice or _KOKORO_FAL_VOICE[lang].get(gender, _KOKORO_FAL_VOICE[lang]["female"])
+    response = httpx.post(
+        f"https://fal.run/{fal_model}",
+        headers={"Authorization": f"Key {fal_api_key}"},
+        json={"prompt": text, "voice": voice_name, "speed": effective_speed},
+        timeout=60.0,
+    )
+    response.raise_for_status()
+    audio_url = response.json()["audio"]["url"]
+    audio_resp = httpx.get(audio_url, timeout=30.0)
+    audio_resp.raise_for_status()
+    samples, sr = sf.read(io.BytesIO(audio_resp.content), dtype="float32")
     return _finalize_wav(samples, sr, pitch)
 
 
