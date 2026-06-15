@@ -1270,6 +1270,17 @@ class GameService:
 
         return self._CHAR_ID_RE.sub(_replace, text)
 
+    _PAREN_RE = re.compile(r"[(（][^)）]*[)）]")
+
+    # 지문(괄호 안 행동 묘사) 키워드 → TTS emotion 매핑. 매칭 없으면 current_state.mood 사용.
+    _STAGE_DIRECTION_MOODS: dict[str, str] = {
+        "웃": "happy", "미소": "happy", "기뻐": "happy",
+        "화": "angry", "분노": "angry", "짜증": "angry", "노려": "angry",
+        "한숨": "sad", "눈물": "sad", "울": "sad", "슬프": "sad",
+        "놀라": "surprised", "당황": "surprised", "깜짝": "surprised",
+        "차갑": "cold", "냉정": "cold",
+    }
+
     def _compute_tts_configs(
         self, priv_data: dict, layer2: dict, scene: dict, raw_dialogue: str,
         player_nickname: str = "", game_language: str = "ko",
@@ -1300,8 +1311,18 @@ class GameService:
             char_on_scene = char_on_scene_map.get(cid)
             if char_on_scene is None:
                 continue
+
+            # 지문(괄호 안 행동 묘사) 분리: TTS 본문에서 제거하고 emotion 판단에만 사용
+            stage_directions: list[str] = []
+            spoken_lines: list[str] = []
+            for line in char_lines:
+                stage_directions.extend(self._PAREN_RE.findall(line))
+                spoken = self._PAREN_RE.sub("", line).strip()
+                if spoken:
+                    spoken_lines.append(spoken)
+
             text = self._apply_character_labels(
-                "\n".join(char_lines), scene, characters, char_states, player_nickname,
+                "\n".join(spoken_lines), scene, characters, char_states, player_nickname,
             )
 
             char = char_map.get(cid, {})
@@ -1326,6 +1347,13 @@ class GameService:
             if age_group not in ("불명", "아동", "청소년", "청년", "성인", "중년", "고령"):
                 age_group = "성인"
 
+            emotion = (char_on_scene.get("current_state") or {}).get("mood", "neutral")
+            stage_text = "".join(stage_directions)
+            for keyword, mood in self._STAGE_DIRECTION_MOODS.items():
+                if keyword in stage_text:
+                    emotion = mood
+                    break
+
             configs.append({
                 "character_id": cid,
                 "text": text,
@@ -1335,7 +1363,7 @@ class GameService:
                 "language": game_language,
                 "gender": gender,
                 "age_group": age_group,
-                "emotion": (char_on_scene.get("current_state") or {}).get("mood", "neutral"),
+                "emotion": emotion,
             })
         return configs
 

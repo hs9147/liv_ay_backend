@@ -589,7 +589,8 @@ class VideoGenService:
         for cfg in tts_configs:
             wav_bytes = await tts.synthesize(
                 text=cfg["text"], tone=cfg["tone"], pitch=cfg["pitch"],
-                speed=cfg["speed"], language=cfg["language"],
+                speed=cfg["speed"], language=cfg["language"], gender=cfg["gender"],
+                age_group=cfg["age_group"],
             )
             samples, file_sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
             if sr is None:

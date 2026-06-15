@@ -207,6 +207,35 @@ def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, 
 
 
 class TTSService:
+    @staticmethod
+    def _resolve_params(
+        text: str, tone: str, pitch: float, speed: float,
+        language: str, gender: str, age_group: str,
+    ) -> tuple[str, str, float, str | None, str]:
+        """(provider, gender, pitch, voice, cache_key)를 계산."""
+        from app.core.config import get_settings
+        settings = get_settings()
+        provider = getattr(settings, f"tts_provider_{language}", None) or settings.tts_provider
+        gender = gender if gender in ("male", "female") else "female"
+        pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
+        voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
+        key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
+        return provider, gender, pitch, voice, key
+
+    @staticmethod
+    def is_cached(
+        text: str,
+        tone: str = "차분",
+        pitch: float = 0.0,
+        speed: float = 1.0,
+        language: str = "ko",
+        gender: str = "female",
+        age_group: str = _DEFAULT_AGE_GROUP,
+    ) -> bool:
+        """동일 파라미터 요청이 캐시에 존재하는지 여부."""
+        _, _, _, _, key = TTSService._resolve_params(text, tone, pitch, speed, language, gender, age_group)
+        return key in _cache
+
     async def synthesize(
         self,
         text: str,
@@ -218,18 +247,13 @@ class TTSService:
         age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
         """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
-        from app.core.config import get_settings
-        settings = get_settings()
-        provider = getattr(settings, f"tts_provider_{language}", None) or settings.tts_provider
-        sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
-        gender = gender if gender in ("male", "female") else "female"
-        pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
-        voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
-
-        key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
+        provider, gender, pitch, voice, key = self._resolve_params(
+            text, tone, pitch, speed, language, gender, age_group,
+        )
         if key in _cache:
             return _cache[key]
 
+        sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         loop = asyncio.get_event_loop()
         wav = await loop.run_in_executor(
             _executor,

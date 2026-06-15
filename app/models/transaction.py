@@ -37,6 +37,8 @@ class TransactionType(str, Enum):
     CONTENT_EXTRACT_STREAM = "content_extract_stream"           # v2.5 씬 기반 구조 추출 1보석
     CONTENT_EXTRACT_STREAM_REFUND = "content_extract_stream_refund"  # 추출 실패 환불
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)
+    TTS = "tts"                                   # TTS 음성 합성 5코인 (캐시 히트 시 제외)
+    TTS_REFUND = "tts_refund"                     # TTS 합성 실패 시 코인 환불
 
 
 class CurrencyType(str, Enum):
