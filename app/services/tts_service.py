@@ -59,6 +59,9 @@ _ELEVENLABS_VOICE: dict[str, str] = {
 }
 _ELEVENLABS_SAMPLE_RATE = 24000
 
+# fal.ai eleven-v3 text-to-dialogue 보이스 (사전정의 보이스 이름)
+_ELEVENLABS_FAL_VOICE: dict[str, str] = {"male": "Liam", "female": "Aria"}
+
 _DEFAULT_TONE = "차분"
 
 _LANG_MAP: dict[str, str] = {
@@ -169,16 +172,41 @@ def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, la
     return _finalize_wav(samples, sr, pitch)
 
 
+def _decode_mp3(mp3_bytes: bytes) -> tuple[np.ndarray, int]:
+    """ffmpeg으로 MP3를 모노 PCM(float32)으로 디코딩."""
+    import os
+    import subprocess
+    import tempfile
+
+    import imageio_ffmpeg
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mp3_path = os.path.join(tmpdir, "input.mp3")
+        wav_path = os.path.join(tmpdir, "output.wav")
+        with open(mp3_path, "wb") as f:
+            f.write(mp3_bytes)
+
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        result = subprocess.run(
+            [ffmpeg_exe, "-y", "-i", mp3_path, "-ac", "1", wav_path],
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            raise ValueError(f"ffmpeg mp3 decode failed: {result.stderr.decode(errors='ignore')[:500]}")
+
+        return sf.read(wav_path, dtype="float32")
+
+
 def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     import httpx
     from app.core.config import get_settings
 
     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
     effective_speed = max(0.7, min(1.2, tone_speed * float(speed)))
-    voice_id = voice or _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
     settings = get_settings()
 
     if settings.elevenlabs_api_key:
+        voice_id = voice or _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
         response = httpx.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
             params={"output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}"},
@@ -192,27 +220,26 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         )
         response.raise_for_status()
         pcm_bytes = response.content
-    elif settings.fal_api_key:
+        samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
+
+    if settings.fal_api_key:
         # ELEVENLABS_API_KEY 미설정 시 fal.ai의 eleven-v3 text-to-dialogue 엔드포인트로 대체
+        voice_name = voice or _ELEVENLABS_FAL_VOICE.get(gender, _ELEVENLABS_FAL_VOICE["female"])
         response = httpx.post(
             "https://fal.run/fal-ai/elevenlabs/text-to-dialogue/eleven-v3",
             headers={"Authorization": f"Key {settings.fal_api_key}"},
-            json={
-                "inputs": [{"text": text, "voice": voice_id, "voice_settings": {"speed": effective_speed}}],
-                "output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}",
-            },
+            json={"inputs": [{"text": text, "voice": voice_name}]},
             timeout=60.0,
         )
         response.raise_for_status()
         audio_url = response.json()["audio"]["url"]
         audio_resp = httpx.get(audio_url, timeout=30.0)
         audio_resp.raise_for_status()
-        pcm_bytes = audio_resp.content
-    else:
-        raise ValueError("ELEVENLABS_API_KEY 또는 FAL_API_KEY가 설정되지 않았습니다")
+        samples, sr = _decode_mp3(audio_resp.content)
+        return _finalize_wav(samples, sr, pitch)
 
-    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-    return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
+    raise ValueError("ELEVENLABS_API_KEY 또는 FAL_API_KEY가 설정되지 않았습니다")
 
 
 _PROVIDERS = {
