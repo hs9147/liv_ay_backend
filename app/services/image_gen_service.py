@@ -34,7 +34,6 @@ from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
 
-from google import genai
 from google.genai import types
 import replicate
 
@@ -885,19 +884,16 @@ class ImageGenService:
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
+        from app.services.vertex_ai_service import _ensure_genai_init
 
-        project = settings.gcp_project_id
-        location = settings.gcp_region
         model_name = settings.vertex_imagen_model
 
-        # 1. Google GenAI 클라이언트 초기화 (Vertex AI 활성화)
-        client = genai.Client(
-            vertexai=True,
-            project=project,
-            location=location
-        )
-        
-        # 2. 이미지 생성 비동기 호출 
+        # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
+        # 2. 이미지 생성 비동기 호출
         # SDK가 자체적으로 비동기(.aio)를 지원하므로 run_in_executor가 필요 없습니다.
         response = await client.aio.models.generate_images(
             model=model_name,

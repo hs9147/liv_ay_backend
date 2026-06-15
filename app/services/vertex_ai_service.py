@@ -42,7 +42,7 @@ def _ensure_genai_init() -> Optional["genai.Client"]:
         _genai_client = genai.Client(
             vertexai=True,
             project=settings.gcp_project_id,
-            location=settings.vertex_ai_location,
+            location=settings.gcp_region,
         )
         logger.info("Google GenAI Client (Vertex AI mode) initialized")
         return _genai_client
