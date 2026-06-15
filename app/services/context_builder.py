@@ -78,7 +78,6 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
       "index": 0,
       "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center", "position_index": 0},
       "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
-      "image_url": null
     }
   ],
   "dialogue": "character_id: 발화와 행동 묘사\ncharacter_id: 발화와 행동 묘사",
