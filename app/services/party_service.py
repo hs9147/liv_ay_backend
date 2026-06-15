@@ -936,13 +936,18 @@ class PartyService:
 
         # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
         _player_cid_set = set(player_character_ids)
-        _player_choices, _npc_entries = [], []
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
         for _c in scene_data.get("choices", []):
             _cid = _c.get("character_id")
             if _cid and _cid not in _player_cid_set:
-                _npc_entries.append({"character_id": _cid, "speech": _c.get("text", ""), "action": ""})
+                _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
         if _npc_entries:
             scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
@@ -1139,13 +1144,18 @@ class PartyService:
 
         # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
         _solo_cid = member.character_id
-        _player_choices, _npc_entries = [], []
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
         for _c in scene_data.get("choices", []):
             _cid = _c.get("character_id")
             if _cid and _cid != _solo_cid:
-                _npc_entries.append({"character_id": _cid, "speech": _c.get("text", ""), "action": ""})
+                _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
         if _npc_entries:
             scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices

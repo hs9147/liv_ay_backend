@@ -10,6 +10,7 @@
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+import random
 import re
 import uuid
 import hashlib
@@ -1537,13 +1538,18 @@ class GameService:
         _protagonist_id = next(
             (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")), None,
         )
-        _player_choices, _npc_entries = [], []
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
         for _c in scene_data.get("choices", []):
             _cid = _c.get("character_id")
             if _cid and _protagonist_id and _cid != _protagonist_id:
-                _npc_entries.append({"character_id": _cid, "speech": _c.get("text", ""), "action": ""})
+                _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
         if _npc_entries:
             scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
