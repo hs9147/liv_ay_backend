@@ -6,9 +6,13 @@ from pydantic import BaseModel, Field
 
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.models.transaction import TransactionType
+from app.services.credit_engine import CreditEngine
 
 router = APIRouter(prefix="/audio", tags=["audio"])
 logger = logging.getLogger(__name__)
+
+TTS_COIN_COST = 5
 
 
 class TTSRequest(BaseModel):
@@ -29,11 +33,33 @@ async def synthesize_tts(
     """
     캐릭터 대사 TTS 합성 (TTS_PROVIDER 설정에 따라 Kokoro / Chirp 3 / ElevenLabs 중 사용).
     game/next 응답의 tts_configs 항목을 그대로 전달하면 됩니다.
+    동일 파라미터 캐시가 없으면 5코인이 차감됩니다.
     반환: audio/wav 바이트 (Cache-Control: 24h)
     """
     from app.services.tts_service import TTSService
+
+    tts = TTSService()
+    cached = tts.is_cached(
+        text=body.text,
+        tone=body.tone,
+        pitch=body.pitch,
+        speed=body.speed,
+        language=body.language,
+        gender=body.gender,
+        age_group=body.age_group,
+    )
+
+    credit = CreditEngine(get_db())
+    coin_spent = 0
+    if not cached:
+        try:
+            credit.apply_coin(uid=current_user.uid, amount=-TTS_COIN_COST, tx_type=TransactionType.TTS)
+            coin_spent = TTS_COIN_COST
+        except ValueError:
+            raise HTTPException(status_code=400, detail="코인이 부족합니다.")
+
     try:
-        wav = await TTSService().synthesize(
+        wav = await tts.synthesize(
             text=body.text,
             tone=body.tone,
             pitch=body.pitch,
@@ -43,6 +69,8 @@ async def synthesize_tts(
             age_group=body.age_group,
         )
     except Exception as e:
+        if coin_spent:
+            credit.apply_coin(uid=current_user.uid, amount=coin_spent, tx_type=TransactionType.TTS_REFUND)
         logger.error(f"TTS synthesis failed: {e}")
         raise HTTPException(status_code=503, detail="TTS 합성에 실패했습니다.")
 
