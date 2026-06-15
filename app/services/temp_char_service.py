@@ -6,6 +6,7 @@
 """
 import logging
 import random
+import re
 from typing import Optional
 
 from google.cloud.firestore import Client
@@ -64,6 +65,7 @@ class TempCharService:
 
         chars_on_scene = scene_data.get("characters_on_scene", [])
         resolved = []
+        id_map: dict[str, str] = {}
 
         for char in chars_on_scene:
             char_id = char.get("character_id", "")
@@ -79,6 +81,8 @@ class TempCharService:
             # role_hint + gender + suffix 조합으로 canonical ID 생성 → 세션 내 동일 인물 일관성
             safe_hint = role_hint.replace(" ", "_")[:20] or "stranger"
             canonical_id = f"temp_{safe_hint}_{gender}_{char_type}"
+            if char_id and char_id != canonical_id:
+                id_map[char_id] = canonical_id
             char["character_id"] = canonical_id
 
             pool_id = session_temp_cache.get(canonical_id)
@@ -108,7 +112,41 @@ class TempCharService:
             resolved.append(char)
 
         scene_data["characters_on_scene"] = resolved
+
+        # AI가 dialogue/situation/choices에 사용한 단역 character_id를
+        # canonical_id로 치환 → 화자 표시 및 TTS 매칭 시 불일치 방지
+        if id_map:
+            self._rename_character_ids(scene_data, id_map)
+
         return scene_data
+
+    def _rename_character_ids(self, scene_data: dict, id_map: dict[str, str]) -> None:
+        """situation/dialogue/choices/state_changes 내 character_id를 id_map 기준으로 치환."""
+        pattern = re.compile(
+            "|".join(re.escape(old_id) for old_id in sorted(id_map, key=len, reverse=True))
+        )
+
+        def _sub(text: str) -> str:
+            return pattern.sub(lambda m: id_map[m.group(0)], text) if text else text
+
+        for field in ("situation", "dialogue", "outcome_description"):
+            if scene_data.get(field):
+                scene_data[field] = _sub(scene_data[field])
+
+        for choice in scene_data.get("choices", []):
+            if choice.get("text"):
+                choice["text"] = _sub(choice["text"])
+
+        char_states = (scene_data.get("state_changes") or {}).get("char_states", {})
+        for old_id, new_id in id_map.items():
+            if old_id in char_states:
+                char_states[new_id] = char_states.pop(old_id)
+        for state in char_states.values():
+            rel_delta = state.get("relationship_delta")
+            if rel_delta:
+                for old_id, new_id in id_map.items():
+                    if old_id in rel_delta:
+                        rel_delta[new_id] = rel_delta.pop(old_id)
 
     # ── 매칭 로직 ─────────────────────────────────────────
     def _match(
