@@ -178,19 +178,40 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
     voice_id = voice or _ELEVENLABS_VOICE.get(gender, _ELEVENLABS_VOICE["female"])
     settings = get_settings()
 
-    response = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-        params={"output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}"},
-        headers={"xi-api-key": settings.elevenlabs_api_key, "Content-Type": "application/json"},
-        json={
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"speed": effective_speed},
-        },
-        timeout=30.0,
-    )
-    response.raise_for_status()
-    samples = np.frombuffer(response.content, dtype=np.int16).astype(np.float32) / 32768.0
+    if settings.elevenlabs_api_key:
+        response = httpx.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            params={"output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}"},
+            headers={"xi-api-key": settings.elevenlabs_api_key, "Content-Type": "application/json"},
+            json={
+                "text": text,
+                "model_id": "eleven_multilingual_v2",
+                "voice_settings": {"speed": effective_speed},
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        pcm_bytes = response.content
+    elif settings.fal_api_key:
+        # ELEVENLABS_API_KEY 미설정 시 fal.ai의 eleven-v3 text-to-dialogue 엔드포인트로 대체
+        response = httpx.post(
+            "https://fal.run/fal-ai/elevenlabs/text-to-dialogue/eleven-v3",
+            headers={"Authorization": f"Key {settings.fal_api_key}"},
+            json={
+                "inputs": [{"text": text, "voice": voice_id, "voice_settings": {"speed": effective_speed}}],
+                "output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}",
+            },
+            timeout=60.0,
+        )
+        response.raise_for_status()
+        audio_url = response.json()["audio"]["url"]
+        audio_resp = httpx.get(audio_url, timeout=30.0)
+        audio_resp.raise_for_status()
+        pcm_bytes = audio_resp.content
+    else:
+        raise ValueError("ELEVENLABS_API_KEY 또는 FAL_API_KEY가 설정되지 않았습니다")
+
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
     return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
 
