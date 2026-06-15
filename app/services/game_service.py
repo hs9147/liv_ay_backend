@@ -428,20 +428,21 @@ class GameService:
             _chars = priv_data.get("characters", [])
             _states = layer2.get("char_states", {})
             _player_nickname = session_data.get("player_nickname", "")
+            _game_language = session_data.get("game_language", "ko")
             return {
                 **current_scene,
                 "situation": self._apply_character_labels(
-                    current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname,
+                    current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ),
                 "dialogue": self._apply_character_labels(
-                    current_scene.get("dialogue") or "", current_scene, _chars, _states, _player_nickname,
+                    current_scene.get("dialogue") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ),
                 "choices": [
-                    {**c, "text": self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname)}
+                    {**c, "text": self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname, _game_language)}
                     for c in current_scene.get("choices", [])
                 ],
                 "outcome_description": self._apply_character_labels(
-                    current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname,
+                    current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ) or None,
                 "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
@@ -1206,23 +1207,33 @@ class GameService:
         r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
-    def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str]) -> str:
-        """주인공의 관계 상태에 기록된 호칭(최초값 그/그녀)을 NPC의 표시 이름으로 사용."""
+    # 호칭 미설정 시 기본 인칭대명사 (game_language별)
+    _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
+        "ko": {"male": "그", "female": "그녀"},
+        "en": {"male": "he", "female": "she"},
+        "ja": {"male": "彼", "female": "彼女"},
+        "zh": {"male": "他", "female": "她"},
+    }
+
+    def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
+        """주인공의 관계 상태에 기록된 호칭(최초값 인칭대명사)을 NPC의 표시 이름으로 사용."""
         static = char.get("static") or {}
         cid = char.get("character_id", "")
         rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
+        default_terms = self._DEFAULT_ADDRESS_TERM.get(game_language, self._DEFAULT_ADDRESS_TERM["ko"])
         return rel.get("호칭") or static.get("name") or (
-            "그녀" if static.get("gender") == "female" else "그"
+            default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         )
 
     def _build_display_labels(
-        self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
+        self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
     ) -> dict[str, str]:
         """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
         char_map = {c.get("character_id"): c for c in characters}
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
         )
+        default_terms = self._DEFAULT_ADDRESS_TERM.get(game_language, self._DEFAULT_ADDRESS_TERM["ko"])
         labels: dict[str, str] = {}
         for char_on_scene in scene_data.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
@@ -1234,24 +1245,24 @@ class GameService:
             temp_role = char_on_scene.get("temp_role")
             if temp_role:
                 labels[cid] = temp_role.get("role_hint") or (
-                    "그녀" if temp_role.get("gender") == "female" else "그"
+                    default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
                 )
                 continue
             char = char_map.get(cid)
             if not char:
                 continue
-            labels[cid] = self._npc_display_label(char, char_states, protagonist_id)
+            labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
         return labels
 
     def _apply_character_labels(
-        self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "",
+        self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
     ) -> str:
         """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/호칭/대명사/role_hint/닉네임)으로 치환."""
         if not text:
             return text
-        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname)
+        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
         char_map = {c.get("character_id"): c for c in characters}
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
@@ -1264,7 +1275,7 @@ class GameService:
             if not label:
                 char = char_map.get(cid)
                 if char:
-                    label = self._npc_display_label(char, char_states, protagonist_id)
+                    label = self._npc_display_label(char, char_states, protagonist_id, game_language)
             label = label or "??"
             return label + _select_josa(label, particle)
 
@@ -1322,7 +1333,7 @@ class GameService:
                     spoken_lines.append(spoken)
 
             text = self._apply_character_labels(
-                "\n".join(spoken_lines), scene, characters, char_states, player_nickname,
+                "\n".join(spoken_lines), scene, characters, char_states, player_nickname, game_language,
             )
 
             char = char_map.get(cid, {})
@@ -1557,17 +1568,17 @@ class GameService:
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
         scene_data["situation"] = self._apply_character_labels(
-            scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname,
+            scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
         )
         scene_data["dialogue"] = self._apply_character_labels(
-            scene_data.get("dialogue", ""), scene_data, _chars, _states, player_nickname,
+            scene_data.get("dialogue", ""), scene_data, _chars, _states, player_nickname, game_language,
         )
         scene_data["choices"] = [
-            {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname)}
+            {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname, game_language)}
             for c in scene_data.get("choices", [])
         ]
         scene_data["outcome_description"] = self._apply_character_labels(
-            scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname,
+            scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname, game_language,
         ) or None
 
         scene_data["state_changes"] = state_changes
