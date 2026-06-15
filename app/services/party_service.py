@@ -24,7 +24,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM
 
 logger = logging.getLogger(__name__)
 
@@ -100,21 +100,23 @@ def _relationship_for(char_states: dict, viewer_id: Optional[str], cid: str) -> 
     return char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {})
 
 
-def _npc_label(char: dict, rel: dict) -> str:
-    """NPC character_id의 표시 이름: 관계 상태의 호칭(최초값 그/그녀)."""
+def _npc_label(char: dict, rel: dict, game_language: str = "ko") -> str:
+    """NPC character_id의 표시 이름: 관계 상태의 호칭(최초값 인칭대명사)."""
     static = char.get("static") or {}
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
     return rel.get("호칭") or static.get("name") or (
-        "그녀" if static.get("gender") == "female" else "그"
+        default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
 
 
 def _build_display_labels_mp(
-    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict[str, str]:
     """멀티플레이용 character_id → 표시 이름 매핑.
     플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 호칭/대명사."""
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
     labels: dict[str, str] = {}
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
@@ -126,20 +128,20 @@ def _build_display_labels_mp(
         temp_role = char_on_scene.get("temp_role")
         if temp_role:
             labels[cid] = temp_role.get("role_hint") or (
-                "그녀" if temp_role.get("gender") == "female" else "그"
+                default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
             continue
         char = char_map.get(cid)
         if not char:
             continue
-        labels[cid] = _npc_label(char, _relationship_for(char_states, viewer_id, cid))
+        labels[cid] = _npc_label(char, _relationship_for(char_states, viewer_id, cid), game_language)
     for cid, nickname in id_to_nickname.items():
         labels.setdefault(cid, nickname)
     return labels
 
 
 def _apply_display_labels(
-    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict, viewer_id: Optional[str],
+    text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict, viewer_id: Optional[str], game_language: str = "ko",
 ) -> str:
     """텍스트 내 character_id를 표시 이름(닉네임/호칭/역할 등)으로 치환."""
     if not text:
@@ -152,7 +154,7 @@ def _apply_display_labels(
         if not label:
             char = char_map.get(cid)
             if char:
-                label = _npc_label(char, _relationship_for(char_states, viewer_id, cid))
+                label = _npc_label(char, _relationship_for(char_states, viewer_id, cid), game_language)
         label = label or "??"
         return label + _select_josa(label, particle)
 
@@ -160,19 +162,19 @@ def _apply_display_labels(
 
 
 def _build_display_scene(
-    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str],
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict:
     """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
-    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname)
+    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
     for field in ("situation", "dialogue", "outcome_description"):
         if display.get(field):
-            display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id)
+            display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
     if display.get("choices"):
         display["choices"] = [
-            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id)}
+            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)}
             for c in display["choices"]
         ]
     return display
@@ -367,6 +369,9 @@ class PartyService:
     def create_room(self, uid: str, req: RoomCreateRequest) -> dict:
         pub_data, _ = self._load_content(req.content_id)
 
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        game_language = user_data.get("game_language", "ko")
+
         # room_code 중복 방지
         for _ in range(10):
             code = _generate_room_code()
@@ -383,6 +388,7 @@ class PartyService:
             "room_code": code,
             "content_id": req.content_id,
             "host_uid": uid,
+            "game_language": game_language,
             "status": InstanceStatus.WAITING.value,
             "game_mode": req.game_mode,
             "turn_time_limit": req.turn_time_limit,
@@ -922,7 +928,7 @@ class PartyService:
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
-            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
         )
 
         self._room_ref(instance_id).update({
@@ -1124,7 +1130,7 @@ class PartyService:
 
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
-            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname,
+            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
         )
 
         self.db.collection(_COLLECTION).document(instance_id)\

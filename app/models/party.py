@@ -98,6 +98,7 @@ class MultiInstance(BaseModel):
     room_code: str
     content_id: str
     host_uid: str
+    game_language: str = "ko"
     status: InstanceStatus = InstanceStatus.WAITING
     game_mode: str = "sync"
     turn_time_limit: int = 0
