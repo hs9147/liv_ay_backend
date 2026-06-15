@@ -24,7 +24,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice
 
 logger = logging.getLogger(__name__)
 
@@ -945,7 +945,7 @@ class PartyService:
             else:
                 _player_choices.append(_c)
         _npc_entries = [
-            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
             for _cid, _cs in _npc_by_char.items()
         ]
         if _npc_entries:
@@ -1153,7 +1153,7 @@ class PartyService:
             else:
                 _player_choices.append(_c)
         _npc_entries = [
-            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
             for _cid, _cs in _npc_by_char.items()
         ]
         if _npc_entries:

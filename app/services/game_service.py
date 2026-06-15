@@ -104,6 +104,14 @@ def _dlg_to_str(dialogue: list) -> str:
     )
 
 
+def _weighted_npc_choice(choices: list) -> dict:
+    """NPC 선택지 중 하나를 가중 랜덤 선택. 앞 선택지:나머지 = 4:1 재귀 적용.
+    n=2 → 80/20, n=3 → 80/16/4, n=4 → 80/16/3.2/0.8 ..."""
+    n = len(choices)
+    weights = [4 * 5 ** (n - 2 - i) for i in range(n - 1)] + [1]
+    return random.choices(choices, weights=weights, k=1)[0]
+
+
 class GameService:
     def __init__(self, db: Client):
         self.db = db
@@ -1547,7 +1555,7 @@ class GameService:
             else:
                 _player_choices.append(_c)
         _npc_entries = [
-            {"character_id": _cid, "speech": random.choice(_cs).get("text", ""), "action": ""}
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
             for _cid, _cs in _npc_by_char.items()
         ]
         if _npc_entries:
