@@ -19,7 +19,6 @@ class Settings(BaseSettings):
 
     # Vertex AI
     vertex_ai_model: str | None = Field(default=None, env="VERTEX_AI_MODEL")
-    vertex_ai_location: str | None = Field(default=None, env="VERTEX_AI_LOCATION")
 
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
@@ -71,7 +70,7 @@ class Settings(BaseSettings):
         default="aisha-ai-official/animagine-xl-v4-opt:cfd0f86fbcd03df45fca7ce83af9bb9c07850a3317303fe8dcf677038541db8a", env="IMAGE_MODEL_WEBTOON"
     )
     image_model_comics: str = Field(
-        default="google/imagen-4-fast", env="IMAGE_MODEL_COMICS"
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_COMICS"
     )
     image_model_semi_realistic: str = Field(
         default="google/imagen-4-fast", env="IMAGE_MODEL_SEMI_REALISTIC"
@@ -80,10 +79,10 @@ class Settings(BaseSettings):
         default="google/imagen-4-fast", env="IMAGE_MODEL_REALISTIC"
     )
     image_model_diorama: str = Field(
-        default="google/imagen-4-fast", env="IMAGE_MODEL_DIORAMA"
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_DIORAMA"
     )
     image_model_pixel_art: str = Field(
-        default="google/imagen-4-fast", env="IMAGE_MODEL_PIXEL_ART"
+        default="black-forest-labs/flux-dev", env="IMAGE_MODEL_PIXEL_ART"
     )
     image_model_game_scene: str = Field(
         default="google/imagen-4-fast", env="IMAGE_MODEL_GAME_SCENE"
@@ -92,7 +91,7 @@ class Settings(BaseSettings):
     # Image Generation — img2img / IP-Adapter (provider별)
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
     sdwebui_ip_adapter_model: str | None = Field(default=None, env="SDWEBUI_IP_ADAPTER_MODEL")
-    replicate_img2img_model: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL")
+    replicate_img2img_model: str = Field(default="black-forest-labs/flux-kontext-dev", env="REPLICATE_IMG2IMG_MODEL")
     fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
     fal_img2img_model: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL")
 

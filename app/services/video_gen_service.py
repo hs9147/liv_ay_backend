@@ -10,14 +10,22 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import io
 import json
 import logging
+import os
+import re
+import subprocess
+import tempfile
 import time
 import urllib.parse
 import uuid
+from typing import Optional
 
 import httpx
+import numpy as np
 import replicate
+import soundfile as sf
 from datetime import datetime, timezone, timedelta
 from google.cloud.firestore import Client
 
@@ -27,7 +35,6 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
 
-from google import genai
 from google.cloud import storage
 
 
@@ -76,7 +83,7 @@ class VideoGenService:
         scene_id: str,
         style: ImageStyle,
     ) -> dict:
-        scene_data, content_id, layer2_state = self._fetch_scene(session_id)
+        scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
         if not scene_data:
             raise ValueError("Scene data is empty")
 
@@ -128,6 +135,14 @@ class VideoGenService:
                 video_prompt, negative, style, keyframe_url,
                 keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
             )
+
+            # 5. 장면 대사 TTS 합성 → 비디오에 오디오 트랙으로 입히기
+            try:
+                video_url = await self._merge_tts_audio(
+                    video_url, scene_data, content_id, layer2_state, session_data, storage_path,
+                )
+            except Exception as _ae:
+                logger.warning(f"Failed to merge TTS audio into video: {_ae}")
 
             # async with httpx.AsyncClient(timeout=120) as client:
             #     resp = await client.get(video_url)
@@ -287,13 +302,12 @@ class VideoGenService:
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
 
-        # 1. 차세대 GenAI 클라이언트 초기화 (vertexai=True 설정으로 Vertex AI 리소스 사용)
-        client = genai.Client(
-            vertexai=True,
-            project=settings.gcp_project_id,
-            location=settings.gcp_region
-        )
-        
+        # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
+        from app.services.vertex_ai_service import _ensure_genai_init
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
         # 2. 결과 영상 저장 위치 설정
         gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"
@@ -505,15 +519,131 @@ class VideoGenService:
                 raise ValueError(f"Pika img2vid failed: {data.get('message', '')}")
         raise ValueError("Pika img2vid timed out")
 
+    # ── TTS 오디오 → 비디오 합성 ────────────────────────────────
+
+    async def _merge_tts_audio(
+        self,
+        video_url: str,
+        scene_data: dict,
+        content_id: str,
+        layer2_state: dict,
+        session_data: dict,
+        storage_path: str,
+    ) -> str:
+        """장면 대사를 캐릭터별 voice_profile로 합성해 등장 순서대로 이어붙인 뒤
+        영상 길이에 맞춰 잘라내거나 무음 패딩하여 오디오 트랙으로 입힌다.
+        대사가 없거나 합성/합치기에 실패하면 원본 video_url을 그대로 반환한다."""
+        from app.services.game_service import GameService
+        from app.services.tts_service import TTSService
+
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        priv_data = priv_doc.to_dict() if priv_doc.exists else {}
+
+        game_svc = GameService(self.db)
+        tts_configs = game_svc._compute_tts_configs(
+            priv_data, layer2_state, scene_data, scene_data.get("dialogue", ""),
+            player_nickname=session_data.get("player_nickname", ""),
+            game_language=session_data.get("game_language", "ko"),
+        )
+        if not tts_configs:
+            return video_url
+
+        tts = TTSService()
+        segments: list[np.ndarray] = []
+        sr: Optional[int] = None
+        gap: Optional[np.ndarray] = None
+        for cfg in tts_configs:
+            wav_bytes = await tts.synthesize(
+                text=cfg["text"], tone=cfg["tone"], pitch=cfg["pitch"],
+                speed=cfg["speed"], language=cfg["language"],
+            )
+            samples, file_sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
+            if sr is None:
+                sr = file_sr
+                gap = np.zeros(int(sr * 0.3), dtype=np.float32)
+            elif file_sr != sr:
+                continue
+            if segments:
+                segments.append(gap)
+            segments.append(samples)
+
+        if not segments:
+            return video_url
+
+        audio_buf = io.BytesIO()
+        sf.write(audio_buf, np.concatenate(segments), sr, format="WAV")
+        return await self._mux_audio_into_video(video_url, audio_buf.getvalue(), storage_path)
+
+    async def _mux_audio_into_video(self, video_url: str, audio_wav: bytes, storage_path: str) -> str:
+        """video_url의 영상에 audio_wav를 오디오 트랙으로 입혀 Firebase Storage에 업로드한다.
+        오디오는 apad + -t(영상 길이)로 영상 길이에 맞춰 무음 패딩/트림된다."""
+        async with httpx.AsyncClient(timeout=120) as client:
+            resp = await client.get(video_url)
+            resp.raise_for_status()
+            video_bytes = resp.content
+
+        loop = asyncio.get_event_loop()
+        output_bytes = await loop.run_in_executor(
+            None, self._run_ffmpeg_mux, video_bytes, audio_wav,
+        )
+        return await self._upload_to_storage(output_bytes, "video/mp4", storage_path)
+
+    @staticmethod
+    def _run_ffmpeg_mux(video_bytes: bytes, audio_wav: bytes) -> bytes:
+        import imageio_ffmpeg
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video_path = os.path.join(tmpdir, "input.mp4")
+            audio_path = os.path.join(tmpdir, "input.wav")
+            output_path = os.path.join(tmpdir, "output.mp4")
+            with open(video_path, "wb") as f:
+                f.write(video_bytes)
+            with open(audio_path, "wb") as f:
+                f.write(audio_wav)
+
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            duration = VideoGenService._probe_duration(ffmpeg_exe, video_path)
+
+            result = subprocess.run(
+                [
+                    ffmpeg_exe, "-y",
+                    "-i", video_path,
+                    "-i", audio_path,
+                    "-filter_complex", "[1:a]apad[a]",
+                    "-map", "0:v", "-map", "[a]",
+                    "-c:v", "copy", "-c:a", "aac",
+                    "-t", f"{duration:.3f}",
+                    output_path,
+                ],
+                capture_output=True,
+            )
+            if result.returncode != 0:
+                raise ValueError(f"ffmpeg mux failed: {result.stderr.decode(errors='ignore')[:500]}")
+
+            with open(output_path, "rb") as f:
+                return f.read()
+
+    @staticmethod
+    def _probe_duration(ffmpeg_exe: str, video_path: str) -> float:
+        """ffmpeg -i 출력의 "Duration: HH:MM:SS.ss" 라인을 파싱해 영상 길이(초)를 반환."""
+        result = subprocess.run(
+            [ffmpeg_exe, "-i", video_path], capture_output=True, text=True,
+        )
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
+        if not m:
+            raise ValueError("Failed to probe video duration")
+        h, mi, s = m.groups()
+        return int(h) * 3600 + int(mi) * 60 + float(s)
+
     # ── 유틸리티 ──────────────────────────────────────────────
 
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, dict]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {})
+        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {}), data
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()

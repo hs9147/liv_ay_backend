@@ -34,7 +34,6 @@ from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
 from app.models.monitor import RequestType
 
-from google import genai
 from google.genai import types
 import replicate
 
@@ -445,9 +444,13 @@ class ImageGenService:
             raise ValueError("Character not found")
         ch = char.get("static") or {}
         era = priv_data.get("background", {}).get("era", "")
-        is_vertex = self._resolve_provider(target) == ImageProvider.VERTEX.value
+        provider = self._resolve_provider(target)
+        use_natural_language = (
+            provider == ImageProvider.VERTEX.value
+            or (provider == ImageProvider.FAL.value and "flux" in (settings.fal_model_id or "").lower())
+        )
         return await self.prompt_gen.character_prompt(
-            ch, style, era=era, is_vertex=is_vertex, is_adult=self._get_is_adult(content_id),
+            ch, style, era=era, use_natural_language=use_natural_language, is_adult=self._get_is_adult(content_id),
         )
 
     def _get_is_adult(self, content_id: str) -> bool:
@@ -471,7 +474,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
             ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
-            ImageStyle.GAME_SCENE:      settings.image_model_game_scene,
+            ImageStyle.GAME_SCENE:     settings.image_model_game_scene,
         }
         return mapping.get(style)
 
@@ -538,7 +541,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,
             ImageStyle.PIXEL_ART:      settings.sdwebui_model_pixel_art,
-            ImageStyle.GAME_SCENE:      settings.sdwebui_model_game_scene,
+            ImageStyle.GAME_SCENE:     settings.sdwebui_model_game_scene,
         }.get(style)
 
     async def _call_sd_webui_img2img(
@@ -593,19 +596,15 @@ class ImageGenService:
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = settings.replicate_img2img_model or self._get_model_for_style(style)
+        model = settings.replicate_img2img_model
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
                 model,
                 input={
                     "prompt": positive,
-                    "negative_prompt": negative,
-                    "image": ref_urls[0],
-                    "width": int(w), "height": int(h),
+                    "input_image": ref_urls[0],
                     "num_inference_steps": 28,
-                    "guidance_scale": 7.0,
-                    "strength": 0.75,
                 },
             )
             result = str(output[0]) if isinstance(output, list) else str(output)
@@ -765,50 +764,68 @@ class ImageGenService:
         model_id = self._get_model_for_style(style)
         MODEL_CONFIGS = {
             "animagine": {
-                "supports_steps": True,
-                "supports_guidance": True,
+                "negative_prompt": True,
+                "size": "wh",
+                "num_inference_steps": 28,
+                "guidance_scale": 7.0,
+            },
+            "sdxl": {
+                "negative_prompt": True,
+                "size": "wh",
                 "num_inference_steps": 28,
                 "guidance_scale": 7.0,
             },
             "flux": {
-                "supports_steps": False,
-                "supports_guidance": False,
+                "negative_prompt": False,
+                "size": "aspect_ratio",
+                "num_inference_steps": 28,
             },
             "imagen": {
-                "provider": "replicate",
-                "model": "google/imagen-4-fast",
-                "supports_negative_prompt": False,
-                "supports_steps": False,
-                "supports_guidance": False,
-                "supports_width_height": False,
-                "supports_aspect_ratio": True,
-            }
-            
+                "negative_prompt": False,
+                "size": "aspect_ratio",
+            },
+            "gpt_image": {
+                "negative_prompt": False,
+                "size": "gpt",
+                "quality": "low",
+            },
         }
 
-        input_data = {
-            "prompt": positive,
-            "negative_prompt": negative,
-            "width": int(w),
-            "height": int(h),
-        }
-
-        model_key ="imagen"
-        if "animagine" in model_id.lower():
+        model_lower = model_id.lower()
+        if "animagine" in model_lower:
             model_key = "animagine"
-        elif "flux" in model_id.lower():
+        elif "flux" in model_lower:
             model_key = "flux"
+        elif "imagen" in model_lower:
+            model_key = "imagen"
+        elif "gpt-image" in model_lower:
+            model_key = "gpt_image"
+        else:
+            model_key = "sdxl"
 
         config = MODEL_CONFIGS[model_key]
 
-        if config.get("supports_steps"):
+        input_data: dict = {"prompt": positive}
+
+        if config["negative_prompt"]:
+            input_data["negative_prompt"] = negative
+
+        if config["size"] == "wh":
+            input_data["width"] = int(w)
+            input_data["height"] = int(h)
+        elif config["size"] == "aspect_ratio":
+            input_data["aspect_ratio"] = "9:16"
+        elif config["size"] == "gpt":
+            input_data["size"] = "1024x1536"
+
+        if "num_inference_steps" in config:
             input_data["num_inference_steps"] = config["num_inference_steps"]
 
-        if config.get("supports_guidance"):
+        if "guidance_scale" in config:
             input_data["guidance_scale"] = config["guidance_scale"]
 
-        if config.get("quality_selector"):
-            input_data["quality_selector"] = config["quality_selector"]
+        if "quality" in config:
+            input_data["quality"] = config["quality"]
 
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
@@ -867,19 +884,16 @@ class ImageGenService:
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
+        from app.services.vertex_ai_service import _ensure_genai_init
 
-        project = settings.gcp_project_id
-        location = settings.gcp_region
         model_name = settings.vertex_imagen_model
 
-        # 1. Google GenAI 클라이언트 초기화 (Vertex AI 활성화)
-        client = genai.Client(
-            vertexai=True,
-            project=project,
-            location=location
-        )
-        
-        # 2. 이미지 생성 비동기 호출 
+        # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
+        # 2. 이미지 생성 비동기 호출
         # SDK가 자체적으로 비동기(.aio)를 지원하므로 run_in_executor가 필요 없습니다.
         response = await client.aio.models.generate_images(
             model=model_name,

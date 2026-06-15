@@ -9,7 +9,6 @@ import re
 from functools import partial
 from typing import Any
 
-from google import genai
 from google.genai import types
 from app.core.config import get_settings
 
@@ -175,18 +174,16 @@ class ContentStructureExtractService:
 
     async def _call_ai_simple(self, prompt: str) -> str:
         try:
-            # 1. 차세대 통합 SDK 임포트
+            from app.services.vertex_ai_service import _ensure_genai_init
 
             settings = get_settings()
-            
-            # 2. Vertex AI 모드로 클라이언트 초기화
-            client = genai.Client(
-                vertexai=True,
-                project=settings.gcp_project_id,
-                location=settings.vertex_ai_location,
-            )
 
-            # 3. 시스템 프롬프트 및 생성 옵션을 단일 설정 객체로 통합
+            # Vertex AI 모드 공유 클라이언트
+            client = _ensure_genai_init()
+            if client is None:
+                raise ImportError("google-genai client not available")
+
+            # 시스템 프롬프트 및 생성 옵션을 단일 설정 객체로 통합
             config = types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
                 temperature=0.0,

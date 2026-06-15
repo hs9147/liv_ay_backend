@@ -4,11 +4,9 @@ AI 기반 이미지/비디오 프롬프트 생성 서비스
 - 캐릭터/표지/장면 이미지, 장면 비디오 프롬프트 생성
 - AI 실패 시 template 폴백
 """
-import asyncio
 import json
 import logging
 import re
-from functools import partial
 
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 
@@ -35,7 +33,7 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "photorealistic, professional photography",
     ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography",
     ImageStyle.PIXEL_ART:      "SD pixel art, chibi character, super deformed style",
-    ImageStyle.GAME_SCENE:      "AAA game cinematic, unreal engine 5, CGI",
+    ImageStyle.GAME_SCENE:     "AAA game cinematic, unreal engine 5, CGI",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
@@ -50,8 +48,29 @@ _AGE_GROUP_EN = {
     "고령": "elderly",
 }
 
+# 연령대 + 성별을 결합한 자연어 묘사 (아동 → 청소년 → 청년 → 성인 → 중년 → 고령 순)
+_AGE_GENDER_NOUN = {
+    "아동":   {"male": "young boy", "female": "young girl", "unknown": "child"},
+    "청소년": {"male": "teenage boy", "female": "teenage girl", "unknown": "teenager"},
+    "청년":   {"male": "young man", "female": "young woman", "unknown": "young adult"},
+    "성인":   {"male": "man", "female": "woman", "unknown": "adult"},
+    "중년":   {"male": "middle-aged man", "female": "middle-aged woman", "unknown": "middle-aged person"},
+    "고령":   {"male": "elderly man", "female": "elderly woman", "unknown": "elderly person"},
+}
+
 
 def _gender_word(static: dict) -> str:
+    return _GENDER_WORDS.get(static.get("gender", ""), "person")
+
+
+def _age_gender_noun(static: dict) -> str:
+    """연령대(age_group)와 성별(gender)을 결합한 자연어 명사구."""
+    gender = static.get("gender", "")
+    if gender not in ("male", "female"):
+        gender = "unknown"
+    by_age = _AGE_GENDER_NOUN.get(str(static.get("age_group", "")))
+    if by_age:
+        return by_age[gender]
     return _GENDER_WORDS.get(static.get("gender", ""), "person")
 
 
@@ -70,7 +89,7 @@ _SYS_CHARACTER = (
     "Given character static info and the story's era as JSON (input may be in any language), write concise comma-separated English tag prompts. "
     "Focus strictly on visual appearance: hair color/style, eye color, skin tone, outfit, expression — and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. "
-    "Do NOT include: solo, white background, full body — these are added automatically. "
+    "Do NOT include: solo, white background — these are added automatically. "
     "All tags must be in English. "
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
@@ -78,7 +97,7 @@ _SYS_CHARACTER = (
 _SYS_CHARACTER_VERTEX = (
     "You are an expert prompt engineer for modern text-to-image models like Imagen. "
     "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
-    "natural-language English description of the character for a {style} solo full-body portrait on a plain background. "
+    "natural-language English description of the character for a solo full-body portrait on a plain background. "
     "Describe hair, eyes, skin tone, build, outfit, and expression, and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive solo portrait prompt>"}}'
@@ -125,7 +144,7 @@ class PromptGenService:
         static: dict,
         style: ImageStyle,
         era: str = "",
-        is_vertex: bool = False,
+        use_natural_language: bool = False,
         is_adult: bool = False,
     ) -> tuple[str, str]:
         gender_word = _gender_word(static)
@@ -143,17 +162,24 @@ class PromptGenService:
         if era:
             attr_parts.append(era)
 
-        if is_vertex:
-            # system = _SYS_CHARACTER_VERTEX.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
-            # try:
-            #     data = await self._call(system, ..., max_tokens=512)
-            #     return data.get("positive", "").strip(), ""
-            # except Exception as e:
-            #     logger.warning(f"AI character prompt failed, using fallback: {e}")
+        if use_natural_language:
+            style_name = _STYLE_NAMES.get(style, "japanese animation")
+            age_gender_desc = _age_gender_noun(static)
+            user_data = _char_portrait_info(static)
+            if era:
+                user_data["era"] = era
+            try:
+                system = _SYS_CHARACTER_VERTEX + _adult_clause(is_adult)
+                data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512)
+                ai_desc = data.get('positive', '').strip()
+                positive = f"{style_name}, A solo full-body portrait of a {age_gender_desc}, {ai_desc}".strip(", ")
+                return positive, ""
+            except Exception as e:
+                logger.warning(f"AI character prompt failed, using fallback: {e}")
             detail_str = ", ".join(attr_parts)
             positive = (
-                f"{_STYLE_NAMES.get(style, 'japanese animation')}, "
-                + f"A solo full-body portrait of a {gender_word} character"
+                f"{style_name}, "
+                + f"A solo full-body portrait of a {age_gender_desc}"
                 + (f", {detail_str}" if detail_str else "")
                 + f", white background."
             )
@@ -162,11 +188,11 @@ class PromptGenService:
         # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
         # try:
         #     data = await self._call(system, ..., max_tokens=512)
-        #     pos = f"{style_tag}, 1{gender_word}, solo, white background, full body, standing, {data['positive']}".strip(", ")
+        #     pos = f"{style_tag}, 1{gender_word}, solo, white background, {data['positive']}".strip(", ")
         #     return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
         # except Exception as e:
         #     logger.warning(f"AI character prompt failed, using fallback: {e}")
-        parts = [style_tags, f"1{gender_word}", "solo", "white background", "full body", "standing"] + attr_parts
+        parts = [style_tags, f"1{gender_word}", "solo", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
@@ -265,28 +291,25 @@ class PromptGenService:
     # ── Vertex AI 호출 ────────────────────────────────────
 
     async def _call(self, system: str, user: str, max_tokens: int = 512) -> dict:
-        from vertexai.generative_models import GenerativeModel
+        from google.genai import types
         from app.core.config import get_settings
         from app.services.vertex_ai_service import _ensure_genai_init
 
-        _ensure_genai_init()
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
         settings = get_settings()
-        model = GenerativeModel(
-            model_name=settings.vertex_ai_model,
+        config = types.GenerateContentConfig(
             system_instruction=system,
+            temperature=0.4,
+            max_output_tokens=max_tokens,
+            response_mime_type="application/json",
         )
-        loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(
-            None,
-            partial(
-                model.generate_content,
-                user,
-                generation_config={
-                    "temperature": 0.4,
-                    "max_output_tokens": max_tokens,
-                    "response_mime_type": "application/json",
-                },
-            ),
+        response = await client.aio.models.generate_content(
+            model=settings.vertex_ai_model,
+            contents=user,
+            config=config,
         )
         text = response.text.strip()
         match = re.search(r'\{.*\}', text, re.DOTALL)

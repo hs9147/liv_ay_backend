@@ -11,8 +11,8 @@ google-cloud-aiplatform==1.67.1
 google-cloud-secret-manager==2.20.2
 google-cloud-storage==2.18.2
 
-# Vertex AI
-vertexai==1.67.1
+# Vertex AI / GenAI
+google-genai==2.8.0
 
 # Supabase (vector store for RAG)
 supabase>=2.3.0
@@ -32,6 +32,9 @@ kokoro-onnx>=0.4.0
 soundfile>=0.12.1
 huggingface-hub>=0.24.0
 google-cloud-texttospeech>=2.16.3
+
+# Video/Audio muxing (img2vid + TTS)
+imageio-ffmpeg>=0.5.1
 
 # Testing
 pytest==8.3.5
