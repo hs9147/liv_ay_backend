@@ -15,7 +15,6 @@ import re
 from collections import OrderedDict
 from typing import Callable
 
-from google import genai
 from google.genai import types
 from app.core.config import get_settings
 
@@ -372,18 +371,16 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int 
             return _AI_CACHE[cache_key]
 
         try:
-            # 1. 차세대 통합 SDK 임포트
+            from app.services.vertex_ai_service import _ensure_genai_init
 
             settings = get_settings()
-            
-            # 2. Vertex AI 모드로 클라이언트 초기화 (루프 외부에서 1회만 실행)
-            client = genai.Client(
-                vertexai=True,
-                project=settings.gcp_project_id,
-                location=settings.vertex_ai_location
-            )
-            
-            # 3. 시스템 지침 및 제너레이션 설정을 하나로 결합
+
+            # Vertex AI 모드 공유 클라이언트 (루프 외부에서 1회만 확보)
+            client = _ensure_genai_init()
+            if client is None:
+                raise ImportError("google-genai client not available")
+
+            # 시스템 지침 및 제너레이션 설정을 하나로 결합
             config = types.GenerateContentConfig(
                 system_instruction=system,
                 temperature=0.0,

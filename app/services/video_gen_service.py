@@ -35,7 +35,6 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
 
-from google import genai
 from google.cloud import storage
 
 
@@ -303,13 +302,12 @@ class VideoGenService:
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
 
-        # 1. 차세대 GenAI 클라이언트 초기화 (vertexai=True 설정으로 Vertex AI 리소스 사용)
-        client = genai.Client(
-            vertexai=True,
-            project=settings.gcp_project_id,
-            location=settings.gcp_region
-        )
-        
+        # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
+        from app.services.vertex_ai_service import _ensure_genai_init
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
         # 2. 결과 영상 저장 위치 설정
         gcs_folder_path = f"media/videos/{uid}/{content_id}/"
         target_gcs_uri = f"gs://{settings.gcs_bucket_name}/{gcs_folder_path}"

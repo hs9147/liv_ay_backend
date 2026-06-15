@@ -11,8 +11,8 @@ google-cloud-aiplatform==1.67.1
 google-cloud-secret-manager==2.20.2
 google-cloud-storage==2.18.2
 
-# Vertex AI
-vertexai==1.67.1
+# Vertex AI / GenAI
+google-genai==2.8.0
 
 # Supabase (vector store for RAG)
 supabase>=2.3.0

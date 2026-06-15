@@ -19,7 +19,6 @@ class Settings(BaseSettings):
 
     # Vertex AI
     vertex_ai_model: str | None = Field(default=None, env="VERTEX_AI_MODEL")
-    vertex_ai_location: str | None = Field(default=None, env="VERTEX_AI_LOCATION")
 
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
