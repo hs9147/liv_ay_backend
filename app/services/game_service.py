@@ -54,6 +54,7 @@ CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
+SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
 
 _EMOTION_DEFAULTS: dict[str, int] = {"희": 50, "노": 50, "애": 50, "락": 50}
 _MENTAL_DEFAULTS: dict[str, int] = {"평온": 50, "이성": 50, "의지": 50}
@@ -1404,6 +1405,25 @@ class GameService:
                 last_position = events_state.get(eid, {}).get("last_scene_position")
                 if last_position is not None:
                     chunk["last_position"] = last_position
+
+        # anchor+adjacent 합산이 budget을 초과하면 진행 위치 기준으로 트림
+        # (anchor: 진행 위치 이후만, adjacent: 0~진행 위치까지만)
+        chunks_by_event: dict[str, list[dict]] = {}
+        for chunk in scene_chunks:
+            chunks_by_event.setdefault(chunk.get("event_id"), []).append(chunk)
+        for eid, group in chunks_by_event.items():
+            anchor = next((c for c in group if c.get("role") == "anchor"), None)
+            adjacent = next((c for c in group if c.get("role") == "adjacent"), None)
+            if not anchor or not adjacent:
+                continue
+            anchor_text = anchor.get("text", "")
+            adjacent_text = adjacent.get("text", "")
+            if len(anchor_text) + len(adjacent_text) <= SCENE_CHUNK_BUDGET_CHARS:
+                continue
+            position = events_state.get(eid, {}).get("last_scene_position")
+            position = max(0.0, min(1.0, float(position))) if isinstance(position, (int, float)) else 0.0
+            anchor["text"] = anchor_text[int(len(anchor_text) * position):]
+            adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
