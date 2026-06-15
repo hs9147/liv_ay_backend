@@ -917,6 +917,7 @@ class PartyService:
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("referenced_scene_id", None)
         scene_data.pop("referenced_scene_position", None)
+        scene_data.pop("history_reference_need", None)
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
@@ -1106,6 +1107,7 @@ class PartyService:
         )
 
         state_changes = scene_data.pop("state_changes", {})
+        scene_data.pop("history_reference_need", None)
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
         if state_changes:

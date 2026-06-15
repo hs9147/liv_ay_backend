@@ -36,6 +36,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - situation, outcome_description에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
+- 다음 장면 생성 시 과거 대화 이력 참조가 얼마나 필요한지 0.0(불필요)~1.0(매우 필요)으로 history_reference_need에 반환하세요. 복선 회수, 오래 전 약속·사건의 재언급처럼 먼 과거 참조가 필요하면 0.5를 초과하도록 설정합니다 (0.5 초과 시 다음 장면에 최근 6~10턴의 이력이 제공됩니다).
 
 [선택지 규칙]
 - choices는 situation와 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
@@ -103,7 +104,8 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
-  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_a1b2c3d4"}]  # real_char_id는 캐릭터 카드의 ID 그대로
+  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_a1b2c3d4"}],  # real_char_id는 캐릭터 카드의 ID 그대로
+  "history_reference_need": 0.2  # 0.0~1.0, 다음 장면 생성 시 과거 이력 참조 필요도
 }
 """
 
@@ -407,7 +409,8 @@ class ContextBuilder:
         history = layer2_state.get("choices_history", [])
         world_state = layer2_state.get("world_state", {})
 
-        recent = history[-5:] if len(history) > 5 else history
+        window_size = self._history_window_size(layer2_state.get("history_reference_need", 0.0))
+        recent = history[-window_size:] if len(history) > window_size else history
 
         if choice_text:
             protagonist_id = next(
@@ -492,6 +495,20 @@ class ContextBuilder:
             instruction = "\n\n스토리의 첫 장면을 생성하세요."
 
         return self._map_names_to_ids(state_text + action + instruction, chars_to_show or [])
+
+    def _history_window_size(self, history_reference_need: float) -> int:
+        """history_reference_need(0.0~1.0)를 대화 이력 참조 턴 수로 변환.
+
+        0.5 이하는 기본 5턴, 0.5 초과는 6~10턴 사이로 선형 보정.
+        """
+        try:
+            need = float(history_reference_need)
+        except (TypeError, ValueError):
+            return 5
+        if need <= 0.5:
+            return 5
+        need = min(need, 1.0)
+        return round(6 + (need - 0.5) / 0.5 * 4)
 
     def build_hint_prompt(
         self,

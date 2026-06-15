@@ -286,7 +286,10 @@ class GameService:
         )
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
-        session_update: dict = {"layer2_state.char_states": layer2_init.get("char_states", {})}
+        session_update: dict = {
+            "layer2_state.char_states": layer2_init.get("char_states", {}),
+            "layer2_state.history_reference_need": layer2_init.get("history_reference_need", 0.0),
+        }
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
             session_update["current_scene.background_image_url"] = thumbnail_url
@@ -604,6 +607,7 @@ class GameService:
             session_ref.update({
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history,
+                "layer2_state.history_reference_need": layer2.get("history_reference_need", 0.0),
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
                 f"layer2_state.party_states.{uid}.consecutive": (
@@ -1468,6 +1472,13 @@ class GameService:
                     self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
                 except Exception as e:
                     logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
+
+        # 다음 장면 생성 시 과거 이력 참조 필요도 (0.0~1.0)
+        history_reference_need = scene_data.pop("history_reference_need", 0.0)
+        try:
+            layer2_state["history_reference_need"] = max(0.0, min(1.0, float(history_reference_need)))
+        except (TypeError, ValueError):
+            layer2_state["history_reference_need"] = 0.0
 
         state_changes = scene_data.pop("state_changes", {})
 
