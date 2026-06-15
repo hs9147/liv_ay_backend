@@ -20,6 +20,28 @@ _CHOICE_RANGES = {
     "progressive":  {"estimated_change": (15, 20), "estimated_risk": (15, 30)},
 }
 
+
+def _normalize_dialogue(raw) -> str:
+    """character_id/speech/action 객체 배열을 'character_id: speech (action)' 형식 문자열로 정규화 후 조합."""
+    if isinstance(raw, str):
+        return raw
+    if not isinstance(raw, list):
+        return ""
+    lines = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        cid = (entry.get("character_id") or "").strip()
+        speech = (entry.get("speech") or "").strip()
+        action = (entry.get("action") or "").strip()
+        if not cid or not (speech or action):
+            continue
+        line = f"{cid}: {speech}"
+        if action:
+            line += f" ({action})"
+        lines.append(line)
+    return "\n".join(lines)
+
 from typing import Optional
 from google import genai
 from google.genai import types
@@ -112,7 +134,7 @@ class VertexAIService:
         data = json.loads(match.group())
 
         data["situation"] = data.get("situation") or ""
-        data["dialogue"] = data.get("dialogue") or ""
+        data["dialogue"] = _normalize_dialogue(data.get("dialogue"))
 
         if "choices" not in data or not data["choices"]:
             data["choices"] = [

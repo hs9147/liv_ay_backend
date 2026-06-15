@@ -30,7 +30,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - [씬 원문]에 "이전 진행 위치"가 표시된 경우, situation과 dialogue는 해당 위치 이후의 전개를 우선 반영합니다.
 - dialogue는 situation과 [현재 상태]의 흐름에서 마지막 player({player_ref})의 반응에 대한 다른 [등장인물]의 발화나 행동입니다.
 - player({player_ref}) 자신의 발화나 행동은 dialogue에 포함하지 않고, [등장인물]의 성격·말투·감정·정신·신체상태·관계를 반영합니다.
-- 각 발화 앞에 "화자의 character_id:"를 붙이세요. 화자가 여러 명이면 줄바꿈으로 구분합니다.
+- dialogue는 발화/행동 단위의 객체 배열입니다. 각 객체는 character_id(화자), speech(대사), action(표정·몸짓 등 행동 묘사, 없으면 빈 문자열)로 구성합니다. 화자가 여러 명이거나 한 인물이 여러 차례 발화·행동하면 순서대로 배열에 추가하세요.
 - [{player_ref} 응답]은 player가 이미 완료한 행동입니다. 이를 그대로 인용·재서술하거나 다른 등장인물이 따라 말하게 하지 마세요.
 - [현재 상태]의 대화 이력에 등장한 dialogue를 그대로 반복하지 마세요. 매 턴 situation과 dialogue는 이전 턴과 다른 새로운 전개를 제시해야 합니다.
 - situation, outcome_description에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
@@ -40,7 +40,8 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [선택지 규칙]
 - choices는 situation와 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
-- choices의 주체는 항상 {player_ref}이기 때문에 표시하지 않고, choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
+- choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
+- 각 choices 항목에는 선택의 주체가 되는 player의 character_id를 character_id 필드로 포함하세요 ({player_ref} 중 하나).
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
 - 이동 선택지 1개: choice_type: "move" (가능한 경우만)
@@ -81,11 +82,13 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
       "image_url": null
     }
   ],
-  "dialogue": "character_id: 발화와 행동 묘사\ncharacter_id: 발화와 행동 묘사",
+  "dialogue": [
+    {"character_id": "character_id", "speech": "대사", "action": "표정·몸짓 등 행동 묘사 (없으면 빈 문자열)"}
+  ],
   "choices": [
-    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
-    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
-    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move"}
+    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "character_id"},
+    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "character_id"},
+    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move", "character_id": "character_id"}
   ],
   "state_changes": {
     "char_states": {

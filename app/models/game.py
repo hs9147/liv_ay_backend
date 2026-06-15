@@ -37,6 +37,7 @@ class Choice(BaseModel):
     choice_type: Optional[str] = None          # "conservative" | "progressive" | "custom"
     estimated_change: Optional[int] = None     # 예상 변화량 5-20
     estimated_risk: Optional[float] = None     # 예상 리스크 % 5-30
+    character_id: Optional[str] = None         # 선택의 주체가 되는 player character_id
 
 
 class BgmHint(BaseModel):
