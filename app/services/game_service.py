@@ -449,8 +449,12 @@ class GameService:
                 "char_states": layer2.get("char_states", {}),
                 "bgm_hint": current_scene.get("bgm_hint"),
                 "sfx_hints": current_scene.get("sfx_hints", []),
-                "tts_configs": [],
-                "debug": {"world_state": self._world_state_debug(layer2.get("world_state", {}))},
+                "tts_configs": self._compute_tts_configs(
+                    priv_data, layer2, current_scene, current_scene.get("dialogue", ""),
+                    player_nickname=_player_nickname,
+                    game_language=session_data.get("game_language", "ko"),
+                ),
+                "debug": {"world_state": layer2.get("world_state", {})},
             }
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
