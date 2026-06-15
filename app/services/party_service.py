@@ -169,9 +169,18 @@ def _build_display_scene(
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
-    for field in ("situation", "dialogue", "outcome_description"):
+    for field in ("situation", "outcome_description"):
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
+    if isinstance(display.get("dialogue"), list):
+        display["dialogue"] = [
+            {
+                **e,
+                "speech": _apply_display_labels(e.get("speech", ""), labels, char_map, char_states, viewer_id, game_language),
+                "action": _apply_display_labels(e.get("action", ""), labels, char_map, char_states, viewer_id, game_language),
+            }
+            for e in display["dialogue"]
+        ]
     if display.get("choices"):
         display["choices"] = [
             {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)}
@@ -299,7 +308,7 @@ class PartyService:
         history = layer2_state.get("choices_history", [])
         history.append({
             "turn": turn,
-            "dialogue": scene.get("dialogue", ""),
+            "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
         })
         layer2_state["turn_count"] = turn
@@ -1233,7 +1242,7 @@ class PartyService:
             )
             history.append({
                 "turn": turn,
-                "dialogue": scene.get("dialogue", ""),
+                "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)

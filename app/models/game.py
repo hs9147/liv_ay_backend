@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, model_validator
-from typing import Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Optional, Any
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -20,6 +20,12 @@ class SceneStatus(str, Enum):
     READY = "ready"
     PROCESSING = "processing"
     ERROR = "error"
+
+
+class DialogueLine(BaseModel):
+    character_id: str
+    speech: str = ""
+    action: str = ""
 
 
 class CharacterOnScene(BaseModel):
@@ -55,8 +61,15 @@ class GameScene(BaseModel):
     status: SceneStatus = SceneStatus.READY
     situation: str = ""
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
-    dialogue: str = ""
+    dialogue: list[DialogueLine] = Field(default_factory=list)
     choices: list[Choice] = Field(default_factory=list)
+
+    @field_validator("dialogue", mode="before")
+    @classmethod
+    def _coerce_dialogue(cls, v: Any) -> list:
+        if isinstance(v, str):
+            return []
+        return v if isinstance(v, list) else []
     background_image_url: Optional[str] = None
     coin_spent: int = 0
     outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사

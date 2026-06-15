@@ -21,13 +21,28 @@ _CHOICE_RANGES = {
 }
 
 
-def _normalize_dialogue(raw) -> str:
-    """character_id/speech/action 객체 배열을 'character_id: speech (action)' 형식 문자열로 정규화 후 조합."""
+def _normalize_dialogue(raw) -> list[dict]:
+    """dialogue를 {character_id, speech, action} 객체 배열로 정규화."""
     if isinstance(raw, str):
-        return raw
+        # 기존 문자열 형식 하위 호환 파싱 ("char_id: speech (action)" 줄 형식)
+        entries = []
+        _line_re = re.compile(r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+):\s*(.*)")
+        _paren_re = re.compile(r"[(（]([^)）]*)[\)）]")
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            m = _line_re.match(line)
+            if m:
+                cid, rest = m.group(1), m.group(2).strip()
+                action = " ".join(_paren_re.findall(rest))
+                speech = _paren_re.sub("", rest).strip()
+                if speech or action:
+                    entries.append({"character_id": cid, "speech": speech, "action": action})
+        return entries
     if not isinstance(raw, list):
-        return ""
-    lines = []
+        return []
+    normalized = []
     for entry in raw:
         if not isinstance(entry, dict):
             continue
@@ -36,11 +51,8 @@ def _normalize_dialogue(raw) -> str:
         action = (entry.get("action") or "").strip()
         if not cid or not (speech or action):
             continue
-        line = f"{cid}: {speech}"
-        if action:
-            line += f" ({action})"
-        lines.append(line)
-    return "\n".join(lines)
+        normalized.append({"character_id": cid, "speech": speech, "action": action})
+    return normalized
 
 from typing import Optional
 from google import genai

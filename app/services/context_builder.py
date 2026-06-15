@@ -423,9 +423,19 @@ class ContextBuilder:
 
         history_text = ""
         for h in recent:
-            dialogue = h.get("dialogue", "")
+            dialogue = h.get("dialogue") or []
             history_text += f"\n  [{h.get('turn')}턴]"
-            if dialogue:
+            if isinstance(dialogue, list):
+                for e in dialogue:
+                    cid = e.get("character_id", "")
+                    speech = e.get("speech", "")
+                    action = e.get("action", "")
+                    if cid and (speech or action):
+                        line = f"{cid}: {speech}"
+                        if action:
+                            line += f" ({action})"
+                        history_text += f"\n{line}"
+            elif dialogue:
                 history_text += f"\n{dialogue}"
             history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
 
