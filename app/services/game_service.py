@@ -70,6 +70,14 @@ for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("
     _JOSA_PAIRS[_batchim] = (_batchim, _no_batchim)
     _JOSA_PAIRS[_no_batchim] = (_batchim, _no_batchim)
 
+# 호칭 미설정 시 기본 인칭대명사 (game_language별)
+_DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
+    "ko": {"male": "그", "female": "그녀"},
+    "en": {"male": "he", "female": "she"},
+    "ja": {"male": "彼", "female": "彼女"},
+    "zh": {"male": "他", "female": "她"},
+}
+
 
 def _select_josa(label: str, particle: str) -> str:
     """label 마지막 글자의 받침 유무에 따라 조사(은/는, 이/가, 을/를, 과/와, 으로/로)를 보정."""
@@ -1207,20 +1215,12 @@ class GameService:
         r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
-    # 호칭 미설정 시 기본 인칭대명사 (game_language별)
-    _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
-        "ko": {"male": "그", "female": "그녀"},
-        "en": {"male": "he", "female": "she"},
-        "ja": {"male": "彼", "female": "彼女"},
-        "zh": {"male": "他", "female": "她"},
-    }
-
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
         """주인공의 관계 상태에 기록된 호칭(최초값 인칭대명사)을 NPC의 표시 이름으로 사용."""
         static = char.get("static") or {}
         cid = char.get("character_id", "")
         rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
-        default_terms = self._DEFAULT_ADDRESS_TERM.get(game_language, self._DEFAULT_ADDRESS_TERM["ko"])
+        default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
         return rel.get("호칭") or static.get("name") or (
             default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         )
@@ -1233,7 +1233,7 @@ class GameService:
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
         )
-        default_terms = self._DEFAULT_ADDRESS_TERM.get(game_language, self._DEFAULT_ADDRESS_TERM["ko"])
+        default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
         labels: dict[str, str] = {}
         for char_on_scene in scene_data.get("characters_on_scene", []):
             cid = char_on_scene.get("character_id", "")
