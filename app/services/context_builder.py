@@ -405,7 +405,6 @@ class ContextBuilder:
         
         turn = layer2_state.get("turn_count", 0)
         history = layer2_state.get("choices_history", [])
-        history_summary = layer2_state.get("history_summary", "")
         world_state = layer2_state.get("world_state", {})
 
         recent = history[-5:] if len(history) > 5 else history
@@ -417,8 +416,6 @@ class ContextBuilder:
             )
 
         history_text = ""
-        if history_summary:
-            history_text += f"\n  [이전 진행 요약]\n{history_summary}"
         for h in recent:
             dialogue = h.get("dialogue", "")
             history_text += f"\n  [{h.get('turn')}턴]"
