@@ -934,12 +934,18 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 AI 처리 사항으로 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
         _player_cid_set = set(player_character_ids)
-        scene_data["choices"] = [
-            c for c in scene_data.get("choices", [])
-            if not c.get("character_id") or c.get("character_id") in _player_cid_set
-        ]
+        _player_choices, _npc_entries = [], []
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _cid not in _player_cid_set:
+                _npc_entries.append({"character_id": _cid, "speech": _c.get("text", ""), "action": ""})
+            else:
+                _player_choices.append(_c)
+        if _npc_entries:
+            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
+        scene_data["choices"] = _player_choices
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
@@ -1131,12 +1137,18 @@ class PartyService:
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 AI 처리 사항으로 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
         _solo_cid = member.character_id
-        scene_data["choices"] = [
-            c for c in scene_data.get("choices", [])
-            if not c.get("character_id") or c.get("character_id") == _solo_cid
-        ]
+        _player_choices, _npc_entries = [], []
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _cid != _solo_cid:
+                _npc_entries.append({"character_id": _cid, "speech": _c.get("text", ""), "action": ""})
+            else:
+                _player_choices.append(_c)
+        if _npc_entries:
+            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
+        scene_data["choices"] = _player_choices
 
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)

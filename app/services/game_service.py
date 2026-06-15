@@ -96,13 +96,11 @@ def _select_josa(label: str, particle: str) -> str:
     return batchim_form if jong != 0 else no_batchim_form
 
 
-def _dlg_to_str(dialogue) -> str:
-    """dialogue(list 또는 str)를 메모리 요약용 짧은 문자열로 변환."""
-    if isinstance(dialogue, list):
-        return " / ".join(
-            f"{e.get('character_id','')}: {e.get('speech','')[:20]}" for e in dialogue[:2] if e.get("speech")
-        )
-    return str(dialogue or "")
+def _dlg_to_str(dialogue: list) -> str:
+    """dialogue list를 메모리 요약용 짧은 문자열로 변환."""
+    return " / ".join(
+        f"{e.get('character_id','')}: {e.get('speech','')[:20]}" for e in (dialogue or [])[:2] if e.get("speech")
+    )
 
 
 class GameService:
