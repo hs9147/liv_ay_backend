@@ -48,8 +48,29 @@ _AGE_GROUP_EN = {
     "고령": "elderly",
 }
 
+# 연령대 + 성별을 결합한 자연어 묘사 (아동 → 청소년 → 청년 → 성인 → 중년 → 고령 순)
+_AGE_GENDER_NOUN = {
+    "아동":   {"male": "young boy", "female": "young girl", "unknown": "child"},
+    "청소년": {"male": "teenage boy", "female": "teenage girl", "unknown": "teenager"},
+    "청년":   {"male": "young man", "female": "young woman", "unknown": "young adult"},
+    "성인":   {"male": "man", "female": "woman", "unknown": "adult"},
+    "중년":   {"male": "middle-aged man", "female": "middle-aged woman", "unknown": "middle-aged person"},
+    "고령":   {"male": "elderly man", "female": "elderly woman", "unknown": "elderly person"},
+}
+
 
 def _gender_word(static: dict) -> str:
+    return _GENDER_WORDS.get(static.get("gender", ""), "person")
+
+
+def _age_gender_noun(static: dict) -> str:
+    """연령대(age_group)와 성별(gender)을 결합한 자연어 명사구."""
+    gender = static.get("gender", "")
+    if gender not in ("male", "female"):
+        gender = "unknown"
+    by_age = _AGE_GENDER_NOUN.get(str(static.get("age_group", "")))
+    if by_age:
+        return by_age[gender]
     return _GENDER_WORDS.get(static.get("gender", ""), "person")
 
 
@@ -143,20 +164,22 @@ class PromptGenService:
 
         if use_natural_language:
             style_name = _STYLE_NAMES.get(style, "japanese animation")
+            age_gender_desc = _age_gender_noun(static)
             user_data = _char_portrait_info(static)
             if era:
                 user_data["era"] = era
             try:
                 system = _SYS_CHARACTER_VERTEX + _adult_clause(is_adult)
                 data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512)
-                positive = f"{style_name}, {data.get('positive', '').strip()}".strip(", ")
+                ai_desc = data.get('positive', '').strip()
+                positive = f"{style_name}, A solo full-body portrait of a {age_gender_desc}, {ai_desc}".strip(", ")
                 return positive, ""
             except Exception as e:
                 logger.warning(f"AI character prompt failed, using fallback: {e}")
             detail_str = ", ".join(attr_parts)
             positive = (
                 f"{style_name}, "
-                + f"A solo full-body portrait of a {gender_word} character"
+                + f"A solo full-body portrait of a {age_gender_desc}"
                 + (f", {detail_str}" if detail_str else "")
                 + f", white background."
             )
