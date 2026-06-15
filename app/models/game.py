@@ -22,6 +22,12 @@ class SceneStatus(str, Enum):
     ERROR = "error"
 
 
+class DialogueLine(BaseModel):
+    character_id: str
+    speech: str = ""
+    action: str = ""
+
+
 class CharacterOnScene(BaseModel):
     """장면에 등장하는 캐릭터 상태"""
     character_id: str
@@ -37,6 +43,7 @@ class Choice(BaseModel):
     choice_type: Optional[str] = None          # "conservative" | "progressive" | "custom"
     estimated_change: Optional[int] = None     # 예상 변화량 5-20
     estimated_risk: Optional[float] = None     # 예상 리스크 % 5-30
+    character_id: Optional[str] = None         # 선택의 주체가 되는 player character_id
 
 
 class BgmHint(BaseModel):
@@ -54,7 +61,7 @@ class GameScene(BaseModel):
     status: SceneStatus = SceneStatus.READY
     situation: str = ""
     characters_on_scene: list[CharacterOnScene] = Field(default_factory=list)
-    dialogue: str = ""
+    dialogue: list[DialogueLine] = Field(default_factory=list)
     choices: list[Choice] = Field(default_factory=list)
     background_image_url: Optional[str] = None
     coin_spent: int = 0

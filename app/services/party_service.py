@@ -24,7 +24,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice
 
 logger = logging.getLogger(__name__)
 
@@ -169,9 +169,18 @@ def _build_display_scene(
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
-    for field in ("situation", "dialogue", "outcome_description"):
+    for field in ("situation", "outcome_description"):
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
+    if isinstance(display.get("dialogue"), list):
+        display["dialogue"] = [
+            {
+                **e,
+                "speech": _apply_display_labels(e.get("speech", ""), labels, char_map, char_states, viewer_id, game_language),
+                "action": _apply_display_labels(e.get("action", ""), labels, char_map, char_states, viewer_id, game_language),
+            }
+            for e in display["dialogue"]
+        ]
     if display.get("choices"):
         display["choices"] = [
             {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)}
@@ -299,7 +308,7 @@ class PartyService:
         history = layer2_state.get("choices_history", [])
         history.append({
             "turn": turn,
-            "dialogue": scene.get("dialogue", ""),
+            "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
         })
         layer2_state["turn_count"] = turn
@@ -925,6 +934,24 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        _player_cid_set = set(player_character_ids)
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _cid not in _player_cid_set:
+                _npc_by_char.setdefault(_cid, []).append(_c)
+            else:
+                _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
+        if _npc_entries:
+            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
+        scene_data["choices"] = _player_choices
+
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
@@ -1114,6 +1141,25 @@ class PartyService:
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
+
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        _solo_cid = member.character_id
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _cid != _solo_cid:
+                _npc_by_char.setdefault(_cid, []).append(_c)
+            else:
+                _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
+        if _npc_entries:
+            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
+        scene_data["choices"] = _player_choices
+
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
         if state_changes:
@@ -1218,7 +1264,7 @@ class PartyService:
             )
             history.append({
                 "turn": turn,
-                "dialogue": scene.get("dialogue", ""),
+                "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)

@@ -10,6 +10,7 @@
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+import random
 import re
 import uuid
 import hashlib
@@ -94,6 +95,21 @@ def _select_josa(label: str, particle: str) -> str:
     if batchim_form == "으로":
         return "로" if jong in (0, 8) else "으로"
     return batchim_form if jong != 0 else no_batchim_form
+
+
+def _dlg_to_str(dialogue: list) -> str:
+    """dialogue list를 메모리 요약용 짧은 문자열로 변환."""
+    return " / ".join(
+        f"{e.get('character_id','')}: {e.get('speech','')[:20]}" for e in (dialogue or [])[:2] if e.get("speech")
+    )
+
+
+def _weighted_npc_choice(choices: list) -> dict:
+    """앞 선택지와 나머지의 확률 4:1로 순차 선택. n=2→80/20, n=3→80/16/4."""
+    for choice in choices[:-1]:
+        if random.random() < 4 / 5:
+            return choice
+    return choices[-1]
 
 
 class GameService:
@@ -442,9 +458,10 @@ class GameService:
                 "situation": self._apply_character_labels(
                     current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ),
-                "dialogue": self._apply_character_labels(
-                    current_scene.get("dialogue") or "", current_scene, _chars, _states, _player_nickname, _game_language,
-                ),
+                "dialogue": [
+                    {**e, "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language), "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language)}
+                    for e in (current_scene.get("dialogue") or [])
+                ],
                 "choices": [
                     {**c, "text": self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname, _game_language)}
                     for c in current_scene.get("choices", [])
@@ -462,7 +479,7 @@ class GameService:
                 "bgm_hint": current_scene.get("bgm_hint"),
                 "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": self._compute_tts_configs(
-                    priv_data, layer2, current_scene, current_scene.get("dialogue", ""),
+                    priv_data, layer2, current_scene, current_scene.get("dialogue", []),
                     player_nickname=_player_nickname,
                     game_language=session_data.get("game_language", "ko"),
                 ),
@@ -599,7 +616,7 @@ class GameService:
             prev_scene = session_data.get("current_scene") or {}
             history.append({
                 "turn": turn,
-                "dialogue": prev_scene.get("dialogue", ""),
+                "dialogue": prev_scene.get("dialogue") or [],
                 "user_action": mapped_user_action,
             })
 
@@ -1010,7 +1027,7 @@ class GameService:
 
         # 최근 5턴 히스토리 텍스트화
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {str(h.get('dialogue', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
 
@@ -1071,7 +1088,7 @@ class GameService:
         import re
 
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {str(h.get('dialogue', ''))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
         ev_lines = "\n".join(
@@ -1293,48 +1310,33 @@ class GameService:
     }
 
     def _compute_tts_configs(
-        self, priv_data: dict, layer2: dict, scene: dict, raw_dialogue: str,
+        self, priv_data: dict, layer2: dict, scene: dict, raw_dialogue: list,
         player_nickname: str = "", game_language: str = "ko",
     ) -> list[dict]:
         characters = priv_data.get("characters", [])
         char_map = {c["character_id"]: c for c in characters}
         char_states = layer2.get("char_states", {})
-
-        # raw_dialogue를 화자(character_id)별 대사로 분리
-        lines_by_char: dict[str, list[str]] = {}
-        last_cid: Optional[str] = None
-        for raw_line in raw_dialogue.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            m = self._CHAR_ID_RE.match(line)
-            if m and ":" in line:
-                last_cid = m.group(1)
-                lines_by_char.setdefault(last_cid, []).append(line.split(":", 1)[1].strip())
-            elif last_cid:
-                lines_by_char[last_cid].append(line)
-
-        configs = []
         char_on_scene_map = {
             c.get("character_id", ""): c for c in scene.get("characters_on_scene", [])
         }
-        for cid, char_lines in lines_by_char.items():
+
+        configs = []
+        for entry in (raw_dialogue or []):
+            if not isinstance(entry, dict):
+                continue
+            cid = entry.get("character_id", "")
+            speech = entry.get("speech", "").strip()
+            action = entry.get("action", "").strip()
+
             char_on_scene = char_on_scene_map.get(cid)
             if char_on_scene is None:
                 continue
 
-            # 지문(괄호 안 행동 묘사) 분리: TTS 본문에서 제거하고 emotion 판단에만 사용
-            stage_directions: list[str] = []
-            spoken_lines: list[str] = []
-            for line in char_lines:
-                stage_directions.extend(self._PAREN_RE.findall(line))
-                spoken = self._PAREN_RE.sub("", line).strip()
-                if spoken:
-                    spoken_lines.append(spoken)
-
             text = self._apply_character_labels(
-                "\n".join(spoken_lines), scene, characters, char_states, player_nickname, game_language,
-            )
+                speech, scene, characters, char_states, player_nickname, game_language,
+            ) if speech else ""
+            if not text:
+                continue
 
             char = char_map.get(cid, {})
             static = char.get("static") if isinstance(char, dict) else getattr(char, "static", None)
@@ -1359,9 +1361,8 @@ class GameService:
                 age_group = "성인"
 
             emotion = (char_on_scene.get("current_state") or {}).get("mood", "neutral")
-            stage_text = "".join(stage_directions)
             for keyword, mood in self._STAGE_DIRECTION_MOODS.items():
-                if keyword in stage_text:
+                if keyword in action:
                     emotion = mood
                     break
 
@@ -1541,6 +1542,26 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
+        # 싱글플레이: 플레이어 character_id 이외의 choice는 'character_id: text' 형태로 dialogue에 추가 후 choices에서 제거
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")), None,
+        )
+        _player_choices: list = []
+        _npc_by_char: dict[str, list] = {}
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _protagonist_id and _cid != _protagonist_id:
+                _npc_by_char.setdefault(_cid, []).append(_c)
+            else:
+                _player_choices.append(_c)
+        _npc_entries = [
+            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+            for _cid, _cs in _npc_by_char.items()
+        ]
+        if _npc_entries:
+            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
+        scene_data["choices"] = _player_choices
+
         if len(temp_cache) > 50:
             temp_cache = dict(list(temp_cache.items())[-50:])
             layer2_state["temp_char_cache"] = temp_cache
@@ -1562,7 +1583,7 @@ class GameService:
 
         # choices_history 저장용 원문(character_id 기준) situation/dialogue
         raw_situation = scene_data.get("situation", "")
-        raw_dialogue = scene_data.get("dialogue", "")
+        raw_dialogue = scene_data.get("dialogue") or []
 
         # 프론트 응답에서만 character_id를 표시 이름으로 치환 (Firestore에는 원문 그대로 저장됨)
         _chars = priv_data.get("characters", [])
@@ -1570,9 +1591,14 @@ class GameService:
         scene_data["situation"] = self._apply_character_labels(
             scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
         )
-        scene_data["dialogue"] = self._apply_character_labels(
-            scene_data.get("dialogue", ""), scene_data, _chars, _states, player_nickname, game_language,
-        )
+        scene_data["dialogue"] = [
+            {
+                **e,
+                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language),
+                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language),
+            }
+            for e in raw_dialogue
+        ]
         scene_data["choices"] = [
             {**c, "text": self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname, game_language)}
             for c in scene_data.get("choices", [])
