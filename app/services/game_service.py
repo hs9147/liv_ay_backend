@@ -105,11 +105,11 @@ def _dlg_to_str(dialogue: list) -> str:
 
 
 def _weighted_npc_choice(choices: list) -> dict:
-    """NPC 선택지 중 하나를 가중 랜덤 선택. 앞 선택지:나머지 = 4:1 재귀 적용.
-    n=2 → 80/20, n=3 → 80/16/4, n=4 → 80/16/3.2/0.8 ..."""
-    n = len(choices)
-    weights = [4 * 5 ** (n - 2 - i) for i in range(n - 1)] + [1]
-    return random.choices(choices, weights=weights, k=1)[0]
+    """앞 선택지와 나머지의 확률 4:1로 순차 선택. n=2→80/20, n=3→80/16/4."""
+    for choice in choices[:-1]:
+        if random.random() < 4 / 5:
+            return choice
+    return choices[-1]
 
 
 class GameService:
