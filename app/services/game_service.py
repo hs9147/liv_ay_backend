@@ -1541,6 +1541,22 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
+        # 싱글플레이: 플레이어 character_id 이외의 choice는 'character_id: text' 형태로 dialogue에 추가 후 choices에서 제거
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")), None,
+        )
+        _player_choices, _npc_lines = [], []
+        for _c in scene_data.get("choices", []):
+            _cid = _c.get("character_id")
+            if _cid and _protagonist_id and _cid != _protagonist_id:
+                _npc_lines.append(f"{_cid}: {_c.get('text', '')}")
+            else:
+                _player_choices.append(_c)
+        if _npc_lines:
+            _existing_dlg = scene_data.get("dialogue", "")
+            scene_data["dialogue"] = (_existing_dlg + "\n" + "\n".join(_npc_lines)).strip()
+        scene_data["choices"] = _player_choices
+
         if len(temp_cache) > 50:
             temp_cache = dict(list(temp_cache.items())[-50:])
             layer2_state["temp_char_cache"] = temp_cache

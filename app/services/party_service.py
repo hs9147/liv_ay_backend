@@ -925,6 +925,13 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 AI 처리 사항으로 사용자 선택지에서 제거
+        _player_cid_set = set(player_character_ids)
+        scene_data["choices"] = [
+            c for c in scene_data.get("choices", [])
+            if not c.get("character_id") or c.get("character_id") in _player_cid_set
+        ]
+
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
@@ -1114,6 +1121,14 @@ class PartyService:
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
+
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 AI 처리 사항으로 사용자 선택지에서 제거
+        _solo_cid = member.character_id
+        scene_data["choices"] = [
+            c for c in scene_data.get("choices", [])
+            if not c.get("character_id") or c.get("character_id") == _solo_cid
+        ]
+
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
         if state_changes:
