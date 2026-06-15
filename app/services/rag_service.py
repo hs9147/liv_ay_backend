@@ -53,13 +53,13 @@ class RagService:
         current_stage: float,
         last_scene_ids: dict[str, str] | None = None,
         force_advance_event_ids: set[str] | None = None,
-        top_k: int = 2,
     ) -> list[dict]:
         """
         active/possible 사건의 씬 청크를 반환.
-        event_id별로 직전에 참고한 씬(last_scene_ids)과 현재 stage에 인접한 top_k개 씬의 집합을 반환.
-        force_advance_event_ids에 포함된 event_id는, 직전 참고 씬 대신 그 다음 단계의 씬을 기준으로 삼는다
-        (같은 씬에서 전개가 정체될 때 다음 전개를 강제로 공급).
+        event_id별로 current_stage에 가장 가까운 청크("anchor")를 1개 반환한다.
+        anchor가 직전에 참고한 씬(last_scene_ids)과 같거나 force_advance_event_ids에
+        포함된 경우(=정체) anchor에 stage상 가장 가까운 청크("adjacent")를 추가로 반환한다
+        (event당 최대 2개).
         """
         if not event_ids or not content_id:
             return []
@@ -84,27 +84,20 @@ class RagService:
         force_advance_event_ids = force_advance_event_ids or set()
         result = []
         for eid, chunks in grouped.items():
-            selected = []
-            anchor = None
-            last_sid = last_scene_ids.get(eid)
-            if last_sid:
-                prev = next((c for c in chunks if c["scene_id"] == last_sid), None)
-                if prev:
-                    anchor = prev
-                    if eid in force_advance_event_ids:
-                        later = sorted(
-                            (c for c in chunks if (c["event_stage"], c["offset"]) > (prev["event_stage"], prev["offset"])),
-                            key=lambda c: (c["event_stage"], c["offset"]),
-                        )
-                        if later:
-                            anchor = later[0]
-            if anchor:
-                selected.append(anchor)
-            anchor_sid = anchor["scene_id"] if anchor else None
-            remaining = [c for c in chunks if c["scene_id"] != anchor_sid]
-            remaining.sort(key=lambda c: abs(c["event_stage"] - current_stage))
-            selected.extend(remaining[:top_k])
-            for c in selected:
+            if not chunks:
+                continue
+            anchor_sid = last_scene_ids.get(eid)
+            closest = min(chunks, key=lambda c: abs(c["event_stage"] - current_stage))
+
+            selected = [(closest, "anchor")]
+            stuck = closest["scene_id"] == anchor_sid or eid in force_advance_event_ids
+            if stuck:
+                remaining = [c for c in chunks if c["scene_id"] != closest["scene_id"]]
+                if remaining:
+                    adjacent = min(remaining, key=lambda c: abs(c["event_stage"] - closest["event_stage"]))
+                    selected.append((adjacent, "adjacent"))
+
+            for c, role in selected:
                 result.append({
                     "scene_id": c["scene_id"],
                     "event_id": c["event_id"],
@@ -112,5 +105,6 @@ class RagService:
                     "offset": c["offset"],
                     "size": c["size"],
                     "character_titles": c.get("character_titles") or {},
+                    "role": role,
                 })
         return result

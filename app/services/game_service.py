@@ -54,6 +54,7 @@ CUSTOM_TEXT_COIN_COST = 10
 HINT_COIN_COST = 1
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
+SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
 
 _EMOTION_DEFAULTS: dict[str, int] = {"희": 50, "노": 50, "애": 50, "락": 50}
 _MENTAL_DEFAULTS: dict[str, int] = {"평온": 50, "이성": 50, "의지": 50}
@@ -239,7 +240,6 @@ class GameService:
             "current_scene": {},
             "layer2_state": {
                 "choices_history": [],
-                "history_summary": "",
                 "turn_count": 0,
                 "session_started_at": now,
                 "temp_char_cache": {},
@@ -287,7 +287,10 @@ class GameService:
         )
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
-        session_update: dict = {"layer2_state.char_states": layer2_init.get("char_states", {})}
+        session_update: dict = {
+            "layer2_state.char_states": layer2_init.get("char_states", {}),
+            "layer2_state.history_reference_need": layer2_init.get("history_reference_need", 0.0),
+        }
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
             session_update["current_scene.background_image_url"] = thumbnail_url
@@ -591,11 +594,7 @@ class GameService:
                 "user_action": mapped_user_action,
             })
 
-            history_summary = layer2.get("history_summary", "")
-            while len(history) >= 5:
-                chunk, history = history[:5], history[5:]
-                history_summary = await self._compress_history_chunk(history_summary, chunk)
-            layer2["history_summary"] = history_summary
+            history = history[-20:]
 
             audio_settings = priv_data.get("audio_settings", {})
             bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
@@ -608,8 +607,8 @@ class GameService:
 
             session_ref.update({
                 "layer2_state.turn_count": turn,
-                "layer2_state.choices_history": history[-20:],
-                "layer2_state.history_summary": history_summary,
+                "layer2_state.choices_history": history,
+                "layer2_state.history_reference_need": layer2.get("history_reference_need", 0.0),
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
                 f"layer2_state.party_states.{uid}.consecutive": (
@@ -889,25 +888,6 @@ class GameService:
                 parts.append("진행중 사건: " + ", ".join(active_strs))
 
         return "\n".join(parts)
-
-    async def _compress_history_chunk(self, previous_summary: str, chunk: list[dict]) -> str:
-        """choices_history 5턴 청크를 이전 요약과 합쳐 누적 요약으로 재압축."""
-        chunk_text = "\n".join(
-            f"[{h.get('turn')}턴]\n{h.get('dialogue', '')}\n(player 응답) {h.get('user_action', '')}"
-            for h in chunk
-        )
-        prev_section = f"이전 진행 요약:\n{previous_summary}\n\n" if previous_summary else ""
-        prompt = (
-            "비주얼 노벨 게임의 진행 이력 요약자입니다.\n"
-            f"{prev_section}"
-            f"새로 진행된 대화:\n{chunk_text}\n\n"
-            "위 내용을 종합하여 이후 장면 생성에 참고할 전체 진행 요약을 핵심만 간결하게 작성하세요 (800자 이내)."
-        )
-        try:
-            return await self.ai_service.generate_summary(prompt, max_output_tokens=2048, max_chars=800)
-        except Exception as e:
-            logger.warning(f"History chunk compression failed: {e}")
-            return previous_summary
 
     async def _process_stage_advances(
         self,
@@ -1426,6 +1406,25 @@ class GameService:
                 if last_position is not None:
                     chunk["last_position"] = last_position
 
+        # anchor+adjacent 합산이 budget을 초과하면 진행 위치 기준으로 트림
+        # (anchor: 진행 위치 이후만, adjacent: 0~진행 위치까지만)
+        chunks_by_event: dict[str, list[dict]] = {}
+        for chunk in scene_chunks:
+            chunks_by_event.setdefault(chunk.get("event_id"), []).append(chunk)
+        for eid, group in chunks_by_event.items():
+            anchor = next((c for c in group if c.get("role") == "anchor"), None)
+            adjacent = next((c for c in group if c.get("role") == "adjacent"), None)
+            if not anchor or not adjacent:
+                continue
+            anchor_text = anchor.get("text", "")
+            adjacent_text = adjacent.get("text", "")
+            if len(anchor_text) + len(adjacent_text) <= SCENE_CHUNK_BUDGET_CHARS:
+                continue
+            position = events_state.get(eid, {}).get("last_scene_position")
+            position = max(0.0, min(1.0, float(position))) if isinstance(position, (int, float)) else 0.0
+            anchor["text"] = anchor_text[int(len(anchor_text) * position):]
+            adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
+
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -1493,6 +1492,13 @@ class GameService:
                     self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
                 except Exception as e:
                     logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
+
+        # 다음 장면 생성 시 과거 이력 참조 필요도 (0.0~1.0)
+        history_reference_need = scene_data.pop("history_reference_need", 0.0)
+        try:
+            layer2_state["history_reference_need"] = max(0.0, min(1.0, float(history_reference_need)))
+        except (TypeError, ValueError):
+            layer2_state["history_reference_need"] = 0.0
 
         state_changes = scene_data.pop("state_changes", {})
 
