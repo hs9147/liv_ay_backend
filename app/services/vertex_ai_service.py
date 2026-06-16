@@ -66,7 +66,7 @@ def _ensure_genai_init() -> Optional["genai.Client"]:
         return _genai_client
         
     except ImportError:
-        logger.warning("google-genai not installed — mock mode active")
+        logger.warning("google-genai not installed — Vertex AI calls will fail")
         return None
 
 
@@ -208,36 +208,29 @@ class VertexAIService:
         self, system_prompt: str, user_message: str,
         max_output_tokens: int = 2048, response_schema=None,
     ) -> str:
-        try:
-            # 1. 차세대 통합 SDK 타입 및 설정 임포트
+        # 공유 클라이언트 인스턴스 확보 (genai 미설치 시 ImportError 전파)
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
 
-            # 앞서 개편한 초기화 함수로부터 공유 클라이언트 인스턴스를 확보합니다.
-            client = _ensure_genai_init()
-            if client is None:
-                raise ImportError("google-genai client not available")
+        settings = get_settings()
 
-            settings = get_settings()
+        # 시스템 프롬프트와 하이퍼파라미터를 Config 객체로 통합
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.9,
+            max_output_tokens=max_output_tokens,
+            response_mime_type="application/json",
+            response_schema=response_schema,
+        )
 
-            # 2. 시스템 프롬프트와 하이퍼파라미터를 Config 객체로 통합
-            config = types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.9,
-                max_output_tokens=max_output_tokens,
-                response_mime_type="application/json",
-                response_schema=response_schema,
-            )
-
-            # 3. 네이티브 비동기(.aio) 호출로 쓰레드 오버헤드 없이 실행
-            response = await client.aio.models.generate_content(
-                model=settings.vertex_ai_model,
-                contents=user_message,
-                config=config,
-            )
-            return response.text
-
-        except ImportError:
-            logger.warning("google-genai not installed — using mock response")
-            return json.dumps(self._mock_scene())
+        # 네이티브 비동기(.aio) 호출로 쓰레드 오버헤드 없이 실행
+        response = await client.aio.models.generate_content(
+            model=settings.vertex_ai_model,
+            contents=user_message,
+            config=config,
+        )
+        return response.text
 
     # ── 파싱 ───────────────────────────────────────────────────
 
