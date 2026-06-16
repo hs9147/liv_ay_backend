@@ -541,7 +541,7 @@ class VideoGenService:
 
         game_svc = GameService(self.db)
         tts_configs = game_svc._compute_tts_configs(
-            priv_data, layer2_state, scene_data, scene_data.get("dialogue", ""),
+            priv_data, layer2_state, scene_data, scene_data.get("dialogue") or [],
             player_nickname=session_data.get("player_nickname", ""),
             game_language=session_data.get("game_language", "ko"),
         )
