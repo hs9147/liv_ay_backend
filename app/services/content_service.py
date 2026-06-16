@@ -46,6 +46,19 @@ def _download_context_from_storage(url: str) -> str:
         return ""
 
 
+_REL_FIELDS = ("affection", "hostility", "trust", "fear")
+
+
+def _filter_nonzero_relations(rels: list) -> list:
+    """초기값(0)에서 변경된 관계만 남긴다. dict / Pydantic 모두 지원."""
+    out = []
+    for r in rels:
+        d = r if isinstance(r, dict) else r.model_dump()
+        if any(d.get(k, 0) != 0 for k in _REL_FIELDS):
+            out.append(r)
+    return out
+
+
 def _get_tier_limits(user_data: dict) -> dict:
     plan = user_data.get("subscription_plan", "free")
     grade = user_data.get("creator_grade", {})
@@ -267,7 +280,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
-            "initial_relations": [r.model_dump() for r in req.initial_relations],
+            "initial_relations": [r.model_dump() for r in _filter_nonzero_relations(req.initial_relations)],
             "events": [e.model_dump() for e in req.events],
             "audio_settings": req.audio_settings,
             "eval_detail": None,
@@ -600,7 +613,9 @@ class ContentService:
                     ca_name, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
                 rel["char_a"], rel["char_b"] = ca_name, cb_name
 
-        initial_relations = extraction_result.get("initial_relations") or []
+        initial_relations = _filter_nonzero_relations(
+            extraction_result.get("initial_relations") or []
+        )
 
         priv_data = {
             "content_id": content_id,
@@ -716,7 +731,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background,
-            "initial_relations": req.initial_relations,
+            "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": req.events,
             "audio_settings": req.audio_settings,
             "eval_detail": priv_data.get("eval_detail"),
@@ -959,7 +974,7 @@ class ContentService:
             if roster is None:
                 existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
                 roster = existing.get("characters", [])
-            priv_updates["initial_relations"] = [r.model_dump() for r in req.initial_relations]
+            priv_updates["initial_relations"] = [r.model_dump() for r in _filter_nonzero_relations(req.initial_relations)]
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
         if req.audio_settings is not None:
