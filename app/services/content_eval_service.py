@@ -120,13 +120,10 @@ class ContentEvalService:
 
             return response.text
 
-        except ImportError:
-            logger.warning("google-genai not installed, using mock response")
-            return self._mock_response()
         except Exception as e:
             logger.error(f"Vertex AI call failed: {e}")
             raise e
-            
+
     def _parse_scores(self, raw: str) -> dict:
         raw = raw.strip()
         json_match = re.search(r'\{.*\}', raw, re.DOTALL)
@@ -148,5 +145,3 @@ class ContentEvalService:
             "reason":           str(data.get("reason", ""))[:200],
         }
 
-    def _mock_response(self) -> str:
-        return '{"originality": 20, "immersion": 18, "character_appeal": 22, "interactivity": 19, "is_adult_content": false, "reason": "Mock 평가"}'

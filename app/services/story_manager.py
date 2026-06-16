@@ -482,8 +482,11 @@ class StoryManager:
         change_modifier = _party_consecutive.get("change_modifier", 1.0)
         multiplier = (estimated_change / 100.0) * change_modifier
 
-        # ── 캐릭터 상태 (AI는 character_id 키로 반환, char_states도 id 키) ─────────
-        for cid, changes in state_changes.get("char_states", {}).items():
+        # ── 캐릭터 상태 (AI는 char_states 배열로 반환) ─────────
+        for changes in state_changes.get("char_states", []):
+            cid = changes.get("character_id")
+            if not cid:
+                continue
             if cid not in char_states:
                 char_states[cid] = {
                     "values": "",
@@ -506,10 +509,13 @@ class StoryManager:
                     cur_loc["place"] = location["place"]
                 state["location"] = cur_loc
 
-            rel_delta = changes.get("relationship_delta", {})
+            rel_delta = changes.get("relationship_delta", [])
             if rel_delta:
                 rels = state.get("relationships", {})
-                for other_id, delta in rel_delta.items():
+                for delta in rel_delta:
+                    other_id = delta.get("character_id")
+                    if not other_id:
+                        continue
                     current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": ""})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
