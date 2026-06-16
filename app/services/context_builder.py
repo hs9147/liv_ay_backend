@@ -456,6 +456,10 @@ class ContextBuilder:
 
         char_states = layer2_state.get("char_states", {})
         show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
+        # 호칭은 플레이어 캐릭터 관계에서만 표시 (NPC-NPC 제외)
+        player_ids: set[str] = set(player_character_ids or [])
+        if protagonist_id:
+            player_ids.add(protagonist_id)
         char_text = ""
         for cid, s in char_states.items():
             if show_ids is not None and cid not in show_ids:
@@ -466,6 +470,7 @@ class ContextBuilder:
             physical = s.get("physical", {})
             location = s.get("location", {})
             rels = s.get("relationships", {})
+            show_honorific = cid in player_ids
 
             line = f"\n  {cid}: 감정=({emo_str})"
             if mental:
@@ -477,7 +482,11 @@ class ContextBuilder:
                 line += f", 위치={loc_str}"
             if isinstance(rels, dict) and rels:
                 rel_str = ", ".join(
-                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})"
+                    (
+                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})"
+                        if show_honorific else
+                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                    )
                     if isinstance(v, dict) else f"{other_id}:{v:+d}"
                     for other_id, v in rels.items()
                 )

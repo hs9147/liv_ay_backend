@@ -457,6 +457,10 @@ class StoryManager:
             for c in (characters_on_scene or [])
             if c.get("character_id", "") in id_to_name
         }
+        # 호칭 업데이트는 플레이어 캐릭터(protagonist) 방향만 허용 — NPC-NPC 차단
+        protagonist_ids: set[str] = {
+            c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")
+        }
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
@@ -508,7 +512,7 @@ class StoryManager:
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
-                    if delta.get("호칭"):
+                    if delta.get("호칭") and (not protagonist_ids or cid in protagonist_ids):
                         current["호칭"] = delta["호칭"]
                     rels[other_id] = current
                 state["relationships"] = rels
