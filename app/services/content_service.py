@@ -49,13 +49,13 @@ def _download_context_from_storage(url: str) -> str:
 _REL_FIELDS = ("affection", "hostility", "trust", "fear")
 
 
-def _filter_nonzero_relations(rels: list) -> list:
-    """초기값(0)에서 변경된 관계만 남긴다. dict / Pydantic 모두 지원."""
+def _filter_nonzero_relations(rels: list) -> list[dict]:
+    """초기값(0)에서 변경된 관계만 남기고, 항상 dict로 정규화."""
     out = []
     for r in rels:
         d = r if isinstance(r, dict) else r.model_dump()
         if any(d.get(k, 0) != 0 for k in _REL_FIELDS):
-            out.append(r)
+            out.append(d)
     return out
 
 
@@ -280,7 +280,7 @@ class ContentService:
             "characters": characters_with_ids,
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
-            "initial_relations": [r.model_dump() for r in _filter_nonzero_relations(req.initial_relations)],
+            "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": [e.model_dump() for e in req.events],
             "audio_settings": req.audio_settings,
             "eval_detail": None,
@@ -974,7 +974,7 @@ class ContentService:
             if roster is None:
                 existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
                 roster = existing.get("characters", [])
-            priv_updates["initial_relations"] = [r.model_dump() for r in _filter_nonzero_relations(req.initial_relations)]
+            priv_updates["initial_relations"] = _filter_nonzero_relations(req.initial_relations)
         if req.events is not None:
             priv_updates["events"] = [e.model_dump() for e in req.events]
         if req.audio_settings is not None:
