@@ -86,8 +86,10 @@ class VideoGenService:
         scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
         if not scene_data:
             raise ValueError("Scene data is empty")
+        
+        timestamp = int(datetime.now().timestamp())
 
-        context_path = f"media/context/{content_id}/{scene_id}_video.json"
+        context_path = f"media/context/{uid}/{content_id}/{timestamp}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
         await self._upload_to_storage(context_bytes, context_path, "application/json")
 
@@ -102,8 +104,8 @@ class VideoGenService:
             gem_balance = tx["balance_after"]
         except ValueError:
             raise ValueError("Insufficient gem balance")
-
-        storage_path = f"media/videos/{uid}/{content_id}/{scene_id}_{style.value}.mp4"
+        
+        storage_path = f"media/videos/{uid}/{content_id}/{timestamp}.mp4"
 
         try:
             # 1. AI 이미지+비디오 프롬프트 생성
@@ -138,25 +140,19 @@ class VideoGenService:
 
             # 5. 장면 대사 TTS 합성 → 비디오에 오디오 트랙으로 입히기
             try:
-                video_url = await self._merge_tts_audio(
+                https_url = await self._merge_tts_audio(
                     video_url, scene_data, content_id, layer2_state, session_data, storage_path,
                 )
             except Exception as _ae:
                 logger.warning(f"Failed to merge TTS audio into video: {_ae}")
 
-            # async with httpx.AsyncClient(timeout=120) as client:
-            #     resp = await client.get(video_url)
-            #     resp.raise_for_status()
-            #     video_bytes = resp.content
-
-            # gs_url = await self._upload_to_storage(video_bytes, storage_path, "video/mp4")
             media_id = await self._save_media_metadata(
-                uid=uid, url=video_url, scene_id=scene_id,
+                uid=uid, url=https_url, scene_id=scene_id,
                 content_id=content_id, thumbnail_url=keyframe_url,
             )
-            logger.info(f"Scene video generated: {video_url}")
+            logger.info(f"Scene video generated: {https_url}")
             return {
-                "video_url": video_url,
+                "video_url": https_url,
                 "thumbnail_url": keyframe_url,
                 "gem_spent": SCENE_VIDEO_GEM_COST,
                 "gem_balance": gem_balance,
@@ -239,29 +235,29 @@ class VideoGenService:
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 
     async def _call_provider_img2vid(
-        self, prompt: str, negative: str, image_url: str,
+        self, prompt: str, image_url: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
         provider = settings.video_provider
         if not provider:
             raise ValueError("VIDEO_PROVIDER not configured")
         if provider == "replicate":
-            return await self._call_replicate_img2vid(prompt, negative, image_url)
+            return await self._call_replicate_img2vid(prompt, image_url)
         if provider == "fal":
-            return await self._call_fal_img2vid(prompt, negative, image_url)
+            return await self._call_fal_img2vid(prompt, image_url)
         if provider == "veo":
-            return await self._call_veo(prompt, negative, keyframe_gs_url, uid, content_id)
+            return await self._call_veo(prompt, keyframe_gs_url, uid, content_id)
         if provider == "kling":
-            return await self._call_kling_img2vid(prompt, negative, image_url, uid, content_id)
+            return await self._call_kling_img2vid(prompt, image_url, uid, content_id)
         if provider == "runway":
-            return await self._call_runway_img2vid(prompt, negative, image_url, uid, content_id)
+            return await self._call_runway_img2vid(prompt, image_url, uid, content_id)
         if provider == "pika":
-            return await self._call_pika_img2vid(prompt, negative, image_url)
+            return await self._call_pika_img2vid(prompt, image_url)
         raise ValueError(f"Unknown VIDEO_PROVIDER: {provider}")
 
     # ── Replicate img2vid ──────────────────────────────────────
 
-    async def _call_replicate_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
+    async def _call_replicate_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
         try:
@@ -284,7 +280,7 @@ class VideoGenService:
 
     # ── fal.ai img2vid ────────────────────────────────────────
 
-    async def _call_fal_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
+    async def _call_fal_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=180) as client:
@@ -294,7 +290,6 @@ class VideoGenService:
                 json={
                     "image_url": image_url,
                     "prompt": prompt,
-                    "negative_prompt": negative,
                     "duration": 5,
                 },
             )
@@ -304,7 +299,7 @@ class VideoGenService:
     # ── Google Veo (img2vid, 키프레임 gs:// URI 전달) ─────────
 
     async def _call_veo(
-        self, positive: str, negative: str,
+        self, positive: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
 
@@ -364,73 +359,13 @@ class VideoGenService:
             generated_video = operation.response.generated_videos[0]
             gs_video_url = generated_video.video.uri
 
-            # ========================================================
-            # ★ 추가: 다운로드 없이, 주소 형태(gs 또는 http)에 상관없이 토큰 심기
-            # ========================================================
-            # 1) urlparse를 이용해 주소 구조 분석
-            parsed_url = urllib.parse.urlparse(gs_video_url)
-            video_blob_path = None
-
-            if parsed_url.scheme == "gs":
-                # 예: gs://bucket_name/media/videos/file.mp4 -> 'media/videos/file.mp4'
-                video_blob_path = parsed_url.path.lstrip("/")
-                
-            elif parsed_url.scheme in ("http", "https"):
-                if "storage.googleapis.com" in parsed_url.netloc:
-                    # 예: https://storage.googleapis.com/bucket_name/media/videos/file.mp4
-                    # path는 '/bucket_name/media/videos/file.mp4' 이므로 첫 번째 버킷명을 제외해야 합니다.
-                    path_parts = parsed_url.path.lstrip("/").split("/", 1)
-                    if len(path_parts) > 1:
-                        video_blob_path = path_parts[1]  # 실제 파일 경로만 추출
-                    else:
-                        video_blob_path = path_parts[0]
-                elif "firebasestorage.googleapis.com" in parsed_url.netloc:
-                    # 이미 파이어베이스 주소인데 토큰만 갱신하는 경우를 대비한 예외 처리
-                    if "/o/" in parsed_url.path:
-                        fb_path = parsed_url.path.split("/o/")[1]
-                        video_blob_path = urllib.parse.unquote(fb_path)
-                else:
-                    # 기타 일반 HTTP 경로일 경우 전체 패스를 경로로 시도
-                    video_blob_path = parsed_url.path.lstrip("/")
-
-            # 2) 파일 경로를 성공적으로 추출한 경우에만 토큰 발급 및 URL 조립 진행
-            if video_blob_path:
-                # GCS blob 객체 세팅
-                bucket_name = get_settings().gcs_bucket_name
-                client = storage.Client()
-                bucket = client.bucket(bucket_name)
-                blob = bucket.blob(video_blob_path)
-                
-                try:
-                    # 새로운 UUID 토큰 생성 및 메타데이터 업데이트 (patch)
-                    video_token = str(uuid.uuid4())
-                    blob.metadata = {"firebaseStorageDownloadTokens": video_token}
-                    blob.patch()  # 🔥 파일 본문 건드리지 않고 메타데이터만 원격 수정
-                    
-                    # 파이어베이스 스토리지 포맷으로 최종 HTTPS URL 조립
-                    encoded_video_path = urllib.parse.quote(video_blob_path, safe="")
-                    final_video_url = (
-                        f"https://firebasestorage.googleapis.com/v0/b/"
-                        f"{bucket_name}/o/"
-                        f"{encoded_video_path}"
-                        f"?alt=media&token={video_token}"
-                    )
-                except Exception as blob_e:
-                    # 혹시 우리 버킷에 없는 완전히 외부에 저장된 HTTP 주소인 경우 patch가 실패하므로 예외 처리
-                    logger.warning(f"GCS 원격 메타데이터 수정 실패(외부 URL 가능성): {blob_e}")
-                    final_video_url = gs_video_url
-            else:
-                # 주소 해석에 실패한 경우 원래 주소 그대로 반환
-                final_video_url = gs_video_url
-
-            logger.info(f"Scene video generated with Firebase Token: {final_video_url}")
-            return final_video_url
+            return gs_video_url
         
         raise Exception("비디오 작업은 완료되었으나, 결과 URI를 찾을 수 없습니다.")
                         
     # ── Kling img2vid ─────────────────────────────────────────
 
-    async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str, uid: str = "", content_id: str = "") -> str:
+    async def _call_kling_img2vid(self, prompt: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.kling_api_key or not settings.kling_secret_key:
             return await self._call_fal_kling_img2vid(prompt, image_url, uid, content_id)
         token = _kling_jwt(settings.kling_api_key, settings.kling_secret_key)
@@ -444,7 +379,6 @@ class VideoGenService:
                     "model_name": settings.kling_model,
                     "image_url": image_url,
                     "prompt": prompt,
-                    "negative_prompt": negative,
                     "cfg_scale": 0.5,
                     "mode": "std",
                     "duration": "5",
@@ -464,7 +398,7 @@ class VideoGenService:
                 r.raise_for_status()
                 data = r.json()["data"]
             if data["task_status"] == "succeed":
-                return await self._upload_video_to_firebase(data["task_result"]["videos"][0]["url"], uid, content_id)
+                return data["task_result"]["videos"][0]["url"]
             if data["task_status"] == "failed":
                 raise ValueError(f"Kling img2vid failed: {data.get('task_status_msg', '')}")
         raise ValueError("Kling img2vid timed out")
@@ -487,11 +421,11 @@ class VideoGenService:
             )
             resp.raise_for_status()
             video_url = resp.json()["video"]["url"]
-        return await self._upload_video_to_firebase(video_url, uid, content_id)
+        return video_url
 
     # ── Runway img2vid ────────────────────────────────────────
 
-    async def _call_runway_img2vid(self, prompt: str, negative: str, image_url: str, uid: str = "", content_id: str = "") -> str:
+    async def _call_runway_img2vid(self, prompt: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.runway_api_key:
             raise ValueError("RUNWAY_API_KEY not configured")
         headers = {
@@ -524,14 +458,14 @@ class VideoGenService:
                 r.raise_for_status()
                 data = r.json()
             if data.get("status") == "SUCCEEDED":
-                return await self._upload_video_to_firebase(data["output"][0], uid, content_id)
+                return data["output"][0]
             if data.get("status") == "FAILED":
                 raise ValueError(f"Runway img2vid failed: {data.get('failure', '')}")
         raise ValueError("Runway img2vid timed out")
 
     # ── Pika img2vid ──────────────────────────────────────────
 
-    async def _call_pika_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
+    async def _call_pika_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.pika_api_key:
             raise ValueError("PIKA_API_KEY not configured")
         headers = {
@@ -545,7 +479,6 @@ class VideoGenService:
                 json={
                     "image": image_url,
                     "promptText": prompt,
-                    "negativePrompt": negative,
                     "model": settings.pika_model,
                     "resolution": "720p",
                     "aspectRatio": "9:16",
@@ -572,29 +505,6 @@ class VideoGenService:
             if status in ("failed", "error"):
                 raise ValueError(f"Pika img2vid failed: {data.get('message', '')}")
         raise ValueError("Pika img2vid timed out")
-
-    # ── Firebase Storage 업로드 ───────────────────────────────────
-
-    async def _upload_video_to_firebase(self, video_url: str, uid: str, content_id: str) -> str:
-        """외부 URL에서 영상을 다운로드해 Firebase Storage에 영구 저장 후 HTTPS URL 반환."""
-        async with httpx.AsyncClient(timeout=180) as http:
-            resp = await http.get(video_url)
-            resp.raise_for_status()
-            video_bytes = resp.content
-
-        video_blob_path = f"media/videos/{uid}/{content_id}/{uuid.uuid4().hex}.mp4"
-        bucket_name = settings.gcs_bucket_name
-        gcs_client = storage.Client()
-        bucket = gcs_client.bucket(bucket_name)
-        blob = bucket.blob(video_blob_path)
-        video_token = str(uuid.uuid4())
-        blob.metadata = {"firebaseStorageDownloadTokens": video_token}
-        blob.upload_from_string(video_bytes, content_type="video/mp4")
-        encoded_path = urllib.parse.quote(video_blob_path, safe="")
-        return (
-            f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
-            f"{encoded_path}?alt=media&token={video_token}"
-        )
 
     # ── TTS 오디오 → 비디오 합성 ────────────────────────────────
 
@@ -726,22 +636,22 @@ class VideoGenService:
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         return bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
-
+        
     async def _upload_to_storage(self, data: bytes, content_type: str, path: str = None) -> str:
-        from google.cloud import storage as gcs
         if path is None:
             path = f"videos/{uuid.uuid4().hex}"
         
         bucket_name = settings.gcs_bucket_name
-        client = gcs.Client()
-        bucket = client.bucket(bucket_name)
-
-        bucket.blob(path).upload_from_string(data, content_type=content_type)
+        gcs_client = storage.Client()
+        bucket = gcs_client.bucket(bucket_name)
+        blob = bucket.blob(path)
+        video_token = str(uuid.uuid4())
+        blob.metadata = {"firebaseStorageDownloadTokens": video_token}
+        blob.upload_from_string(data, content_type=content_type)
         encoded_path = urllib.parse.quote(path, safe="")
-        token = str(uuid.uuid4())
         return (
-            f"https://firebasestorage.googleapis.com/v0/b/"
-            f"{bucket_name}/o/{encoded_path}?alt=media&token={token}"
+            f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
+            f"{encoded_path}?alt=media&token={video_token}"
         )
 
     async def _save_media_metadata(
