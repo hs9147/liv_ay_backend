@@ -247,9 +247,9 @@ class VideoGenService:
         if provider == "veo":
             return await self._call_veo(prompt, negative, keyframe_gs_url, uid, content_id)
         if provider == "kling":
-            return await self._call_kling_img2vid(prompt, negative, image_url)
+            return await self._call_kling_img2vid(prompt, negative, image_url, uid, content_id)
         if provider == "runway":
-            return await self._call_runway_img2vid(prompt, negative, image_url)
+            return await self._call_runway_img2vid(prompt, negative, image_url, uid, content_id)
         if provider == "pika":
             return await self._call_pika_img2vid(prompt, negative, image_url)
         raise ValueError(f"Unknown VIDEO_PROVIDER: {provider}")
@@ -396,7 +396,7 @@ class VideoGenService:
                         
     # ── Kling img2vid ─────────────────────────────────────────
 
-    async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
+    async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.kling_api_key or not settings.kling_secret_key:
             raise ValueError("KLING_API_KEY / KLING_SECRET_KEY not configured")
         token = _kling_jwt(settings.kling_api_key, settings.kling_secret_key)
@@ -430,14 +430,14 @@ class VideoGenService:
                 r.raise_for_status()
                 data = r.json()["data"]
             if data["task_status"] == "succeed":
-                return data["task_result"]["videos"][0]["url"]
+                return await self._upload_video_to_firebase(data["task_result"]["videos"][0]["url"], uid, content_id)
             if data["task_status"] == "failed":
                 raise ValueError(f"Kling img2vid failed: {data.get('task_status_msg', '')}")
         raise ValueError("Kling img2vid timed out")
 
     # ── Runway img2vid ────────────────────────────────────────
 
-    async def _call_runway_img2vid(self, prompt: str, negative: str, image_url: str) -> str:
+    async def _call_runway_img2vid(self, prompt: str, negative: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.runway_api_key:
             raise ValueError("RUNWAY_API_KEY not configured")
         headers = {
@@ -470,7 +470,7 @@ class VideoGenService:
                 r.raise_for_status()
                 data = r.json()
             if data.get("status") == "SUCCEEDED":
-                return data["output"][0]
+                return await self._upload_video_to_firebase(data["output"][0], uid, content_id)
             if data.get("status") == "FAILED":
                 raise ValueError(f"Runway img2vid failed: {data.get('failure', '')}")
         raise ValueError("Runway img2vid timed out")
@@ -518,6 +518,29 @@ class VideoGenService:
             if status in ("failed", "error"):
                 raise ValueError(f"Pika img2vid failed: {data.get('message', '')}")
         raise ValueError("Pika img2vid timed out")
+
+    # ── Firebase Storage 업로드 ───────────────────────────────────
+
+    async def _upload_video_to_firebase(self, video_url: str, uid: str, content_id: str) -> str:
+        """외부 URL에서 영상을 다운로드해 Firebase Storage에 영구 저장 후 HTTPS URL 반환."""
+        async with httpx.AsyncClient(timeout=180) as http:
+            resp = await http.get(video_url)
+            resp.raise_for_status()
+            video_bytes = resp.content
+
+        video_blob_path = f"media/videos/{uid}/{content_id}/{uuid.uuid4().hex}.mp4"
+        bucket_name = settings.gcs_bucket_name
+        gcs_client = storage.Client()
+        bucket = gcs_client.bucket(bucket_name)
+        blob = bucket.blob(video_blob_path)
+        video_token = str(uuid.uuid4())
+        blob.metadata = {"firebaseStorageDownloadTokens": video_token}
+        blob.upload_from_string(video_bytes, content_type="video/mp4")
+        encoded_path = urllib.parse.quote(video_blob_path, safe="")
+        return (
+            f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
+            f"{encoded_path}?alt=media&token={video_token}"
+        )
 
     # ── TTS 오디오 → 비디오 합성 ────────────────────────────────
 
