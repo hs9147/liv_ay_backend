@@ -38,6 +38,7 @@ def _normalize_dialogue(raw) -> list[dict]:
     return normalized
 
 from typing import Optional
+from pydantic import BaseModel
 from google import genai
 from google.genai import types
 from app.core.config import get_settings
@@ -68,11 +69,127 @@ def _ensure_genai_init() -> Optional["genai.Client"]:
         logger.warning("google-genai not installed — mock mode active")
         return None
 
+
+# ── 구조화 출력(response_schema) 스키마 ─────────────────────────────
+# Gemini structured output용. 동적 키를 피하기 위해 char_states/relationship_delta는 배열.
+class _EmotionDelta(BaseModel):
+    희: int = 0
+    노: int = 0
+    애: int = 0
+    락: int = 0
+
+
+class _MentalDelta(BaseModel):
+    평온: int = 0
+    이성: int = 0
+    의지: int = 0
+
+
+class _PhysicalDelta(BaseModel):
+    체력: int = 0
+    피로: int = 0
+    부상: int = 0
+
+
+class _LocationDelta(BaseModel):
+    region: str = ""
+    place: str = ""
+
+
+class _RelationshipDelta(BaseModel):
+    character_id: str
+    호의: int = 0
+    악의: int = 0
+    신뢰: int = 0
+    두려움: int = 0
+    호칭: Optional[str] = None
+
+
+class _CharStateDelta(BaseModel):
+    character_id: str
+    emotion_delta: Optional[_EmotionDelta] = None
+    mental_delta: Optional[_MentalDelta] = None
+    physical_delta: Optional[_PhysicalDelta] = None
+    location: Optional[_LocationDelta] = None
+    relationship_delta: Optional[list[_RelationshipDelta]] = None
+    reveal_secret: Optional[str] = None
+
+
+class _CurrentTime(BaseModel):
+    year: str = ""
+    date: str = ""
+    day_of_week: str = ""
+    time_period: str = ""
+
+
+class _StateChanges(BaseModel):
+    char_states: list[_CharStateDelta] = []
+    current_time: Optional[_CurrentTime] = None
+    current_site: Optional[_LocationDelta] = None
+
+
+class _CurrentState(BaseModel):
+    mood: Optional[str] = None
+    outfit: Optional[str] = None
+    appearance: Optional[str] = None
+    position: Optional[str] = None
+
+
+class _TempRole(BaseModel):
+    gender: Optional[str] = None
+    role_hint: Optional[str] = None
+    suffix: Optional[str] = None
+
+
+class _CharOnScene(BaseModel):
+    character_id: str
+    current_state: Optional[_CurrentState] = None
+    temp_role: Optional[_TempRole] = None
+    image_url: Optional[str] = None
+
+
+class _DialogueEntry(BaseModel):
+    character_id: str
+    speech: str = ""
+    action: str = ""
+
+
+class _Choice(BaseModel):
+    id: int
+    text: str
+    is_custom: bool = False
+    choice_type: str
+    estimated_change: Optional[int] = None
+    estimated_risk: Optional[int] = None
+    character_id: Optional[str] = None
+
+
+class _CharLink(BaseModel):
+    temp_char_id: str
+    real_char_id: str
+
+
+class SceneResponseSchema(BaseModel):
+    situation: str
+    referenced_scene_id: Optional[str] = None
+    referenced_scene_position: Optional[float] = None
+    characters_on_scene: list[_CharOnScene] = []
+    dialogue: list[_DialogueEntry] = []
+    choices: list[_Choice] = []
+    state_changes: Optional[_StateChanges] = None
+    outcome_description: Optional[str] = None
+    char_links: Optional[list[_CharLink]] = None
+    history_reference_need: float = 0.0
+
+
 class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str) -> dict:
         """게임 장면 생성 — 반환: GameScene 구조의 dict"""
-        raw = await self._call_gemini(system_prompt, user_message, max_output_tokens=4096)
+        raw = await self._call_gemini(
+            system_prompt, user_message,
+            max_output_tokens=4096, response_schema=SceneResponseSchema,
+        )
         return self._parse_scene(raw)
 
     async def generate_hint(self, system_prompt: str, user_message: str) -> dict:
@@ -87,7 +204,10 @@ class VertexAIService:
 
     # ── Vertex AI 호출 ────────────────────────────────────────────
 
-    async def _call_gemini(self, system_prompt: str, user_message: str, max_output_tokens: int = 2048) -> str:
+    async def _call_gemini(
+        self, system_prompt: str, user_message: str,
+        max_output_tokens: int = 2048, response_schema=None,
+    ) -> str:
         try:
             # 1. 차세대 통합 SDK 타입 및 설정 임포트
 
@@ -104,6 +224,7 @@ class VertexAIService:
                 temperature=0.9,
                 max_output_tokens=max_output_tokens,
                 response_mime_type="application/json",
+                response_schema=response_schema,
             )
 
             # 3. 네이티브 비동기(.aio) 호출로 쓰레드 오버헤드 없이 실행

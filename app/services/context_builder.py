@@ -53,7 +53,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시)을 대화에서 사용. 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
-- reveal_secret: 이번 전개에서 해당 인물의 비밀이 밝혀졌다면 그 내용을 문자열로 char_states[character_id].reveal_secret에 반환 (밝혀지지 않았으면 null)
+- reveal_secret: 이번 전개에서 해당 인물의 비밀이 밝혀졌다면 그 내용을 문자열로 해당 char_states 항목의 reveal_secret에 반환 (밝혀지지 않았으면 null)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
@@ -89,18 +89,19 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move", "character_id": "character_id"}
   ],
   "state_changes": {
-    "char_states": {
-      "character_id": {
+    "char_states": [
+      {
+        "character_id": "char_a1b2c3d4",
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
         "mental_delta": {"평온": -10, "이성": 0, "의지": -5},
         "physical_delta": {"체력": -5, "피로": -10, "부상": 0},
         "location": {"region": "지역명", "place": "장소명"},
-        "relationship_delta": {
-          "target_character_id": {"호의": 10, "악의": -5, "신뢰": 5, "두려움": 0, "호칭": "변경 시에만 포함"}
-        },
+        "relationship_delta": [
+          {"character_id": "char_b2c3d4e5", "호의": 10, "악의": -5, "신뢰": 5, "두려움": 0, "호칭": "변경 시에만 포함"}
+        ],
         "reveal_secret": null
       }
-    },
+    ],
     "current_time": {"year": "현재 연도", "date": "월/일", "day_of_week": "요일", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "현재 지역", "place": "현재 장소"}
   },
