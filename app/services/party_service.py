@@ -101,10 +101,16 @@ def _relationship_for(char_states: dict, viewer_id: Optional[str], cid: str) -> 
 
 
 def _npc_label(char: dict, rel: dict, game_language: str = "ko") -> str:
-    """NPC character_id의 표시 이름: 관계 상태의 호칭(최초값 인칭대명사)."""
+    """NPC 표시 이름: 호칭 있으면 그대로, 관계 수치 비제로면 실명, 초면(모두 0)이면 그/그녀."""
     static = char.get("static") or {}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
-    return rel.get("호칭") or static.get("name") or (
+    honorific = (rel.get("호칭") or "").strip()
+    if honorific:
+        return honorific
+    all_zero = not any(rel.get(k, 0) for k in ("호의", "악의", "신뢰", "두려움"))
+    if all_zero:
+        return default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
+    return static.get("name") or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
 

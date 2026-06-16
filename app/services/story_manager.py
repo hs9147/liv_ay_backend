@@ -265,7 +265,7 @@ class StoryManager:
                 "mental": {"평온": 50, "이성": 50, "의지": 50},
                 "physical": {"체력": 100, "피로": 100, "부상": 100},
                 "relationships": {
-                    other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": _default_title(other_id)}
+                    other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": ""}
                     for other_id in char_ids if other_id != cid
                 },
                 "revealed_secrets": [],
@@ -283,7 +283,7 @@ class StoryManager:
                         "악의": rel.get("hostility", 0),
                         "신뢰": rel.get("trust", 0),
                         "두려움": rel.get("fear", 0),
-                        "호칭": _default_title(id_b),
+                        "호칭": "",
                     }
 
         return char_states
@@ -504,7 +504,7 @@ class StoryManager:
             if rel_delta:
                 rels = state.get("relationships", {})
                 for other_id, delta in rel_delta.items():
-                    current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": "그"})
+                    current = rels.get(other_id, {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": ""})
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
