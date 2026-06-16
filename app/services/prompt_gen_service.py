@@ -94,7 +94,7 @@ _SYS_CHARACTER = (
     'Respond with JSON: {{"positive": "<tags>", "negative": "<tags>"}}'
 )
 
-_SYS_CHARACTER_VERTEX = (
+_SYS_CHARACTER_NATURAL = (
     "You are an expert prompt engineer for modern text-to-image models like Imagen. "
     "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
     "natural-language English description of the character for a solo full-body portrait on a plain background. "
@@ -110,7 +110,7 @@ _SYS_COVER = (
     "Crucially, ensure the composition leaves clean, negative space suitable for book typography (title and author name). "
     "If used in an img2img context, focus on maintaining the core character identities and artistic style from the reference while updating the thematic mood and title elements. "
     "Convey the genre through fluent, descriptive English sentences. Do not use comma-separated keyword tags. "
-    'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>", "negative": "<cluttered composition, more than 3 people, text, labels, low quality>"}}'
+    'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>"}}'
 )
 
 _SYS_SCENE = (
@@ -122,17 +122,16 @@ _SYS_SCENE = (
     "- Clearly describe the precise changes in action, lighting, or background without contradicting the source image's underlying layout.\n"
     "- Meticulously orchestrate the physical arrangement of multiple characters using spatial anchors (e.g., 'On the left...', 'In the foreground...') to prevent visual trait bleeding or layout confusion during the image-to-image transition.\n"
     "Avoid comma-separated keyword lists. Write a rich, cohesive narrative description in English. "
-    'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>", "negative": "<merged traits, chaotic arrangement, breaking character continuity, structural contradiction>"}}'
+    'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>"}}'
 )
 
 _SYS_VIDEO = (
     "You are an expert AI image and video generation prompt engineer, specialized in image-to-video (I2V) and img2img animation workflows. "
     "Given a scene description and multiple characters in motion (input may be in any language), write a structured prompt that bridges a static keyframe to dynamic video:\n"
-    "1. image_positive: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
-    "2. negative: Specific elements to avoid, strictly focusing on preventing chaotic multi-character distortions, breaking character consistency, or introducing unintended structural morphing during generation.\n"
-    "3. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
+    "1. image_prompt: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
+    "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "All output must be in English. "
-    'Respond with JSON: {{"image_positive": "<detailed keyframe prompt aligned with the reference structure>", "negative": "<avoided elements, chaotic motion, broken continuity>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
+    'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
 
 class PromptGenService:
@@ -169,7 +168,7 @@ class PromptGenService:
             if era:
                 user_data["era"] = era
             try:
-                system = _SYS_CHARACTER_VERTEX + _adult_clause(is_adult)
+                system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
                 data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512)
                 ai_desc = data.get('positive', '').strip()
                 positive = f"{style_name}, A solo full-body portrait of a {age_gender_desc}, {ai_desc}".strip(", ")
@@ -183,15 +182,8 @@ class PromptGenService:
                 + (f", {detail_str}" if detail_str else "")
                 + f", white background."
             )
-            return positive, ""
+            return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
-        # system = _SYS_CHARACTER.format(style=_STYLE_NAMES.get(style, "japanese animation")) + _adult_clause(is_adult)
-        # try:
-        #     data = await self._call(system, ..., max_tokens=512)
-        #     pos = f"{style_tag}, 1{gender_word}, solo, white background, {data['positive']}".strip(", ")
-        #     return pos, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
-        # except Exception as e:
-        #     logger.warning(f"AI character prompt failed, using fallback: {e}")
         parts = [style_tags, f"1{gender_word}", "solo", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
@@ -258,7 +250,7 @@ class PromptGenService:
         era: str = "",
         world_state: dict | None = None,
     ) -> tuple[str, str, str]:
-        """장면 비디오용 이미지+모션 프롬프트 생성. Returns (image_positive, negative, video_prompt)"""
+        """장면 비디오용 이미지+모션 프롬프트 생성. Returns (image_prompt, video_prompt)"""
         ws = world_state or {}
         current_site = ws.get("current_site") or {}
         current_time = ws.get("current_time") or {}
@@ -283,8 +275,7 @@ class PromptGenService:
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
-            style_name + " " + data.get("image_positive", ""),
-            data.get("image_negative", STYLE_NEGATIVE_MAP.get(style, "")),
+            style_name + " " + data.get("image_prompt", ""),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 

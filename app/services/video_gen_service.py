@@ -111,7 +111,7 @@ class VideoGenService:
             img_svc = ImageGenService(self.db)
             char_states = layer2_state.get("char_states", {})
             chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
-            image_positive, negative, video_prompt = await self.prompt_gen.scene_video_prompt(
+            image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
                 era=img_svc._get_era(content_id),
@@ -120,7 +120,7 @@ class VideoGenService:
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
-            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_positive, negative, style, ref_urls)
+            keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_prompt, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
             try:
@@ -132,7 +132,7 @@ class VideoGenService:
 
             # 4. 키프레임 → 비디오 생성 (img2vid)
             video_url = await self._call_provider_img2vid(
-                video_prompt, negative, keyframe_url,
+                video_prompt, keyframe_url,
                 keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
             )
 
@@ -182,8 +182,7 @@ class VideoGenService:
         self,
         uid: str,
         content_id: str,
-        positive: str,
-        negative: str,
+        prompt: str,
         style: ImageStyle,
         ref_urls: list[str],
     ) -> tuple[str, str]:
@@ -193,7 +192,7 @@ class VideoGenService:
 
         img_svc = ImageGenService(self.db)
         raw_url = await img_svc._call_provider(
-            positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls or None
+            prompt, ImageTarget.SCENE, style, ref_urls=ref_urls or None
         )
         https_url = raw_url
 

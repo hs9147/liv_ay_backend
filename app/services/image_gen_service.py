@@ -506,7 +506,7 @@ class ImageGenService:
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, negative, w, h, ref_urls)
+                return await self._call_fal_img2img(positive, w, h, ref_urls)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
@@ -515,10 +515,10 @@ class ImageGenService:
             return await self._call_sd_webui(positive, negative, w, h, style)
         elif provider == "replicate":
             return await self._call_replicate(positive, negative, w, h, style)
-        elif provider == "fal":
-            return await self._call_fal(positive, negative, w, h, style)
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h, style)
+        elif provider == "fal":
+            return await self._call_fal(positive, w, h, style)
         elif provider == "vertex":
             return await self._call_vertex_imagen(positive, w, h)
         else:
@@ -616,7 +616,7 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str]
+        self, positive: str, w: int, h: int, ref_urls: list[str]
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
@@ -846,7 +846,7 @@ class ImageGenService:
             logger.exception("Replicate generation failed")
             raise ValueError(f"Replicate error: {str(e)}")
 
-    async def _call_fal(self, positive: str, negative: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
+    async def _call_fal(self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=60) as client:
@@ -854,7 +854,7 @@ class ImageGenService:
                 f"https://fal.run/{settings.fal_model_id}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
-                    "prompt": positive,
+                    "prompt": prompt,
                     "image_size": {"width": w, "height": h},
                     "num_inference_steps": 28,
                 },
