@@ -423,8 +423,11 @@ class ContextBuilder:
 
         history_text = ""
         for h in recent:
+            outcome = h.get("outcome_description") or ""
             dialogue = h.get("dialogue") or []
             history_text += f"\n  [{h.get('turn')}턴]"
+            if outcome:
+                history_text += f"\n(이전 결과) {outcome}"
             for e in dialogue:
                 cid = e.get("character_id", "")
                 speech = e.get("speech", "")

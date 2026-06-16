@@ -317,6 +317,7 @@ class PartyService:
         history = layer2_state.get("choices_history", [])
         history.append({
             "turn": turn,
+            "outcome_description": scene.get("outcome_description") or "",
             "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
         })
@@ -1273,6 +1274,7 @@ class PartyService:
             )
             history.append({
                 "turn": turn,
+                "outcome_description": scene.get("outcome_description") or "",
                 "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
             })

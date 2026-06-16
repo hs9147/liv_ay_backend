@@ -645,6 +645,7 @@ class GameService:
             prev_scene = session_data.get("current_scene") or {}
             history.append({
                 "turn": turn,
+                "outcome_description": prev_scene.get("outcome_description") or "",
                 "dialogue": prev_scene.get("dialogue") or [],
                 "user_action": mapped_user_action,
             })
