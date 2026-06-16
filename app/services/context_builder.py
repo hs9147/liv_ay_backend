@@ -470,7 +470,7 @@ class ContextBuilder:
             physical = s.get("physical", {})
             location = s.get("location", {})
             rels = s.get("relationships", {})
-                line = f"\n  {cid}: 감정=({emo_str})"
+            line = f"\n  {cid}: 감정=({emo_str})"
             if mental:
                 line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
             if physical:
