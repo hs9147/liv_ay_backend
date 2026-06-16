@@ -324,6 +324,10 @@ class GameService:
             priv_data, layer2_init, first_scene, raw_dialogue,
             player_nickname=player_nickname, game_language=game_language,
         )
+        audio_settings = priv_data.get("audio_settings", {})
+        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
+        first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
+        first_scene["coin_balance"] = self._get_coin_balance(uid)
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -433,6 +437,10 @@ class GameService:
             player_nickname=session_data.get("player_nickname", ""),
             game_language=session_data.get("game_language") or "ko",
         )
+        audio_settings = priv_data.get("audio_settings", {})
+        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_state, first_scene)
+        first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
+        first_scene["coin_balance"] = self._get_coin_balance(uid)
 
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
@@ -498,7 +506,6 @@ class GameService:
                 "outcome_description": self._apply_character_labels(
                     current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ) or None,
-                "scene_status": session_data.get("scene_status", SceneStatus.READY.value),
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
@@ -661,6 +668,8 @@ class GameService:
                 game_language=session_data.get("game_language") or "ko",
             )
 
+            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
+
             session_ref.update({
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history,
@@ -672,6 +681,7 @@ class GameService:
                 ),
                 "current_scene.bgm_hint": bgm_hint,
                 "current_scene.sfx_hints": sfx_hints,
+                "current_scene.should_show_rating": should_show_rating,
                 "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
             })
@@ -679,8 +689,6 @@ class GameService:
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.record_usage(uid, req_type)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
-
-            should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
             coin_balance = coin_tx["balance_after"]
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
@@ -1520,7 +1528,7 @@ class GameService:
 
         scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
-        scene_data["status"] = SceneStatus.READY.value
+        scene_data.pop("status", None)
 
         # 참고한 씬 원문과 진행 위치를 사건 상태에 기록 → 다음 턴 씬 청크 선택/위치 안내에 반영
         referenced_scene_id = scene_data.pop("referenced_scene_id", None)
