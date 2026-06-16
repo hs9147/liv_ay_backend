@@ -132,7 +132,7 @@ class VideoGenService:
 
             # 4. 키프레임 → 비디오 생성 (img2vid)
             video_url = await self._call_provider_img2vid(
-                video_prompt, negative, style, keyframe_url,
+                video_prompt, negative, keyframe_url,
                 keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
             )
 
@@ -240,7 +240,7 @@ class VideoGenService:
     # ── img2vid 프로바이더 라우팅 ─────────────────────────────
 
     async def _call_provider_img2vid(
-        self, prompt: str, negative: str, style: ImageStyle, image_url: str,
+        self, prompt: str, negative: str, image_url: str,
         keyframe_gs_url: str = "", uid: str = "", content_id: str = "",
     ) -> str:
         provider = settings.video_provider
