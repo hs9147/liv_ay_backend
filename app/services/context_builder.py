@@ -249,7 +249,7 @@ class ContextBuilder:
             # ── 고정정보 ───────────────────────────────────────────────────
             lines = []
             lines.append(
-                f"- 종족:{static.get('race','human')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
+                f"- 종족:{static.get('race')} | 성별:{static.get('gender')} | 나이:{static.get('age')}"
                 + (f"({static['age_group']})" if static.get("age_group") else "")
             )
             if static.get("personality"):

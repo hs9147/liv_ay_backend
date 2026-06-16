@@ -479,7 +479,7 @@ class ContentService:
                     "secret": s.get("secret", ""),
                     "hidden": s.get("hidden", ""),
                     "forbidden": s.get("forbidden", ""),
-                    "race": "human",
+                    "race": s.get("race", ""),
                     "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
                     "required_appearance": False,
                     "is_playable": True,

@@ -101,7 +101,7 @@ USER_PROMPT_TEMPLATE = """
         "age": null,
         "age_groups": "아동|청소년|청년|성인|중년|고령"
         "voice_tones": "활발|냉정|다정|병약|차분|거침|고상|신비"
-        "race": "human",
+        "race": "인간|엘프|마족|드워프|벰파이어|수인",
         "personality": "성격",
         "job": "직업/역할",
         "secret": "게임 중 드러날 수 있는 비밀",
