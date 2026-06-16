@@ -93,15 +93,13 @@ class PurchaseRequest(BaseModel):
 
 
 class CashPurchaseType(str, Enum):
-    GEM_SMALL  = "gem_small"   # 500캐시 = 11보석
-    GEM_LARGE  = "gem_large"   # 5000캐시 = 120보석
-    COIN_SMALL = "coin_small"  # 500캐시 = 1200코인
+    GEM_SMALL  = "gem_small"   # 1000캐시 = 10보석
+    GEM_LARGE  = "gem_large"   # 5000캐시 = 60보석
 
 
 CASH_PURCHASE_PRODUCTS: dict[CashPurchaseType, dict] = {
-    CashPurchaseType.GEM_SMALL:  {"cash_cost": 500,  "gem": 11,   "coin": 0},
-    CashPurchaseType.GEM_LARGE:  {"cash_cost": 5000, "gem": 120,  "coin": 0},
-    CashPurchaseType.COIN_SMALL: {"cash_cost": 500,  "gem": 0,    "coin": 1200},
+    CashPurchaseType.GEM_SMALL:  {"cash_cost": 1000, "gem": 10,  "coin": 0},
+    CashPurchaseType.GEM_LARGE:  {"cash_cost": 5000, "gem": 60,  "coin": 0},
 }
 
 
@@ -113,32 +111,31 @@ class CashPurchaseRequest(BaseModel):
 # ── 상품 정의 (코드와 분리) ─────────────────────────────
 PRODUCTS = [
     {
-        "product_id": "gem_1_1100",
-        "label": "1보석 + 1시간 광고 끄기",
+        "product_id": "gem_10_1100",
+        "label": "보석 10개",
         "price_krw": 1100,
-        "gem_amount": 1,
-        "ad_off_hours": 1,
+        "gem_amount": 10,
+        "ad_off_hours": 0,
     },
     {
-        "product_id": "gem_6_5500",
-        "label": "6보석 + 24시간 광고 끄기",
+        "product_id": "gem_60_5500",
+        "label": "보석 60개",
         "price_krw": 5500,
-        "gem_amount": 6,
-        "ad_off_hours": 24,
+        "gem_amount": 60,
+        "ad_off_hours": 0,
     },
     {
-        "product_id": "gem_30_22000",
-        "label": "30보석 + 7일 광고 끄기",
+        "product_id": "gem_300_22000",
+        "label": "보석 300개",
         "price_krw": 22000,
-        "gem_amount": 30,
-        "ad_off_hours": 168,
+        "gem_amount": 300,
+        "ad_off_hours": 0,
     },
     {
         "product_id": "pro_monthly",
-        "label": "프로 구독 (월 29,000원 / 첫달 22,000원)",
-        "price_krw": 29000,
-        "first_month_price_krw": 22000,
-        "gem_amount": 60,
+        "label": "프로 구독 (월 11,000원)",
+        "price_krw": 11000,
+        "gem_amount": 150,
         "ad_off_hours": 0,
     },
 ]
