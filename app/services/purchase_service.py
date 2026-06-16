@@ -99,12 +99,10 @@ class PurchaseService:
         return result
 
     def _process_pro_subscription(self, uid: str, user_data: dict, now: datetime) -> dict:
-        """프로 구독 활성화 + 월 60보석 지급"""
+        """프로 구독 활성화 + 월 150보석 지급"""
         user_ref = self.db.collection("users").document(uid)
         expires_at = now + timedelta(days=30)
-
-        plan = user_data.get("subscription", {}).get("plan", "free")
-        price_krw = 22000 if plan == "free" else 29000  # 첫달 할인
+        price_krw = 11000
 
         user_ref.update({
             "subscription.plan": "pro",
@@ -113,16 +111,16 @@ class PurchaseService:
             "subscription.next_gem_grant": now,
         })
 
-        # 월정액 60보석 지급
+        # 월정액 150보석 지급
         self.credit.apply_gem(
             uid=uid,
-            amount=60,
-            rate=price_krw / 60,
+            amount=150,
+            rate=price_krw / 150,
             tx_type=TransactionType.PRO_MONTHLY_GEM,
         )
 
         return {
-            "message": f"프로 구독이 활성화되었습니다. 60보석 지급.",
+            "message": "프로 구독이 활성화되었습니다. 150보석 지급.",
             "subscription_expires_at": expires_at.isoformat(),
             "price_applied": price_krw,
         }

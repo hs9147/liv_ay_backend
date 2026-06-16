@@ -31,12 +31,13 @@ COIN_TTL = {
 
 # ── 보상 지급액 ──────────────────────────────────────────
 REWARD_COINS = {
-    TransactionType.DAILY_COIN:           50,
+    TransactionType.DAILY_COIN:           20,
     TransactionType.AD_WATCH:             20,
     TransactionType.PHONE_VERIFY_REWARD:  50,
     TransactionType.FIRST_CONTENT_REWARD: 100,
     TransactionType.VIRAL_CONTENT_REWARD: 200,
 }
+PRO_DAILY_COIN = 150  # 프로 구독자 매일 코인
 
 MAX_AD_PER_DAY = 3
 
@@ -75,7 +76,7 @@ class CreditEngine:
     # ── 공개 API: 출석 (모든 계정) ───────────────────────
 
     def grant_daily_coin(self, uid: str) -> dict:
-        """매일 50코인 (모든 계정, KST 자정 초기화, 유효기간 24시간)"""
+        """매일 코인 (KST 자정 초기화, 유효기간 24시간 / 프로: 150, 일반: 20)"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
         tx_ref = self._tx_ref()
@@ -96,7 +97,8 @@ class CreditEngine:
                     raise ValueError("Daily coin already claimed")
 
             current = data.get("credits", {}).get("coin", 0)
-            amount = REWARD_COINS[TransactionType.DAILY_COIN]
+            is_pro = data.get("subscription", {}).get("plan") == "pro"
+            amount = PRO_DAILY_COIN if is_pro else REWARD_COINS[TransactionType.DAILY_COIN]
             new_balance = current + amount
 
             transaction.update(user_ref, {
@@ -176,7 +178,7 @@ class CreditEngine:
         return result
 
     def grant_monthly_gem(self, uid: str) -> dict:
-        """프로 구독 월정액 60보석 (30일 1회)"""
+        """프로 구독 월정액 150보석 (30일 1회)"""
         user_ref = self._user_ref(uid)
         user_data = user_ref.get().to_dict() or {}
 
@@ -193,7 +195,7 @@ class CreditEngine:
             raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
 
         now = _now()
-        amount = 60
+        amount = 150
         current_gem = user_data.get("credits", {}).get("gem", 0)
         new_balance = current_gem + amount
 
