@@ -24,7 +24,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +173,7 @@ def _build_display_scene(
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
     if isinstance(display.get("dialogue"), list):
-        display["dialogue"] = [
+        _dlg_entries = [
             {
                 **e,
                 "speech": _apply_display_labels(e.get("speech", ""), labels, char_map, char_states, viewer_id, game_language),
@@ -181,9 +181,18 @@ def _build_display_scene(
             }
             for e in display["dialogue"]
         ]
+        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels)
+    player_char_ids = set(id_to_nickname.keys())
     if display.get("choices"):
         display["choices"] = [
-            {**c, "text": _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)}
+            {
+                **c,
+                "text": (
+                    f"{labels.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels, char_map, char_states, viewer_id, game_language)}"
+                    if c.get("character_id") and c.get("character_id") not in player_char_ids
+                    else _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)
+                ),
+            }
             for c in display["choices"]
         ]
     return display
