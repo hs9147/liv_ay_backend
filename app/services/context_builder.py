@@ -470,9 +470,7 @@ class ContextBuilder:
             physical = s.get("physical", {})
             location = s.get("location", {})
             rels = s.get("relationships", {})
-            show_honorific = cid in player_ids
-
-            line = f"\n  {cid}: 감정=({emo_str})"
+                line = f"\n  {cid}: 감정=({emo_str})"
             if mental:
                 line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
             if physical:
@@ -483,8 +481,9 @@ class ContextBuilder:
             if isinstance(rels, dict) and rels:
                 rel_str = ", ".join(
                     (
+                        # 플레이어→누구 또는 누구→플레이어 관계에만 호칭 표시
                         f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})"
-                        if show_honorific else
+                        if (cid in player_ids or other_id in player_ids) else
                         f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
                     )
                     if isinstance(v, dict) else f"{other_id}:{v:+d}"

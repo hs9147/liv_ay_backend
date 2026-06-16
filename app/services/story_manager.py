@@ -420,6 +420,7 @@ class StoryManager:
         estimated_risk: int = 10,
         actor_id: str | None = None,
         characters_on_scene: list[dict] | None = None,
+        player_character_ids: list[str] | None = None,
     ) -> list[tuple[str, int, int]]:
         """
         AI가 반환한 state_changes를 Layer2State에 반영.
@@ -457,10 +458,11 @@ class StoryManager:
             for c in (characters_on_scene or [])
             if c.get("character_id", "") in id_to_name
         }
-        # 호칭 업데이트는 플레이어 캐릭터(protagonist) 방향만 허용 — NPC-NPC 차단
+        # 호칭 업데이트 허용 대상: protagonist(싱글) 또는 전달된 player 캐릭터(멀티)
         protagonist_ids: set[str] = {
             c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")
         }
+        player_char_ids: set[str] = protagonist_ids if protagonist_ids else set(player_character_ids or [])
 
         char_states = layer2.get("char_states", {})
         world_state = layer2.get("world_state", {
@@ -512,7 +514,13 @@ class StoryManager:
                     for key in ("호의", "악의", "신뢰", "두려움"):
                         if key in delta:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
-                    if delta.get("호칭") and (not protagonist_ids or cid in protagonist_ids):
+                    # 플레이어→누구(부르는 호칭) 또는 누구→플레이어(불리는 호칭) 모두 허용
+                    # NPC-NPC 쌍만 차단
+                    if delta.get("호칭") and (
+                        not player_char_ids
+                        or cid in player_char_ids
+                        or other_id in player_char_ids
+                    ):
                         current["호칭"] = delta["호칭"]
                     rels[other_id] = current
                 state["relationships"] = rels
