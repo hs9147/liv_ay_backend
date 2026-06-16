@@ -101,10 +101,16 @@ def _relationship_for(char_states: dict, viewer_id: Optional[str], cid: str) -> 
 
 
 def _npc_label(char: dict, rel: dict, game_language: str = "ko") -> str:
-    """NPC character_id의 표시 이름: 관계 상태의 호칭(최초값 인칭대명사)."""
+    """NPC 표시 이름: 호칭 있으면 그대로, 관계 수치 비제로면 실명, 초면(모두 0)이면 그/그녀."""
     static = char.get("static") or {}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
-    return rel.get("호칭") or static.get("name") or (
+    honorific = (rel.get("호칭") or "").strip()
+    if honorific:
+        return honorific
+    all_zero = not any(rel.get(k, 0) for k in ("호의", "악의", "신뢰", "두려움"))
+    if all_zero:
+        return default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
+    return static.get("name") or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
 
@@ -1091,6 +1097,7 @@ class PartyService:
                 layer2_state, state_changes,
                 events=priv_data.get("events", []),
                 characters=priv_data.get("characters", []),
+                player_character_ids=[member.character_id] if member.character_id else None,
             )
 
         return self._commit_party_turn(
@@ -1178,6 +1185,7 @@ class PartyService:
                 events=priv_data.get("events", []),
                 characters=priv_data.get("characters", []),
                 actor_id=uid,
+                player_character_ids=[member.character_id] if member.character_id else None,
             )
             self._room_ref(instance_id).update({
                 "layer2_state": layer2_state,
@@ -1250,10 +1258,16 @@ class PartyService:
                 continue
             sc = result.get("state_changes", {})
             if sc:
+                _q_item = next((item for item in queue if item["actor_id"] == pid), None)
+                _p_char_ids = [
+                    ma.get("character_id") for ma in (_q_item.get("members_actions", []) if _q_item else [])
+                    if ma.get("character_id")
+                ]
                 self.story_manager.apply_state_changes(
                     layer2_state, sc,
                     events=priv_data.get("events", []),
                     characters=priv_data.get("characters", []),
+                    player_character_ids=_p_char_ids or None,
                 )
 
         # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화

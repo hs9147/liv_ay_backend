@@ -54,7 +54,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
-- 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(최초값 그/그녀)을 대화에서 사용. 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
+- 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시)을 대화에서 사용. 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
@@ -455,6 +455,10 @@ class ContextBuilder:
 
         char_states = layer2_state.get("char_states", {})
         show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
+        # 호칭은 플레이어 캐릭터 관계에서만 표시 (NPC-NPC 제외)
+        player_ids: set[str] = set(player_character_ids or [])
+        if protagonist_id:
+            player_ids.add(protagonist_id)
         char_text = ""
         for cid, s in char_states.items():
             if show_ids is not None and cid not in show_ids:
@@ -465,8 +469,7 @@ class ContextBuilder:
             physical = s.get("physical", {})
             location = s.get("location", {})
             rels = s.get("relationships", {})
-
-            line = f"\n  {cid}: 감정=({emo_str})"
+                line = f"\n  {cid}: 감정=({emo_str})"
             if mental:
                 line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
             if physical:
@@ -476,7 +479,12 @@ class ContextBuilder:
                 line += f", 위치={loc_str}"
             if isinstance(rels, dict) and rels:
                 rel_str = ", ".join(
-                    f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭', '그')})"
+                    (
+                        # 플레이어→누구 또는 누구→플레이어 관계에만 호칭 표시
+                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})"
+                        if (cid in player_ids or other_id in player_ids) else
+                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
+                    )
                     if isinstance(v, dict) else f"{other_id}:{v:+d}"
                     for other_id, v in rels.items()
                 )
