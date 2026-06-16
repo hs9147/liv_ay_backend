@@ -93,23 +93,10 @@ _CHAR_ID_RE = re.compile(
 )
 
 
-def _relationship_for(char_states: dict, viewer_id: Optional[str], cid: str) -> dict:
-    """viewer_id(대표 플레이어 캐릭터)가 cid에 대해 가진 관계 상태(호칭 포함)."""
-    if not viewer_id:
-        return {}
-    return char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {})
-
-
-def _npc_label(char: dict, rel: dict, game_language: str = "ko") -> str:
-    """NPC 표시 이름: 호칭 있으면 그대로, 관계 수치 비제로면 실명, 초면(모두 0)이면 그/그녀."""
+def _npc_static_label(char: dict, game_language: str = "ko") -> str:
+    """NPC 표시 이름: 실명(static.name) 우선, 없으면 그/그녀."""
     static = char.get("static") or {}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
-    honorific = (rel.get("호칭") or "").strip()
-    if honorific:
-        return honorific
-    all_zero = not any(rel.get(k, 0) for k in ("호의", "악의", "신뢰", "두려움"))
-    if all_zero:
-        return default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     return static.get("name") or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
@@ -119,28 +106,33 @@ def _build_display_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict[str, str]:
     """멀티플레이용 character_id → 표시 이름 매핑.
-    플레이어 캐릭터는 닉네임, temp 캐릭터는 역할, 그 외 NPC는 호칭/대명사."""
+    플레이어 캐릭터는 닉네임, NPC는 실명 우선, temp 캐릭터는 역할."""
     char_map = {c.get("character_id"): c for c in characters}
-    viewer_id = next(iter(id_to_nickname), None)
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
     labels: dict[str, str] = {}
+
+    def _resolve(cid: str, temp_role: dict | None = None) -> str:
+        if cid in id_to_nickname:
+            return id_to_nickname[cid]
+        if temp_role:
+            return temp_role.get("role_hint") or (
+                default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
+            )
+        char = char_map.get(cid)
+        return _npc_static_label(char, game_language) if char else cid
+
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
         if not cid or cid in labels:
             continue
-        if cid in id_to_nickname:
-            labels[cid] = id_to_nickname[cid]
-            continue
-        temp_role = char_on_scene.get("temp_role")
-        if temp_role:
-            labels[cid] = temp_role.get("role_hint") or (
-                default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
-            )
-            continue
-        char = char_map.get(cid)
-        if not char:
-            continue
-        labels[cid] = _npc_label(char, _relationship_for(char_states, viewer_id, cid), game_language)
+        labels[cid] = _resolve(cid, char_on_scene.get("temp_role"))
+
+    # dialogue 발화자 중 characters_on_scene에 없는 항목 보완 (NPC 흡수 엔트리)
+    for e in scene_data.get("dialogue") or []:
+        cid = e.get("character_id", "")
+        if cid and cid not in labels:
+            labels[cid] = _resolve(cid)
+
     for cid, nickname in id_to_nickname.items():
         labels.setdefault(cid, nickname)
     return labels
@@ -160,7 +152,7 @@ def _apply_display_labels(
         if not label:
             char = char_map.get(cid)
             if char:
-                label = _npc_label(char, _relationship_for(char_states, viewer_id, cid), game_language)
+                label = _npc_static_label(char, game_language)
         label = label or "??"
         return label + _select_josa(label, particle)
 
@@ -395,7 +387,7 @@ class PartyService:
         pub_data, _ = self._load_content(req.content_id)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
-        game_language = user_data.get("game_language", "ko")
+        game_language = user_data.get("game_language") or "ko"
 
         # room_code 중복 방지
         for _ in range(10):
@@ -930,6 +922,7 @@ class PartyService:
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=room.game_language or "ko",
             is_multiplayer=True,
             player_character_ids=player_character_ids,
         )
@@ -1143,6 +1136,7 @@ class PartyService:
             memory_summary=_build_memory_summary(layer2_state, priv_data.get("characters", [])),
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=room.game_language or "ko",
             is_multiplayer=True,
             player_character_ids=[member.character_id] if member.character_id else None,
         )
