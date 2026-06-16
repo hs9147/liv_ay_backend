@@ -60,7 +60,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
-- temp_role에 gender, role_hint, suffix 추가
+- temp_role에 gender, role_hint, suffix 추가. role_hint는 게임 언어로 작성 (ko: 행인, en: passerby 등)
 - 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "<캐릭터 카드의 정확한 ID>"} 형태로 반환
 
 [캐릭터 일관성 규칙]
