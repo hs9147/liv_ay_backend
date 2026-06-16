@@ -130,6 +130,7 @@ class Settings(BaseSettings):
     kling_api_key: str | None = Field(default=None, env="KLING_API_KEY")
     kling_secret_key: str | None = Field(default=None, env="KLING_SECRET_KEY")
     kling_model: str = Field(default="kling-v2-master", env="KLING_MODEL")
+    fal_kling_model: str = Field(default="fal-ai/kling-video/v2.5-turbo/pro/image-to-video", env="FAL_KLING_MODEL")
 
     # Video Generation — Runway ML
     runway_api_key: str | None = Field(default=None, env="RUNWAY_API_KEY")

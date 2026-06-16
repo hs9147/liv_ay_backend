@@ -290,6 +290,7 @@ class VideoGenService:
                     "image_url": image_url,
                     "prompt": prompt,
                     "negative_prompt": negative,
+                    "duration": 5,
                 },
             )
             resp.raise_for_status()
@@ -315,7 +316,7 @@ class VideoGenService:
         # 3. 비디오 생성 설정 조립
         config_params = {
             "aspect_ratio": "9:16",
-            "duration_seconds": 8,
+            "duration_seconds": 5,
             "output_gcs_uri": target_gcs_uri, # GCS 직접 저장 (로컬 다운로드 차단)
             "person_generation": "allow_adult",
         }
@@ -398,7 +399,7 @@ class VideoGenService:
 
     async def _call_kling_img2vid(self, prompt: str, negative: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.kling_api_key or not settings.kling_secret_key:
-            raise ValueError("KLING_API_KEY / KLING_SECRET_KEY not configured")
+            return await self._call_fal_kling_img2vid(prompt, image_url, uid, content_id)
         token = _kling_jwt(settings.kling_api_key, settings.kling_secret_key)
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -434,6 +435,44 @@ class VideoGenService:
             if data["task_status"] == "failed":
                 raise ValueError(f"Kling img2vid failed: {data.get('task_status_msg', '')}")
         raise ValueError("Kling img2vid timed out")
+
+    async def _call_fal_kling_img2vid(self, prompt: str, image_url: str, uid: str = "", content_id: str = "") -> str:
+        """Kling 직접 키 없을 때 fal.ai 경유 Kling video 생성 (queue 폴링)."""
+        if not settings.fal_api_key:
+            raise ValueError("FAL_API_KEY not configured (Kling fallback)")
+        model = settings.fal_kling_model
+        base_url = f"https://queue.fal.run/{model}"
+        headers = {"Authorization": f"Key {settings.fal_api_key}", "Content-Type": "application/json"}
+
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(
+                base_url,
+                headers=headers,
+                json={
+                    "image_url": image_url,
+                    "prompt": prompt,
+                    "duration": "5",
+                    "aspect_ratio": "9:16",
+                },
+            )
+            resp.raise_for_status()
+            request_id = resp.json()["request_id"]
+
+        for _ in range(30):
+            await asyncio.sleep(10)
+            async with httpx.AsyncClient(timeout=30) as client:
+                r = await client.get(f"{base_url}/requests/{request_id}/status", headers=headers)
+                r.raise_for_status()
+                status = r.json().get("status", "")
+            if status == "COMPLETED":
+                async with httpx.AsyncClient(timeout=30) as client:
+                    r = await client.get(f"{base_url}/requests/{request_id}", headers=headers)
+                    r.raise_for_status()
+                video_url = r.json()["video"]["url"]
+                return await self._upload_video_to_firebase(video_url, uid, content_id)
+            if status == "FAILED":
+                raise ValueError(f"fal.ai Kling img2vid failed")
+        raise ValueError("fal.ai Kling img2vid timed out")
 
     # ── Runway img2vid ────────────────────────────────────────
 
