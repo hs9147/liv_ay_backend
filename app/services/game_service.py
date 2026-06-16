@@ -239,7 +239,7 @@ class GameService:
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
-        game_language = user_data.get("game_language", "ko")
+        game_language = user_data.get("game_language") or "ko"
         current_sessions = [s for s in self.get_sessions(uid) if s.get("session_id")]
         if len(current_sessions) >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
@@ -423,7 +423,7 @@ class GameService:
             layer2_state=layer2_state,
             temp_cache=layer2_state.get("temp_char_cache", {}),
             choice_text=None,
-            game_language=session_data.get("game_language", "ko"),
+            game_language=session_data.get("game_language") or "ko",
         )
 
         self._increment_play_stats(uid, content_id, is_new_session=True)
@@ -431,7 +431,7 @@ class GameService:
         first_scene["tts_configs"] = self._compute_tts_configs(
             priv_data, layer2_state, first_scene, raw_dialogue,
             player_nickname=session_data.get("player_nickname", ""),
-            game_language=session_data.get("game_language", "ko"),
+            game_language=session_data.get("game_language") or "ko",
         )
 
         thumbnail_url = pub_data.get("thumbnail_url")
@@ -467,7 +467,7 @@ class GameService:
             _chars = priv_data.get("characters", [])
             _states = layer2.get("char_states", {})
             _player_nickname = session_data.get("player_nickname", "")
-            _game_language = session_data.get("game_language", "ko")
+            _game_language = session_data.get("game_language") or "ko"
             _protagonist_id = next((c.get("character_id") for c in _chars if c.get("is_protagonist")), None)
             _labels = self._build_display_labels(current_scene, _chars, _states, _player_nickname, _game_language)
             _dlg_entries = [
@@ -510,7 +510,7 @@ class GameService:
                 "tts_configs": self._compute_tts_configs(
                     priv_data, layer2, current_scene, current_scene.get("dialogue", []),
                     player_nickname=_player_nickname,
-                    game_language=session_data.get("game_language", "ko"),
+                    game_language=session_data.get("game_language") or "ko",
                 ),
                 "debug": {"world_state": layer2.get("world_state", {})},
             }
@@ -598,7 +598,7 @@ class GameService:
                 layer2_state=layer2,
                 temp_cache=temp_cache,
                 choice_text=choice_text,
-                game_language=session_data.get("game_language", "ko"),
+                game_language=session_data.get("game_language") or "ko",
                 player_nickname=session_data.get("player_nickname", ""),
                 is_multiplayer=session_data.get("max_players", 1) > 1,
                 prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
@@ -658,7 +658,7 @@ class GameService:
             tts_configs = self._compute_tts_configs(
                 priv_data, layer2, scene, raw_dialogue,
                 player_nickname=session_data.get("player_nickname", ""),
-                game_language=session_data.get("game_language", "ko"),
+                game_language=session_data.get("game_language") or "ko",
             )
 
             session_ref.update({
@@ -776,7 +776,7 @@ class GameService:
                 content_context=priv_data.get("context", ""),
                 characters=priv_data.get("characters", []),
                 active_events=active_events,
-                game_language=session_data.get("game_language", "ko"),
+                game_language=session_data.get("game_language") or "ko",
             )
             hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
         except Exception:

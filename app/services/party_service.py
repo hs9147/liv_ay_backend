@@ -395,7 +395,7 @@ class PartyService:
         pub_data, _ = self._load_content(req.content_id)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
-        game_language = user_data.get("game_language", "ko")
+        game_language = user_data.get("game_language") or "ko"
 
         # room_code 중복 방지
         for _ in range(10):
@@ -930,6 +930,7 @@ class PartyService:
             memory_summary=memory_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=room.game_language or "ko",
             is_multiplayer=True,
             player_character_ids=player_character_ids,
         )
@@ -1143,6 +1144,7 @@ class PartyService:
             memory_summary=_build_memory_summary(layer2_state, priv_data.get("characters", [])),
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
+            game_language=room.game_language or "ko",
             is_multiplayer=True,
             player_character_ids=[member.character_id] if member.character_id else None,
         )
