@@ -21,7 +21,7 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "zh": "请用中文回复所有内容。",
 }
 
-SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
+SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다. {lang_directive}
 [스토리 생성 규칙]
 - [씬 원문]은 스토리의 원재료입니다. situation과 dialogue는 씬 원문을 바탕으로 생성되며, player의 반응에 따라 유동적으로 변화합니다.
 - situation은 [씬 원문] 중의 진행 상황을 반영하며, [등장인물]의 외모·표정·포즈 등 시각적 묘사를 포함합니다. 3~5문장 이내(약 500자)로 작성하세요.
@@ -33,14 +33,12 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - dialogue는 발화/행동 단위의 객체 배열입니다. 각 객체는 character_id(화자), speech(대사), action(표정·몸짓 등 행동 묘사, 없으면 빈 문자열)로 구성합니다. 화자가 여러 명이거나 한 인물이 여러 차례 발화·행동하면 순서대로 배열에 추가하세요. 각 speech는 1~3문장 이내로 작성하고, 한 턴에 화자별 발화는 1~2회, 등장 화자는 2~3명 이내를 권장합니다(군중·집단 장면 등 맥락상 필요한 경우 예외).
 - [{player_ref} 응답]은 player가 이미 완료한 행동입니다. 이를 그대로 인용·재서술하거나 다른 등장인물이 따라 말하게 하지 마세요.
 - [현재 상태]의 대화 이력에 등장한 dialogue를 그대로 반복하지 마세요. 매 턴 situation과 dialogue는 이전 턴과 다른 새로운 전개를 제시해야 합니다.
-- situation, outcome_description에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 character_id를 그대로 사용할 것. 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
-- character_id는 반드시 [등장인물] 카드에 명시된 ID를 그대로 사용할 것. 임의로 생성하거나 순번(char_001)으로 대체하지 말 것.
+- 모든 텍스트(situation·dialogue·choices·outcome_description)에서 등장인물을 지칭할 때는 실명·호칭·인칭대명사 대신 [등장인물] 카드에 명시된 character_id를 그대로 사용할 것(임의 생성·순번 char_001 대체 금지). 화면에 표시될 이름으로의 치환은 서버에서 처리합니다.
 - situation과 dialogue에 등장·발화하는 인물은 [등장인물]에 명시된 인물을 기준으로 합니다. 새로운 인물이 필요하면 [단역 캐릭터 규칙]을 따르세요.
 - 다음 장면 생성 시 과거 대화 이력 참조가 얼마나 필요한지 0.0(불필요)~1.0(매우 필요)으로 history_reference_need에 반환하세요. 복선 회수, 오래 전 약속·사건의 재언급처럼 먼 과거 참조가 필요하면 0.5를 초과하도록 설정합니다 (0.5 초과 시 다음 장면에 최근 6~10턴의 이력이 제공됩니다).
 
 [선택지 규칙]
 - choices는 situation와 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
-- choices 텍스트에서 등장인물을 지칭할 때는 character_id를 사용한다.
 - 각 choices 항목에는 선택의 주체가 되는 player의 character_id를 character_id 필드로 포함하세요 ({player_ref} 중 하나).
 - 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
 - 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
@@ -55,6 +53,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시)을 대화에서 사용. 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
+- reveal_secret: 이번 전개에서 해당 인물의 비밀이 밝혀졌다면 그 내용을 문자열로 char_states[character_id].reveal_secret에 반환 (밝혀지지 않았으면 null)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
 - current_time은 structured object로 반환 (year/date/day_of_week/time_period)
@@ -76,8 +75,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
   "characters_on_scene": [
     {
       "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
-      "index": 0,
-      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center", "position_index": 0},
+      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center"},  # index·position_index는 서버가 배열 순서로 자동 부여하므로 반환 불필요
       "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
       "image_url": null
     }
@@ -108,7 +106,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
   },
   "outcome_description": "이전 행동 결과 묘사 (첫 장면이면 null)",
   "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_a1b2c3d4"}],  # real_char_id는 캐릭터 카드의 ID 그대로
-  "history_reference_need": 0.2  # 0.0~1.0, 다음 장면 생성 시 과거 이력 참조 필요도
+  "history_reference_need": 0.2  # 0.0~1.0 (상세는 [스토리 생성 규칙] 참조)
 }
 """
 
@@ -371,6 +369,7 @@ class ContextBuilder:
         system_prompt = (
             SYSTEM_PROMPT
             .replace("{player_ref}", player_ref)
+            .replace("{lang_directive}", lang_instruction)
         )
         header_section = f"""{system_prompt}
 {rules_section}

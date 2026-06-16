@@ -152,10 +152,8 @@ class VertexAIService:
                             choice[field] = lo
 
         for i, char in enumerate(data.get("characters_on_scene", [])):
-            if "index" not in char:
-                char["index"] = i
-            if "position_index" not in char.get("current_state", {}):
-                char.setdefault("current_state", {})["position_index"] = i
+            char["index"] = i
+            char.setdefault("current_state", {})["position_index"] = i
 
         return data
 
