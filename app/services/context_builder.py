@@ -60,7 +60,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
-- temp_role에 gender, role_hint, suffix 추가
+- temp_role에 gender, role_hint, suffix 추가. role_hint는 게임 언어로 작성 (ko: 행인, en: passerby 등)
 - 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "<캐릭터 카드의 정확한 ID>"} 형태로 반환
 
 [캐릭터 일관성 규칙]
@@ -478,17 +478,19 @@ class ContextBuilder:
             if loc_str:
                 line += f", 위치={loc_str}"
             if isinstance(rels, dict) and rels:
-                rel_str = ", ".join(
-                    (
-                        # 플레이어→누구 또는 누구→플레이어 관계에만 호칭 표시
-                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})"
-                        if (cid in player_ids or other_id in player_ids) else
-                        f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})"
-                    )
-                    if isinstance(v, dict) else f"{other_id}:{v:+d}"
-                    for other_id, v in rels.items()
-                )
-                line += f", 관계=({rel_str})"
+                rel_parts = []
+                for other_id, v in rels.items():
+                    if show_ids is not None and other_id not in show_ids:
+                        continue
+                    if isinstance(v, dict):
+                        if cid in player_ids or other_id in player_ids:
+                            rel_parts.append(f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})")
+                        else:
+                            rel_parts.append(f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})")
+                    else:
+                        rel_parts.append(f"{other_id}:{v:+d}")
+                if rel_parts:
+                    line += f", 관계=({', '.join(rel_parts)})"
             if s.get("goals"):
                 line += f", 목표={s['goals']}"
             if s.get("plans"):
@@ -554,6 +556,8 @@ class ContextBuilder:
             rel_parts = []
             if isinstance(rels, dict) and rels:
                 for other_id, v in rels.items():
+                    if other_id not in char_states:
+                        continue
                     _oc = char_map_by_id.get(other_id, {})
                     other_name = (_oc.get("static") or {}).get("name", other_id) if _oc else other_id
                     if isinstance(v, dict):
