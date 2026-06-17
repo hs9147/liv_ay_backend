@@ -236,7 +236,7 @@ def _load_layer2(room: "MultiInstance") -> dict:
     layer2 = room.layer2_state if isinstance(room.layer2_state, dict) else {}
     if not layer2:
         return {
-            "choices_history": [], "turn_count": 0, "temp_char_cache": {},
+            "choices_history": [], "turn_count": 0,
             "char_states": {}, "world_state": {},
             "consecutive": {"last_type": None, "count": 0, "risk_modifier": 1.0, "change_modifier": 1.0},
         }
@@ -767,7 +767,6 @@ class PartyService:
             "choices_history": [],
             "turn_count": 0,
             "session_started_at": now,
-            "temp_char_cache": {},
             "char_states": char_states,
             "world_state": world_state,
             "consecutive": {
@@ -876,12 +875,10 @@ class PartyService:
         from app.services.context_builder import ContextBuilder
         from app.services.vertex_ai_service import VertexAIService
         from app.services.rag_service import RagService
-        from app.services.temp_char_service import TempCharService
 
         context_builder = ContextBuilder()
         ai_service = VertexAIService()
         rag_service = RagService(self.db)
-        temp_char_svc = TempCharService(self.db)
 
         # individual_activity_allowed 환경에서는 파티별 actor_state 사용
         actor_layer2 = _build_actor_layer2(layer2_state, party_id)
@@ -930,13 +927,6 @@ class PartyService:
         scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
-
-        content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
-        scene_data = temp_char_svc.resolve_scene_characters(
-            scene_data=scene_data,
-            content_character_ids=content_char_ids,
-            session_temp_cache=layer2_state.get("temp_char_cache", {}),
-        )
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("referenced_scene_id", None)
@@ -1115,12 +1105,10 @@ class PartyService:
         from app.services.context_builder import ContextBuilder
         from app.services.vertex_ai_service import VertexAIService
         from app.services.rag_service import RagService
-        from app.services.temp_char_service import TempCharService
 
         context_builder = ContextBuilder()
         ai_service = VertexAIService()
         rag_service = RagService(self.db)
-        temp_char_svc = TempCharService(self.db)
 
         scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
         _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
@@ -1144,11 +1132,6 @@ class PartyService:
         scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
-        scene_data = temp_char_svc.resolve_scene_characters(
-            scene_data=scene_data,
-            content_character_ids=[c.get("character_id", "") for c in priv_data.get("characters", [])],
-            session_temp_cache=layer2_state.get("temp_char_cache", {}),
-        )
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
