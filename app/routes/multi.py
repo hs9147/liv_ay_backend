@@ -191,6 +191,16 @@ async def rename_party(
     return _handle(lambda: svc.rename_party(current_user.uid, instance_id, party_id, req.name))
 
 
+@router.post("/{instance_id}/party/{party_id}/ready")
+async def toggle_ready(
+    instance_id: str,
+    party_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.toggle_ready(current_user.uid, instance_id, party_id))
+
+
 @router.post("/{instance_id}/party/{party_id}/join")
 async def request_join_party(
     instance_id: str,

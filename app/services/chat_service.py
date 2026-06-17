@@ -47,6 +47,7 @@ class ChatService:
 
         room_players = room.get("room_players", {})
         nickname = room_players.get(uid, {}).get("nickname", uid[:8])
+        sender_character_name = members.get(uid, {}).get("character_name")
 
         msg_id = str(uuid.uuid4())[:12]
         now = _now()
@@ -54,6 +55,7 @@ class ChatService:
             "message_id": msg_id,
             "sender_uid": uid,
             "sender_nickname": nickname,
+            "sender_character_name": sender_character_name,
             "content": content,
             "type": "party",
             "party_id": party_id,
@@ -103,12 +105,22 @@ class ChatService:
             raise ValueError("Target not in this room")
 
         nickname = room_players.get(uid, {}).get("nickname", uid[:8])
+
+        sender_character_name = None
+        parties = room.get("parties", {})
+        for p in parties.values():
+            p_members = p.get("members", {})
+            if uid in p_members:
+                sender_character_name = p_members[uid].get("character_name")
+                break
+
         msg_id = str(uuid.uuid4())[:12]
         now = _now()
         msg = {
             "message_id": msg_id,
             "sender_uid": uid,
             "sender_nickname": nickname,
+            "sender_character_name": sender_character_name,
             "content": content,
             "type": "dm",
             "party_id": None,

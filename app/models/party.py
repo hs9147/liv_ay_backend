@@ -40,9 +40,12 @@ class InstanceStatus(str, Enum):
 class PartyMember(BaseModel):
     uid: str
     character_id: Optional[str] = None
+    character_name: Optional[str] = None
     status: MemberStatus = MemberStatus.ACTIVE
     action_submitted: bool = False
     submitted_action: Optional[dict] = None
+    joined_at: Optional[datetime] = None
+    is_ready: bool = False
 
 
 class PartyVote(BaseModel):
