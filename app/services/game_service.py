@@ -138,7 +138,7 @@ class GameService:
         self.story_manager = StoryManager()
         self.credit = CreditEngine(db)
         self.monitor = MonitorService(db)
-        self.temp_char = TempCharService(db)
+        self.temp_char = TempCharService()
         self.rag_service = RagService(db)
         self.session_manager = SessionManager(db)
         self.settlement = SettlementService(db)
@@ -285,7 +285,6 @@ class GameService:
                 "choices_history": [],
                 "turn_count": 0,
                 "session_started_at": now,
-                "temp_char_cache": {},
                 "char_states": char_states,
                 "world_state": world_state,
                 "party_states": {
@@ -307,7 +306,6 @@ class GameService:
             pub_data=pub_data,
             priv_data=priv_data,
             layer2_state=session_doc["layer2_state"],
-            temp_cache=session_doc["layer2_state"]["temp_char_cache"],
             choice_text=None,
             game_language=game_language,
             player_nickname=player_nickname,
@@ -429,7 +427,6 @@ class GameService:
             pub_data=pub_data,
             priv_data=priv_data,
             layer2_state=layer2_state,
-            temp_cache=layer2_state.get("temp_char_cache", {}),
             choice_text=None,
             game_language=session_data.get("game_language") or "ko",
         )
@@ -600,14 +597,12 @@ class GameService:
             raise ValueError(str(e))
 
         try:
-            temp_cache = layer2.get("temp_char_cache", {})
             scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2,
-                temp_cache=temp_cache,
                 choice_text=choice_text,
                 game_language=session_data.get("game_language") or "ko",
                 player_nickname=session_data.get("player_nickname", ""),
@@ -1446,7 +1441,6 @@ class GameService:
         pub_data: dict,
         priv_data: dict,
         layer2_state: dict,
-        temp_cache: dict,
         choice_text: Optional[str],
         game_language: str = "ko",
         player_nickname: str = "",
@@ -1579,9 +1573,7 @@ class GameService:
         scene_data = self.temp_char.resolve_scene_characters(
             scene_data=scene_data,
             content_character_ids=content_char_ids,
-            session_temp_cache=temp_cache,
         )
-        asyncio.create_task(self.temp_char.auto_generate_missing(scene_data, temp_cache))
 
         # AI가 판단한 temp→real 병합 처리
         char_links = scene_data.pop("char_links", None) or []
@@ -1622,16 +1614,6 @@ class GameService:
         if _npc_entries:
             scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
-
-        if len(temp_cache) > 50:
-            temp_cache = dict(list(temp_cache.items())[-50:])
-            layer2_state["temp_char_cache"] = temp_cache
-
-        saved_cache = layer2_state.get("temp_char_cache", {})
-        if temp_cache != saved_cache:
-            self._session_ref(session_id).update({
-                "layer2_state.temp_char_cache": temp_cache,
-            })
 
         if "background_image_url" not in scene_data and prev_background_image_url:
             scene_data["background_image_url"] = prev_background_image_url
