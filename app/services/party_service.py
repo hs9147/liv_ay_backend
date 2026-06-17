@@ -1089,6 +1089,12 @@ class PartyService:
             for m in refreshed_party.members.values()
             if m.status == MemberStatus.ACTIVE
         ]
+        # 미응답 턴 누적 시 변화 힌트 추가
+        missed = refreshed_party.consecutive_no_response
+        if missed > 0 and room.timeout_change != "none":
+            hint = f"[{missed}턴 경과: {room.timeout_change} 수준의 세계 변화 적용]"
+            members_actions.append({"uid": "", "character_id": None, "choice_text": hint})
+
         _enqueue(self._room_ref(instance_id), {
             "actor_id": party_id,
             "actor_type": "party",
@@ -1379,7 +1385,7 @@ class PartyService:
             raise ValueError("Party not found")
         party = room.parties[party_id]
 
-        # 이미 다른 플레이어가 제출한 게 있는지 확인
+        # 제출한 멤버가 있으면 처리
         submitted = [m for m in party.members.values() if m.action_submitted]
         if submitted:
             first = submitted[0]
@@ -1390,30 +1396,10 @@ class PartyService:
                 return await self._process_async_turn(first.uid, instance_id, party_id, room, choice_text)
             return await self._maybe_trigger_sync(instance_id, party_id)
 
-        # 전원 미응답
-        consecutive = party.consecutive_no_response + 1
+        # 전원 미응답 — 타이머만 리셋하고 대기
         now = _now()
-
-        if consecutive >= 3:
-            update_payload = {
-                f"parties.{party_id}.consecutive_no_response": consecutive,
-                f"parties.{party_id}.status": "paused",
-                "updated_at": now,
-            }
-            ai_controlled_uids = [
-                m.uid for m in party.members.values() if m.status == MemberStatus.ACTIVE
-            ]
-            for member_uid in ai_controlled_uids:
-                update_payload[f"parties.{party_id}.members.{member_uid}.status"] = MemberStatus.AI_CONTROLLED.value
-            self._room_ref(instance_id).update(update_payload)
-            return {
-                "paused": True,
-                "consecutive_no_response": consecutive,
-                "ai_controlled_uids": ai_controlled_uids,
-            }
-
         self._room_ref(instance_id).update({
-            f"parties.{party_id}.consecutive_no_response": consecutive,
+            f"parties.{party_id}.consecutive_no_response": party.consecutive_no_response + 1,
             f"parties.{party_id}.timer_state": {
                 "is_paused": False,
                 "turn_started_at": now,
@@ -1422,8 +1408,7 @@ class PartyService:
             },
             "updated_at": now,
         })
-
-        return {"consecutive_no_response": consecutive, "paused": False}
+        return {"consecutive_no_response": party.consecutive_no_response + 1}
 
     # ── 투표 ─────────────────────────────────────────────────
 
