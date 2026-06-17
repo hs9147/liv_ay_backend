@@ -87,7 +87,10 @@ async def synthesize_tts(
     return Response(
         content=wav,
         media_type="audio/wav",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-Coin-Spent": str(coin_spent),
+        },
     )
 
 
