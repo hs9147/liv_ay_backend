@@ -37,7 +37,7 @@ class TempCharService:
                 .get()
             )
             TempCharService._class_pool_cache = [d.to_dict() for d in docs]
-            TempCharService._class_pool_loaded = True
+            TempCharService._class_pool_loaded = bool(TempCharService._class_pool_cache)
             logger.info(f"Temp char pool loaded: {len(TempCharService._class_pool_cache)} entries")
         except Exception as e:
             logger.error(f"Pool load failed: {e}")
