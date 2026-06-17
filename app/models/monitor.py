@@ -12,10 +12,7 @@ class RequestType(str, Enum):
     CHAT         = "chat"          # 1:1 캐릭터 채팅
 
 
-# ── 비용 추정 (운영 시 조정) ──────────────────────────────
-# Vertex AI Gemini 1.5 Pro: 입력 $0.00125/1K tokens, 출력 $0.005/1K tokens
-# 장면 생성 평균 토큰: 입력 2000 + 출력 500 ≈ $0.005/회 ≈ 7원
-# 이미지 생성 Replicate: $0.0023/run ≈ 3.3원
+# ── 비용 추정 (실비용 없을 때 fallback) ──────────────────────
 COST_KRW = {
     RequestType.GAME_NEXT:    7.0,
     RequestType.IMAGE_GEN:    3.3,
@@ -23,6 +20,11 @@ COST_KRW = {
     RequestType.CONTENT_EXTRACT: 5.0,
     RequestType.CHAT:         4.0,
 }
+
+# ── Gemini 토큰 단가 (USD → KRW, 환율 1400원 기준) ─────────
+# Gemini 2.5 Flash: 입력 $0.15/1M, 출력 $0.60/1M (thinking $3.50/1M)
+GEMINI_INPUT_KRW_PER_TOKEN  = 0.15 / 1_000_000 * 1400   # ≈ 0.00021
+GEMINI_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1400   # ≈ 0.00084
 
 # ── 등급별 일일 한도 ──────────────────────────────────────
 # 등급 결정: subscription.plan + creator_grade.grade
