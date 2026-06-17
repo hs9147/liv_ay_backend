@@ -52,9 +52,9 @@ def _get_save_slot_limit(user_data: dict) -> int:
         return 10
     return MAX_SLOTS
 
-TEXT_COIN_COST = 2
+TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
-HINT_COIN_COST = 1
+HINT_COIN_COST = 2
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
