@@ -1426,10 +1426,25 @@ class PartyService:
                 return await self._process_async_turn(first.uid, instance_id, party_id, room, choice_text)
             return await self._maybe_trigger_sync(instance_id, party_id)
 
-        # 전원 미응답 — 타이머만 리셋하고 대기
+        # 전원 미응답 — 카운트 증가, 임계값 도달 시 일시정지
+        new_count = party.consecutive_no_response + 1
+        _, priv = self._load_content(room.content_id)
+        content_tc = priv.get("timeout_change", "none")
+        pause_threshold = {"none": 0, "minor": 1, "moderate": 2, "drastic": 3}.get(content_tc, 0)
+
         now = _now()
+        if pause_threshold > 0 and new_count >= pause_threshold:
+            self._room_ref(instance_id).update({
+                f"parties.{party_id}.consecutive_no_response": new_count,
+                f"parties.{party_id}.status": "paused",
+                f"parties.{party_id}.timer_state.is_paused": True,
+                f"parties.{party_id}.timer_state.paused_at": now,
+                "updated_at": now,
+            })
+            return {"consecutive_no_response": new_count, "paused": True}
+
         self._room_ref(instance_id).update({
-            f"parties.{party_id}.consecutive_no_response": party.consecutive_no_response + 1,
+            f"parties.{party_id}.consecutive_no_response": new_count,
             f"parties.{party_id}.timer_state": {
                 "is_paused": False,
                 "turn_started_at": now,
@@ -1438,7 +1453,7 @@ class PartyService:
             },
             "updated_at": now,
         })
-        return {"consecutive_no_response": party.consecutive_no_response + 1}
+        return {"consecutive_no_response": new_count}
 
     # ── 투표 ─────────────────────────────────────────────────
 
