@@ -33,18 +33,6 @@ _TONE_SPEED: dict[str, float] = {
     "신비": 0.88,
 }
 
-# ── 연령대 → 추가 피치(semitone) 매핑 (provider 공통, 기본값: 성인) ──
-_AGE_PITCH: dict[str, float] = {
-    "아동": 3.0,
-    "청소년": 1.5,
-    "청년": 0.5,
-    "성인": 0.0,
-    "중년": -1.0,
-    "고령": -2.5,
-    "불명": 0.0,
-}
-_DEFAULT_AGE_GROUP = "성인"
-
 # ── 성별 → 보이스 매핑 (provider별, 기본값: female) ─────────────
 # Kokoro 한국어 보이스 (로컬 ONNX)
 _KOKORO_VOICE: dict[str, str] = {"male": "km_jun", "female": "kf_bella"}
@@ -296,14 +284,13 @@ class TTSService:
     @staticmethod
     def _resolve_params(
         text: str, tone: str, pitch: float, speed: float,
-        language: str, gender: str, age_group: str,
+        language: str, gender: str,
     ) -> tuple[str, str, float, str | None, str]:
         """(provider, gender, pitch, voice, cache_key)를 계산."""
         from app.core.config import get_settings
         settings = get_settings()
         provider = getattr(settings, f"tts_provider_{language}", None) or settings.tts_provider
         gender = gender if gender in ("male", "female") else "female"
-        pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
         voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
         key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
         return provider, gender, pitch, voice, key
@@ -316,10 +303,9 @@ class TTSService:
         speed: float = 1.0,
         language: str = "ko",
         gender: str = "female",
-        age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bool:
         """동일 파라미터 요청이 캐시에 존재하는지 여부."""
-        _, _, _, _, key = TTSService._resolve_params(text, tone, pitch, speed, language, gender, age_group)
+        _, _, _, _, key = TTSService._resolve_params(text, tone, pitch, speed, language, gender)
         return key in _cache
 
     async def synthesize(
@@ -330,11 +316,10 @@ class TTSService:
         speed: float = 1.0,
         language: str = "ko",
         gender: str = "female",
-        age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
         """WAV 바이트를 반환. 캐시 히트 시 즉시 반환."""
         provider, gender, pitch, voice, key = self._resolve_params(
-            text, tone, pitch, speed, language, gender, age_group,
+            text, tone, pitch, speed, language, gender,
         )
         if key in _cache:
             return _cache[key]

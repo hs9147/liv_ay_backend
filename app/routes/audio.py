@@ -25,7 +25,6 @@ class TTSRequest(BaseModel):
     speed: float = Field(default=1.0, ge=0.85, le=1.15)
     language: str = Field(default="ko")
     gender: str = Field(default="female")
-    age_group: str = Field(default="성인")
 
 
 @router.post("/tts")
@@ -44,7 +43,7 @@ async def synthesize_tts(
     cached = tts.is_cached(
         text=body.text, tone=body.tone, pitch=body.pitch,
         speed=body.speed, language=body.language,
-        gender=body.gender, age_group=body.age_group,
+        gender=body.gender,
     )
 
     coin_spent = 0
