@@ -9,6 +9,7 @@ Kokoro 모델 파일은 첫 호출 시 HuggingFace Hub에서 자동 다운로드
   - hexgrad/Kokoro-82M / voices-v1.0.bin   (~100 MB)
 """
 import asyncio
+import hashlib
 import io
 import logging
 import threading
@@ -95,6 +96,10 @@ _kokoro_lock = threading.Lock()
 _chirp3_client = None
 _chirp3_lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts")
+
+# ── 인메모리 캐시 (프론트 수신 실패 시 재시도 대비) ──────────────
+_cache: dict[str, bytes] = {}
+_CACHE_MAX = 256
 
 
 def _get_kokoro_model():
@@ -282,20 +287,40 @@ _PROVIDERS = {
 }
 
 
+def _cache_key(provider: str, text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> str:
+    raw = f"{provider}|{text}|{tone}|{pitch:.2f}|{speed:.2f}|{lang}|{gender}|{voice or ''}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 class TTSService:
     @staticmethod
     def _resolve_params(
         text: str, tone: str, pitch: float, speed: float,
         language: str, gender: str, age_group: str,
-    ) -> tuple[str, str, float, str | None]:
-        """(provider, gender, pitch, voice)를 계산."""
+    ) -> tuple[str, str, float, str | None, str]:
+        """(provider, gender, pitch, voice, cache_key)를 계산."""
         from app.core.config import get_settings
         settings = get_settings()
         provider = getattr(settings, f"tts_provider_{language}", None) or settings.tts_provider
         gender = gender if gender in ("male", "female") else "female"
         pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
         voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
-        return provider, gender, pitch, voice
+        key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
+        return provider, gender, pitch, voice, key
+
+    @staticmethod
+    def is_cached(
+        text: str,
+        tone: str = "차분",
+        pitch: float = 0.0,
+        speed: float = 1.0,
+        language: str = "ko",
+        gender: str = "female",
+        age_group: str = _DEFAULT_AGE_GROUP,
+    ) -> bool:
+        """동일 파라미터 요청이 캐시에 존재하는지 여부."""
+        _, _, _, _, key = TTSService._resolve_params(text, tone, pitch, speed, language, gender, age_group)
+        return key in _cache
 
     async def synthesize(
         self,
@@ -307,13 +332,21 @@ class TTSService:
         gender: str = "female",
         age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
-        """WAV 바이트를 반환."""
-        provider, gender, pitch, voice = self._resolve_params(
+        """WAV 바이트를 반환. 캐시 히트 시 즉시 반환."""
+        provider, gender, pitch, voice, key = self._resolve_params(
             text, tone, pitch, speed, language, gender, age_group,
         )
+        if key in _cache:
+            return _cache[key]
+
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
+        wav = await loop.run_in_executor(
             _executor,
             partial(sync_fn, text, tone, pitch, speed, language, gender, voice),
         )
+
+        if len(_cache) >= _CACHE_MAX:
+            del _cache[next(iter(_cache))]
+        _cache[key] = wav
+        return wav
