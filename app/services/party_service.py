@@ -1062,7 +1062,11 @@ class PartyService:
         })
 
         if room.game_mode == "async":
-            # ── 비동기: 개별 즉시 큐 적재 후 처리 ───────────────
+            # ── 실시간: 씬 처리 중이면 대기, 아니면 즉시 처리 ───────
+            refreshed = self._get_room(instance_id)
+            rp = refreshed.parties[party_id]
+            if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
+                return {"queued": True, "message": "이전 행동 처리 중..."}
             return await self._process_async_turn(uid, instance_id, party_id, room, choice_text)
 
         # ── 동기: 파티 전원 제출 대기 ────────────────────────────
@@ -1112,7 +1116,7 @@ class PartyService:
         self, uid: str, instance_id: str, party_id: str,
         room: "MultiInstance", choice_text: str | None,
     ) -> dict:
-        """비동기 모드: 개별 멤버 큐 적재 → 즉시 처리"""
+        """실시간 모드: 큐 순서대로 처리, 미응답 경과 시간만큼 변화 반영"""
         pub_data, priv_data = self._load_content(room.content_id)
         layer2_state = _load_layer2(room)
 
@@ -1122,7 +1126,16 @@ class PartyService:
         # 코인 차감
         _charge_coin(self.db, uid, choice_text, room.content_id)
 
-        # 타이머 정지
+        # 경과 시간 기반 변화 힌트
+        elapsed_secs = party.timer_state.elapsed_seconds()
+        members_actions = [{"uid": uid, "character_id": member.character_id, "choice_text": choice_text}]
+        content_timeout_change = priv_data.get("timeout_change", "none")
+        if elapsed_secs > 60 and content_timeout_change != "none":
+            elapsed_min = int(elapsed_secs // 60)
+            hint = f"[{elapsed_min}분 경과: {content_timeout_change} 수준의 세계 변화 적용]"
+            members_actions.append({"uid": "", "character_id": None, "choice_text": hint})
+
+        # 씬 처리 시작
         now = _now()
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": {"status": SceneStatus.PROCESSING.value},
@@ -1139,7 +1152,7 @@ class PartyService:
                 pub_data=pub_data,
                 priv_data=priv_data,
                 layer2_state=layer2_state,
-                members_actions=[{"uid": uid, "character_id": member.character_id, "choice_text": choice_text}],
+                members_actions=members_actions,
                 room=room,
             )
         except Exception:
@@ -1157,10 +1170,24 @@ class PartyService:
                 player_character_ids=[member.character_id] if member.character_id else None,
             )
 
-        return self._commit_party_turn(
+        commit_result = self._commit_party_turn(
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
             display_scene=result.get("display_scene"),
         )
+
+        # 큐에 대기 중인 다음 행동 처리
+        refreshed = self._get_room(instance_id)
+        rp = refreshed.parties.get(party_id)
+        if rp:
+            queued = [m for m in rp.members.values() if m.action_submitted]
+            if queued:
+                next_m = queued[0]
+                next_action = next_m.submitted_action or {}
+                next_req = ActionSubmitRequest(**next_action)
+                next_text = _resolve_choice_text(next_req, rp.current_scene)
+                await self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
+
+        return commit_result
 
     async def _process_solo_turn(
         self, uid: str, instance_id: str, party_id: str,
