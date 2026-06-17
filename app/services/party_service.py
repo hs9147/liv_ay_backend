@@ -1089,11 +1089,14 @@ class PartyService:
             for m in refreshed_party.members.values()
             if m.status == MemberStatus.ACTIVE
         ]
-        # 미응답 턴 누적 시 변화 힌트 추가
+        # 미응답 턴 누적 시 변화 힌트 추가 (콘텐츠 설정 기준)
         missed = refreshed_party.consecutive_no_response
-        if missed > 0 and room.timeout_change != "none":
-            hint = f"[{missed}턴 경과: {room.timeout_change} 수준의 세계 변화 적용]"
-            members_actions.append({"uid": "", "character_id": None, "choice_text": hint})
+        if missed > 0:
+            _, priv = self._load_content(room.content_id)
+            content_timeout_change = priv.get("timeout_change", "none")
+            if content_timeout_change != "none":
+                hint = f"[{missed}턴 경과: {content_timeout_change} 수준의 세계 변화 적용]"
+                members_actions.append({"uid": "", "character_id": None, "choice_text": hint})
 
         _enqueue(self._room_ref(instance_id), {
             "actor_id": party_id,
