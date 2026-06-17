@@ -155,16 +155,34 @@ class TempCharService:
             if choice.get("text"):
                 choice["text"] = _sub(choice["text"])
 
-        char_states = (scene_data.get("state_changes") or {}).get("char_states", {})
-        for old_id, new_id in id_map.items():
-            if old_id in char_states:
-                char_states[new_id] = char_states.pop(old_id)
-        for state in char_states.values():
-            rel_delta = state.get("relationship_delta")
-            if rel_delta:
-                for old_id, new_id in id_map.items():
-                    if old_id in rel_delta:
-                        rel_delta[new_id] = rel_delta.pop(old_id)
+        char_states = (scene_data.get("state_changes") or {}).get("char_states")
+        if isinstance(char_states, list):
+            for entry in char_states:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("character_id") in id_map:
+                    entry["character_id"] = id_map[entry["character_id"]]
+                rel_delta = entry.get("relationship_delta")
+                if isinstance(rel_delta, list):
+                    for rd in rel_delta:
+                        if isinstance(rd, dict) and rd.get("character_id") in id_map:
+                            rd["character_id"] = id_map[rd["character_id"]]
+                elif isinstance(rel_delta, dict):
+                    for old_id, new_id in id_map.items():
+                        if old_id in rel_delta:
+                            rel_delta[new_id] = rel_delta.pop(old_id)
+        elif isinstance(char_states, dict):
+            for old_id, new_id in id_map.items():
+                if old_id in char_states:
+                    char_states[new_id] = char_states.pop(old_id)
+            for state in char_states.values():
+                if not isinstance(state, dict):
+                    continue
+                rel_delta = state.get("relationship_delta")
+                if rel_delta and isinstance(rel_delta, dict):
+                    for old_id, new_id in id_map.items():
+                        if old_id in rel_delta:
+                            rel_delta[new_id] = rel_delta.pop(old_id)
 
     # ── 매칭 로직 ─────────────────────────────────────────
     def _match(
