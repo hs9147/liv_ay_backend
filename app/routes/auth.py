@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from app.services.content_service import check_and_upgrade_creator_grade
 from pydantic import BaseModel
@@ -8,6 +10,9 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.services.user_service import UserService, NicknameTakenError, AgeRestrictionError
 from app.services.credit_engine import CreditEngine
+from app.services.email_verify_service import (
+    EmailVerifyService, RateLimitError, CodeInvalidError, CodeExpiredError, AttemptsExceededError,
+)
 from app.models.transaction import TransactionType, CurrencyType
 
 
@@ -52,8 +57,20 @@ class AdultVerifyCallbackRequest(BaseModel):
     status: str  # "verified" | "failed"
 
 
+class EmailVerifySendRequest(BaseModel):
+    email: str
+
+
+class EmailVerifyConfirmRequest(BaseModel):
+    email: str
+    code: str
+
+
 def get_user_service() -> UserService:
     return UserService(get_db())
+
+def get_email_verify_service() -> EmailVerifyService:
+    return EmailVerifyService(get_db())
 
 def get_credit_engine() -> CreditEngine:
     return CreditEngine(get_db())
@@ -387,3 +404,50 @@ async def get_usage(
     from app.services.monitor_service import MonitorService
     svc = MonitorService(get_db())
     return svc.get_user_usage(current_user.uid)
+
+
+# ── 이메일 인증 (비로그인) ───────────────────────────────
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _extract_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else None
+
+
+@router.post("/email-verify/send")
+async def email_verify_send(
+    body: EmailVerifySendRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    email = body.email.lower().strip()
+    if not _EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="유효하지 않은 이메일 형식입니다.")
+
+    svc = get_email_verify_service()
+    try:
+        code = svc.send_code(email, client_ip=_extract_ip(request))
+    except RateLimitError:
+        raise HTTPException(status_code=429, detail="요청이 너무 많습니다. 잠시 후 다시 시도하세요.")
+
+    background_tasks.add_task(svc.send_email, email, code)
+    return {"message": "인증 코드가 발송되었습니다.", "expires_in": 300}
+
+
+@router.post("/email-verify/confirm")
+async def email_verify_confirm(body: EmailVerifyConfirmRequest):
+    email = body.email.lower().strip()
+    svc = get_email_verify_service()
+    try:
+        svc.verify_code(email, body.code.strip())
+    except CodeExpiredError:
+        raise HTTPException(status_code=410, detail="인증 코드가 만료되었습니다. 재발송해 주세요.")
+    except AttemptsExceededError:
+        raise HTTPException(status_code=422, detail="시도 횟수를 초과했습니다. 코드를 재발송해 주세요.")
+    except CodeInvalidError:
+        raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다.")
+    return {"verified": True}

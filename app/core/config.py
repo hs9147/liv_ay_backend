@@ -155,6 +155,13 @@ class Settings(BaseSettings):
         env="ALLOWED_ORIGINS",
     )
 
+    # Email (SMTP)
+    smtp_host: str | None = Field(default=None, env="SMTP_HOST")
+    smtp_port: int = Field(default=587, env="SMTP_PORT")
+    smtp_user: str | None = Field(default=None, env="SMTP_USER")
+    smtp_password: str | None = Field(default=None, env="SMTP_PASSWORD")
+    smtp_from: str = Field(default="noreply@liv-ay.com", env="SMTP_FROM")
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

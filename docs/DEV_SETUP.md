@@ -111,6 +111,13 @@ REPLICATE_API_TOKEN=r8_your_token_here
 # 개발 환경 설정
 APP_ENV=development
 DEBUG=true
+
+# 이메일 인증 (선택 — 미설정 시 이메일 미발송, Firestore에 코드만 저장)
+# SMTP_HOST=smtp.gmail.com
+# SMTP_PORT=587
+# SMTP_USER=noreply@liv-ay.com
+# SMTP_PASSWORD=your-app-password
+# SMTP_FROM=noreply@liv-ay.com
 ```
 
 > **Firebase / ADC**: `app/core/firebase.py`는 환경에 관계없이 항상 ADC(Application Default
@@ -186,7 +193,27 @@ curl -X POST \
 
 > Web API Key: Firebase 콘솔 → 프로젝트 설정 → 일반 → 웹 API 키
 
-### 5-2. 회원가입 테스트
+### 5-2. 이메일 인증 테스트 (비로그인)
+
+```bash
+# 인증 코드 발송
+curl -X POST http://localhost:8000/api/v1/auth/email-verify/send \
+  -H "Content-Type: application/json" \
+  -d '{"email": "test@example.com"}'
+# → {"message": "인증 코드가 발송되었습니다.", "expires_in": 300}
+
+# 인증 코드 검증
+curl -X POST http://localhost:8000/api/v1/auth/email-verify/confirm \
+  -H "Content-Type: application/json" \
+  -d '{"email": "test@example.com", "code": "123456"}'
+# → {"verified": true}
+```
+
+> **SMTP 미설정 시**: 코드는 Firestore에 정상 저장되지만 이메일은 발송되지 않습니다.
+> 개발 환경에서는 Firestore `email_verifications` 컬렉션에서 직접 해시 값을 확인하거나,
+> 서버 로그에 출력된 코드를 사용하세요.
+
+### 5-3. 회원가입 테스트
 
 ```bash
 TOKEN="eyJ..."  # 위에서 발급한 idToken
@@ -198,7 +225,7 @@ curl -X POST http://localhost:8000/api/v1/auth/register \
   -d '{"nickname": "테스터", "device_id": "test-device-001"}'
 ```
 
-### 5-3. 전체 게임 플레이 흐름 테스트
+### 5-4. 전체 게임 플레이 흐름 테스트
 
 ```bash
 # 1. 콘텐츠 생성
@@ -262,7 +289,7 @@ curl -X POST http://localhost:8000/api/v1/game/next \
   }'
 ```
 
-### 5-4. 이미지 생성 테스트
+### 5-5. 이미지 생성 테스트
 
 ```bash
 # 보석이 필요합니다 — 먼저 보석 지급 (개발용 직접 Firestore 수정)
@@ -329,5 +356,6 @@ gcloud firestore indexes composite list
 | Replicate (이미지) | `REPLICATE_API_TOKEN` 미설정 | 오류 반환 (보석 환불 처리, Placeholder 없음) |
 | App Store 영수증 | `APP_ENV=development` | 항상 통과 |
 | Google Play 영수증 | `APP_ENV=development` | 항상 통과 |
+| 이메일 인증 | `SMTP_HOST` 미설정 | 코드 생성/저장은 정상, 이메일 미발송 |
 
 > Vertex AI 실제 호출 테스트: `gcloud auth application-default login` 필요 (`vertexai`는 기본 설치됨)

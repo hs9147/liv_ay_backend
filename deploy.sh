@@ -78,6 +78,9 @@ create_secret_if_not_exists "liv-ay-project-id"        "$PROJECT_ID"
 create_secret_if_not_exists "liv-ay-gcs-bucket"        "liv-ay-assets-${PROJECT_ID}"
 create_secret_if_not_exists "replicate-api-token"      "REPLACE_ME"
 create_secret_if_not_exists "fal-api-key"              "REPLACE_ME"
+create_secret_if_not_exists "smtp-host"                "REPLACE_ME"
+create_secret_if_not_exists "smtp-user"                "REPLACE_ME"
+create_secret_if_not_exists "smtp-password"            "REPLACE_ME"
 
 echo "  ⚠️  Secret Manager에서 REPLACE_ME 값을 실제 API 키로 교체하세요"
 
@@ -120,7 +123,7 @@ gcloud run deploy $SERVICE_NAME \
   --timeout=60s \
   --concurrency=80 \
   --set-env-vars="APP_ENV=production,GCP_REGION=$REGION" \
-  --set-secrets="GCP_PROJECT_ID=liv-ay-project-id:latest,GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,REPLICATE_API_TOKEN=replicate-api-token:latest,FAL_API_KEY=fal-api-key:latest" \
+  --set-secrets="GCP_PROJECT_ID=liv-ay-project-id:latest,GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,REPLICATE_API_TOKEN=replicate-api-token:latest,FAL_API_KEY=fal-api-key:latest,SMTP_HOST=smtp-host:latest,SMTP_USER=smtp-user:latest,SMTP_PASSWORD=smtp-password:latest" \
   --service-account=$SA_EMAIL \
   --quiet
 
@@ -135,8 +138,11 @@ echo "Health:      $SERVICE_URL/health"
 echo "==============================="
 echo ""
 echo "다음 단계:"
-echo "1. Secret Manager에서 API 키 설정"
+echo "1. Secret Manager에서 API 키 및 SMTP 설정"
 echo "   gcloud secrets versions add replicate-api-token --data-file=- <<< 'YOUR_TOKEN'"
+echo "   gcloud secrets versions add smtp-host --data-file=- <<< 'smtp.gmail.com'"
+echo "   gcloud secrets versions add smtp-user --data-file=- <<< 'noreply@liv-ay.com'"
+echo "   gcloud secrets versions add smtp-password --data-file=- <<< 'YOUR_APP_PASSWORD'"
 echo "2. Firestore Rules 배포"
 echo "   firebase deploy --only firestore:rules"
 echo "3. Firestore Indexes 배포"

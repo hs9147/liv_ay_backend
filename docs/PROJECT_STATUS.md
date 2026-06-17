@@ -79,6 +79,8 @@ Firestore                          Vertex AI (Gemini)
 | GET | `/auth/creator-status` | 크리에이터 등급 현황 및 승급 진행도 |
 | POST | `/auth/claim-monthly-gem` | PRO 구독 월정액 60보석 수령 |
 | GET | `/auth/usage` | 오늘 AI 사용량 조회 (등급별 한도) |
+| POST | `/auth/email-verify/send` | 이메일 인증 코드 발송 (비로그인) |
+| POST | `/auth/email-verify/confirm` | 이메일 인증 코드 검증 (비로그인) |
 
 ### 3.2 콘텐츠 (`/content`)
 
@@ -282,6 +284,21 @@ uid (doc)
 - `signup_logs`: 가입 신뢰 점수 로그
 - `rag_chunks`: Supabase (pgvector) — Firestore 아님
 
+### email_verifications
+```
+{sha256(email)[:20]} (doc)
+├── code_hash: str (SHA-256)
+├── attempts: int (검증 시도 횟수, 최대 5)
+├── created_at: datetime (TTL 5분)
+└── send_times: [float] (발송 타임스탬프, rate limit용)
+```
+
+### email_verify_ip_limits
+```
+{sha256(ip)[:20]} (doc)
+└── send_times: [float] (IP별 발송 타임스탬프, 시간당 30회)
+```
+
 ---
 
 ## 5. 크레딧 시스템
@@ -466,6 +483,11 @@ unpublish (status=registered, 비공개 등록) → 수정 가능
 | `IMAGE_PROVIDER` | — | replicate / fal / local |
 | `REPLICATE_API_TOKEN` | — | 이미지 생성 |
 | `FAL_API_KEY` | — | 이미지 생성 |
+| `SMTP_HOST` | — | 이메일 인증 SMTP 서버 |
+| `SMTP_PORT` | — | SMTP 포트 (기본 587) |
+| `SMTP_USER` | — | SMTP 인증 사용자 |
+| `SMTP_PASSWORD` | — | SMTP 인증 비밀번호 |
+| `SMTP_FROM` | — | 발신 이메일 주소 (기본 noreply@liv-ay.com) |
 | `UPSTASH_REDIS_URL` | — | Scene Cache (미구현) |
 
 ---
