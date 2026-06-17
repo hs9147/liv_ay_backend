@@ -8,6 +8,7 @@
 - Scene Cache: Firestore 기반 재시도 캐시 (세션스코프, Redis-ready)
 - Memory Summary: 규칙 기반 요약 (전체 로그 전달 금지)
 """
+import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import random
@@ -1580,6 +1581,7 @@ class GameService:
             content_character_ids=content_char_ids,
             session_temp_cache=temp_cache,
         )
+        asyncio.create_task(self.temp_char.auto_generate_missing(scene_data, temp_cache))
 
         # AI가 판단한 temp→real 병합 처리
         char_links = scene_data.pop("char_links", None) or []

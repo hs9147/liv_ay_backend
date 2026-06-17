@@ -60,7 +60,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [단역 캐릭터 규칙]
 - 원본 캐릭터 목록에 없는 인물: character_id를 "temp_" 접두사로 시작
-- temp_role에 gender, role_hint, suffix 추가. role_hint는 게임 언어로 작성 (ko: 행인, en: passerby 등)
+- temp_role에 gender, role_hint, suffix, age_group 추가. role_hint는 게임 언어로 작성 (ko: 행인, en: passerby 등). age_group은 아동|청소년|청년|성인|중년|고령 중 하나
 - 임시 캐릭터가 스토리 전개상 등장인물 목록의 실제 인물로 판명되면 char_links에 {"temp_char_id": "temp_xxx", "real_char_id": "<캐릭터 카드의 정확한 ID>"} 형태로 반환
 
 [캐릭터 일관성 규칙]
@@ -76,7 +76,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     {
       "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
       "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center"},  # index·position_index는 서버가 배열 순서로 자동 부여하므로 반환 불필요
-      "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A"},  # temp_role은 임시 캐릭터에만 포함, role_hint는 ROLE_SEED_DATA의 role_keywords 중 하나
+      "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A", "age_group": "중년"},  # temp_role은 임시 캐릭터에만 포함
     }
   ],
   "dialogue": [

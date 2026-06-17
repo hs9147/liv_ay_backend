@@ -57,6 +57,7 @@ class TempCharacter(BaseModel):
     role_id: str                           # ROLE_SEED_DATA의 role_id
     role_keywords: list[str]               # 배역 유의어 (AI 응답 매칭용)
     type: TempCharType = TempCharType.A    # 단역 등급
+    age_group: Optional[str] = None        # 아동|청소년|청년|성인|중년|고령
     image_url: str                         # Cloud Storage CDN URL
     description: Optional[str] = None     # 어드민 메모
     is_active: bool = True

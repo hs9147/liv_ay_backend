@@ -7,6 +7,7 @@
 - 투표(방출·합류) 처리
 - Sync/Async 행동 제출
 """
+import asyncio
 import uuid
 import random
 import re
@@ -932,11 +933,13 @@ class PartyService:
         scene_data["status"] = SceneStatus.READY.value
 
         content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
+        temp_cache = layer2_state.get("temp_char_cache", {})
         scene_data = temp_char_svc.resolve_scene_characters(
             scene_data=scene_data,
             content_character_ids=content_char_ids,
-            session_temp_cache=layer2_state.get("temp_char_cache", {}),
+            session_temp_cache=temp_cache,
         )
+        asyncio.create_task(temp_char_svc.auto_generate_missing(scene_data, temp_cache))
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("referenced_scene_id", None)
@@ -1144,11 +1147,13 @@ class PartyService:
         scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
+        ind_temp_cache = layer2_state.get("temp_char_cache", {})
         scene_data = temp_char_svc.resolve_scene_characters(
             scene_data=scene_data,
             content_character_ids=[c.get("character_id", "") for c in priv_data.get("characters", [])],
-            session_temp_cache=layer2_state.get("temp_char_cache", {}),
+            session_temp_cache=ind_temp_cache,
         )
+        asyncio.create_task(temp_char_svc.auto_generate_missing(scene_data, ind_temp_cache))
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
