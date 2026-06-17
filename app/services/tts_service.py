@@ -97,7 +97,7 @@ _chirp3_client = None
 _chirp3_lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts")
 
-# ── 인메모리 LRU 캐시 ─────────────────────────────────────────
+# ── 인메모리 캐시 (프론트 수신 실패 시 재시도 대비) ──────────────
 _cache: dict[str, bytes] = {}
 _CACHE_MAX = 256
 
@@ -332,7 +332,7 @@ class TTSService:
         gender: str = "female",
         age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
-        """WAV 바이트를 반환. 동일 파라미터 요청은 캐시에서 즉시 반환."""
+        """WAV 바이트를 반환. 캐시 히트 시 즉시 반환."""
         provider, gender, pitch, voice, key = self._resolve_params(
             text, tone, pitch, speed, language, gender, age_group,
         )

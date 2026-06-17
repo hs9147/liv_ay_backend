@@ -34,6 +34,8 @@ from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
 from app.services.rag_service import RagService
 from app.services.session_manager import SessionManager
+from app.services.settlement_service import SettlementService
+from app.models.settlement import GEM_TO_COIN_RATE
 from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
 
@@ -50,9 +52,9 @@ def _get_save_slot_limit(user_data: dict) -> int:
         return 10
     return MAX_SLOTS
 
-TEXT_COIN_COST = 2
+TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
-HINT_COIN_COST = 1
+HINT_COIN_COST = 2
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
@@ -138,6 +140,7 @@ class GameService:
         self.temp_char = TempCharService(db)
         self.rag_service = RagService(db)
         self.session_manager = SessionManager(db)
+        self.settlement = SettlementService(db)
 
     def _session_ref(self, session_id: str):
         return self.db.collection("gameSessions").document(session_id)
@@ -297,7 +300,7 @@ class GameService:
         }
         self._session_ref(session_id).set(session_doc)
 
-        first_scene, _, raw_dialogue, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _, _ = await self._generate_scene(
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -419,7 +422,7 @@ class GameService:
         })
 
         layer2_state = session_data.get("layer2_state", {})
-        first_scene, _, raw_dialogue, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _, _ = await self._generate_scene(
             session_id=req.session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -597,7 +600,7 @@ class GameService:
 
         try:
             temp_cache = layer2.get("temp_char_cache", {})
-            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position = await self._generate_scene(
+            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
@@ -687,8 +690,19 @@ class GameService:
             })
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
-            self.monitor.record_usage(uid, req_type)
-            self.monitor.log_request(uid, req_type, success=True, content_id=content_id)
+            self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
+            self.monitor.log_request(uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw)
+
+            if coin_spent > 0:
+                try:
+                    self.settlement.distribute_revenue(
+                        content_id=content_id,
+                        consumer_uid=uid,
+                        gems_consumed=coin_spent / GEM_TO_COIN_RATE,
+                    )
+                except Exception:
+                    pass
+
             coin_balance = coin_tx["balance_after"]
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
@@ -786,7 +800,7 @@ class GameService:
                 active_events=active_events,
                 game_language=session_data.get("game_language") or "ko",
             )
-            hint_data = await self.ai_service.generate_hint(system_prompt, user_msg)
+            hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
@@ -1093,7 +1107,7 @@ class GameService:
         )
 
         try:
-            raw = await self.ai_service.generate_summary(prompt)
+            raw, _ = await self.ai_service.generate_summary(prompt)
 
             # 정규표현식으로 JSON 블록 추출
             match = re.search(r'\{.*?\}', raw, re.DOTALL)
@@ -1143,7 +1157,7 @@ class GameService:
         )
 
         try:
-            raw = await self.ai_service.generate_summary(prompt)
+            raw, _ = await self.ai_service.generate_summary(prompt)
             match = re.search(r'\{.*?\}', raw, re.DOTALL)
             if match:
                 parsed_data = json.loads(match.group())
@@ -1195,7 +1209,7 @@ class GameService:
             f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
         )
         try:
-            raw = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
+            raw, _ = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
             data = _parse_json(raw)
             if not data:
                 return
@@ -1438,8 +1452,8 @@ class GameService:
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
-    ) -> tuple[dict, str, str, Optional[str], Optional[float]]:
-        """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position). raw_*는 character_id 기준 원문(choices_history 저장용)."""
+    ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
+        """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw)."""
         turn_count = layer2_state.get("turn_count", 0)
 
         memory_summary: Optional[str] = None
@@ -1526,7 +1540,7 @@ class GameService:
             prev_characters_on_scene=prev_characters_on_scene,
         )
 
-        scene_data = await self.ai_service.generate_scene(system_prompt, user_msg)
+        scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
@@ -1670,7 +1684,7 @@ class GameService:
         ) or None
 
         scene_data["state_changes"] = state_changes
-        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position
+        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:

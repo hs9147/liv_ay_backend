@@ -1,4 +1,5 @@
 import logging
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -6,13 +7,15 @@ from pydantic import BaseModel, Field
 
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.models.monitor import RequestType, TTS_KRW_PER_CHAR
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
+from app.services.monitor_service import MonitorService
 
 router = APIRouter(prefix="/audio", tags=["audio"])
 logger = logging.getLogger(__name__)
 
-TTS_COIN_COST = 5
+TTS_COIN_PER_10_CHARS = 2
 
 
 class TTSRequest(BaseModel):
@@ -31,30 +34,26 @@ async def synthesize_tts(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    캐릭터 대사 TTS 합성 (TTS_PROVIDER 설정에 따라 Kokoro / Chirp 3 / ElevenLabs 중 사용).
-    game/next 응답의 tts_configs 항목을 그대로 전달하면 됩니다.
-    동일 파라미터 캐시가 없으면 5코인이 차감됩니다.
-    반환: audio/wav 바이트 (Cache-Control: 24h)
+    캐릭터 대사 TTS 합성.
+    캐시 미스: ceil(글자수/10) × 2 코인 차감 + 합성.
+    캐시 히트: 코인 미차감, 즉시 반환 (프론트 수신 실패 재시도 대비).
     """
     from app.services.tts_service import TTSService
 
     tts = TTSService()
     cached = tts.is_cached(
-        text=body.text,
-        tone=body.tone,
-        pitch=body.pitch,
-        speed=body.speed,
-        language=body.language,
-        gender=body.gender,
-        age_group=body.age_group,
+        text=body.text, tone=body.tone, pitch=body.pitch,
+        speed=body.speed, language=body.language,
+        gender=body.gender, age_group=body.age_group,
     )
 
-    credit = CreditEngine(get_db())
     coin_spent = 0
     if not cached:
+        coin_cost = math.ceil(len(body.text) / 10) * TTS_COIN_PER_10_CHARS
+        credit = CreditEngine(get_db())
         try:
-            credit.apply_coin(uid=current_user.uid, amount=-TTS_COIN_COST, tx_type=TransactionType.TTS)
-            coin_spent = TTS_COIN_COST
+            credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
+            coin_spent = coin_cost
         except ValueError:
             raise HTTPException(status_code=400, detail="코인이 부족합니다.")
 
@@ -74,10 +73,15 @@ async def synthesize_tts(
         logger.error(f"TTS synthesis failed: {e}")
         raise HTTPException(status_code=503, detail="TTS 합성에 실패했습니다.")
 
+    if coin_spent:
+        tts_cost = len(body.text) * TTS_KRW_PER_CHAR
+        monitor = MonitorService(get_db())
+        monitor.log_request(current_user.uid, RequestType.TTS, success=True, actual_cost_krw=tts_cost)
+        monitor.record_usage(current_user.uid, RequestType.TTS, actual_cost_krw=tts_cost)
+
     return Response(
         content=wav,
         media_type="audio/wav",
-        headers={"Cache-Control": "public, max-age=86400"},
     )
 
 

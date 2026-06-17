@@ -184,38 +184,39 @@ class SceneResponseSchema(BaseModel):
 
 class VertexAIService:
 
-    async def generate_scene(self, system_prompt: str, user_message: str) -> dict:
-        """게임 장면 생성 — 반환: GameScene 구조의 dict"""
-        raw = await self._call_gemini(
+    async def generate_scene(self, system_prompt: str, user_message: str) -> tuple[dict, float]:
+        """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
+        raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=4096, response_schema=SceneResponseSchema,
         )
-        return self._parse_scene(raw)
+        return self._parse_scene(raw), cost
 
-    async def generate_hint(self, system_prompt: str, user_message: str) -> dict:
-        """선택지 힌트 생성 — 반환: {hint: str}"""
-        raw = await self._call_gemini(system_prompt, user_message)
-        return self._parse_hint(raw)
+    async def generate_hint(self, system_prompt: str, user_message: str) -> tuple[dict, float]:
+        """선택지 힌트 생성 — 반환: ({hint: str}, cost_krw)"""
+        raw, cost = await self._call_gemini(system_prompt, user_message)
+        return self._parse_hint(raw), cost
 
-    async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> str:
-        """단계 요약 등 자유형식 텍스트 생성 — 반환: 원문"""
-        raw = await self._call_gemini("", prompt, max_output_tokens=max_output_tokens)
-        return raw.strip()[:max_chars] if max_chars else raw.strip()
+    async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> tuple[str, float]:
+        """단계 요약 등 자유형식 텍스트 생성 — 반환: (원문, cost_krw)"""
+        raw, cost = await self._call_gemini("", prompt, max_output_tokens=max_output_tokens)
+        text = raw.strip()[:max_chars] if max_chars else raw.strip()
+        return text, cost
 
     # ── Vertex AI 호출 ────────────────────────────────────────────
 
     async def _call_gemini(
         self, system_prompt: str, user_message: str,
         max_output_tokens: int = 2048, response_schema=None,
-    ) -> str:
-        # 공유 클라이언트 인스턴스 확보 (genai 미설치 시 ImportError 전파)
+    ) -> tuple[str, float]:
+        from app.models.monitor import GEMINI_INPUT_KRW_PER_TOKEN, GEMINI_OUTPUT_KRW_PER_TOKEN
+
         client = _ensure_genai_init()
         if client is None:
             raise ImportError("google-genai client not available")
 
         settings = get_settings()
 
-        # 시스템 프롬프트와 하이퍼파라미터를 Config 객체로 통합
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=0.9,
@@ -224,13 +225,23 @@ class VertexAIService:
             response_schema=response_schema,
         )
 
-        # 네이티브 비동기(.aio) 호출로 쓰레드 오버헤드 없이 실행
         response = await client.aio.models.generate_content(
             model=settings.vertex_ai_model,
             contents=user_message,
             config=config,
         )
-        return response.text
+
+        cost_krw = 0.0
+        usage = getattr(response, "usage_metadata", None)
+        if usage:
+            input_tokens = getattr(usage, "prompt_token_count", 0) or 0
+            output_tokens = getattr(usage, "candidates_token_count", 0) or 0
+            cost_krw = (
+                input_tokens * GEMINI_INPUT_KRW_PER_TOKEN
+                + output_tokens * GEMINI_OUTPUT_KRW_PER_TOKEN
+            )
+
+        return response.text, cost_krw
 
     # ── 파싱 ───────────────────────────────────────────────────
 

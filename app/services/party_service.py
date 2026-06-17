@@ -927,7 +927,7 @@ class PartyService:
             player_character_ids=player_character_ids,
         )
 
-        scene_data = await ai_service.generate_scene(system_prompt, user_msg)
+        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
 
@@ -1141,7 +1141,7 @@ class PartyService:
             player_character_ids=[member.character_id] if member.character_id else None,
         )
 
-        scene_data = await ai_service.generate_scene(system_prompt, user_msg)
+        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(

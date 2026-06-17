@@ -14,16 +14,13 @@ from typing import Optional
 from google.cloud.firestore import Client
 
 from app.models.settlement import (
-    RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_COIN,
-    WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
+    RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_CASH,
+    CASHOUT_FEE_RATE, WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
 )
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 
 logger = logging.getLogger(__name__)
-
-# 코인 → 원화 환산율 (운영 시 조정)
-COIN_TO_KRW = 0.1   # 1코인 = 0.1원 (1000코인 = 100원)
 
 
 def _now() -> datetime:
@@ -40,59 +37,47 @@ class SettlementService:
         self,
         content_id: str,
         consumer_uid: str,
-        cash_consumed: int,
-        consumer_ip: Optional[str] = None,
-        consumer_device_id: Optional[str] = None,
+        gems_consumed: float,
     ) -> None:
         """
         크리에이터 수익 분배
-        - 소모한 보석의 구입가격(수수료 제외)의 일정 비율
-        - 보석 금액 평균가격으로 정산 (무료 보석은 0원, 유료 보석은 구매 시 가격으로 계산)
-        - 자기 콘텐츠 소비도 정산 포함
-        - 동일 IP / 기기 / 전화번호는 무관
+        수익 = 보석시세(cash_rate_krw) × 보석수량 × 분배비율
+        - 보석시세는 수수료·AI비용 차감 후 산출 (compute_daily_cash_rate)
         - 프로 크리에이터만 수익 적립
         """
-        if cash_consumed <= 0:
+        if gems_consumed <= 0:
             return
 
-        # 콘텐츠 작가 확인
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             return
 
         priv_data = priv_doc.to_dict()
         author_uid = priv_data.get("author_uid")
+        if not author_uid:
+            return
 
-        # if not author_uid or author_uid == consumer_uid:
-        #     # 자기 콘텐츠 소비 제외
-        #     return
-
-        # 작가가 프로 크리에이터인지 확인
         author_doc = self.db.collection("users").document(author_uid).get()
         if not author_doc.exists:
             return
-        author_data = author_doc.to_dict()
-
-        grade = author_data.get("creator_grade", {}).get("grade", "player")
-        if grade != "pro_creator":
-            # PRO 크리에이터만 수익 정산
+        if author_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
             return
 
-        # 수익률 계산 (콘텐츠 점수 순위 기반)
         revenue_rate = self._get_revenue_rate(content_id)
 
-        # 수익 캐시 계산: (소비 캐시 × 수익률) × (1 - 플랫폼 수수료)
-        gross = cash_consumed * (revenue_rate / 100)
-        net_cash = int(gross * (1 - PLATFORM_FEE_RATE))
-
-        if net_cash <= 0:
+        rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
+        cash_rate_krw = rate_doc.to_dict().get("cash_rate_krw", 0.0) if rate_doc.exists else 0.0
+        if cash_rate_krw <= 0:
             return
 
-        # 크리에이터 코인 지급
+        revenue_cash = int(cash_rate_krw * gems_consumed * (revenue_rate / 100))
+        if revenue_cash <= 0:
+            return
+
         try:
-            tx = self.credit.apply_coin(
+            self.credit.apply_cash(
                 uid=author_uid,
-                amount=net_cash,
+                amount=revenue_cash,
                 tx_type=TransactionType.CREATOR_REVENUE,
                 content_id=content_id,
                 consumer_uid=consumer_uid,
@@ -101,27 +86,24 @@ class SettlementService:
             logger.error(f"Revenue distribution failed: {e}")
             return
 
-        # 수익 기록
         self._log_revenue(
             content_id=content_id,
             author_uid=author_uid,
             consumer_uid=consumer_uid,
-            consumer_ip=consumer_ip,
-            consumer_device_id=consumer_device_id,
-            coin_consumed=cash_consumed,
-            coin_type="paid",
+            gems_consumed=gems_consumed,
+            cash_rate_krw=cash_rate_krw,
             revenue_rate=revenue_rate,
-            revenue_coin=net_cash,
+            revenue_cash=revenue_cash,
+            coin_type="paid",
             is_excluded=False,
         )
 
-        # contents_private 누적 통계 업데이트
         self.db.collection("contents_private").document(content_id).update({
-            "total_coin_consumed": priv_data.get("total_coin_consumed", 0) + cash_consumed,
-            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + net_cash,
+            "total_gems_consumed": priv_data.get("total_gems_consumed", 0) + gems_consumed,
+            "total_revenue_cash":  priv_data.get("total_revenue_cash", 0) + revenue_cash,
         })
 
-        logger.info(f"Revenue distributed: {net_cash} cash to {author_uid} from {content_id}")
+        logger.info(f"Revenue: {revenue_cash} cash to {author_uid} from {content_id}")
 
     # ── 정산 제외 검사 ─────────────────────────────────────
     def _check_exclusion(
@@ -179,12 +161,18 @@ class SettlementService:
     def _get_revenue_rate(self, content_id: str) -> int:
         """
         콘텐츠 점수 순위 기반 수익률 반환
-        점수 산출식: (별점 × log(고유유저)) + (플레이 × 0.05) + (24시간 플레이 × 0.1)
+        등급 해금 조건: TOP3(프로 100명↑), TOP20(20명↑), TOP100(3명↑)
         """
         try:
             pub_doc = self.db.collection("contents_public").document(content_id).get()
             if not pub_doc.exists:
                 return RevenueRate.BASE
+
+            # 프로 크리에이터 수 확인
+            pro_docs = self.db.collection("users").where(
+                "creator_grade.grade", "==", "pro_creator"
+            ).get()
+            pro_count = len(pro_docs)
 
             # 전체 순위 계산 (발행된 콘텐츠 중)
             all_docs = (
@@ -205,11 +193,11 @@ class SettlementService:
 
             if rank is None:
                 return RevenueRate.BASE
-            if rank <= 3:
+            if rank <= 3 and pro_count >= 100:
                 return RevenueRate.TOP3
-            if rank <= 20:
+            if rank <= 20 and pro_count >= 20:
                 return RevenueRate.TOP20
-            if rank <= 100:
+            if rank <= 100 and pro_count >= 3:
                 return RevenueRate.TOP100
             return RevenueRate.BASE
 
@@ -246,7 +234,7 @@ class SettlementService:
         if plan != "pro_creator":
             raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
-        # 수익 기록 집계
+        # 수익 기록 집계 (캐시 기반, 1캐시=1원)
         records = (
             self.db.collection("revenue")
             .document(uid)
@@ -256,47 +244,44 @@ class SettlementService:
 
         total = 0
         cashable = 0
-        excluded = 0
 
         cutoff = _now() - timedelta(days=14)
         for r in records:
             d = r.to_dict()
             if d.get("is_excluded"):
-                excluded += d.get("coin_consumed", 0)
-            else:
-                earned = d.get("revenue_coin", 0)
-                total += earned
-                if d.get("coin_type") == "paid":
-                    created_at = d.get("created_at")
-                    if created_at is not None:
-                        if hasattr(created_at, 'replace'):
-                            ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
-                        else:
-                            ts = created_at
-                        if ts <= cutoff:
-                            cashable += earned
+                continue
+            earned = d.get("revenue_cash", 0)
+            total += earned
+            if d.get("coin_type") == "paid":
+                created_at = d.get("created_at")
+                if created_at is not None:
+                    if hasattr(created_at, 'replace'):
+                        ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+                    else:
+                        ts = created_at
+                    if ts <= cutoff:
+                        cashable += earned
 
-        # 이미 현금화한 코인 제외
         cashout_docs = (
             self.db.collection("cashouts")
             .where("uid", "==", uid)
             .where("status", "in", ["confirmed", "paid"])
             .get()
         )
-        cashed_out = sum(d.to_dict().get("coin_amount", 0) for d in cashout_docs)
+        cashed_out = sum(d.to_dict().get("cash_amount", 0) for d in cashout_docs)
         cashable = max(0, cashable - cashed_out)
 
-        # 현재 콘텐츠 최고 순위
         best_rate, best_rank = self._get_best_rank(uid)
 
+        fee_pct = CASHOUT_FEE_RATE * 100
         return {
-            "total_revenue_coin": total,
-            "cashable_coin": cashable,
-            "pending_coin": total - cashable,
-            "excluded_coin": excluded,
+            "total_revenue_cash": total,
+            "cashable_cash": cashable,
+            "pending_cash": total - cashable,
             "revenue_rate": best_rate,
             "rank": best_rank,
             "next_rank_threshold": self._next_rank_threshold(best_rank),
+            "cashout_fee_info": f"환금 시 원천징수 {fee_pct:.1f}% 차감 (최소 {MIN_CASHOUT_CASH:,}캐시)",
         }
 
     def _get_best_rank(self, uid: str) -> tuple[int, Optional[int]]:
@@ -334,8 +319,8 @@ class SettlementService:
         """
         현금화 신청
         - 프로 크리에이터만 가능
-        - 원천징수 자동 계산 (국내 3.3%)
-        - 최소 환금액 10,000코인
+        - 캐시:원 = 1:1, 환금 수수료 3.3% (원천징수)
+        - 최소 환금액 10,000캐시
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
@@ -346,27 +331,36 @@ class SettlementService:
             raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
         summary = self.get_revenue_summary(uid)
-        if summary["cashable_coin"] < req.coin_amount:
-            raise ValueError(f"Insufficient cashable coins. Available: {summary['cashable_coin']}")
+        if summary["cashable_cash"] < req.cash_amount:
+            raise ValueError(f"환금 가능 캐시가 부족합니다. 잔여: {summary['cashable_cash']:,}캐시")
 
-        if req.coin_amount < MIN_CASHOUT_COIN:
-            raise ValueError(f"Minimum cashout: {MIN_CASHOUT_COIN} coins")
+        if req.cash_amount < MIN_CASHOUT_CASH:
+            raise ValueError(f"최소 환금액: {MIN_CASHOUT_CASH:,}캐시")
 
-        # 원화 환산 + 원천징수
-        krw = int(req.coin_amount * COIN_TO_KRW)
-        tax = int(krw * WithholdingRate.DOMESTIC)
+        # 캐시 = 원 (1:1), 원천징수 3.3%
+        krw = req.cash_amount
+        tax = int(krw * CASHOUT_FEE_RATE)
         net = krw - tax
+
+        # 캐시 차감
+        try:
+            self.credit.apply_cash(
+                uid=uid,
+                amount=-req.cash_amount,
+                tx_type=TransactionType.CREATOR_REVENUE,
+            )
+        except Exception as e:
+            raise ValueError(f"캐시 차감 실패: {e}")
 
         cashout_id = str(uuid.uuid4())
         now = _now()
 
-        # 계좌번호 마스킹 저장
         masked_account = req.account_number[:4] + "****" + req.account_number[-3:]
 
         self.db.collection("cashouts").document(cashout_id).set({
             "cashout_id": cashout_id,
             "uid": uid,
-            "coin_amount": req.coin_amount,
+            "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
@@ -378,17 +372,16 @@ class SettlementService:
             "paid_at": None,
         })
 
-        # 원천징수 로그 (보고서용)
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout requested: {cashout_id}, uid={uid}, coins={req.coin_amount}, net={net}원")
+        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount}캐시, net={net}원")
         return {
             "cashout_id": cashout_id,
-            "coin_amount": req.coin_amount,
+            "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "message": f"현금화 신청이 완료되었습니다. 실수령액: {net:,}원 (원천징수 {tax:,}원 포함)",
+            "message": f"환금 신청 완료. 신청액: {krw:,}원, 수수료(3.3%): {tax:,}원, 실수령액: {net:,}원",
         }
 
     # ── 거래 내역 조회 ────────────────────────────────────────

@@ -36,6 +36,7 @@ _COUNT_FIELD = {
     RequestType.CONTENT_EVAL: "content_eval_count",
     RequestType.CONTENT_EXTRACT: "content_extract_count",
     RequestType.CHAT:         "chat_count",
+    RequestType.TTS:          "tts_count",
 }
 
 
@@ -96,13 +97,13 @@ class MonitorService:
         _, limits = _get_user_tier_from_db(self.db, uid)
         self._check_user_limit_only(uid, today, request_type, limits)
 
-    def record_usage(self, uid: str, request_type: RequestType) -> None:
+    def record_usage(self, uid: str, request_type: RequestType, actual_cost_krw: float = 0.0) -> None:
         """AI 정상 완료 후 카운터 증가 + 예산 누적 (best-effort)."""
         try:
             today = _today()
             _, limits = _get_user_tier_from_db(self.db, uid)
             self._check_and_increment_user(uid, today, request_type, limits)
-            cost = COST_KRW.get(request_type, 0)
+            cost = actual_cost_krw if actual_cost_krw > 0 else COST_KRW.get(request_type, 0)
             if cost > 0:
                 self._add_server_cost(today, cost)
         except Exception as e:
@@ -115,11 +116,12 @@ class MonitorService:
         request_type: RequestType,
         success: bool,
         content_id: Optional[str] = None,
+        actual_cost_krw: float = 0.0,
     ) -> None:
         """AI 요청 완료 후 로그 기록 (best-effort)"""
         try:
             log_id = str(uuid.uuid4())
-            cost = COST_KRW.get(request_type, 0)
+            cost = actual_cost_krw if actual_cost_krw > 0 else COST_KRW.get(request_type, 0)
             self.db.collection("ai_logs").document(log_id).set({
                 "log_id": log_id,
                 "uid": uid,
@@ -236,6 +238,7 @@ class MonitorService:
                     "content_eval_count": 0,
                     "content_extract_count": 0,
                     "chat_count": 0,
+                    "tts_count": 0,
                     field: 1,
                 })
 
@@ -280,4 +283,5 @@ class MonitorService:
             "content_eval": {"used": data.get("content_eval_count", 0), "limit": limits[RequestType.CONTENT_EVAL]},
             "content_extract": {"used": data.get("content_extract_count", 0), "limit": limits[RequestType.CONTENT_EXTRACT]},
             "chat":         {"used": data.get("chat_count", 0),         "limit": limits[RequestType.CHAT]},
+            "tts":          {"used": data.get("tts_count", 0),          "limit": limits[RequestType.TTS]},
         }

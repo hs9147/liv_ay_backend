@@ -10,19 +10,27 @@ class RequestType(str, Enum):
     CONTENT_EVAL = "content_eval"  # 흥행 기대치 평가
     CONTENT_EXTRACT = "content_extract"  # 창작 구조 추출
     CHAT         = "chat"          # 1:1 캐릭터 채팅
+    TTS          = "tts"           # TTS 합성
 
 
-# ── 비용 추정 (운영 시 조정) ──────────────────────────────
-# Vertex AI Gemini 1.5 Pro: 입력 $0.00125/1K tokens, 출력 $0.005/1K tokens
-# 장면 생성 평균 토큰: 입력 2000 + 출력 500 ≈ $0.005/회 ≈ 7원
-# 이미지 생성 Replicate: $0.0023/run ≈ 3.3원
+# ── 비용 추정 (실비용 없을 때 fallback) ──────────────────────
 COST_KRW = {
     RequestType.GAME_NEXT:    7.0,
     RequestType.IMAGE_GEN:    3.3,
     RequestType.CONTENT_EVAL: 5.0,
     RequestType.CONTENT_EXTRACT: 5.0,
     RequestType.CHAT:         4.0,
+    RequestType.TTS:         15.0,
 }
+
+# ── Gemini 토큰 단가 (USD → KRW, 환율 1500원 기준) ─────────
+# Gemini 2.5 Flash: 입력 $0.15/1M, 출력 $0.60/1M (thinking $3.50/1M)
+GEMINI_INPUT_KRW_PER_TOKEN  = 0.15 / 1_000_000 * 1500   # ≈ 0.000225
+GEMINI_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1500   # ≈ 0.0009
+
+# ── TTS 단가 ────────────────────────────────────────────────
+# $0.1 / 1000자, 환율 1500원
+TTS_KRW_PER_CHAR = 0.1 / 1000 * 1500   # ≈ 0.15
 
 # ── 등급별 일일 한도 ──────────────────────────────────────
 # 등급 결정: subscription.plan + creator_grade.grade
@@ -37,6 +45,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.CHAT:            100,
+        RequestType.TTS:             100,
     },
     "creator": {
         RequestType.GAME_NEXT:       200,
@@ -44,6 +53,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     50,
         RequestType.CONTENT_EXTRACT:  50,
         RequestType.CHAT:            200,
+        RequestType.TTS:             200,
     },
     "pro_user": {
         RequestType.GAME_NEXT:      1000,
@@ -51,6 +61,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.CHAT:           1000,
+        RequestType.TTS:            1000,
     },
     "pro_creator": {
         RequestType.GAME_NEXT:      1000,
@@ -58,6 +69,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:    200,
         RequestType.CONTENT_EXTRACT: 200,
         RequestType.CHAT:           1000,
+        RequestType.TTS:            1000,
     },
 }
 
@@ -107,6 +119,7 @@ class DailyUsage(BaseModel):
     content_eval_count: int = 0
     content_extract_count: int = 0
     chat_count: int = 0
+    tts_count: int = 0
 
 
 class ServerBudget(BaseModel):
