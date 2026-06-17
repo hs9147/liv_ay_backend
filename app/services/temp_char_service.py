@@ -126,14 +126,25 @@ class TempCharService:
             "|".join(re.escape(old_id) for old_id in sorted(id_map, key=len, reverse=True))
         )
 
-        def _sub(text: str) -> str:
-            return pattern.sub(lambda m: id_map[m.group(0)], text) if text else text
+        def _sub(text):
+            return pattern.sub(lambda m: id_map[m.group(0)], text) if isinstance(text, str) and text else text
 
-        for field in ("situation", "dialogue", "outcome_description"):
+        for field in ("situation", "outcome_description"):
             if scene_data.get(field):
                 scene_data[field] = _sub(scene_data[field])
 
-        for choice in scene_data.get("choices", []):
+        # dialogue는 {character_id, speech, action} 엔트리 리스트 — 엔트리별로 치환
+        for entry in scene_data.get("dialogue") or []:
+            if entry.get("character_id") in id_map:
+                entry["character_id"] = id_map[entry["character_id"]]
+            if entry.get("speech"):
+                entry["speech"] = _sub(entry["speech"])
+            if entry.get("action"):
+                entry["action"] = _sub(entry["action"])
+
+        for choice in scene_data.get("choices") or []:
+            if choice.get("character_id") in id_map:
+                choice["character_id"] = id_map[choice["character_id"]]
             if choice.get("text"):
                 choice["text"] = _sub(choice["text"])
 
