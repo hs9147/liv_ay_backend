@@ -773,11 +773,19 @@ class PartyService:
             if m.uid != uid and m.character_id == character_id:
                 raise ValueError("Character already selected by another party member")
 
+        pub_data, priv_data = self._load_content(room.content_id)
+        character_name = character_id
+        for c in priv_data.get("characters", []):
+            if c.get("character_id") == character_id:
+                character_name = c.get("static", {}).get("name", character_id)
+                break
+
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.character_id": character_id,
+            f"parties.{party_id}.members.{uid}.character_name": character_name,
             "updated_at": _now(),
         })
-        return {"character_id": character_id}
+        return {"character_id": character_id, "character_name": character_name}
 
     # ── 게임 시작 ─────────────────────────────────────────────
 
@@ -843,8 +851,15 @@ class PartyService:
                     if i < len(pool):
                         assignment[member_uid] = pool[i].get("character_id", "")
                 for member_uid, char_id in assignment.items():
+                    char_name = char_id
+                    for c in characters:
+                        if c.get("character_id") == char_id:
+                            char_name = c.get("static", {}).get("name", char_id)
+                            break
                     party_updates[f"parties.{party_id}.members.{member_uid}.character_id"] = char_id
+                    party_updates[f"parties.{party_id}.members.{member_uid}.character_name"] = char_name
                     party.members[member_uid].character_id = char_id
+                    party.members[member_uid].character_name = char_name
 
         # 모든 파티 status=active, 인스턴스 status=active
         for party_id in room.parties:
@@ -1408,20 +1423,6 @@ class PartyService:
             "updated_at": now,
         })
 
-        if room.timeout_change != "none":
-            pub_data, priv_data = self._load_content(room.content_id)
-            layer2_state = _load_layer2(room)
-            timeout_hint = f"[타임아웃: {room.timeout_change} 수준의 세계 변화 발생]"
-            await self._generate_party_scene(
-                instance_id=instance_id,
-                party_id=party_id,
-                content_id=room.content_id,
-                pub_data=pub_data,
-                priv_data=priv_data,
-                layer2_state=layer2_state,
-                members_actions=[{"uid": "", "character_id": None, "choice_text": timeout_hint}],
-                room=room,
-            )
         return {"consecutive_no_response": consecutive, "paused": False}
 
     # ── 투표 ─────────────────────────────────────────────────
