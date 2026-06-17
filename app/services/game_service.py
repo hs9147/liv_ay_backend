@@ -34,6 +34,8 @@ from app.services.temp_char_service import TempCharService
 from app.services.monitor_service import MonitorService
 from app.services.rag_service import RagService
 from app.services.session_manager import SessionManager
+from app.services.settlement_service import SettlementService
+from app.models.settlement import GEM_TO_COIN_RATE
 from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
 
@@ -138,6 +140,7 @@ class GameService:
         self.temp_char = TempCharService(db)
         self.rag_service = RagService(db)
         self.session_manager = SessionManager(db)
+        self.settlement = SettlementService(db)
 
     def _session_ref(self, session_id: str):
         return self.db.collection("gameSessions").document(session_id)
@@ -689,6 +692,17 @@ class GameService:
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw)
+
+            if coin_spent > 0:
+                try:
+                    self.settlement.distribute_revenue(
+                        content_id=content_id,
+                        consumer_uid=uid,
+                        gems_consumed=coin_spent / GEM_TO_COIN_RATE,
+                    )
+                except Exception:
+                    pass
+
             coin_balance = coin_tx["balance_after"]
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))

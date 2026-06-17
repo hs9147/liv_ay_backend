@@ -40,59 +40,48 @@ class SettlementService:
         self,
         content_id: str,
         consumer_uid: str,
-        cash_consumed: int,
-        consumer_ip: Optional[str] = None,
-        consumer_device_id: Optional[str] = None,
+        gems_consumed: float,
     ) -> None:
         """
         크리에이터 수익 분배
-        - 소모한 보석의 구입가격(수수료 제외)의 일정 비율
-        - 보석 금액 평균가격으로 정산 (무료 보석은 0원, 유료 보석은 구매 시 가격으로 계산)
-        - 자기 콘텐츠 소비도 정산 포함
-        - 동일 IP / 기기 / 전화번호는 무관
+        수익 = 보석시세(cash_rate_krw) × 보석수량 × 분배비율
+        - 보석시세는 수수료·AI비용 차감 후 산출 (compute_daily_cash_rate)
         - 프로 크리에이터만 수익 적립
         """
-        if cash_consumed <= 0:
+        if gems_consumed <= 0:
             return
 
-        # 콘텐츠 작가 확인
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             return
 
         priv_data = priv_doc.to_dict()
         author_uid = priv_data.get("author_uid")
+        if not author_uid:
+            return
 
-        # if not author_uid or author_uid == consumer_uid:
-        #     # 자기 콘텐츠 소비 제외
-        #     return
-
-        # 작가가 프로 크리에이터인지 확인
         author_doc = self.db.collection("users").document(author_uid).get()
         if not author_doc.exists:
             return
-        author_data = author_doc.to_dict()
-
-        grade = author_data.get("creator_grade", {}).get("grade", "player")
-        if grade != "pro_creator":
-            # PRO 크리에이터만 수익 정산
+        if author_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
             return
 
-        # 수익률 계산 (콘텐츠 점수 순위 기반)
         revenue_rate = self._get_revenue_rate(content_id)
 
-        # 수익 캐시 계산: (소비 캐시 × 수익률) × (1 - 플랫폼 수수료)
-        gross = cash_consumed * (revenue_rate / 100)
-        net_cash = int(gross * (1 - PLATFORM_FEE_RATE))
-
-        if net_cash <= 0:
+        rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
+        cash_rate_krw = rate_doc.to_dict().get("cash_rate_krw", 0.0) if rate_doc.exists else 0.0
+        if cash_rate_krw <= 0:
             return
 
-        # 크리에이터 코인 지급
+        revenue_krw = cash_rate_krw * gems_consumed * (revenue_rate / 100)
+        revenue_coin = int(revenue_krw / COIN_TO_KRW)
+        if revenue_coin <= 0:
+            return
+
         try:
-            tx = self.credit.apply_coin(
+            self.credit.apply_coin(
                 uid=author_uid,
-                amount=net_cash,
+                amount=revenue_coin,
                 tx_type=TransactionType.CREATOR_REVENUE,
                 content_id=content_id,
                 consumer_uid=consumer_uid,
@@ -101,27 +90,25 @@ class SettlementService:
             logger.error(f"Revenue distribution failed: {e}")
             return
 
-        # 수익 기록
         self._log_revenue(
             content_id=content_id,
             author_uid=author_uid,
             consumer_uid=consumer_uid,
-            consumer_ip=consumer_ip,
-            consumer_device_id=consumer_device_id,
-            coin_consumed=cash_consumed,
-            coin_type="paid",
+            gems_consumed=gems_consumed,
+            cash_rate_krw=cash_rate_krw,
             revenue_rate=revenue_rate,
-            revenue_coin=net_cash,
+            revenue_krw=round(revenue_krw, 4),
+            revenue_coin=revenue_coin,
+            coin_type="paid",
             is_excluded=False,
         )
 
-        # contents_private 누적 통계 업데이트
         self.db.collection("contents_private").document(content_id).update({
-            "total_coin_consumed": priv_data.get("total_coin_consumed", 0) + cash_consumed,
-            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + net_cash,
+            "total_gems_consumed": priv_data.get("total_gems_consumed", 0) + gems_consumed,
+            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + revenue_coin,
         })
 
-        logger.info(f"Revenue distributed: {net_cash} cash to {author_uid} from {content_id}")
+        logger.info(f"Revenue: {revenue_coin} coins ({revenue_krw:.2f} KRW) to {author_uid} from {content_id}")
 
     # ── 정산 제외 검사 ─────────────────────────────────────
     def _check_exclusion(

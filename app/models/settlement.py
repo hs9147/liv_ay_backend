@@ -27,6 +27,7 @@ class WithholdingRate(float, Enum):
 
 PLATFORM_FEE_RATE = 0.30   # 플랫폼 수수료 30%
 PAYMENT_FEE_RATE  = 0.30   # 결제 수수료 (앱스토어/구글플레이)
+GEM_TO_COIN_RATE  = 50     # 1보석 = 50코인
 MIN_CASHOUT_COIN = 10000   # 최소 환금 코인
 
 
