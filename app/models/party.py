@@ -44,6 +44,7 @@ class PartyMember(BaseModel):
     action_submitted: bool = False
     submitted_action: Optional[dict] = None
     joined_at: Optional[datetime] = None
+    is_ready: bool = False
 
 
 class PartyVote(BaseModel):

@@ -737,6 +737,22 @@ class PartyService:
         self._room_ref(instance_id).update(update_payload)
         return {"status": new_status.value}
 
+    def toggle_ready(self, uid: str, instance_id: str, party_id: str) -> dict:
+        room = self._get_room(instance_id)
+        if room.status != InstanceStatus.WAITING:
+            raise ValueError("Game already started")
+        if party_id not in room.parties:
+            raise ValueError("Party not found")
+        party = room.parties[party_id]
+        if uid not in party.members:
+            raise ValueError("Not in this party")
+        current = party.members[uid].is_ready
+        self._room_ref(instance_id).update({
+            f"parties.{party_id}.members.{uid}.is_ready": not current,
+            "updated_at": _now(),
+        })
+        return {"is_ready": not current}
+
     # ── 캐릭터 선택 ──────────────────────────────────────────
 
     def select_character(self, uid: str, instance_id: str, party_id: str, character_id: str) -> dict:
@@ -768,6 +784,10 @@ class PartyService:
             raise PermissionError("Only host can start the game")
         if room.status != InstanceStatus.WAITING:
             raise ValueError("Game already started")
+        for party in room.parties.values():
+            for m in party.members.values():
+                if m.status == MemberStatus.ACTIVE and m.uid != uid and not m.is_ready:
+                    raise ValueError("Not all players are ready")
 
         pub_data, priv_data = self._load_content(room.content_id)
         characters = priv_data.get("characters", [])
