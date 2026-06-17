@@ -62,6 +62,23 @@ service cloud.firestore {
       }
     }
 
+    // ── multiInstances ──────────────────────────────────
+    // SSE 스트림은 백엔드 Admin SDK. 클라이언트 직접 읽기는 방 참가자만.
+    match /multiInstances/{instanceId} {
+      allow read:  if isAuth() &&
+                      request.auth.uid in resource.data.player_uids;
+      allow write: if false;
+
+      // 채팅 메시지: 방 참가자만 읽기 가능
+      match /messages/{msgId} {
+        allow read:  if isAuth() &&
+                        request.auth.uid in
+                          get(/databases/$(database)/documents/multiInstances/$(instanceId))
+                            .data.player_uids;
+        allow write: if false;
+      }
+    }
+
     // ── 나머지 모든 컬렉션 ─────────────────────────────
     // 완전 차단 — API 경유만 허용
     match /transactions/{doc} {
