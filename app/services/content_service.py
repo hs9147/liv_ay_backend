@@ -530,11 +530,16 @@ class ContentService:
             for s in raw_scenes
         ]
 
+        title_i18n = extraction_result.get("title_i18n") or {}
+        synopsis_i18n = extraction_result.get("synopsis_i18n") or {}
+
         pub_data = {
             "content_id": content_id,
             "author_uid": uid,
             "title": title or "",
+            "title_i18n": title_i18n,
             "synopsis": synopsis or "",
+            "synopsis_i18n": synopsis_i18n,
             "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "created_at": existing_pub_data.get("created_at", now),

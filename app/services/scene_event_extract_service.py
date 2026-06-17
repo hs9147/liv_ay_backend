@@ -194,13 +194,20 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
 
 
+추가 작업 — 제목·시놉시스 번역:
+- 입력에 "번역 대상"이 주어지면, source_language를 제외한 나머지 3개 언어(ko/en/ja/zh)로 번역하여 title_i18n과 synopsis_i18n에 포함합니다.
+- source_language의 원문도 그대로 포함합니다.
+- 번역은 게임/소설 분위기에 맞게 자연스럽게 합니다.
+
 반드시 JSON만 반환합니다.
 JSON Schema:
 {
     "character_static": {string: object}
-    "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}}, 
+    "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}},
     "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
-    "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}]
+    "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}],
+    "title_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
+    "synopsis_i18n": {"ko": string, "en": string, "ja": string, "zh": string}
 }
 """
 
@@ -442,6 +449,7 @@ class SceneEventExtractService:
         max_characters: int = 3,
         max_events: int = 9,
         progress_queue: asyncio.Queue | None = None,
+        source_language: str = "ko",
     ) -> dict:
         total_chars = len(context)
 
@@ -476,8 +484,9 @@ class SceneEventExtractService:
         await _push({"type": "progress", "stage": "event_relationship"})
 
         # 💡 수정: 변수 스코프 버그 해결을 위해 relations를 이 단계에서 한 번에 전달받음
-        events, characters, scene_canonical_map, relations, scene_character_titles = await self._second_pass(
-            events_raw, summarized, char_identity_map
+        events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
+            events_raw, summarized, char_identity_map,
+            title=title, synopsis=synopsis, source_language=source_language,
         )
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
@@ -492,6 +501,8 @@ class SceneEventExtractService:
             "events": [e.model_dump() for e in events],
             "characters": [c.model_dump() for c in characters],
             "initial_relations": relations,
+            "title_i18n": title_i18n,
+            "synopsis_i18n": synopsis_i18n,
             "scene_count": total_scenes,
             "event_count": len(events),
             "character_count": len(characters),
@@ -795,6 +806,9 @@ class SceneEventExtractService:
         events_raw: list[dict],
         scenes: list[dict],
         char_identity_map: dict[str, str] | None = None,
+        title: str = "",
+        synopsis: str = "",
+        source_language: str = "ko",
     ) -> tuple[list, list, dict, list[dict], dict]:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
@@ -936,14 +950,21 @@ class SceneEventExtractService:
             for e in events_raw
         )
         event_block = f"사건 목록:\n{events_summary}"
+
+        translate_block = ""
+        if title or synopsis:
+            translate_block = f"\n\n번역 대상 (source_language={source_language}):\ntitle: {title}\nsynopsis: {synopsis}"
+
         combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
+        combined_user += translate_block
 
         second_pass_ok = True
         try:
             if len(combined_user) > _SECOND_PASS_SPLIT_THRESHOLD:
                 # 프롬프트가 너무 길어질 것으로 예상되면 캐릭터 분석/사건 분석 호출을 분리
+                char_input = (char_block or event_block) + translate_block
                 char_raw, event_raw = await asyncio.gather(
-                    _call_ai(SECOND_PASS_SYSTEM, char_block or event_block, max_tokens=8192),
+                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=8192),
                     _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=8192),
                 )
                 char_data = _parse_json(char_raw)
@@ -953,6 +974,8 @@ class SceneEventExtractService:
                     "character_behavioral": char_data.get("character_behavioral") or {},
                     "initial_relations": char_data.get("initial_relations") or [],
                     "event_dependencies": event_data.get("event_dependencies") or {},
+                    "title_i18n": char_data.get("title_i18n") or {},
+                    "synopsis_i18n": char_data.get("synopsis_i18n") or {},
                 }
             else:
                 raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192)
@@ -1146,8 +1169,10 @@ class SceneEventExtractService:
                 "fear": _clamp_local(r.get("fear"))
             })
 
-        # ── 💡 반환값에 relations, scene_character_titles 추가
-        return events, characters, scene_canonical_map, relations, scene_character_titles
+        title_i18n = data.get("title_i18n") or {}
+        synopsis_i18n = data.get("synopsis_i18n") or {}
+
+        return events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 

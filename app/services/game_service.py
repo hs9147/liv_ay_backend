@@ -83,6 +83,14 @@ _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
 }
 
 
+def _localized_title(pub_data: dict, lang: str) -> str:
+    return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
+
+
+def _localized_synopsis(pub_data: dict, lang: str) -> str:
+    return (pub_data.get("synopsis_i18n") or {}).get(lang) or pub_data.get("synopsis", "")
+
+
 def _select_josa(label: str, particle: str) -> str:
     """label 마지막 글자의 받침 유무에 따라 조사(은/는, 이/가, 을/를, 과/와, 으로/로)를 보정."""
     if not particle:
@@ -190,6 +198,9 @@ class GameService:
         if not session_list and not room_list:
             return []
 
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        lang = user_data.get("game_language") or "ko"
+
         content_ids = [d["content_id"] for d in session_list] + [r["content_id"] for r in room_list]
         pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
@@ -201,7 +212,7 @@ class GameService:
                 "instance_id": None,
                 "status": None,
                 "content_id": d["content_id"],
-                "content_title": pub_docs.get(d["content_id"], {}).get("title", ""),
+                "content_title": _localized_title(pub_docs.get(d["content_id"], {}), lang),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
                 "is_my_content": d.get("is_my_content", False),
                 "updated_at": d.get("updated_at"),
@@ -217,7 +228,7 @@ class GameService:
                 "instance_id": r.get("instance_id"),
                 "status": r.get("status"),
                 "content_id": r["content_id"],
-                "content_title": pub_docs.get(r["content_id"], {}).get("title", ""),
+                "content_title": _localized_title(pub_docs.get(r["content_id"], {}), lang),
                 "turn_count": party.get("turn_count", 0),
                 "is_my_content": False,
                 "updated_at": r.get("updated_at"),
@@ -383,6 +394,7 @@ class GameService:
 
         pub_data = self._content_pub_ref(session_data["content_id"]).get().to_dict() or {}
         players_after = session_data.get("players", []) + [uid]
+        _lang = (self.db.collection("users").document(uid).get().to_dict() or {}).get("game_language") or "ko"
         logger.info(f"Player joined multi session: uid={uid}, session={req.session_id}")
         return {
             "session_id": req.session_id,
@@ -391,7 +403,7 @@ class GameService:
             "players": players_after,
             "max_players": max_players,
             "content_id": session_data["content_id"],
-            "content_title": pub_data.get("title", ""),
+            "content_title": _localized_title(pub_data, _lang),
             "conflict_resolution": session_data.get("conflict_resolution", "host"),
         }
 
