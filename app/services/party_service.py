@@ -668,6 +668,16 @@ class PartyService:
         self._execute_leave_party(uid, instance_id, party_id)
         return {"status": "left"}
 
+    def end_game(self, uid: str, instance_id: str) -> dict:
+        room = self._get_room(instance_id)
+        if uid != room.host_uid:
+            raise PermissionError("Only the host can end the game")
+        ref = self._room_ref(instance_id)
+        for msg_doc in ref.collection("messages").list_documents():
+            msg_doc.delete()
+        ref.delete()
+        return {"status": "deleted"}
+
     def _execute_leave_party(self, uid: str, instance_id: str, party_id: str) -> None:
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.status": MemberStatus.LEFT.value,

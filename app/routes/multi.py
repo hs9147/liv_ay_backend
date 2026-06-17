@@ -100,6 +100,15 @@ async def start_game(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.delete("/room/{instance_id}")
+async def end_game(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.end_game(current_user.uid, instance_id))
+
+
 # ── SSE 스트림 ────────────────────────────────────────────────
 
 @router.get("/room/{instance_id}/stream")
