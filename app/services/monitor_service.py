@@ -36,6 +36,7 @@ _COUNT_FIELD = {
     RequestType.CONTENT_EVAL: "content_eval_count",
     RequestType.CONTENT_EXTRACT: "content_extract_count",
     RequestType.CHAT:         "chat_count",
+    RequestType.TTS:          "tts_count",
 }
 
 
@@ -237,6 +238,7 @@ class MonitorService:
                     "content_eval_count": 0,
                     "content_extract_count": 0,
                     "chat_count": 0,
+                    "tts_count": 0,
                     field: 1,
                 })
 
@@ -281,4 +283,5 @@ class MonitorService:
             "content_eval": {"used": data.get("content_eval_count", 0), "limit": limits[RequestType.CONTENT_EVAL]},
             "content_extract": {"used": data.get("content_extract_count", 0), "limit": limits[RequestType.CONTENT_EXTRACT]},
             "chat":         {"used": data.get("chat_count", 0),         "limit": limits[RequestType.CHAT]},
+            "tts":          {"used": data.get("tts_count", 0),          "limit": limits[RequestType.TTS]},
         }

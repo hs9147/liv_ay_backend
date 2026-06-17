@@ -6,8 +6,10 @@ from pydantic import BaseModel, Field
 
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.models.monitor import RequestType, TTS_KRW_PER_CHAR
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
+from app.services.monitor_service import MonitorService
 
 router = APIRouter(prefix="/audio", tags=["audio"])
 logger = logging.getLogger(__name__)
@@ -73,6 +75,12 @@ async def synthesize_tts(
             credit.apply_coin(uid=current_user.uid, amount=coin_spent, tx_type=TransactionType.TTS_REFUND)
         logger.error(f"TTS synthesis failed: {e}")
         raise HTTPException(status_code=503, detail="TTS 합성에 실패했습니다.")
+
+    if not cached:
+        tts_cost = len(body.text) * TTS_KRW_PER_CHAR
+        monitor = MonitorService(get_db())
+        monitor.log_request(current_user.uid, RequestType.TTS, success=True, actual_cost_krw=tts_cost)
+        monitor.record_usage(current_user.uid, RequestType.TTS, actual_cost_krw=tts_cost)
 
     return Response(
         content=wav,
