@@ -73,8 +73,13 @@ class TimerState(BaseModel):
         return base
 
 
+class PartyRenameRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=20)
+
+
 class Party(BaseModel):
     party_id: str
+    name: Optional[str] = None
     status: str = "active"
     turn_count: int = 0
     consecutive_no_response: int = 0
