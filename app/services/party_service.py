@@ -679,9 +679,11 @@ class PartyService:
         return {"status": "deleted"}
 
     def _execute_leave_party(self, uid: str, instance_id: str, party_id: str) -> None:
+        from google.cloud.firestore import ArrayRemove
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.status": MemberStatus.LEFT.value,
             f"room_players.{uid}.party_id": None,
+            "player_uids": ArrayRemove([uid]),
             "updated_at": _now(),
         })
 
