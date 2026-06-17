@@ -20,10 +20,8 @@ from app.core.dependencies import get_admin_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
-from app.services.temp_char_service import TempCharService
 from app.services.user_service import UserService
 from app.services.content_service import ContentService
-from app.models.temp_character import TempCharCreateRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -33,8 +31,6 @@ def get_monitor_service() -> MonitorService:
 def get_trust_service() -> TrustScoreService:
     return TrustScoreService(get_db())
 
-def get_temp_char_service() -> TempCharService:
-    return TempCharService(get_db())
 
 @router.get("/budget")
 async def get_server_budget(
