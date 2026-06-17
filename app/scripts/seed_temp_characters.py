@@ -23,25 +23,28 @@ GS_URL = f"gs://{BUCKET}"
 
 def build_entries() -> list[dict]:
     entries = []
+    age_groups = ["청년", "성인", "중년"]
     for role in ROLE_SEED_DATA:
         for gender in ["male", "female"]:
             for char_type in ["A", "B", "C"]:
-                for idx in range(1, 3):   # 조합당 2장씩 (운영 시 조정)
-                    image_path = (
-                        f"temp_chars/{role['role_id']}/"
-                        f"{gender}_{char_type}_{idx}.webp"
-                    )
-                    entries.append({
-                        "gender": gender,
-                        "role_id": role["role_id"],
-                        "role_keywords": role["role_keywords"],
-                        "type": char_type,
-                        "image_url": f"{GS_URL}/{image_path}",
-                        "description": (
-                            f"{role['role_id']} / {gender} / type-{char_type} #{idx}"
-                        ),
-                        "is_active": False,
-                    })
+                for age_group in age_groups:
+                    for idx in range(1, 3):   # 조합당 2장씩 (운영 시 조정)
+                        image_path = (
+                            f"temp_chars/{role['role_id']}/"
+                            f"{gender}_{char_type}_{age_group}_{idx}.webp"
+                        )
+                        entries.append({
+                            "gender": gender,
+                            "role_id": role["role_id"],
+                            "role_keywords": role["role_keywords"],
+                            "type": char_type,
+                            "age_group": age_group,
+                            "image_url": f"{GS_URL}/{image_path}",
+                            "description": (
+                                f"{role['role_id']} / {gender} / {age_group} / type-{char_type} #{idx}"
+                            ),
+                            "is_active": False,
+                        })
     return entries
 
 
