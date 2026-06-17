@@ -11,7 +11,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
-    VoteRespondRequest, VoteResponse,
+    VoteRespondRequest, VoteResponse, PartyRenameRequest,
 )
 from app.services.party_service import PartyService
 from app.services.chat_service import ChatService
@@ -178,6 +178,17 @@ async def create_party(
     svc: PartyService = Depends(get_party_service),
 ):
     return _handle(lambda: svc.create_party(current_user.uid, instance_id))
+
+
+@router.post("/{instance_id}/party/{party_id}/rename")
+async def rename_party(
+    instance_id: str,
+    party_id: str,
+    req: PartyRenameRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.rename_party(current_user.uid, instance_id, party_id, req.name))
 
 
 @router.post("/{instance_id}/party/{party_id}/join")

@@ -41,15 +41,10 @@ class RevenueRecord(BaseModel):
     uid: str                          # 크리에이터 uid
     content_id: str
     consumer_uid: str                 # 소비자 uid
-    consumer_ip: Optional[str]        # 정산 제외 검사용
-    consumer_device_id: Optional[str]
 
     coin_consumed: int                # 소비자가 소비한 코인
-    coin_type: str                    # "paid" | "free" (무료 코인 제외)
     revenue_rate: int                 # 수익률 (30/50/60/70)
     revenue_coin: int                 # 실제 수익 코인
-    is_excluded: bool = False         # 정산 제외 여부
-    exclude_reason: Optional[str] = None  # "same_ip" | "same_device"
 
     created_at: datetime
 

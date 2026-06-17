@@ -94,6 +94,7 @@ async def extract_structure_stream(
                 max_characters=max_characters,
                 max_events=max_events,
                 progress_queue=progress_queue,
+                source_language=body.source_language,
             )
 
             svc.auto_save_extraction(

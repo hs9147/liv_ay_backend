@@ -294,7 +294,9 @@ class ContentPublic(BaseModel):
     content_id: str
     author_uid: str
     title: str
+    title_i18n: dict[str, str] = Field(default_factory=dict)
     synopsis: str
+    synopsis_i18n: dict[str, str] = Field(default_factory=dict)
     status: ContentStatus = ContentStatus.SAVED
     thumbnail_url: Optional[str] = None
     eval_score: int = 0
@@ -422,6 +424,7 @@ class ContentDraftRequest(BaseModel):
 class ContentStructureExtractRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=45)
     synopsis: Optional[str] = Field(default=None, max_length=200)
+    source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
     context: str = Field(..., min_length=100, max_length=100_000)
     max_characters: int = Field(default=3, ge=1, le=10)
     max_events: int = Field(default=9, ge=1, le=100)

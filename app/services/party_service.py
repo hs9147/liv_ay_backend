@@ -565,6 +565,21 @@ class PartyService:
         })
         return {"party_id": party_id}
 
+    def rename_party(self, uid: str, instance_id: str, party_id: str, name: str) -> dict:
+        room = self._get_room(instance_id)
+        if uid not in room.room_players:
+            raise PermissionError("Not in this room")
+        if party_id not in room.parties:
+            raise ValueError("Party not found")
+        party = room.parties[party_id]
+        if uid not in party.members:
+            raise PermissionError("Not in this party")
+        self._room_ref(instance_id).update({
+            f"parties.{party_id}.name": name,
+            "updated_at": _now(),
+        })
+        return {"ok": True}
+
     def request_join_party(self, uid: str, instance_id: str, party_id: str) -> dict:
         """파티 합류 신청
         - 로비(대기 중)에서는 파티 선택/이동이 자유로워 투표 없이 즉시 합류한다.
