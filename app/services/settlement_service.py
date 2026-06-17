@@ -179,12 +179,18 @@ class SettlementService:
     def _get_revenue_rate(self, content_id: str) -> int:
         """
         콘텐츠 점수 순위 기반 수익률 반환
-        점수 산출식: (별점 × log(고유유저)) + (플레이 × 0.05) + (24시간 플레이 × 0.1)
+        등급 해금 조건: TOP3(프로 100명↑), TOP20(20명↑), TOP100(3명↑)
         """
         try:
             pub_doc = self.db.collection("contents_public").document(content_id).get()
             if not pub_doc.exists:
                 return RevenueRate.BASE
+
+            # 프로 크리에이터 수 확인
+            pro_docs = self.db.collection("users").where(
+                "creator_grade.grade", "==", "pro_creator"
+            ).get()
+            pro_count = len(pro_docs)
 
             # 전체 순위 계산 (발행된 콘텐츠 중)
             all_docs = (
@@ -205,11 +211,11 @@ class SettlementService:
 
             if rank is None:
                 return RevenueRate.BASE
-            if rank <= 3:
+            if rank <= 3 and pro_count >= 100:
                 return RevenueRate.TOP3
-            if rank <= 20:
+            if rank <= 20 and pro_count >= 20:
                 return RevenueRate.TOP20
-            if rank <= 100:
+            if rank <= 100 and pro_count >= 3:
                 return RevenueRate.TOP100
             return RevenueRate.BASE
 

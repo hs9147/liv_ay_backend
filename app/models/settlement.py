@@ -6,10 +6,10 @@ from enum import Enum
 
 class RevenueRate(int, Enum):
     """콘텐츠 점수 순위별 수익률"""
-    BASE   = 5    # 기본 (전체)
-    TOP100 = 10   # Top 100
-    TOP20  = 20   # Top 20
-    TOP3   = 30   # Top 3
+    BASE   = 30   # 기본 (전체)
+    TOP100 = 50   # Top 100 (프로 크리에이터 3명 이상)
+    TOP20  = 60   # Top 20 (프로 크리에이터 20명 이상)
+    TOP3   = 70   # Top 3 (프로 크리에이터 100명 이상)
 
 
 class SettlementStatus(str, Enum):
@@ -44,7 +44,7 @@ class RevenueRecord(BaseModel):
 
     coin_consumed: int                # 소비자가 소비한 코인
     coin_type: str                    # "paid" | "free" (무료 코인 제외)
-    revenue_rate: int                 # 수익률 (5/10/20/30)
+    revenue_rate: int                 # 수익률 (30/50/60/70)
     revenue_coin: int                 # 실제 수익 코인
     is_excluded: bool = False         # 정산 제외 여부
     exclude_reason: Optional[str] = None  # "same_ip" | "same_device"
