@@ -41,10 +41,10 @@ STYLE_PROMPT_MAP = {
 }
 
 STYLE_NEGATIVE_MAP = {
-    ImageStyle.ANIME:          "lowres, bad anatomy, bad hands, missing fingers, worst quality",
-    ImageStyle.WEBTOON:        "lowres, painterly, realistic, worst quality",
-    ImageStyle.SEMI_REALISTIC: "lowres, fully cartoon, worst quality, blurry",
-    ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry",
+    ImageStyle.ANIME:          "lowres, bad anatomy, bad hands, missing fingers, worst quality, text, watermark, signature",
+    ImageStyle.WEBTOON:        "lowres, painterly, realistic, worst quality, text, watermark, signature",
+    ImageStyle.SEMI_REALISTIC: "lowres, fully cartoon, worst quality, blurry, text, watermark, signature",
+    ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry, text, watermark, signature",
 }
 
 # ── Request / Response ────────────────────────────────────
