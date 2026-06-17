@@ -387,6 +387,9 @@ class PartyService:
     def create_room(self, uid: str, req: RoomCreateRequest) -> dict:
         pub_data, _ = self._load_content(req.content_id)
 
+        content_max = pub_data.get("max_players", 1)
+        max_players = min(req.max_players, content_max)
+
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         game_language = user_data.get("game_language") or "ko"
 
@@ -411,7 +414,7 @@ class PartyService:
             "game_mode": req.game_mode,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
-            "max_players": req.max_players,
+            "max_players": max_players,
             "party_size_limit": req.party_size_limit,
             "allow_late_join": req.allow_late_join,
             "allow_party_change": req.allow_party_change,
