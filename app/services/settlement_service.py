@@ -1,7 +1,6 @@
 """
 정산 서비스
 - 크리에이터 수익 분배 (콘텐츠 소비 시 자동 호출)
-- 정산 제외 검사 (동일 IP / 동일 기기·전화번호)
 - 콘텐츠 점수 순위별 수익률 자동 계산
 - 현금화 처리 (원천징수 자동 계산)
 - 원천징수 로그 (보고서용)
@@ -94,8 +93,6 @@ class SettlementService:
             cash_rate_krw=cash_rate_krw,
             revenue_rate=revenue_rate,
             revenue_cash=revenue_cash,
-            coin_type="paid",
-            is_excluded=False,
         )
 
         self.db.collection("contents_private").document(content_id).update({
@@ -104,58 +101,6 @@ class SettlementService:
         })
 
         logger.info(f"Revenue: {revenue_cash} cash to {author_uid} from {content_id}")
-
-    # ── 정산 제외 검사 ─────────────────────────────────────
-    def _check_exclusion(
-        self,
-        author_data: dict,
-        consumer_uid: str,
-        consumer_ip: Optional[str],
-        consumer_device_id: Optional[str],
-        consumer_phone: Optional[str],
-    ) -> Optional[str]:
-        """
-        정산 제외 조건 검사
-        반환: 제외 이유 문자열 or None (정상)
-        """
-        # 소비자 정보 조회
-        consumer_doc = self.db.collection("users").document(consumer_uid).get()
-        if not consumer_doc.exists:
-            return "consumer_not_found"
-        consumer_data = consumer_doc.to_dict()
-
-        # 1. 동일 IP 검사
-        if consumer_ip:
-            # IP 대역 검사: 같은 /24 서브넷 (예: 192.168.1.x)
-            author_ip = author_data.get("last_ip")
-            if author_ip and consumer_ip:
-                if self._same_ip_subnet(author_ip, consumer_ip):
-                    return "same_ip"
-
-        # 2. 동일 전화번호 검사
-        author_phone = author_data.get("phone_number")
-        c_phone = consumer_phone or consumer_data.get("phone_number")
-        if author_phone and c_phone and author_phone == c_phone:
-            return "same_phone"
-
-        # 3. 동일 기기 검사
-        author_device = author_data.get("device_id")
-        c_device = consumer_device_id or consumer_data.get("device_id")
-        if author_device and c_device:
-            if author_device == c_device:
-                return "same_device"
-            # unknown_device는 제외 대상 아님
-            if author_device == "unknown_device" or c_device == "unknown_device":
-                return None
-
-        return None
-
-    def _same_ip_subnet(self, ip1: str, ip2: str) -> bool:
-        """같은 /24 서브넷 여부 (/24 = 앞 3 옥테트 비교)"""
-        try:
-            return ".".join(ip1.split(".")[:3]) == ".".join(ip2.split(".")[:3])
-        except Exception:
-            return False
 
     # ── 수익률 계산 ─────────────────────────────────────────
     def _get_revenue_rate(self, content_id: str) -> int:
@@ -248,19 +193,16 @@ class SettlementService:
         cutoff = _now() - timedelta(days=14)
         for r in records:
             d = r.to_dict()
-            if d.get("is_excluded"):
-                continue
             earned = d.get("revenue_cash", 0)
             total += earned
-            if d.get("coin_type") == "paid":
-                created_at = d.get("created_at")
-                if created_at is not None:
-                    if hasattr(created_at, 'replace'):
-                        ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
-                    else:
-                        ts = created_at
-                    if ts <= cutoff:
-                        cashable += earned
+            created_at = d.get("created_at")
+            if created_at is not None:
+                if hasattr(created_at, 'replace'):
+                    ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+                else:
+                    ts = created_at
+                if ts <= cutoff:
+                    cashable += earned
 
         cashout_docs = (
             self.db.collection("cashouts")
