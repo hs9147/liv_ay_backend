@@ -34,35 +34,21 @@ async def synthesize_tts(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    캐릭터 대사 TTS 합성 (TTS_PROVIDER 설정에 따라 Kokoro / Chirp 3 / ElevenLabs 중 사용).
-    game/next 응답의 tts_configs 항목을 그대로 전달하면 됩니다.
-    동일 파라미터 캐시가 없으면 5코인이 차감됩니다.
-    반환: audio/wav 바이트 (Cache-Control: 24h)
+    캐릭터 대사 TTS 합성.
+    매 호출마다 ceil(글자수/10) × 2 코인 차감.
+    캐시는 프론트엔드에서 관리.
     """
     from app.services.tts_service import TTSService
 
-    tts = TTSService()
-    cached = tts.is_cached(
-        text=body.text,
-        tone=body.tone,
-        pitch=body.pitch,
-        speed=body.speed,
-        language=body.language,
-        gender=body.gender,
-        age_group=body.age_group,
-    )
-
     coin_cost = math.ceil(len(body.text) / 10) * TTS_COIN_PER_10_CHARS
     credit = CreditEngine(get_db())
-    coin_spent = 0
-    if not cached:
-        try:
-            credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
-            coin_spent = coin_cost
-        except ValueError:
-            raise HTTPException(status_code=400, detail="코인이 부족합니다.")
+    try:
+        credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="코인이 부족합니다.")
 
     try:
+        tts = TTSService()
         wav = await tts.synthesize(
             text=body.text,
             tone=body.tone,
@@ -73,24 +59,18 @@ async def synthesize_tts(
             age_group=body.age_group,
         )
     except Exception as e:
-        if coin_spent:
-            credit.apply_coin(uid=current_user.uid, amount=coin_spent, tx_type=TransactionType.TTS_REFUND)
+        credit.apply_coin(uid=current_user.uid, amount=coin_cost, tx_type=TransactionType.TTS_REFUND)
         logger.error(f"TTS synthesis failed: {e}")
         raise HTTPException(status_code=503, detail="TTS 합성에 실패했습니다.")
 
-    if not cached:
-        tts_cost = len(body.text) * TTS_KRW_PER_CHAR
-        monitor = MonitorService(get_db())
-        monitor.log_request(current_user.uid, RequestType.TTS, success=True, actual_cost_krw=tts_cost)
-        monitor.record_usage(current_user.uid, RequestType.TTS, actual_cost_krw=tts_cost)
+    tts_cost = len(body.text) * TTS_KRW_PER_CHAR
+    monitor = MonitorService(get_db())
+    monitor.log_request(current_user.uid, RequestType.TTS, success=True, actual_cost_krw=tts_cost)
+    monitor.record_usage(current_user.uid, RequestType.TTS, actual_cost_krw=tts_cost)
 
     return Response(
         content=wav,
         media_type="audio/wav",
-        headers={
-            "Cache-Control": "public, max-age=86400",
-            "X-Coin-Spent": str(coin_spent),
-        },
     )
 
 
