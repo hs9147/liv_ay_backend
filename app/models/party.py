@@ -43,6 +43,7 @@ class PartyMember(BaseModel):
     status: MemberStatus = MemberStatus.ACTIVE
     action_submitted: bool = False
     submitted_action: Optional[dict] = None
+    joined_at: Optional[datetime] = None
 
 
 class PartyVote(BaseModel):

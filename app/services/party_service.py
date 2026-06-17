@@ -451,6 +451,7 @@ class PartyService:
                             "status": MemberStatus.ACTIVE.value,
                             "action_submitted": False,
                             "submitted_action": None,
+                            "joined_at": now,
                         }
                     },
                     "active_votes": {},
@@ -556,6 +557,7 @@ class PartyService:
                         "status": MemberStatus.ACTIVE.value,
                         "action_submitted": False,
                         "submitted_action": None,
+                        "joined_at": now,
                     }
                 },
                 "active_votes": {},
@@ -645,6 +647,7 @@ class PartyService:
                 "status": MemberStatus.ACTIVE.value,
                 "action_submitted": False,
                 "submitted_action": None,
+                "joined_at": now,
             },
             f"room_players.{uid}.party_id": party_id,
             "updated_at": now,
