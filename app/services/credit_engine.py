@@ -433,3 +433,43 @@ class CreditEngine:
             return tx_data
 
         return _apply_gem(transaction)
+
+    def apply_cash(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
+        """캐시 적립 또는 차감 (1캐시=1원)"""
+        transaction = self.db.transaction()
+        user_ref = self._user_ref(uid)
+        now = _now()
+        tx_ref = self._tx_ref()
+
+        @firestore.transactional
+        def _apply_cash(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            current = data.get("credits", {}).get("cash", 0)
+            new_balance = current + amount
+            if new_balance < 0:
+                raise ValueError("Insufficient cash balance")
+
+            transaction.update(user_ref, {
+                "credits.cash": new_balance,
+                "updated_at": now,
+            })
+
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": tx_type.value,
+                "currency": CurrencyType.CASH.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "content_id": content_id,
+                "consumer_uid": consumer_uid,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply_cash(transaction)

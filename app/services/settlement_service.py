@@ -14,16 +14,13 @@ from typing import Optional
 from google.cloud.firestore import Client
 
 from app.models.settlement import (
-    RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_COIN,
-    WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
+    RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_CASH,
+    CASHOUT_FEE_RATE, WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
 )
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 
 logger = logging.getLogger(__name__)
-
-# 코인 → 원화 환산율 (운영 시 조정)
-COIN_TO_KRW = 0.1   # 1코인 = 0.1원 (1000코인 = 100원)
 
 
 def _now() -> datetime:
@@ -73,15 +70,14 @@ class SettlementService:
         if cash_rate_krw <= 0:
             return
 
-        revenue_krw = cash_rate_krw * gems_consumed * (revenue_rate / 100)
-        revenue_coin = int(revenue_krw / COIN_TO_KRW)
-        if revenue_coin <= 0:
+        revenue_cash = int(cash_rate_krw * gems_consumed * (revenue_rate / 100))
+        if revenue_cash <= 0:
             return
 
         try:
-            self.credit.apply_coin(
+            self.credit.apply_cash(
                 uid=author_uid,
-                amount=revenue_coin,
+                amount=revenue_cash,
                 tx_type=TransactionType.CREATOR_REVENUE,
                 content_id=content_id,
                 consumer_uid=consumer_uid,
@@ -97,18 +93,17 @@ class SettlementService:
             gems_consumed=gems_consumed,
             cash_rate_krw=cash_rate_krw,
             revenue_rate=revenue_rate,
-            revenue_krw=round(revenue_krw, 4),
-            revenue_coin=revenue_coin,
+            revenue_cash=revenue_cash,
             coin_type="paid",
             is_excluded=False,
         )
 
         self.db.collection("contents_private").document(content_id).update({
             "total_gems_consumed": priv_data.get("total_gems_consumed", 0) + gems_consumed,
-            "total_revenue_coin":  priv_data.get("total_revenue_coin", 0) + revenue_coin,
+            "total_revenue_cash":  priv_data.get("total_revenue_cash", 0) + revenue_cash,
         })
 
-        logger.info(f"Revenue: {revenue_coin} coins ({revenue_krw:.2f} KRW) to {author_uid} from {content_id}")
+        logger.info(f"Revenue: {revenue_cash} cash to {author_uid} from {content_id}")
 
     # ── 정산 제외 검사 ─────────────────────────────────────
     def _check_exclusion(
@@ -239,7 +234,7 @@ class SettlementService:
         if plan != "pro_creator":
             raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
-        # 수익 기록 집계
+        # 수익 기록 집계 (캐시 기반, 1캐시=1원)
         records = (
             self.db.collection("revenue")
             .document(uid)
@@ -249,47 +244,44 @@ class SettlementService:
 
         total = 0
         cashable = 0
-        excluded = 0
 
         cutoff = _now() - timedelta(days=14)
         for r in records:
             d = r.to_dict()
             if d.get("is_excluded"):
-                excluded += d.get("coin_consumed", 0)
-            else:
-                earned = d.get("revenue_coin", 0)
-                total += earned
-                if d.get("coin_type") == "paid":
-                    created_at = d.get("created_at")
-                    if created_at is not None:
-                        if hasattr(created_at, 'replace'):
-                            ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
-                        else:
-                            ts = created_at
-                        if ts <= cutoff:
-                            cashable += earned
+                continue
+            earned = d.get("revenue_cash", 0)
+            total += earned
+            if d.get("coin_type") == "paid":
+                created_at = d.get("created_at")
+                if created_at is not None:
+                    if hasattr(created_at, 'replace'):
+                        ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+                    else:
+                        ts = created_at
+                    if ts <= cutoff:
+                        cashable += earned
 
-        # 이미 현금화한 코인 제외
         cashout_docs = (
             self.db.collection("cashouts")
             .where("uid", "==", uid)
             .where("status", "in", ["confirmed", "paid"])
             .get()
         )
-        cashed_out = sum(d.to_dict().get("coin_amount", 0) for d in cashout_docs)
+        cashed_out = sum(d.to_dict().get("cash_amount", 0) for d in cashout_docs)
         cashable = max(0, cashable - cashed_out)
 
-        # 현재 콘텐츠 최고 순위
         best_rate, best_rank = self._get_best_rank(uid)
 
+        fee_pct = CASHOUT_FEE_RATE * 100
         return {
-            "total_revenue_coin": total,
-            "cashable_coin": cashable,
-            "pending_coin": total - cashable,
-            "excluded_coin": excluded,
+            "total_revenue_cash": total,
+            "cashable_cash": cashable,
+            "pending_cash": total - cashable,
             "revenue_rate": best_rate,
             "rank": best_rank,
             "next_rank_threshold": self._next_rank_threshold(best_rank),
+            "cashout_fee_info": f"환금 시 원천징수 {fee_pct:.1f}% 차감 (최소 {MIN_CASHOUT_CASH:,}캐시)",
         }
 
     def _get_best_rank(self, uid: str) -> tuple[int, Optional[int]]:
@@ -327,8 +319,8 @@ class SettlementService:
         """
         현금화 신청
         - 프로 크리에이터만 가능
-        - 원천징수 자동 계산 (국내 3.3%)
-        - 최소 환금액 10,000코인
+        - 캐시:원 = 1:1, 환금 수수료 3.3% (원천징수)
+        - 최소 환금액 10,000캐시
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
@@ -339,27 +331,36 @@ class SettlementService:
             raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
 
         summary = self.get_revenue_summary(uid)
-        if summary["cashable_coin"] < req.coin_amount:
-            raise ValueError(f"Insufficient cashable coins. Available: {summary['cashable_coin']}")
+        if summary["cashable_cash"] < req.cash_amount:
+            raise ValueError(f"환금 가능 캐시가 부족합니다. 잔여: {summary['cashable_cash']:,}캐시")
 
-        if req.coin_amount < MIN_CASHOUT_COIN:
-            raise ValueError(f"Minimum cashout: {MIN_CASHOUT_COIN} coins")
+        if req.cash_amount < MIN_CASHOUT_CASH:
+            raise ValueError(f"최소 환금액: {MIN_CASHOUT_CASH:,}캐시")
 
-        # 원화 환산 + 원천징수
-        krw = int(req.coin_amount * COIN_TO_KRW)
-        tax = int(krw * WithholdingRate.DOMESTIC)
+        # 캐시 = 원 (1:1), 원천징수 3.3%
+        krw = req.cash_amount
+        tax = int(krw * CASHOUT_FEE_RATE)
         net = krw - tax
+
+        # 캐시 차감
+        try:
+            self.credit.apply_cash(
+                uid=uid,
+                amount=-req.cash_amount,
+                tx_type=TransactionType.CREATOR_REVENUE,
+            )
+        except Exception as e:
+            raise ValueError(f"캐시 차감 실패: {e}")
 
         cashout_id = str(uuid.uuid4())
         now = _now()
 
-        # 계좌번호 마스킹 저장
         masked_account = req.account_number[:4] + "****" + req.account_number[-3:]
 
         self.db.collection("cashouts").document(cashout_id).set({
             "cashout_id": cashout_id,
             "uid": uid,
-            "coin_amount": req.coin_amount,
+            "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
@@ -371,17 +372,16 @@ class SettlementService:
             "paid_at": None,
         })
 
-        # 원천징수 로그 (보고서용)
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout requested: {cashout_id}, uid={uid}, coins={req.coin_amount}, net={net}원")
+        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount}캐시, net={net}원")
         return {
             "cashout_id": cashout_id,
-            "coin_amount": req.coin_amount,
+            "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "message": f"현금화 신청이 완료되었습니다. 실수령액: {net:,}원 (원천징수 {tax:,}원 포함)",
+            "message": f"환금 신청 완료. 신청액: {krw:,}원, 수수료(3.3%): {tax:,}원, 실수령액: {net:,}원",
         }
 
     # ── 거래 내역 조회 ────────────────────────────────────────

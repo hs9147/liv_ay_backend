@@ -28,7 +28,8 @@ class WithholdingRate(float, Enum):
 PLATFORM_FEE_RATE = 0.30   # 플랫폼 수수료 30%
 PAYMENT_FEE_RATE  = 0.30   # 결제 수수료 (앱스토어/구글플레이)
 GEM_TO_COIN_RATE  = 50     # 1보석 = 50코인
-MIN_CASHOUT_COIN = 10000   # 최소 환금 코인
+MIN_CASHOUT_CASH  = 10000  # 최소 환금 캐시 (= 10,000원)
+CASHOUT_FEE_RATE  = 0.033  # 환금 수수료 3.3% (원천징수)
 
 
 class RevenueRecord(BaseModel):
@@ -55,17 +56,17 @@ class RevenueRecord(BaseModel):
 
 class SettlementSummary(BaseModel):
     """GET /credit/revenue 응답"""
-    total_revenue_coin: int       # 누적 수익 코인 (제외분 포함)
-    cashable_coin: int            # 현금화 가능 코인 (유료 소비분만)
-    pending_coin: int             # 정산 대기 코인
-    excluded_coin: int            # 제외된 코인 (동일 IP/기기)
+    total_revenue_cash: int       # 누적 수익 캐시 (1캐시=1원)
+    cashable_cash: int            # 현금화 가능 캐시
+    pending_cash: int             # 정산 대기 캐시 (14일 미경과)
     revenue_rate: int             # 현재 수익률
     rank: Optional[int]           # 현재 콘텐츠 점수 순위
     next_rank_threshold: Optional[int]  # 다음 등급까지 필요 순위
+    cashout_fee_info: str         # 환금 수수료 안내
 
 
 class CashoutRequest(BaseModel):
-    coin_amount: int = Field(..., ge=MIN_CASHOUT_COIN)
+    cash_amount: int = Field(..., ge=MIN_CASHOUT_CASH)
     bank_code: str
     account_number: str
     account_holder: str

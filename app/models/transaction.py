@@ -44,6 +44,7 @@ class TransactionType(str, Enum):
 class CurrencyType(str, Enum):
     COIN = "coin"
     GEM = "gem"
+    CASH = "cash"
 
 
 class Transaction(BaseModel):
