@@ -415,7 +415,7 @@ class VideoGenService:
                     "prompt": prompt,
                     "image_url": image_url,
                     "duration": "5",
-                    "negative_prompt": "blur, distort, and low quality",
+                    "negative_prompt": "blur, distort, low quality, text, watermark, signature",
                     "cfg_scale": 0.5,
                 },
             )
