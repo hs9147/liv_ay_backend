@@ -282,7 +282,7 @@ def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> None
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
     is_custom = choice_text is not None and not choice_text.startswith("[")
-    coin_cost = 10 if is_custom else 2
+    coin_cost = 10 if is_custom else 3
     try:
         credit.apply_coin(
             uid=uid, amount=-coin_cost,
