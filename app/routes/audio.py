@@ -1,4 +1,5 @@
 import logging
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -14,7 +15,7 @@ from app.services.monitor_service import MonitorService
 router = APIRouter(prefix="/audio", tags=["audio"])
 logger = logging.getLogger(__name__)
 
-TTS_COIN_COST = 5
+TTS_COIN_PER_10_CHARS = 2
 
 
 class TTSRequest(BaseModel):
@@ -51,12 +52,13 @@ async def synthesize_tts(
         age_group=body.age_group,
     )
 
+    coin_cost = math.ceil(len(body.text) / 10) * TTS_COIN_PER_10_CHARS
     credit = CreditEngine(get_db())
     coin_spent = 0
     if not cached:
         try:
-            credit.apply_coin(uid=current_user.uid, amount=-TTS_COIN_COST, tx_type=TransactionType.TTS)
-            coin_spent = TTS_COIN_COST
+            credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
+            coin_spent = coin_cost
         except ValueError:
             raise HTTPException(status_code=400, detail="코인이 부족합니다.")
 
