@@ -213,10 +213,12 @@ class ContextBuilder:
                 continue
             static = char.get("static") or {}
             for label in [static.get("name", ""), *(static.get("titles") or [])]:
-                if label and len(label) >= 2 and label.strip().lower() not in _PRONOUNS:
+                if label and label.strip().lower() not in _PRONOUNS:
                     label_to_id.setdefault(label, cid)
+        # leading word boundary만 적용: 단어 중간(기준) 오치환은 막되,
+        # 한글 조사(준은/김민준은)가 붙은 이름은 정상 치환되도록 trailing boundary 제외
         for label in sorted(label_to_id, key=len, reverse=True):
-            pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?!\w)")
+            pat = re.compile(r"(?<!\w)" + re.escape(label))
             text = pat.sub(label_to_id[label], text)
         return text
 
