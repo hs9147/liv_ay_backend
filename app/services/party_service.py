@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.models.party import (
     MultiInstance, Party, PartyMember, PartyVote, RoomPlayer, TimerState,
@@ -449,7 +450,7 @@ class PartyService:
         # room_code 중복 방지
         for _ in range(10):
             code = _generate_room_code()
-            if not self.db.collection(_COLLECTION).where("room_code", "==", code).limit(1).get():
+            if not self.db.collection(_COLLECTION).where(filter=FieldFilter("room_code", "==", code)).limit(1).get():
                 break
 
         instance_id = str(uuid.uuid4())
@@ -528,8 +529,8 @@ class PartyService:
     def get_rooms_by_content(self, content_id: str) -> list[dict]:
         docs = (
             self.db.collection(_COLLECTION)
-            .where("content_id", "==", content_id)
-            .where("status", "==", InstanceStatus.WAITING.value)
+            .where(filter=FieldFilter("content_id", "==", content_id))
+            .where(filter=FieldFilter("status", "==", InstanceStatus.WAITING.value))
             .order_by("created_at", direction="DESCENDING")
             .limit(20)
             .get()
@@ -569,7 +570,7 @@ class PartyService:
     def join_room_by_code(self, uid: str, room_code: str) -> dict:
         docs = (
             self.db.collection(_COLLECTION)
-            .where("room_code", "==", room_code)
+            .where(filter=FieldFilter("room_code", "==", room_code))
             .limit(1)
             .get()
         )
@@ -736,7 +737,7 @@ class PartyService:
     def get_notifications(self, uid: str, instance_id: str) -> list[dict]:
         ref = self._room_ref(instance_id).collection("notifications")
         docs = (
-            ref.where("uid", "==", uid)
+            ref.where(filter=FieldFilter("uid", "==", uid))
             .order_by("created_at", direction="DESCENDING")
             .limit(50)
             .get()
@@ -764,7 +765,7 @@ class PartyService:
         counts: dict[str, int] = {}
         for iid in instance_ids:
             ref = self._room_ref(iid).collection("notifications")
-            docs = ref.where("uid", "==", uid).where("read", "==", False).get()
+            docs = ref.where(filter=FieldFilter("uid", "==", uid)).where(filter=FieldFilter("read", "==", False)).get()
             counts[iid] = len(docs)
         return counts
 

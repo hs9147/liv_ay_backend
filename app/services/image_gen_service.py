@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import storage
 
 import urllib.parse
@@ -362,13 +363,13 @@ class ImageGenService:
         """현재 사용 중(expires_at=None)인 동일 콘텐츠/캐릭터의 이전 이미지를 24시간 후 만료로 전환."""
         query = (
             self.db.collection("media_library")
-            .where("uid", "==", uid)
-            .where("type", "==", media_type)
-            .where("content_id", "==", content_id)
-            .where("expires_at", "==", None)
+            .where(filter=FieldFilter("uid", "==", uid))
+            .where(filter=FieldFilter("type", "==", media_type))
+            .where(filter=FieldFilter("content_id", "==", content_id))
+            .where(filter=FieldFilter("expires_at", "==", None))
         )
         if character_id:
-            query = query.where("character_id", "==", character_id)
+            query = query.where(filter=FieldFilter("character_id", "==", character_id))
         deadline = _now() + timedelta(hours=24)
         for doc in query.stream():
             doc.reference.update({"expires_at": deadline})

@@ -10,6 +10,7 @@ import logging
 import uuid
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 from firebase_admin import auth
 
 logger = logging.getLogger(__name__)
@@ -64,8 +65,8 @@ class UserService:
             return False
         docs = (
             self.db.collection("users")
-            .where("device_id", "==", device_id)
-            .where("is_withdrawn", "==", False)
+            .where(filter=FieldFilter("device_id", "==", device_id))
+            .where(filter=FieldFilter("is_withdrawn", "==", False))
             .limit(1)
             .get()
         )
@@ -77,8 +78,8 @@ class UserService:
             return False
         docs = (
             self.db.collection("users")
-            .where("phone_number", "==", phone_number)
-            .where("is_withdrawn", "==", False)
+            .where(filter=FieldFilter("phone_number", "==", phone_number))
+            .where(filter=FieldFilter("is_withdrawn", "==", False))
             .limit(1)
             .get()
         )
@@ -89,8 +90,8 @@ class UserService:
         """다른 사용자가 이미 사용 중인 닉네임인지 확인"""
         docs = (
             self.db.collection("users")
-            .where("nickname", "==", nickname)
-            .where("is_withdrawn", "==", False)
+            .where(filter=FieldFilter("nickname", "==", nickname))
+            .where(filter=FieldFilter("is_withdrawn", "==", False))
             .limit(2)
             .get()
         )

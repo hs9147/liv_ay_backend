@@ -14,6 +14,7 @@ import uuid
 import logging
 
 from google.cloud.firestore import Client, Increment
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
@@ -125,8 +126,8 @@ class ContentService:
     def _enforce_content_slot_limit(self, author_uid: str, limit: int) -> None:
         existing_docs = (
             self.db.collection("contents_public")
-            .where("author_uid", "==", author_uid)
-            .where("is_hidden", "==", False)
+            .where(filter=FieldFilter("author_uid", "==", author_uid))
+            .where(filter=FieldFilter("is_hidden", "==", False))
             .get()
         )
         if len(existing_docs) >= limit:
@@ -784,23 +785,23 @@ class ContentService:
     ) -> dict:
         query = (
             self.db.collection("contents_public")
-            .where("is_registered", "==", True)
-            .where("is_hidden", "==", False)
+            .where(filter=FieldFilter("is_registered", "==", True))
+            .where(filter=FieldFilter("is_hidden", "==", False))
         )
 
         if not include_adult:
-            query = query.where("is_adult", "==", False)
+            query = query.where(filter=FieldFilter("is_adult", "==", False))
 
         if featured_only:
             query = (
-                query.where("is_featured", "==", True)
-                .where("is_published", "==", True)
+                query.where(filter=FieldFilter("is_featured", "==", True))
+                .where(filter=FieldFilter("is_published", "==", True))
             )
 
         if trending_only:
             query = (
-                query.where("is_trending", "==", True)
-                .where("is_published", "==", True)
+                query.where(filter=FieldFilter("is_trending", "==", True))
+                .where(filter=FieldFilter("is_published", "==", True))
             )
 
         query = query.order_by("created_at", direction="DESCENDING")
@@ -1531,7 +1532,7 @@ class ContentService:
         _GRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating"]
         contents = [
             c.to_dict() for c in
-            self.db.collection("contents_public").where("author_uid", "==", uid).select(_GRADE_FIELDS).stream()
+            self.db.collection("contents_public").where(filter=FieldFilter("author_uid", "==", uid)).select(_GRADE_FIELDS).stream()
         ]
         best_eval = max((c.get("eval_score", 0) for c in contents), default=0)
         best_unique = max((c.get("unique_user_count", 0) for c in contents), default=0)
@@ -1585,8 +1586,8 @@ class ContentService:
 
         docs = (
             self.db.collection("contents_public")
-            .where("is_published", "==", True)
-            .where("is_hidden", "==", False)
+            .where(filter=FieldFilter("is_published", "==", True))
+            .where(filter=FieldFilter("is_hidden", "==", False))
             .get()
         )
 
@@ -1727,7 +1728,7 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     _UPGRADE_FIELDS = ["eval_score", "unique_user_count", "play_count", "rating_count", "avg_rating", "content_id", "is_published"]
     contents = [
         c.to_dict() for c in
-        db.collection("contents_public").where("author_uid", "==", uid).select(_UPGRADE_FIELDS).stream()
+        db.collection("contents_public").where(filter=FieldFilter("author_uid", "==", uid)).select(_UPGRADE_FIELDS).stream()
     ]
 
     if current_grade == "player":
