@@ -115,7 +115,10 @@ def _send_scene_push(db: Client, party: "Party", content_title: str, exclude_uid
     tokens = []
     for doc in user_docs:
         if doc.exists:
-            token = (doc.to_dict() or {}).get("fcm_token")
+            data = doc.to_dict() or {}
+            if not data.get("notifications_enabled", False):
+                continue
+            token = data.get("fcm_token")
             if token:
                 tokens.append(token)
     if not tokens:
