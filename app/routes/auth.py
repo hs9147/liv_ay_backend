@@ -343,6 +343,24 @@ async def register_fcm_token(
     return {"message": "FCM token registered"}
 
 
+class NotificationSettingRequest(BaseModel):
+    enabled: bool
+
+
+@router.patch("/notifications")
+async def update_notification_setting(
+    body: NotificationSettingRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    db.collection("users").document(current_user.uid).update({
+        "notifications_enabled": body.enabled,
+        "updated_at": now,
+    })
+    return {"notifications_enabled": body.enabled}
+
+
 @router.post("/withdraw")
 async def request_withdraw(
     current_user: AuthenticatedUser = Depends(get_current_user),

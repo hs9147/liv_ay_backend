@@ -195,6 +195,7 @@ class UserService:
             "nsfw_enabled": False,
             "ui_language": default_lang,
             "game_language": default_lang,
+            "notifications_enabled": False,
             "withdraw_requested_at": None,
             "is_withdrawn": False,
             "created_at": now,
@@ -263,6 +264,7 @@ class UserService:
                 if isinstance(data.get("withdraw_requested_at"), datetime) else None,
             "nickname_changed_at": data.get("nickname_changed_at").isoformat()
                 if isinstance(data.get("nickname_changed_at"), datetime) else None,
+            "notifications_enabled": data.get("notifications_enabled", False),
         }
 
     # ── 전화번호 정규화 ───────────────────────────────────
