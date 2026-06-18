@@ -22,6 +22,13 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "zh": "请用中文回复所有内容。",
 }
 
+# id로 역변환 금지할 인칭대명사 (호칭·이름으로 오인 방지)
+_PRONOUNS = frozenset({
+    "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "당신", "그대",
+    "he", "she", "they", "i", "me", "you", "we",
+    "彼", "彼女", "他", "她",
+})
+
 SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다. {lang_directive}
 [스토리 생성 규칙]
 - [씬 원문]은 스토리의 원재료입니다. situation과 dialogue는 씬 원문을 바탕으로 생성되며, player의 반응에 따라 유동적으로 변화합니다.
@@ -206,7 +213,7 @@ class ContextBuilder:
                 continue
             static = char.get("static") or {}
             for label in [static.get("name", ""), *(static.get("titles") or [])]:
-                if label and len(label) >= 2:
+                if label and len(label) >= 2 and label.strip().lower() not in _PRONOUNS:
                     label_to_id.setdefault(label, cid)
         for label in sorted(label_to_id, key=len, reverse=True):
             pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?!\w)")

@@ -9,6 +9,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# 호칭으로 저장 금지할 인칭대명사 (게임 언어별 표시 대명사 + 1·2인칭)
+_PRONOUNS = frozenset({
+    "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "당신", "그대",
+    "he", "she", "they", "i", "me", "you", "we",
+    "彼", "彼女", "他", "她",
+})
+
 
 def _merge_time(current: dict, new: dict) -> dict:
     """시간 계층 병합. 상위 필드 변경 시 하위 필드 초기화.
@@ -522,7 +529,7 @@ class StoryManager:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
                     # 플레이어→누구(부르는 호칭) 또는 누구→플레이어(불리는 호칭) 모두 허용
                     # NPC-NPC 쌍만 차단
-                    if delta.get("호칭") and (
+                    if delta.get("호칭") and delta["호칭"].strip().lower() not in _PRONOUNS and (
                         not player_char_ids
                         or cid in player_char_ids
                         or other_id in player_char_ids
