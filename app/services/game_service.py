@@ -655,8 +655,9 @@ class GameService:
                 "",
             )
             player_label = session_data.get("player_nickname", "") or "주인공"
-            if protagonist_id and player_label:
-                mapped_user_action = mapped_user_action.replace(player_label, protagonist_id)
+            if protagonist_id and player_label and len(player_label) >= 2:
+                pat = re.compile(r"(?<!\w)" + re.escape(player_label) + r"(?!\w)")
+                mapped_user_action = pat.sub(protagonist_id, mapped_user_action)
             mapped_user_action = self.context_builder._map_names_to_ids(
                 mapped_user_action, priv_data.get("characters", [])
             )
@@ -1289,7 +1290,7 @@ class GameService:
         return [entry]
 
     _CHAR_ID_RE = re.compile(
-        r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
+        r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:

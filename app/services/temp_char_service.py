@@ -55,13 +55,19 @@ class TempCharService:
 
         return scene_data
 
-    def _rename_character_ids(self, scene_data: dict, id_map: dict[str, str]) -> None:
-        pattern = re.compile(
-            "|".join(re.escape(old_id) for old_id in sorted(id_map, key=len, reverse=True))
-        )
+    _SAFE_ID_RE = re.compile(r"^(char_|temp_)")
 
-        def _sub(text):
-            return pattern.sub(lambda m: id_map[m.group(0)], text) if isinstance(text, str) and text else text
+    def _rename_character_ids(self, scene_data: dict, id_map: dict[str, str]) -> None:
+        safe_ids = {k: v for k, v in id_map.items() if self._SAFE_ID_RE.match(k)}
+        if safe_ids:
+            pattern = re.compile(
+                "|".join(re.escape(old_id) for old_id in sorted(safe_ids, key=len, reverse=True))
+            )
+            _sub = lambda text: (
+                pattern.sub(lambda m: safe_ids[m.group(0)], text) if isinstance(text, str) and text else text
+            )
+        else:
+            _sub = lambda text: text
 
         for field in ("situation", "outcome_description"):
             if scene_data.get(field):
