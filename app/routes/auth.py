@@ -175,12 +175,12 @@ async def phone_verify(
 async def claim_daily_coin(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """매일 50코인 (모든 계정, 1회/일, 자정에 초기화)"""
+    """매일 20코인 (모든 계정, 1회/일, 자정에 초기화)"""
     credit = get_credit_engine()
     try:
         result = credit.grant_daily_coin(current_user.uid)
         return {
-            "message": "50코인이 지급되었습니다.",
+            "message": "20코인이 지급되었습니다.",
             "coin_balance": result["balance_after"],
         }
     except ValueError as e:
