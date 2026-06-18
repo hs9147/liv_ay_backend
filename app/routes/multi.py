@@ -39,6 +39,26 @@ def _handle(fn):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _strip_other_parties(data: dict, uid: str) -> dict:
+    """자기 파티 외 씬 데이터 제거, layer2_state 제거"""
+    rp = data.get("room_players", {})
+    info = rp.get(uid)
+    my_pid = info.get("party_id") if isinstance(info, dict) else None
+
+    parties = data.get("parties")
+    if isinstance(parties, dict):
+        for pid, pdata in parties.items():
+            if not isinstance(pdata, dict) or pid == my_pid:
+                continue
+            for key in ("current_scene", "display_scene"):
+                scene = pdata.get(key)
+                if isinstance(scene, dict):
+                    status = scene.get("status")
+                    pdata[key] = {"status": status} if status else None
+    data.pop("layer2_state", None)
+    return data
+
+
 # ── Room ──────────────────────────────────────────────────────
 
 @router.post("/room/create")
@@ -65,7 +85,7 @@ async def get_room(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
-    return _handle(lambda: svc.get_room(instance_id))
+    return _handle(lambda: _strip_other_parties(svc.get_room(instance_id), current_user.uid))
 
 
 @router.post("/room/join/code/{room_code}")
@@ -160,8 +180,8 @@ async def stream_room(
         def on_snapshot(doc_snapshot, changes, read_time):
             for doc in doc_snapshot:
                 data = doc.to_dict()
-                # datetime 직렬화
                 serialized = _serialize(data)
+                serialized = _strip_other_parties(serialized, uid)
                 loop.call_soon_threadsafe(queue.put_nowait, serialized)
 
         unsubscribe = room_ref.on_snapshot(on_snapshot)
