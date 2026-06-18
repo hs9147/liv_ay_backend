@@ -1274,7 +1274,6 @@ class PartyService:
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
             display_scene=result.get("display_scene"),
         )
-        _send_scene_push(self.db, instance_id, party, pub_data.get("title", ""), exclude_uid=uid)
 
         # 큐에 대기 중인 다음 행동 처리
         refreshed = self._get_room(instance_id)
