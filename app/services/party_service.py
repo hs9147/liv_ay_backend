@@ -1286,6 +1286,8 @@ class PartyService:
                 next_req = ActionSubmitRequest(**next_action)
                 next_text = _resolve_choice_text(next_req, rp.current_scene)
                 await self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
+            else:
+                _send_scene_push(self.db, instance_id, rp, pub_data.get("title", ""), exclude_uid=uid)
 
         return commit_result
 
