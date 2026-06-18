@@ -50,7 +50,7 @@ class ContentEvalService:
             return {
                 "originality": 0, "immersion": 0,
                 "character_appeal": 0, "interactivity": 0,
-                "is_appropriate": True,
+                "is_nsfw": False,
                 "total": 0, "reason": "평가 오류",
             }
 
@@ -141,7 +141,7 @@ class ContentEvalService:
             "immersion":        clamp(data.get("immersion")),
             "character_appeal": clamp(data.get("character_appeal")),
             "interactivity":    clamp(data.get("interactivity")),
-            "is_appropriate":   not bool(data.get("is_adult_content", False)),
+            "is_nsfw":          bool(data.get("is_adult_content", False)),
             "reason":           str(data.get("reason", ""))[:200],
         }
 

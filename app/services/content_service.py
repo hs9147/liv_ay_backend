@@ -1412,7 +1412,8 @@ class ContentService:
         now = _now()
         next_eval = now + timedelta(minutes=cooldown_minutes)
         total = scores["total"]
-        is_appropriate = True if pub_data.get("is_adult") else scores.get("is_appropriate", True)
+        is_nsfw = scores.get("is_nsfw", False)
+        is_appropriate = True if pub_data.get("is_adult") else not is_nsfw
 
         is_featured = total >= EVAL_MIN_FEATURED
         is_creator = tier in ("creator", "pro_creator", "pro_user")
@@ -1471,6 +1472,8 @@ class ContentService:
             immersion=scores["immersion"],
             character_appeal=scores["character_appeal"],
             interactivity=scores["interactivity"],
+            is_nsfw=is_nsfw,
+            is_appropriate=is_appropriate,
             is_published=is_published,
             is_featured=is_featured,
             next_evaluation_at=next_eval,

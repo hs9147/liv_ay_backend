@@ -602,6 +602,8 @@ class EvalResponse(BaseModel):
     immersion: int
     character_appeal: int
     interactivity: int
+    is_nsfw: bool = False
+    is_appropriate: bool = True
     is_published: bool
     is_featured: bool
     next_evaluation_at: Optional[datetime]
