@@ -106,6 +106,7 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
 def _send_scene_push(
     db: Client, instance_id: str, party: "Party", content_title: str,
     exclude_uid: str | None = None,
+    body: str = "새로운 장면이 도착했습니다.",
 ):
     """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송 + 알림 이력 저장"""
     uids = [
@@ -122,7 +123,7 @@ def _send_scene_push(
             "uid": uid,
             "type": "scene_update",
             "title": content_title,
-            "body": "새로운 장면이 도착했습니다.",
+            "body": body,
             "read": False,
             "created_at": now,
         })
@@ -143,7 +144,7 @@ def _send_scene_push(
         from firebase_admin import messaging
         notification = messaging.Notification(
             title=content_title,
-            body="새로운 장면이 도착했습니다.",
+            body=body,
         )
         messages = [
             messaging.Message(notification=notification, token=token, data={"type": "scene_update"})
@@ -1287,7 +1288,7 @@ class PartyService:
                 next_text = _resolve_choice_text(next_req, rp.current_scene)
                 await self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
             else:
-                _send_scene_push(self.db, instance_id, rp, pub_data.get("title", ""), exclude_uid=uid)
+                _send_scene_push(self.db, instance_id, rp, pub_data.get("title", ""), exclude_uid=uid, body="입력이 활성화되었습니다.")
 
         return commit_result
 
