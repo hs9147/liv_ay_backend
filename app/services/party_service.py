@@ -103,6 +103,38 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
     )
 
 
+def _send_scene_push(db: Client, party: "Party", content_title: str, exclude_uid: str | None = None):
+    """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송"""
+    uids = [
+        uid for uid, m in party.members.items()
+        if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO) and uid != exclude_uid
+    ]
+    if not uids:
+        return
+    user_docs = db.get_all([db.collection("users").document(uid) for uid in uids])
+    tokens = []
+    for doc in user_docs:
+        if doc.exists:
+            token = (doc.to_dict() or {}).get("fcm_token")
+            if token:
+                tokens.append(token)
+    if not tokens:
+        return
+    try:
+        from firebase_admin import messaging
+        notification = messaging.Notification(
+            title=content_title,
+            body="새로운 장면이 도착했습니다.",
+        )
+        messages = [
+            messaging.Message(notification=notification, token=token, data={"type": "scene_update"})
+            for token in tokens
+        ]
+        messaging.send_each(messages)
+    except Exception as e:
+        logger.warning(f"FCM push failed: {e}")
+
+
 def _build_display_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict[str, str]:
@@ -1186,6 +1218,7 @@ class PartyService:
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
             display_scene=result.get("display_scene"),
         )
+        _send_scene_push(self.db, party, pub_data.get("title", ""), exclude_uid=uid)
 
         # 큐에 대기 중인 다음 행동 처리
         refreshed = self._get_room(instance_id)
@@ -1405,6 +1438,11 @@ class PartyService:
         layer2_state["choices_history"] = history[-20:]
         update_payload["layer2_state"] = layer2_state
         self._room_ref(instance_id).update(update_payload)
+
+        content_title = pub_data.get("title", "")
+        for pid, party, result, err in results:
+            if result is not None:
+                _send_scene_push(self.db, party, content_title)
 
         # 요청한 파티의 씬만 반환
         for pid, party, result, err in results:
