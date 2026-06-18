@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.dependencies import get_admin_user, AuthenticatedUser
 from app.core.firebase import get_db
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.user_service import UserService
@@ -158,8 +159,8 @@ async def execute_pending_withdrawals(
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     docs = (
         db.collection("users")
-        .where("withdraw_requested_at", "<=", cutoff)
-        .where("is_withdrawn", "==", False)
+        .where(filter=FieldFilter("withdraw_requested_at", "<=", cutoff))
+        .where(filter=FieldFilter("is_withdrawn", "==", False))
         .get()
     )
 

@@ -3,6 +3,7 @@ from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db, get_bucket
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/media", tags=["media"])
 
@@ -29,9 +30,9 @@ async def get_media_library(
 ):
     """사용자의 생성된 미디어 목록 조회. type 파라미터로 탭 필터링."""
     db = get_db()
-    query = db.collection("media_library").where("uid", "==", current_user.uid)
+    query = db.collection("media_library").where(filter=FieldFilter("uid", "==", current_user.uid))
     if type:
-        query = query.where("type", "==", type)
+        query = query.where(filter=FieldFilter("type", "==", type))
     docs = list(query.limit(100).stream())
     items = [_format_item(doc.id, doc.to_dict() or {}) for doc in docs]
     items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
@@ -48,9 +49,9 @@ async def get_cover_images(
     db = get_db()
     docs = list(
         db.collection("media_library")
-        .where("uid", "==", current_user.uid)
-        .where("content_id", "==", content_id)
-        .where("type", "==", "cover")
+        .where(filter=FieldFilter("uid", "==", current_user.uid))
+        .where(filter=FieldFilter("content_id", "==", content_id))
+        .where(filter=FieldFilter("type", "==", "cover"))
         .limit(50)
         .stream()
     )
@@ -70,10 +71,10 @@ async def get_character_images(
     db = get_db()
     docs = list(
         db.collection("media_library")
-        .where("uid", "==", current_user.uid)
-        .where("content_id", "==", content_id)
-        .where("character_id", "==", character_id)
-        .where("type", "==", "character")
+        .where(filter=FieldFilter("uid", "==", current_user.uid))
+        .where(filter=FieldFilter("content_id", "==", content_id))
+        .where(filter=FieldFilter("character_id", "==", character_id))
+        .where(filter=FieldFilter("type", "==", "character"))
         .limit(50)
         .stream()
     )

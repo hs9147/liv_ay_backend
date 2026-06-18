@@ -5,6 +5,7 @@ from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
     ContentDetail, ContentUpdateRequest,
@@ -118,7 +119,7 @@ async def trending_authors(
     db = get_db()
     docs = (
         db.collection("contents_public")
-        .where("is_published", "==", True)
+        .where(filter=FieldFilter("is_published", "==", True))
         .order_by("play_count", direction="DESCENDING")
         .limit(size * 3)
         .get()
@@ -215,8 +216,8 @@ async def my_contents(
 
     content_docs = (
         db.collection("contents_public")
-        .where("author_uid", "==", current_user.uid)
-        .where("is_hidden", "==", False)
+        .where(filter=FieldFilter("author_uid", "==", current_user.uid))
+        .where(filter=FieldFilter("is_hidden", "==", False))
         .order_by("updated_at", direction="DESCENDING")
         .get()
     )

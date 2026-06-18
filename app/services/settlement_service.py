@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.models.settlement import (
     RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_CASH,
@@ -115,15 +116,15 @@ class SettlementService:
 
             # 프로 크리에이터 수 확인
             pro_docs = self.db.collection("users").where(
-                "creator_grade.grade", "==", "pro_creator"
+                filter=FieldFilter("creator_grade.grade", "==", "pro_creator")
             ).get()
             pro_count = len(pro_docs)
 
             # 전체 순위 계산 (발행된 콘텐츠 중)
             all_docs = (
                 self.db.collection("contents_public")
-                .where("is_published", "==", True)
-                .where("is_hidden", "==", False)
+                .where(filter=FieldFilter("is_published", "==", True))
+                .where(filter=FieldFilter("is_hidden", "==", False))
                 .get()
             )
 
@@ -206,8 +207,8 @@ class SettlementService:
 
         cashout_docs = (
             self.db.collection("cashouts")
-            .where("uid", "==", uid)
-            .where("status", "in", ["confirmed", "paid"])
+            .where(filter=FieldFilter("uid", "==", uid))
+            .where(filter=FieldFilter("status", "in", ["confirmed", "paid"]))
             .get()
         )
         cashed_out = sum(d.to_dict().get("cash_amount", 0) for d in cashout_docs)
@@ -231,8 +232,8 @@ class SettlementService:
         try:
             my_contents = (
                 self.db.collection("contents_public")
-                .where("author_uid", "==", uid)
-                .where("is_published", "==", True)
+                .where(filter=FieldFilter("author_uid", "==", uid))
+                .where(filter=FieldFilter("is_published", "==", True))
                 .get()
             )
             best_rate = RevenueRate.BASE
@@ -330,7 +331,7 @@ class SettlementService:
     def get_transactions(self, uid: str, page: int = 1, size: int = 20, currency: str = None) -> dict:
         query = (
             self.db.collection("transactions")
-            .where("uid", "==", uid)
+            .where(filter=FieldFilter("uid", "==", uid))
             .order_by("created_at", direction="DESCENDING")
         )
         docs = query.get()

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,8 @@ class ChatService:
 
         query = (
             self._messages_ref(instance_id)
-            .where("type", "==", "party")
-            .where("party_id", "==", party_id)
+            .where(filter=FieldFilter("type", "==", "party"))
+            .where(filter=FieldFilter("party_id", "==", party_id))
             .order_by("sent_at", direction="DESCENDING")
         )
         if before_id:
@@ -143,9 +144,9 @@ class ChatService:
         def _query(sender: str, receiver: str):
             q = (
                 self._messages_ref(instance_id)
-                .where("type", "==", "dm")
-                .where("sender_uid", "==", sender)
-                .where("target_uid", "==", receiver)
+                .where(filter=FieldFilter("type", "==", "dm"))
+                .where(filter=FieldFilter("sender_uid", "==", sender))
+                .where(filter=FieldFilter("target_uid", "==", receiver))
                 .order_by("sent_at", direction="DESCENDING")
                 .limit(limit)
             )

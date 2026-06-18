@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.models.monitor import RequestType, TTS_KRW_PER_CHAR
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -101,7 +102,7 @@ async def get_audio_catalog(
     # 플랫폼 기본 카탈로그
     catalog_ref = db.collection("audio_catalog")
     if category != "all":
-        catalog_ref = catalog_ref.where("category", "==", category)
+        catalog_ref = catalog_ref.where(filter=FieldFilter("category", "==", category))
     items = [doc.to_dict() for doc in catalog_ref.stream()]
 
     # 사용자 보유 카탈로그 아이템 ID 조회
@@ -110,7 +111,7 @@ async def get_audio_catalog(
     owned_ids = {doc.id for doc in owned_refs}
 
     # 카탈로그 아이템 → 상점 아이템 역매핑 (구매 팝업용)
-    shop_docs = db.collection("shop_items").where("is_available", "==", True).stream()
+    shop_docs = db.collection("shop_items").where(filter=FieldFilter("is_available", "==", True)).stream()
     catalog_to_shop: dict[str, str] = {}
     for sdoc in shop_docs:
         sdata = sdoc.to_dict() or {}

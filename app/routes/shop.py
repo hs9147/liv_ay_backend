@@ -6,6 +6,7 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from datetime import datetime, timezone
 from google.cloud import firestore as fs
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/shop", tags=["shop"])
 
@@ -17,9 +18,9 @@ async def get_shop_items(
 ):
     """상점 아이템 목록 반환 (카테고리 필터)"""
     db = get_db()
-    ref = db.collection("shop_items").where("is_available", "==", True)
+    ref = db.collection("shop_items").where(filter=FieldFilter("is_available", "==", True))
     if category != "all":
-        ref = ref.where("category", "==", category)
+        ref = ref.where(filter=FieldFilter("category", "==", category))
 
     items = [doc.to_dict() for doc in ref.stream()]
 

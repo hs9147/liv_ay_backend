@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 
 logger = logging.getLogger(__name__)
@@ -147,8 +148,8 @@ class TrustScoreService:
             window_start = _now() - timedelta(minutes=IP_WINDOW_MINUTES)
             docs = (
                 self.db.collection("signup_logs")
-                .where("ip_subnet", "==", ip_subnet)
-                .where("created_at", ">=", window_start)
+                .where(filter=FieldFilter("ip_subnet", "==", ip_subnet))
+                .where(filter=FieldFilter("created_at", ">=", window_start))
                 .get()
             )
             return len(docs)
@@ -163,9 +164,9 @@ class TrustScoreService:
             window_start = _now() - timedelta(days=7)
             docs = (
                 self.db.collection("signup_logs")
-                .where("ip_subnet", "==", ip_subnet)
-                .where("created_at", ">=", window_start)
-                .where("device_id", "!=", "unknown_device")
+                .where(filter=FieldFilter("ip_subnet", "==", ip_subnet))
+                .where(filter=FieldFilter("created_at", ">=", window_start))
+                .where(filter=FieldFilter("device_id", "!=", "unknown_device"))
                 .get()
             )
             device_ids = {d.to_dict().get("device_id") for d in docs if d.to_dict().get("device_id")}
@@ -242,7 +243,7 @@ class TrustScoreService:
         try:
             docs = (
                 self.db.collection("signup_logs")
-                .where("requires_admin_review", "==", True)
+                .where(filter=FieldFilter("requires_admin_review", "==", True))
                 .order_by("created_at", direction="DESCENDING")
                 .limit(limit)
                 .get()
