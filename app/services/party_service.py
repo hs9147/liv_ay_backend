@@ -1527,12 +1527,43 @@ class PartyService:
         # 제출한 멤버가 있으면 처리
         submitted = [m for m in party.members.values() if m.action_submitted]
         if submitted:
-            first = submitted[0]
-            action = first.submitted_action or {}
-            req = ActionSubmitRequest(**action)
-            choice_text = _resolve_choice_text(req, party.current_scene)
             if room.game_mode == "async":
+                first = submitted[0]
+                action = first.submitted_action or {}
+                req = ActionSubmitRequest(**action)
+                choice_text = _resolve_choice_text(req, party.current_scene)
                 return await self._process_async_turn(first.uid, instance_id, party_id, room, choice_text)
+
+            # 턴제: 제출된 행동으로 큐 적재 후 턴 처리
+            members_actions = []
+            for m in party.members.values():
+                if m.status != MemberStatus.ACTIVE:
+                    continue
+                if m.action_submitted and m.submitted_action:
+                    req = ActionSubmitRequest(**m.submitted_action)
+                    ct = _resolve_choice_text(req, party.current_scene)
+                else:
+                    ct = None
+                members_actions.append({
+                    "uid": m.uid,
+                    "character_id": m.character_id,
+                    "choice_text": ct,
+                })
+
+            missed = party.consecutive_no_response
+            if missed > 0:
+                _, priv2 = self._load_content(room.content_id)
+                tc = priv2.get("timeout_change", "none")
+                if tc != "none":
+                    hint = f"[{missed}턴 경과: {tc} 수준의 세계 변화 적용]"
+                    members_actions.append({"uid": "", "character_id": None, "choice_text": hint})
+
+            _enqueue(self._room_ref(instance_id), {
+                "actor_id": party_id,
+                "actor_type": "party",
+                "submitted_at": _now().isoformat(),
+                "members_actions": members_actions,
+            })
             return await self._maybe_trigger_sync(instance_id, party_id)
 
         # 전원 미응답 — 카운트 증가, 임계값 도달 시 일시정지
