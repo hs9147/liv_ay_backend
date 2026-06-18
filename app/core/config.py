@@ -146,6 +146,10 @@ class Settings(BaseSettings):
 
     # Payment - App Store
     apple_shared_secret: str | None = Field(default=None, env="APPLE_SHARED_SECRET")
+    apple_bundle_id: str | None = Field(default=None, env="APPLE_BUNDLE_ID")
+    apple_api_key_id: str | None = Field(default=None, env="APPLE_API_KEY_ID")
+    apple_api_issuer_id: str | None = Field(default=None, env="APPLE_API_ISSUER_ID")
+    apple_api_private_key: str | None = Field(default=None, env="APPLE_API_PRIVATE_KEY")
 
     # App
     app_env: str = Field(default="development", env="APP_ENV")
