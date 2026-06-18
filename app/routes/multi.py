@@ -109,6 +109,27 @@ async def end_game(
     return _handle(lambda: svc.end_game(current_user.uid, instance_id))
 
 
+@router.get("/room/{instance_id}/notifications")
+async def get_notifications(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return {"notifications": svc.get_notifications(current_user.uid, instance_id)}
+
+
+@router.post("/notifications/unread-counts")
+async def get_unread_counts(
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    instance_ids = body.get("instance_ids", [])
+    if not instance_ids:
+        return {"counts": {}}
+    return {"counts": svc.get_unread_counts(current_user.uid, instance_ids)}
+
+
 # ── SSE 스트림 ────────────────────────────────────────────────
 
 @router.get("/room/{instance_id}/stream")

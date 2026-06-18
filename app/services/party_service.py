@@ -103,14 +103,30 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
     )
 
 
-def _send_scene_push(db: Client, party: "Party", content_title: str, exclude_uid: str | None = None):
-    """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송"""
+def _send_scene_push(
+    db: Client, instance_id: str, party: "Party", content_title: str,
+    exclude_uid: str | None = None,
+):
+    """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송 + 알림 이력 저장"""
     uids = [
         uid for uid, m in party.members.items()
         if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO) and uid != exclude_uid
     ]
     if not uids:
         return
+
+    now = _now()
+    noti_ref = db.collection("multiInstances").document(instance_id).collection("notifications")
+    for uid in uids:
+        noti_ref.add({
+            "uid": uid,
+            "type": "scene_update",
+            "title": content_title,
+            "body": "새로운 장면이 도착했습니다.",
+            "read": False,
+            "created_at": now,
+        })
+
     user_docs = db.get_all([db.collection("users").document(uid) for uid in uids])
     tokens = []
     for doc in user_docs:
@@ -710,8 +726,45 @@ class PartyService:
         ref = self._room_ref(instance_id)
         for msg_doc in ref.collection("messages").list_documents():
             msg_doc.delete()
+        for noti_doc in ref.collection("notifications").list_documents():
+            noti_doc.delete()
         ref.delete()
         return {"status": "deleted"}
+
+    def get_notifications(self, uid: str, instance_id: str) -> list[dict]:
+        ref = self._room_ref(instance_id).collection("notifications")
+        docs = (
+            ref.where("uid", "==", uid)
+            .order_by("created_at", direction="DESCENDING")
+            .limit(50)
+            .get()
+        )
+        result = []
+        unread_refs = []
+        for doc in docs:
+            data = doc.to_dict()
+            entry = {
+                "id": doc.id,
+                "type": data.get("type", ""),
+                "title": data.get("title", ""),
+                "body": data.get("body", ""),
+                "read": data.get("read", False),
+                "created_at": data["created_at"].isoformat() if data.get("created_at") else None,
+            }
+            result.append(entry)
+            if not data.get("read", False):
+                unread_refs.append(doc.reference)
+        for r in unread_refs:
+            r.update({"read": True})
+        return result
+
+    def get_unread_counts(self, uid: str, instance_ids: list[str]) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for iid in instance_ids:
+            ref = self._room_ref(iid).collection("notifications")
+            docs = ref.where("uid", "==", uid).where("read", "==", False).get()
+            counts[iid] = len(docs)
+        return counts
 
     def _execute_leave_party(self, uid: str, instance_id: str, party_id: str) -> None:
         from google.cloud.firestore import ArrayRemove
@@ -1221,7 +1274,7 @@ class PartyService:
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
             display_scene=result.get("display_scene"),
         )
-        _send_scene_push(self.db, party, pub_data.get("title", ""), exclude_uid=uid)
+        _send_scene_push(self.db, instance_id, party, pub_data.get("title", ""), exclude_uid=uid)
 
         # 큐에 대기 중인 다음 행동 처리
         refreshed = self._get_room(instance_id)
@@ -1445,7 +1498,7 @@ class PartyService:
         content_title = pub_data.get("title", "")
         for pid, party, result, err in results:
             if result is not None:
-                _send_scene_push(self.db, party, content_title)
+                _send_scene_push(self.db, instance_id, party, content_title)
 
         # 요청한 파티의 씬만 반환
         for pid, party, result, err in results:
