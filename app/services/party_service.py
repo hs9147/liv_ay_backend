@@ -441,6 +441,7 @@ class PartyService:
 
         content_max = pub_data.get("max_players", 1)
         max_players = min(req.max_players, content_max)
+        party_size_limit = min(req.party_size_limit, 5, content_max)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         game_language = user_data.get("game_language") or "ko"
@@ -467,7 +468,7 @@ class PartyService:
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
             "max_players": max_players,
-            "party_size_limit": req.party_size_limit,
+            "party_size_limit": party_size_limit,
             "allow_late_join": req.allow_late_join,
             "allow_party_change": req.allow_party_change,
             "character_selection": req.character_selection,
