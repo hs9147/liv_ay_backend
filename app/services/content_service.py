@@ -66,12 +66,13 @@ def _get_tier_limits(user_data: dict) -> dict:
     grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
     is_pro = plan == "pro"
     is_pro_creator = grade_name == "pro_creator"
-    content_slots = 10 if (is_pro or is_pro_creator) else 3
+    is_creator = grade_name in ("creator", "pro_creator")
+    content_slots = 10 if (is_pro or is_pro_creator) else (5 if is_creator else 3)
     return {
         "content_slots": content_slots,
-        "context_max_length": 100_000 if is_pro_creator else 9_000,
-        "max_characters": 20 if is_pro_creator else 3,
-        "max_events": 100 if is_pro_creator else 9,
+        "context_max_length": 100_000 if is_pro_creator else (12_000 if is_creator else 5_000),
+        "max_characters": 20 if is_pro_creator else (5 if is_creator else 3),
+        "max_events": 100 if is_pro_creator else (12 if is_creator else 9),
     }
 
 
