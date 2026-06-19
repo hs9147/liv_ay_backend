@@ -655,6 +655,11 @@ class GameService:
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
             )
 
+            if scene.get("warning_message") and coin_spent > 0:
+                refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
+                self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
+                coin_spent = 0
+
             state_changes = scene.pop("state_changes", {})
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
@@ -842,6 +847,18 @@ class GameService:
                 game_language=session_data.get("game_language") or "ko",
             )
             hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
+        except ContentSafetyError:
+            self.credit.apply_coin(
+                uid=uid, amount=HINT_COIN_COST,
+                tx_type=TransactionType.HINT_REFUND,
+                content_id=content_id,
+            )
+            return {
+                "hint": "이 선택은 예상치 못한 결과로 이어질 수 있습니다.",
+                "coin_spent": 0,
+                "coin_balance": hint_coin_tx["balance_after"] + HINT_COIN_COST,
+                "warning_message": _SAFETY_WARNING,
+            }
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,

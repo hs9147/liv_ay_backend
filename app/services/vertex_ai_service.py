@@ -236,11 +236,13 @@ class VertexAIService:
             config=config,
         )
 
-        if response.candidates:
-            finish_reason = response.candidates[0].finish_reason
-            if finish_reason == types.FinishReason.SAFETY:
-                logger.warning("AI response blocked by safety filter")
-                raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.")
+        if not response.candidates:
+            logger.warning("AI response returned no candidates")
+            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+        finish_reason = response.candidates[0].finish_reason
+        if finish_reason == types.FinishReason.SAFETY:
+            logger.warning("AI response blocked by safety filter")
+            raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.")
 
         cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)

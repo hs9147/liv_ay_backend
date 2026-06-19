@@ -24,6 +24,7 @@ class TransactionType(str, Enum):
     HINT = "hint"                              # 선택지 힌트 2코인
     CUSTOM_TEXT = "custom_text"                # 임의 텍스트 입력 10코인
     IMAGE_GEN_REFUND = "image_gen_refund"      # 캐릭터 이미지 생성 실패 환불
+    TEXT_REFUND = "text_refund"                # 텍스트 입력 실패 시 코인 환불
     CUSTOM_TEXT_REFUND = "custom_text_refund"  # 장면 생성 실패 시 코인 환불
     HINT_REFUND = "hint_refund"                # 힌트 생성 실패 시 코인 환불
     SCENE_IMAGE_GEN = "scene_image_gen"        # 장면 이미지 생성 2보석
