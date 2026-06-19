@@ -223,8 +223,6 @@ _FIXED_STATIC_FIELDS = {
 }
 
 
-_MAX_MERGE_FIELDS = {"appearance", "personality", "speech_style"}
-
 
 def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
     """기존 텍스트에 신규 정보 추가. 중복이면 그대로 반환.
@@ -926,8 +924,7 @@ class SceneEventExtractService:
                         if not existing.get(k):
                             existing[k] = v
                     else:
-                        mp = 3 if k in _MAX_MERGE_FIELDS else 0
-                        existing[k] = _merge_text(existing.get(k, ""), str(v), max_parts=mp)
+                        existing[k] = _merge_text(existing.get(k, ""), str(v), max_parts=3)
 
             for raw_name, beh_data in (scene.get("character_behavioral") or {}).items():
                 if not isinstance(beh_data, dict) or not beh_data:
