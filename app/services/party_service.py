@@ -1071,8 +1071,10 @@ class PartyService:
             if summary.strip():
                 memory_summary = summary
 
+        party = room.parties.get(party_id)
         player_character_ids = [
-            ma.get("character_id") for ma in members_actions if ma.get("character_id")
+            m.character_id for m in (party.members.values() if party else [])
+            if m.status == MemberStatus.ACTIVE and m.character_id
         ]
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
