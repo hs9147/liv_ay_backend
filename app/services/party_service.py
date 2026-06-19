@@ -200,6 +200,8 @@ def _apply_display_labels(
     if not text:
         return text
 
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+
     def _replace(match: re.Match) -> str:
         cid = match.group(1)
         particle = match.group(2) or ""
@@ -211,7 +213,7 @@ def _apply_display_labels(
         if not label and cid.startswith("temp_"):
             from app.services.game_service import _label_from_temp_id
             label = _label_from_temp_id(cid, game_language)
-        label = label or "??"
+        label = label or default_terms["male"]
         return label + _select_josa(label, particle)
 
     return _CHAR_ID_RE.sub(_replace, text)

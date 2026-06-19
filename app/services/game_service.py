@@ -1326,7 +1326,7 @@ class GameService:
     def _build_display_labels(
         self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
     ) -> dict[str, str]:
-        """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
+        """character_id → 표시 이름 매핑 반환 (characters_on_scene + 컨텐츠 전체 캐릭터)."""
         char_map = {c.get("character_id"): c for c in characters}
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
@@ -1352,6 +1352,10 @@ class GameService:
             labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
+        for char in characters:
+            cid = char.get("character_id", "")
+            if cid and cid not in labels:
+                labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         return labels
 
     def _apply_character_labels(
@@ -1387,7 +1391,7 @@ class GameService:
                     label = self._npc_display_label(char, char_states, protagonist_id, game_language)
             if not label and cid.startswith("temp_"):
                 label = _label_from_temp_id(cid, game_language)
-            label = label or "??"
+            label = label or default_terms["male"]
             return label + _select_josa(label, particle)
 
         return self._CHAR_ID_RE.sub(_replace, text)
