@@ -36,7 +36,8 @@ def _handle(fn):
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        status = 409 if "already" in str(e).lower() else 400
+        raise HTTPException(status_code=status, detail=str(e))
 
 
 def _strip_other_parties(data: dict, uid: str) -> dict:
