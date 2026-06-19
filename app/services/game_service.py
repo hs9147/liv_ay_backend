@@ -373,6 +373,7 @@ class GameService:
         first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -554,6 +555,7 @@ class GameService:
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
+                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -757,6 +759,7 @@ class GameService:
                 **scene,
                 "coin_spent": coin_spent,
                 "coin_balance": coin_balance,
+                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
