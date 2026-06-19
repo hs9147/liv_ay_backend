@@ -62,7 +62,8 @@ def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
         active_strs = []
         for eid in active_ids[:3]:
             stage = events_state.get(eid, {}).get("stage", 0)
-            stage_name = STAGE_NAMES[stage] if 0 <= stage < len(STAGE_NAMES) else str(stage)
+            stage_idx = int(stage)
+            stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
             active_strs.append(f"{eid}({stage_name})")
         if active_strs:
             parts.append("진행중 사건: " + ", ".join(active_strs))
