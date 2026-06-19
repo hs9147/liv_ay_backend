@@ -2,15 +2,18 @@
 인앱 결제 서비스
 - Google Play / App Store 영수증 검증
 - 보석 지급 + 광고 끊기 시간 설정
-- 프로 구독 처리
-- 광고 끊기: 결제 시각 기준 + 시간 (중첩 불가)
+- 프로 구독 처리 (자동갱신 구독)
+- Apple: App Store Server API v2 (JWS 검증)
+- Google: androidpublisher v3 (products + subscriptionsv2)
 """
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
+import jwt
 from google.cloud.firestore import Client
 
 from app.models.settlement import PRODUCT_MAP
@@ -125,81 +128,196 @@ class PurchaseService:
             "price_applied": price_krw,
         }
 
+    # ── 영수증 검증 ──────────────────────────────────────────────
+
     async def _verify_receipt(
         self, store: str, receipt: str, product_id: str
     ) -> tuple[bool, str]:
-        """
-        영수증 검증
-        개발 환경: Mock 검증 (항상 통과)
-        운영 환경: Google Play API / Apple App Store API 호출
-        """
         from app.core.config import get_settings
         settings = get_settings()
 
         if not settings.is_production:
-            # 개발 환경: Mock
             mock_order_id = f"mock_{product_id}_{receipt[:8]}"
             return True, mock_order_id
 
         if store == "google_play":
+            if product_id == "pro_monthly":
+                return await self._verify_google_subscription(receipt, product_id)
             return await self._verify_google_play(receipt, product_id)
         elif store == "app_store":
-            return await self._verify_app_store(receipt)
+            return await self._verify_app_store_v2(receipt)
         else:
             raise ValueError(f"Unknown store: {store}")
 
+    # ── Google Play ──────────────────────────────────────────────
+
     async def _verify_google_play(self, receipt: str, product_id: str) -> tuple[bool, str]:
-        """Google Play Developer API로 영수증 검증."""
+        """Google Play Developer API — 소비형 상품 검증"""
         from app.core.config import get_settings
         settings = get_settings()
 
         if not settings.android_package_name or not settings.google_play_key_json:
             raise ValueError("Google Play credentials not configured (ANDROID_PACKAGE_NAME, GOOGLE_PLAY_KEY_JSON)")
 
-        try:
-            receipt_data = json.loads(receipt)
-            purchase_token = receipt_data.get("purchaseToken") or receipt_data.get("token", "")
-        except (json.JSONDecodeError, AttributeError):
-            purchase_token = receipt
-
+        purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
             return False, ""
 
-        import google.oauth2.service_account as _sa
-        import google.auth.transport.requests as _gr
-
-        key_data = json.loads(settings.google_play_key_json)
-        credentials = _sa.Credentials.from_service_account_info(
-            key_data,
-            scopes=["https://www.googleapis.com/auth/androidpublisher"],
-        )
-        credentials.refresh(_gr.Request())
-
+        headers = await self._google_auth_headers(settings.google_play_key_json)
         url = (
             f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
             f"/{settings.android_package_name}/purchases/products/{product_id}/tokens/{purchase_token}"
         )
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(url, headers={"Authorization": f"Bearer {credentials.token}"})
+            resp = await client.get(url, headers=headers)
 
         if resp.status_code != 200:
             logger.warning(f"Google Play verification failed: {resp.status_code} {resp.text[:200]}")
             return False, ""
 
         data = resp.json()
-        if data.get("purchaseState") != 0:  # 0=Purchased, 1=Canceled, 2=Pending
+        if data.get("purchaseState") != 0:
             return False, ""
 
         order_id = data.get("orderId") or f"gp_{purchase_token[:16]}"
         return True, order_id
 
-    async def _verify_app_store(self, receipt: str) -> tuple[bool, str]:
-        """Apple verifyReceipt API로 영수증 검증."""
+    async def _verify_google_subscription(self, receipt: str, product_id: str) -> tuple[bool, str]:
+        """Google Play Developer API — 구독 상품 검증 (subscriptions v2)"""
         from app.core.config import get_settings
         settings = get_settings()
 
-        if not settings.apple_shared_secret:
-            raise ValueError("Apple shared secret not configured (APPLE_SHARED_SECRET)")
+        if not settings.android_package_name or not settings.google_play_key_json:
+            raise ValueError("Google Play credentials not configured")
+
+        purchase_token = self._extract_google_token(receipt)
+        if not purchase_token:
+            return False, ""
+
+        headers = await self._google_auth_headers(settings.google_play_key_json)
+        url = (
+            f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
+            f"/{settings.android_package_name}/purchases/subscriptionsv2/tokens/{purchase_token}"
+        )
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(url, headers=headers)
+
+        if resp.status_code != 200:
+            logger.warning(f"Google subscription verification failed: {resp.status_code} {resp.text[:200]}")
+            return False, ""
+
+        data = resp.json()
+        state = data.get("subscriptionState", "")
+        if state not in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"):
+            logger.warning(f"Google subscription state: {state}")
+            return False, ""
+
+        line_items = data.get("lineItems") or []
+        order_id = ""
+        if line_items:
+            order_id = line_items[0].get("externalAccountIdentifiers", {}).get("orderId", "")
+        if not order_id:
+            order_id = f"gpsub_{purchase_token[:16]}"
+        return True, order_id
+
+    @staticmethod
+    def _extract_google_token(receipt: str) -> str:
+        try:
+            receipt_data = json.loads(receipt)
+            return receipt_data.get("purchaseToken") or receipt_data.get("token", "")
+        except (json.JSONDecodeError, AttributeError):
+            return receipt
+
+    @staticmethod
+    async def _google_auth_headers(key_json: str) -> dict:
+        import google.oauth2.service_account as _sa
+        import google.auth.transport.requests as _gr
+
+        key_data = json.loads(key_json)
+        credentials = _sa.Credentials.from_service_account_info(
+            key_data,
+            scopes=["https://www.googleapis.com/auth/androidpublisher"],
+        )
+        credentials.refresh(_gr.Request())
+        return {"Authorization": f"Bearer {credentials.token}"}
+
+    # ── Apple App Store Server API v2 ────────────────────────────
+
+    async def _verify_app_store_v2(self, receipt: str) -> tuple[bool, str]:
+        """
+        Apple StoreKit 2 JWS 트랜잭션 검증.
+        1) JWS 페이로드 디코드 → transactionId, productId 추출
+        2) App Store Server API v2로 트랜잭션 상태 확인
+        """
+        from app.core.config import get_settings
+        settings = get_settings()
+
+        # StoreKit 2: receipt는 JWS 문자열 (header.payload.signature)
+        try:
+            payload = jwt.decode(receipt, options={"verify_signature": False})
+        except jwt.DecodeError:
+            # StoreKit 1 호환: 기존 verifyReceipt 사용
+            if settings.apple_shared_secret:
+                return await self._verify_app_store_legacy(receipt)
+            logger.warning("Apple receipt is not JWS and no shared secret configured")
+            return False, ""
+
+        transaction_id = payload.get("transactionId", "")
+        if not transaction_id:
+            return False, ""
+
+        # App Store Server API v2로 트랜잭션 확인
+        if settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key:
+            verified = await self._verify_transaction_via_api(transaction_id, settings)
+            if not verified:
+                return False, ""
+
+        return True, transaction_id
+
+    async def _verify_transaction_via_api(self, transaction_id: str, settings) -> bool:
+        """App Store Server API v2로 트랜잭션 조회"""
+        token = self._generate_apple_jwt(settings)
+        url = f"https://api.storekit.itunes.apple.com/inApps/v1/transactions/{transaction_id}"
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+
+        if resp.status_code == 404:
+            # 샌드박스 환경
+            url = f"https://api.storekit-sandbox.itunes.apple.com/inApps/v1/transactions/{transaction_id}"
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+
+        if resp.status_code != 200:
+            logger.warning(f"App Store API v2 failed: {resp.status_code} {resp.text[:200]}")
+            return False
+
+        return True
+
+    @staticmethod
+    def _generate_apple_jwt(settings) -> str:
+        """App Store Server API v2 인증용 JWT 생성 (ES256)"""
+        now = int(time.time())
+        payload = {
+            "iss": settings.apple_api_issuer_id,
+            "iat": now,
+            "exp": now + 3600,
+            "aud": "appstoreconnect-v1",
+            "bid": settings.apple_bundle_id,
+        }
+        headers = {
+            "alg": "ES256",
+            "kid": settings.apple_api_key_id,
+            "typ": "JWT",
+        }
+        private_key = settings.apple_api_private_key.replace("\\n", "\n")
+        return jwt.encode(payload, private_key, algorithm="ES256", headers=headers)
+
+    # ── Apple Legacy (StoreKit 1 호환) ───────────────────────────
+
+    async def _verify_app_store_legacy(self, receipt: str) -> tuple[bool, str]:
+        """Apple verifyReceipt API (StoreKit 1 호환, deprecated)"""
+        from app.core.config import get_settings
+        settings = get_settings()
 
         payload = {
             "receipt-data": receipt,
@@ -212,7 +330,6 @@ class PurchaseService:
             data = resp.json()
 
             if data.get("status") == 21007:
-                # 샌드박스 영수증 → 샌드박스로 재시도
                 resp = await client.post("https://sandbox.itunes.apple.com/verifyReceipt", json=payload)
                 data = resp.json()
 
@@ -231,6 +348,8 @@ class PurchaseService:
             return False, ""
 
         return True, order_id
+
+    # ── 공통 ─────────────────────────────────────────────────────
 
     def _is_duplicate_order(self, order_id: str) -> bool:
         """중복 결제 방지"""

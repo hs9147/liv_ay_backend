@@ -134,6 +134,7 @@ PRODUCTS = [
         "price_krw": 11000,
         "gem_amount": 150,
         "ad_off_hours": 0,
+        "type": "subscription",
     },
 ]
 
