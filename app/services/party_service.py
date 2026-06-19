@@ -259,6 +259,20 @@ def _build_display_scene(
     return display
 
 
+def _filter_choices_for_player(result: dict, my_cid: str | None) -> dict:
+    """응답 내 choices/display_scene.choices를 본인 캐릭터만 남긴다."""
+    if not my_cid or not isinstance(result, dict):
+        return result
+    for key in (None, "display_scene"):
+        target = result.get(key) if key else result
+        if isinstance(target, dict) and isinstance(target.get("choices"), list):
+            target["choices"] = [
+                c for c in target["choices"]
+                if not c.get("character_id") or c["character_id"] == my_cid
+            ]
+    return result
+
+
 def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None) -> str | None:
     if req.custom_text is not None:
         return req.custom_text
@@ -1162,10 +1176,14 @@ class PartyService:
             raise ValueError("Not in this party")
 
         member = party.members[uid]
+        my_cid = member.character_id
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
-            return await self._process_solo_turn(uid, instance_id, party_id, party, room, req)
+            return _filter_choices_for_player(
+                await self._process_solo_turn(uid, instance_id, party_id, party, room, req),
+                my_cid,
+            )
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
@@ -1184,7 +1202,10 @@ class PartyService:
             rp = refreshed.parties[party_id]
             if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
                 return {"queued": True, "message": "이전 행동 처리 중..."}
-            return await self._process_async_turn(uid, instance_id, party_id, room, choice_text)
+            return _filter_choices_for_player(
+                await self._process_async_turn(uid, instance_id, party_id, room, choice_text),
+                my_cid,
+            )
 
         # ── 동기: 파티 전원 제출 대기 ────────────────────────────
         refreshed = self._get_room(instance_id)
@@ -1227,7 +1248,10 @@ class PartyService:
         })
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
-        return await self._maybe_trigger_sync(instance_id, party_id)
+        return _filter_choices_for_player(
+            await self._maybe_trigger_sync(instance_id, party_id),
+            my_cid,
+        )
 
     async def _process_async_turn(
         self, uid: str, instance_id: str, party_id: str,
