@@ -83,6 +83,19 @@ _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
 }
 
 
+def _label_from_temp_id(cid: str, game_language: str = "ko") -> str:
+    """temp_{hint}_{gender}_{age}_{type} 형식의 canonical_id에서 표시 라벨 추출."""
+    parts = cid.split("_", 2)  # ["temp", hint_gender_age_type...]
+    if len(parts) < 2:
+        return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])["male"]
+    remainder = parts[1]  # hint_gender_age_type
+    hint = remainder.split("_")[0]
+    if hint and hint != "stranger":
+        return hint
+    gender = "female" if "_female_" in cid else "male"
+    return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])[gender]
+
+
 def _localized_title(pub_data: dict, lang: str) -> str:
     return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
 
@@ -494,8 +507,8 @@ class GameService:
             _dlg_entries = [
                 {
                     **e,
-                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language),
-                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language),
+                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
+                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
                 }
                 for e in (current_scene.get("dialogue") or [])
             ]
@@ -1342,9 +1355,11 @@ class GameService:
         return labels
 
     def _apply_character_labels(
-        self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
+        self, text: str, scene_data: dict, characters: list[dict], char_states: dict,
+        player_nickname: str = "", game_language: str = "ko", speaker_id: str | None = None,
     ) -> str:
-        """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/호칭/대명사/role_hint/닉네임)으로 치환."""
+        """텍스트 내 character_id(char_*/temp_*)를 표시 이름으로 치환.
+        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용)."""
         if not text:
             return text
         labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
@@ -1352,15 +1367,26 @@ class GameService:
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
         )
+        default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
 
         def _replace(match: re.Match) -> str:
             cid = match.group(1)
             particle = match.group(2) or ""
-            label = labels.get(cid)
+            label = None
+            if speaker_id and speaker_id != protagonist_id:
+                # NPC 화자 → 주인공을 NPC 시점 호칭으로 치환
+                if cid == protagonist_id:
+                    rel = char_states.get(speaker_id, {}).get("relationships", {}).get(protagonist_id, {})
+                    label = (rel.get("호칭") or "").strip() or player_nickname
+                # NPC 화자 → 다른 캐릭터는 기본 라벨
+            if not label:
+                label = labels.get(cid)
             if not label:
                 char = char_map.get(cid)
                 if char:
                     label = self._npc_display_label(char, char_states, protagonist_id, game_language)
+            if not label and cid.startswith("temp_"):
+                label = _label_from_temp_id(cid, game_language)
             label = label or "??"
             return label + _select_josa(label, particle)
 
@@ -1401,7 +1427,7 @@ class GameService:
                 continue
 
             text = self._apply_character_labels(
-                speech, scene, characters, char_states, player_nickname, game_language,
+                speech, scene, characters, char_states, player_nickname, game_language, speaker_id=cid,
             ) if speech else ""
             if not text:
                 continue
@@ -1659,8 +1685,8 @@ class GameService:
         _dlg_entries = [
             {
                 **e,
-                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language),
-                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language),
+                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
+                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
             }
             for e in raw_dialogue
         ]
