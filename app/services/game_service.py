@@ -746,8 +746,8 @@ class GameService:
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,
                         content_id=content_id,
                     )
-                except Exception as re:
-                    logger.error(f"Coin rollback failed: {re}")
+                except Exception as refund_err:
+                    logger.error(f"Coin rollback failed: {refund_err}")
             session_ref.update({
                 "scene_status": SceneStatus.ERROR.value,
                 "updated_at": _now(),
