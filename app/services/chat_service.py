@@ -79,19 +79,21 @@ class ChatService:
         if uid not in members:
             raise PermissionError("Not in this party")
 
-        query = (
-            self._messages_ref(instance_id)
-            .where(filter=FieldFilter("type", "==", "party"))
+        ref = self._messages_ref(instance_id)
+        all_docs = (
+            ref.where(filter=FieldFilter("type", "==", "party"))
             .where(filter=FieldFilter("party_id", "==", party_id))
-            .order_by("sent_at", direction="DESCENDING")
+            .get()
         )
-        if before_id:
-            cursor_doc = self._messages_ref(instance_id).document(before_id).get()
-            if cursor_doc.exists:
-                query = query.start_after(cursor_doc)
+        msgs = [d.to_dict() for d in all_docs]
+        msgs.sort(key=lambda m: m.get("sent_at") or datetime.min.replace(tzinfo=timezone.utc))
 
-        docs = query.limit(limit).get()
-        return [d.to_dict() for d in reversed(list(docs))]
+        if before_id:
+            idx = next((i for i, m in enumerate(msgs) if m.get("message_id") == before_id), None)
+            if idx is not None:
+                msgs = msgs[:idx]
+
+        return msgs[-limit:]
 
     # ── 1:1 DM ───────────────────────────────────────────────
 
@@ -140,18 +142,13 @@ class ChatService:
         if uid not in room.get("room_players", {}):
             raise PermissionError("Not in this room")
 
-        # Firestore에서 두 방향 쿼리 후 합산
-        def _query(sender: str, receiver: str):
-            q = (
-                self._messages_ref(instance_id)
-                .where(filter=FieldFilter("type", "==", "dm"))
-                .where(filter=FieldFilter("sender_uid", "==", sender))
-                .where(filter=FieldFilter("target_uid", "==", receiver))
-                .order_by("sent_at", direction="DESCENDING")
-                .limit(limit)
-            )
-            return [d.to_dict() for d in q.get()]
-
-        msgs = _query(uid, target_uid) + _query(target_uid, uid)
+        ref = self._messages_ref(instance_id)
+        all_docs = ref.where(filter=FieldFilter("type", "==", "dm")).get()
+        pair = {uid, target_uid}
+        msgs = []
+        for d in all_docs:
+            data = d.to_dict()
+            if {data.get("sender_uid"), data.get("target_uid")} == pair:
+                msgs.append(data)
         msgs.sort(key=lambda m: m.get("sent_at") or datetime.min.replace(tzinfo=timezone.utc))
         return msgs[-limit:]
