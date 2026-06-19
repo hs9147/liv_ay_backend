@@ -99,8 +99,10 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
   "choices": [
     {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "player_character_id_1"},
     {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "player_character_id_1"},
-    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6, "character_id": "player_character_id_2"},
-    {"id": 4, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15, "character_id": "player_character_id_2"}
+    {"id": 3, "text": "이동 선택지", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_1"},
+    {"id": 4, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6, "character_id": "player_character_id_2"},
+    {"id": 5, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15, "character_id": "player_character_id_2"},
+    {"id": 6, "text": "이동 선택지", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_2"}
   ],
   "state_changes": {
     "char_states": [
@@ -460,6 +462,11 @@ class ContextBuilder:
                         line += f" ({action})"
                     history_text += f"\n{line}"
             history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
+            for npc_a in h.get("npc_actions") or []:
+                npc_cid = npc_a.get("character_id", "")
+                npc_text = npc_a.get("text", "")
+                if npc_cid and npc_text:
+                    history_text += f"\n({npc_cid} 행동) {npc_text}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):

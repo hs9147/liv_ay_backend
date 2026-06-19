@@ -259,6 +259,20 @@ def _build_display_scene(
     return display
 
 
+def _filter_choices_for_player(result: dict, my_cid: str | None) -> dict:
+    """응답 내 choices/display_scene.choices를 본인 캐릭터만 남긴다."""
+    if not my_cid or not isinstance(result, dict):
+        return result
+    for key in (None, "display_scene"):
+        target = result.get(key) if key else result
+        if isinstance(target, dict) and isinstance(target.get("choices"), list):
+            target["choices"] = [
+                c for c in target["choices"]
+                if not c.get("character_id") or c["character_id"] == my_cid
+            ]
+    return result
+
+
 def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None) -> str | None:
     if req.custom_text is not None:
         return req.custom_text
@@ -381,6 +395,7 @@ class PartyService:
             "outcome_description": scene.get("outcome_description") or "",
             "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
+            "npc_actions": scene.get("npc_actions") or [],
         })
         layer2_state["turn_count"] = turn
         layer2_state["choices_history"] = history[-20:]
@@ -1116,7 +1131,7 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _player_cid_set = set(player_character_ids)
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1126,12 +1141,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
@@ -1163,10 +1176,14 @@ class PartyService:
             raise ValueError("Not in this party")
 
         member = party.members[uid]
+        my_cid = member.character_id
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
-            return await self._process_solo_turn(uid, instance_id, party_id, party, room, req)
+            return _filter_choices_for_player(
+                await self._process_solo_turn(uid, instance_id, party_id, party, room, req),
+                my_cid,
+            )
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
@@ -1185,7 +1202,10 @@ class PartyService:
             rp = refreshed.parties[party_id]
             if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
                 return {"queued": True, "message": "이전 행동 처리 중..."}
-            return await self._process_async_turn(uid, instance_id, party_id, room, choice_text)
+            return _filter_choices_for_player(
+                await self._process_async_turn(uid, instance_id, party_id, room, choice_text),
+                my_cid,
+            )
 
         # ── 동기: 파티 전원 제출 대기 ────────────────────────────
         refreshed = self._get_room(instance_id)
@@ -1228,7 +1248,10 @@ class PartyService:
         })
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
-        return await self._maybe_trigger_sync(instance_id, party_id)
+        return _filter_choices_for_player(
+            await self._maybe_trigger_sync(instance_id, party_id),
+            my_cid,
+        )
 
     async def _process_async_turn(
         self, uid: str, instance_id: str, party_id: str,
@@ -1367,7 +1390,7 @@ class PartyService:
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _solo_cid = member.character_id
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1377,12 +1400,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # char_states, event stage → 공유 world 반영
@@ -1499,6 +1520,7 @@ class PartyService:
                 "outcome_description": scene.get("outcome_description") or "",
                 "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
+                "npc_actions": scene.get("npc_actions") or [],
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
             update_payload.update({
