@@ -704,6 +704,7 @@ class GameService:
                 "outcome_description": prev_scene.get("outcome_description") or "",
                 "dialogue": prev_scene.get("dialogue") or [],
                 "user_action": mapped_user_action,
+                "npc_actions": prev_scene.get("npc_actions") or [],
             })
 
             history = history[-20:]
@@ -1676,7 +1677,7 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
-        # 싱글플레이: 플레이어 character_id 이외의 choice는 'character_id: text' 형태로 dialogue에 추가 후 choices에서 제거
+        # 싱글플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _protagonist_id = next(
             (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")), None,
         )
@@ -1688,12 +1689,10 @@ class GameService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         if "background_image_url" not in scene_data and prev_background_image_url:

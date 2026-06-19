@@ -381,6 +381,7 @@ class PartyService:
             "outcome_description": scene.get("outcome_description") or "",
             "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
+            "npc_actions": scene.get("npc_actions") or [],
         })
         layer2_state["turn_count"] = turn
         layer2_state["choices_history"] = history[-20:]
@@ -1116,7 +1117,7 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _player_cid_set = set(player_character_ids)
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1126,12 +1127,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
@@ -1367,7 +1366,7 @@ class PartyService:
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _solo_cid = member.character_id
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1377,12 +1376,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # char_states, event stage → 공유 world 반영
@@ -1499,6 +1496,7 @@ class PartyService:
                 "outcome_description": scene.get("outcome_description") or "",
                 "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
+                "npc_actions": scene.get("npc_actions") or [],
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
             update_payload.update({

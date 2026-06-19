@@ -460,6 +460,11 @@ class ContextBuilder:
                         line += f" ({action})"
                     history_text += f"\n{line}"
             history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
+            for npc_a in h.get("npc_actions") or []:
+                npc_cid = npc_a.get("character_id", "")
+                npc_text = npc_a.get("text", "")
+                if npc_cid and npc_text:
+                    history_text += f"\n({npc_cid} 행동) {npc_text}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
