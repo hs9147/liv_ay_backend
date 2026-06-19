@@ -990,43 +990,19 @@ class GameService:
         priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
-    def _build_memory_summary(self, layer2_state: dict, characters: list[dict]) -> str:
-        """규칙 기반 메모리 요약. AI 호출 없음."""
-        parts: list[str] = []
-
-        id_to_name = build_id_to_name(characters)
-        char_states = layer2_state.get("char_states", {})
-        rel_changes: list[str] = []
-        for cid, state in char_states.items():
-            name = id_to_name.get(cid, cid)
-            for other_id, val in state.get("relationships", {}).items():
-                if isinstance(val, dict):
-                    parts_rel = []
-                    for key in ("호의", "악의", "신뢰", "두려움"):
-                        v = val.get(key, 0)
-                        if v != 0:
-                            parts_rel.append(f"{key}{v}")
-                    if parts_rel:
-                        other_name = id_to_name.get(other_id, other_id)
-                        rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
-        if rel_changes:
-            parts.append("관계변화: " + " / ".join(rel_changes[:5]))
-
+    @staticmethod
+    def _collect_stage_summaries(layer2_state: dict) -> str:
         world_state = layer2_state.get("world_state", {})
-
         events_state = world_state.get("events", {})
         active_ids = world_state.get("active_event_ids", [])
-        if active_ids and events_state:
-            active_strs = []
-            for eid in active_ids[:3]:
-                stage = events_state.get(eid, {}).get("stage", 0.0)
-                from app.services.story_manager import STAGE_NAMES
-                stage_idx = int(stage)
-                stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
-                active_strs.append(f"{eid}({stage_name})")
-            if active_strs:
-                parts.append("진행중 사건: " + ", ".join(active_strs))
-
+        if not active_ids:
+            return ""
+        parts: list[str] = []
+        for eid in active_ids:
+            ev = events_state.get(eid, {})
+            summary = ev.get("stage_summary", "")
+            if summary:
+                parts.append(f"{eid}: {summary}")
         return "\n".join(parts)
 
     async def _process_stage_advances(
@@ -1531,11 +1507,11 @@ class GameService:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw)."""
         turn_count = layer2_state.get("turn_count", 0)
 
-        memory_summary: Optional[str] = None
+        stage_summary: Optional[str] = None
         if turn_count > 0:
-            summary = self._build_memory_summary(layer2_state, priv_data.get("characters", []))
-            if summary.strip():
-                memory_summary = summary
+            s = self._collect_stage_summaries(layer2_state)
+            if s:
+                stage_summary = s
 
         world_state_for_rag = layer2_state.setdefault("world_state", {})
         active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
@@ -1607,7 +1583,7 @@ class GameService:
             events=priv_data.get("events", []),
             choice_text=choice_text,
             scene_chunks=scene_chunks,
-            memory_summary=memory_summary,
+            stage_summary=stage_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
             game_language=game_language,

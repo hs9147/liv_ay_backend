@@ -116,7 +116,7 @@ USER_PROMPT_TEMPLATE = """
         "talent": "재능/특기"
       }},
       "behavioral": {{
-        "background": "배경",
+        "background": "작품의 시작 이전 시점의 과거 이력·사연",
         "values": "가치관",
         "restrictions": "제한/금기",
         "desires": "욕망",

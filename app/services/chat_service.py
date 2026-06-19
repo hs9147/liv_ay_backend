@@ -140,7 +140,6 @@ class ChatService:
         if uid not in room.get("room_players", {}):
             raise PermissionError("Not in this room")
 
-        # Firestore에서 두 방향 쿼리 후 합산
         def _query(sender: str, receiver: str):
             q = (
                 self._messages_ref(instance_id)

@@ -68,7 +68,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
   - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
 - character_behavioral: 씬에서 명시되거나 강하게 암시된 인물별 행동·심리 정보. null·빈 문자열 필드는 키 자체를 생략한다.
-  - background, values, restrictions, desires, abilities, trauma: 문자열
+  - background: 작품의 시작 이전 시점의 과거 이력·사연
+  - values, restrictions, desires, abilities, trauma: 문자열
   - secret: 게임 중 드러날 수 있는 비밀
   - hidden: AI만 인지하는 내부 정보
   - forbidden: 절대 금지 행동
@@ -180,7 +181,7 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
   - personality, job, appearance, atmosphere, speech_style, talent: 문자열
 - character_behavioral: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 행동정보 및 비밀 (목적·계획·할일 제외). 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다.
-  - 행동정보: background, values, restrictions, desires, abilities, trauma
+  - 행동정보: background(작품의 시작 이전 시점의 과거 이력·사연), values, restrictions, desires, abilities, trauma
   - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
   - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
   - forbidden: 절대 금지 행동 (없으면 빈 문자열)
@@ -222,11 +223,15 @@ _FIXED_STATIC_FIELDS = {
 }
 
 
-def _merge_text(existing: str, new_val: str) -> str:
-    """기존 텍스트에 신규 정보 추가. 중복이면 그대로 반환."""
+
+def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
+    """기존 텍스트에 신규 정보 추가. 중복이면 그대로 반환.
+    max_parts > 0이면 최대 해당 횟수까지만 누적."""
     if not existing:
         return new_val
     if new_val in existing:
+        return existing
+    if max_parts > 0 and existing.count("; ") >= max_parts - 1:
         return existing
     return existing + "; " + new_val
 
@@ -919,7 +924,7 @@ class SceneEventExtractService:
                         if not existing.get(k):
                             existing[k] = v
                     else:
-                        existing[k] = _merge_text(existing.get(k, ""), str(v))
+                        existing[k] = _merge_text(existing.get(k, ""), str(v), max_parts=3)
 
             for raw_name, beh_data in (scene.get("character_behavioral") or {}).items():
                 if not isinstance(beh_data, dict) or not beh_data:

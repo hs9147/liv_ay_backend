@@ -426,7 +426,7 @@ class ContentStructureExtractRequest(BaseModel):
     synopsis: Optional[str] = Field(default=None, max_length=200)
     source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
     context: str = Field(..., min_length=100, max_length=100_000)
-    max_characters: int = Field(default=3, ge=1, le=10)
+    max_characters: int = Field(default=3, ge=1, le=30)
     max_events: int = Field(default=9, ge=1, le=100)
     content_id: Optional[str] = None
     is_adult: bool = False

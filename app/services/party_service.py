@@ -25,59 +25,26 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, _safety_fallback_scene
-from app.services.vertex_ai_service import ContentSafetyError
+from app.services.story_manager import StoryManager
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str
 
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "multiInstances"
 
 
-def _build_memory_summary(layer2_state: dict, characters: list[dict]) -> str:
-    """규칙 기반 메모리 요약 (game_service._build_memory_summary와 동일 로직)."""
-    parts: list[str] = []
-
-    id_to_name = build_id_to_name(characters)
-    char_states = layer2_state.get("char_states", {})
-    rel_changes: list[str] = []
-    for cid, state in char_states.items():
-        name = id_to_name.get(cid, cid)
-        for other_id, val in state.get("relationships", {}).items():
-            if isinstance(val, dict):
-                parts_rel = []
-                for key in ("호의", "악의", "신뢰", "두려움"):
-                    v = val.get(key, 0)
-                    if v != 0:
-                        parts_rel.append(f"{key}{v}")
-                if parts_rel:
-                    other_name = id_to_name.get(other_id, other_id)
-                    rel_changes.append(f"{name}↔{other_name}: " + ", ".join(parts_rel))
-    if rel_changes:
-        parts.append("관계변화: " + " / ".join(rel_changes[:5]))
-
+def _collect_stage_summaries(layer2_state: dict) -> str:
     world_state = layer2_state.get("world_state", {})
     events_state = world_state.get("events", {})
     active_ids = world_state.get("active_event_ids", [])
-    if active_ids and events_state:
-        active_strs = []
-        for eid in active_ids[:3]:
-            stage = events_state.get(eid, {}).get("stage", 0)
-            stage_idx = int(stage)
-            stage_name = STAGE_NAMES[stage_idx] if 0 <= stage_idx < len(STAGE_NAMES) else str(stage)
-            active_strs.append(f"{eid}({stage_name})")
-        if active_strs:
-            parts.append("진행중 사건: " + ", ".join(active_strs))
-
-    history = layer2_state.get("choices_history", [])
-    recent = history[-2:] if len(history) >= 2 else history
-    turn_lines: list[str] = []
-    for h in recent:
-        action = str(h.get("user_action", ""))[:30]
-        turn_lines.append(f"[{h.get('turn')}턴] → {action}")
-    if turn_lines:
-        parts.append("최근 2턴:\n  " + "\n  ".join(turn_lines))
-
+    if not active_ids:
+        return ""
+    parts: list[str] = []
+    for eid in active_ids:
+        ev = events_state.get(eid, {})
+        summary = ev.get("stage_summary", "")
+        if summary:
+            parts.append(f"{eid}: {summary}")
     return "\n".join(parts)
 
 
@@ -1137,11 +1104,11 @@ class PartyService:
                     parts.append(f"[{cname}] {action}" if cname else action)
                 choice_text = "\n".join(parts)
 
-        memory_summary: str | None = None
+        stage_summary: str | None = None
         if not is_first:
-            summary = _build_memory_summary(layer2_state, priv_data.get("characters", []))
-            if summary.strip():
-                memory_summary = summary
+            s = _collect_stage_summaries(layer2_state)
+            if s:
+                stage_summary = s
 
         party = room.parties.get(party_id)
         player_character_ids = [
@@ -1156,7 +1123,7 @@ class PartyService:
             events=priv_data.get("events", []),
             choice_text=choice_text,
             scene_chunks=scene_chunks,
-            memory_summary=memory_summary,
+            stage_summary=stage_summary,
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
             game_language=room.game_language or "ko",
@@ -1419,7 +1386,7 @@ class PartyService:
             events=priv_data.get("events", []),
             choice_text=choice_text,
             scene_chunks=scene_chunks,
-            memory_summary=_build_memory_summary(layer2_state, priv_data.get("characters", [])),
+            stage_summary=_collect_stage_summaries(layer2_state),
             game_rules=priv_data.get("game_rules", ""),
             scenes_meta=priv_data.get("scenes", []),
             game_language=room.game_language or "ko",
