@@ -367,7 +367,11 @@ class ContextBuilder:
             event_section = "\n".join(ev_lines)
 
         bg = background or {}
-        adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
+        adult_note = (
+            "\n[성인 콘텐츠 허용: 성인용 표현 가능]"
+            if is_adult
+            else "\n[15세 이하 콘텐츠 기준: 폭력·유혈·성적 묘사·욕설·약물 사용 등 부적절한 표현을 금지하고, 연령에 적합한 건전한 서사를 유지하세요]"
+        )
         rules_section = f"\n[게임 규칙]\n{game_rules}" if game_rules else ""
 
         scene_section = ""
