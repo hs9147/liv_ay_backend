@@ -28,7 +28,7 @@ from app.models.game import (
 )
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
-from app.services.vertex_ai_service import VertexAIService
+from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -149,6 +149,25 @@ def _weighted_npc_choice(choices: list) -> dict:
         if random.random() < 4 / 5:
             return choice
     return choices[-1]
+
+
+_SAFETY_WARNING = "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요."
+
+
+def _safety_fallback_scene() -> dict:
+    return {
+        "situation": "잠시 정적이 흐른다.",
+        "dialogue": [],
+        "choices": [
+            {"id": 1, "text": "주위를 둘러본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 5, "estimated_risk": 5},
+            {"id": 2, "text": "말을 건다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 15},
+            {"id": 3, "text": "이동한다", "is_custom": False, "choice_type": "move"},
+        ],
+        "characters_on_scene": [],
+        "outcome_description": None,
+        "state_changes": {},
+        "warning_message": _SAFETY_WARNING,
+    }
 
 
 class GameService:
@@ -636,6 +655,11 @@ class GameService:
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
             )
 
+            if scene.get("warning_message") and coin_spent > 0:
+                refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
+                self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
+                coin_spent = 0
+
             state_changes = scene.pop("state_changes", {})
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
@@ -823,6 +847,18 @@ class GameService:
                 game_language=session_data.get("game_language") or "ko",
             )
             hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
+        except ContentSafetyError:
+            self.credit.apply_coin(
+                uid=uid, amount=HINT_COIN_COST,
+                tx_type=TransactionType.HINT_REFUND,
+                content_id=content_id,
+            )
+            return {
+                "hint": "이 선택은 예상치 못한 결과로 이어질 수 있습니다.",
+                "coin_spent": 0,
+                "coin_balance": hint_coin_tx["balance_after"] + HINT_COIN_COST,
+                "warning_message": _SAFETY_WARNING,
+            }
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
@@ -1575,7 +1611,12 @@ class GameService:
             prev_characters_on_scene=prev_characters_on_scene,
         )
 
-        scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
+            scene_data = _safety_fallback_scene()
+            ai_cost_krw = 0.0
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 

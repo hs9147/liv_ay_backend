@@ -26,7 +26,8 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, _safety_fallback_scene
+from app.services.vertex_ai_service import ContentSafetyError
 
 logger = logging.getLogger(__name__)
 
@@ -1096,7 +1097,11 @@ class PartyService:
             player_character_ids=player_character_ids,
         )
 
-        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id})")
+            scene_data = _safety_fallback_scene()
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
 
@@ -1347,7 +1352,11 @@ class PartyService:
             player_character_ids=[member.character_id] if member.character_id else None,
         )
 
-        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
+            scene_data = _safety_fallback_scene()
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(
