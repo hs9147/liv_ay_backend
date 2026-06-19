@@ -53,10 +53,11 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 [선택지 규칙]
 - choices는 situation와 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
 - 각 choices 항목에는 선택의 주체가 되는 player의 character_id를 character_id 필드로 포함하세요 ({player_ref} 중 하나).
-- 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
-- 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
-- 이동 선택지 1개: choice_type: "move" (가능한 경우만)
-- choice_type마다 1개의 선택지만 제공
+- 각 player character_id별로 다음 선택지를 생성하세요:
+  · 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
+  · 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
+  · 이동 선택지 1개: choice_type: "move" (가능한 경우만)
+- id는 choices 배열 전체에서 1부터 순차 부여
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
@@ -96,9 +97,10 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     {"character_id": "character_id", "speech": "대사", "action": "표정·몸짓 등 행동 묘사 (없으면 빈 문자열)"}
   ],
   "choices": [
-    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "character_id"},
-    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "character_id"},
-    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move", "character_id": "character_id"}
+    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "player_character_id_1"},
+    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "player_character_id_1"},
+    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6, "character_id": "player_character_id_2"},
+    {"id": 4, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15, "character_id": "player_character_id_2"}
   ],
   "state_changes": {
     "char_states": [
