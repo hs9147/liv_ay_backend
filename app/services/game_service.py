@@ -83,6 +83,19 @@ _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
 }
 
 
+def _label_from_temp_id(cid: str, game_language: str = "ko") -> str:
+    """temp_{hint}_{gender}_{age}_{type} 형식의 canonical_id에서 표시 라벨 추출."""
+    parts = cid.split("_", 2)  # ["temp", hint_gender_age_type...]
+    if len(parts) < 2:
+        return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])["male"]
+    remainder = parts[1]  # hint_gender_age_type
+    hint = remainder.split("_")[0]
+    if hint and hint != "stranger":
+        return hint
+    gender = "female" if "_female_" in cid else "male"
+    return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])[gender]
+
+
 def _localized_title(pub_data: dict, lang: str) -> str:
     return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
 
@@ -1361,6 +1374,8 @@ class GameService:
                 char = char_map.get(cid)
                 if char:
                     label = self._npc_display_label(char, char_states, protagonist_id, game_language)
+            if not label and cid.startswith("temp_"):
+                label = _label_from_temp_id(cid, game_language)
             label = label or "??"
             return label + _select_josa(label, particle)
 

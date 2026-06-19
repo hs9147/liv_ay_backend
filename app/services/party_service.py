@@ -208,6 +208,9 @@ def _apply_display_labels(
             char = char_map.get(cid)
             if char:
                 label = _npc_static_label(char, game_language)
+        if not label and cid.startswith("temp_"):
+            from app.services.game_service import _label_from_temp_id
+            label = _label_from_temp_id(cid, game_language)
         label = label or "??"
         return label + _select_josa(label, particle)
 
