@@ -26,7 +26,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,8 @@ def _apply_display_labels(
     if not text:
         return text
 
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+
     def _replace(match: re.Match) -> str:
         cid = match.group(1)
         particle = match.group(2) or ""
@@ -211,7 +213,7 @@ def _apply_display_labels(
         if not label and cid.startswith("temp_"):
             from app.services.game_service import _label_from_temp_id
             label = _label_from_temp_id(cid, game_language)
-        label = label or "??"
+        label = label or default_terms["male"]
         return label + _select_josa(label, particle)
 
     return _CHAR_ID_RE.sub(_replace, text)
@@ -239,6 +241,7 @@ def _build_display_scene(
         ]
         display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels)
     player_char_ids = set(id_to_nickname.keys())
+    _coin_label = f" (코인 {TEXT_COIN_COST})"
     if display.get("choices"):
         display["choices"] = [
             {
@@ -247,10 +250,11 @@ def _build_display_scene(
                     f"{labels.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels, char_map, char_states, viewer_id, game_language)}"
                     if c.get("character_id") and c.get("character_id") not in player_char_ids
                     else _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)
-                ),
+                ) + _coin_label,
             }
             for c in display["choices"]
         ]
+    display["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
     return display
 
 
@@ -1071,8 +1075,10 @@ class PartyService:
             if summary.strip():
                 memory_summary = summary
 
+        party = room.parties.get(party_id)
         player_character_ids = [
-            ma.get("character_id") for ma in members_actions if ma.get("character_id")
+            m.character_id for m in (party.members.values() if party else [])
+            if m.status == MemberStatus.ACTIVE and m.character_id
         ]
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
