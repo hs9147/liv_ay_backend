@@ -190,9 +190,6 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
     - max_stage는 이 조건을 가진 사건의 우선순위(priority)가 선행 사건(event_id)보다 높을 때를 제외하고는 일괄 6으로 설정한다.
   - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
   - 독립 발생 사건은 빈 객체 {}
-- initial_relations: 캐릭터 간 초기 관계
-  - 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
-  - affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
 
 
 추가 작업 — 제목·시놉시스 번역:
@@ -206,9 +203,26 @@ JSON Schema:
     "character_static": {string: object}
     "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}},
     "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
-    "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}],
     "title_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
     "synopsis_i18n": {"ko": string, "en": string, "ja": string, "zh": string}
+}
+"""
+
+
+# initial_relations 전용 프롬프트. SECOND_PASS와 분리해 static/behavioral 출력 절단의 영향을 받지 않게 한다.
+RELATIONS_SYSTEM = """당신은 소설/시나리오의 캐릭터 간 초기 관계를 분석하는 AI입니다.
+
+입력으로 캐릭터별 취합 정보와 사건 목록이 주어집니다. 캐릭터 간 초기 관계를 추출하세요.
+
+규칙:
+- char_a/char_b는 캐릭터 이름을 사용합니다.
+- affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
+- 관계가 명확하거나 강하게 암시된 쌍만 포함합니다.
+
+반드시 JSON만 반환합니다.
+JSON Schema:
+{
+    "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}]
 }
 """
 
@@ -963,6 +977,13 @@ class SceneEventExtractService:
         combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
         combined_user += translate_block
 
+        # initial_relations는 static/behavioral 출력 절단의 영향을 받지 않도록 별도 호출로 분리.
+        # 관계 호출 실패가 static/behavioral 결과를 무효화하지 않도록 독립 코루틴으로 병렬 실행한다.
+        relations_input = f"{char_block}\n\n{event_block}" if char_block else event_block
+        rel_task = asyncio.create_task(
+            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=4096)
+        )
+
         second_pass_ok = True
         try:
             if len(combined_user) > _SECOND_PASS_SPLIT_THRESHOLD:
@@ -977,7 +998,6 @@ class SceneEventExtractService:
                 data = {
                     "character_static": char_data.get("character_static") or {},
                     "character_behavioral": char_data.get("character_behavioral") or {},
-                    "initial_relations": char_data.get("initial_relations") or [],
                     "event_dependencies": event_data.get("event_dependencies") or {},
                     "title_i18n": char_data.get("title_i18n") or {},
                     "synopsis_i18n": char_data.get("synopsis_i18n") or {},
@@ -989,6 +1009,13 @@ class SceneEventExtractService:
             logger.warning(f"Second pass analysis failed: {e}")
             data = {}
             second_pass_ok = False
+
+        try:
+            rel_raw = await rel_task
+            data["initial_relations"] = _parse_json(rel_raw).get("initial_relations") or []
+        except Exception as e:
+            logger.warning(f"Relations extraction failed: {e}")
+            data.setdefault("initial_relations", [])
 
         deps = data.get("event_dependencies") or {}
         char_behavioral_map: dict[str, dict] = data.get("character_behavioral") or {}
