@@ -13,9 +13,8 @@ logger = logging.getLogger(__name__)
 _PRONOUNS = frozenset({
     # 한국어
     "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "네", "당신", "그대",
-    # 영어 (주격·목적격·소유격, 비교는 lower())
+    # 영어 (주격·목적격, 비교는 lower())
     "he", "she", "they", "it", "i", "me", "you", "we", "us", "them", "him", "her",
-    "his", "hers", "their", "theirs", "our", "ours", "your", "yours", "my", "mine",
     # 일본어
     "彼", "彼女", "私", "僕", "俺", "君", "あなた",
     # 중국어
