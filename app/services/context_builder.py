@@ -122,7 +122,7 @@ class ContextBuilder:
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         scene_chunks: list[dict] | None = None,
-        memory_summary: Optional[str] = None,
+        stage_summary: Optional[str] = None,
         game_rules: str = "",
         scenes_meta: list[dict] | None = None,
         game_language: str = "ko",
@@ -150,7 +150,7 @@ class ContextBuilder:
         user_msg = self._build_user_message(
             layer2_state, choice_text,
             chars_to_show=chars_to_show,
-            memory_summary=memory_summary,
+            stage_summary=stage_summary,
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
         )
@@ -392,7 +392,7 @@ class ContextBuilder:
         layer2_state: dict,
         choice_text: Optional[str],
         chars_to_show: list[dict] | None = None,
-        memory_summary: Optional[str] = None,
+        stage_summary: Optional[str] = None,
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
     ) -> str:
@@ -499,13 +499,13 @@ class ContextBuilder:
 
         char_section = f"\n[등장인물 현재 상태]{char_text}\n" if char_text else ""
 
-        memory_section = f"\n[기억 요약]\n{memory_summary}\n" if memory_summary else ""
+        stage_section = f"\n[진행 요약]\n{stage_summary}\n" if stage_summary else ""
 
         state_text = f"""
 [현재 상태]
 - 시간: {time_str} | 위치: {location_str}
 - 진행 턴: {turn}
-{memory_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
+{stage_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
 {char_section}"""
 
         if choice_text:
