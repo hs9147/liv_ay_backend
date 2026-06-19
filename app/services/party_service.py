@@ -26,7 +26,7 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager, STAGE_NAMES, build_id_to_name
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str
+from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +239,7 @@ def _build_display_scene(
         ]
         display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels)
     player_char_ids = set(id_to_nickname.keys())
+    _coin_label = f" (코인 {TEXT_COIN_COST})"
     if display.get("choices"):
         display["choices"] = [
             {
@@ -247,10 +248,11 @@ def _build_display_scene(
                     f"{labels.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels, char_map, char_states, viewer_id, game_language)}"
                     if c.get("character_id") and c.get("character_id") not in player_char_ids
                     else _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)
-                ),
+                ) + _coin_label,
             }
             for c in display["choices"]
         ]
+    display["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
     return display
 
 
