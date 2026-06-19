@@ -656,7 +656,7 @@ class GameService:
             )
             player_label = session_data.get("player_nickname", "") or "주인공"
             if protagonist_id and player_label:
-                pat = re.compile(r"(?<!\w)" + re.escape(player_label))
+                pat = re.compile(r"(?<!\w)" + re.escape(player_label) + r"(?![A-Za-z0-9_])")
                 mapped_user_action = pat.sub(protagonist_id, mapped_user_action)
             mapped_user_action = self.context_builder._map_names_to_ids(
                 mapped_user_action, priv_data.get("characters", [])

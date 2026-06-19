@@ -22,11 +22,17 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "zh": "请用中文回复所有内容。",
 }
 
-# id로 역변환 금지할 인칭대명사 (호칭·이름으로 오인 방지)
+# id로 역변환 금지할 인칭대명사 (호칭·이름으로 오인 방지) — 4개 국어
 _PRONOUNS = frozenset({
-    "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "당신", "그대",
-    "he", "she", "they", "i", "me", "you", "we",
-    "彼", "彼女", "他", "她",
+    # 한국어
+    "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "네", "당신", "그대",
+    # 영어 (주격·목적격·소유격, 비교는 lower())
+    "he", "she", "they", "it", "i", "me", "you", "we", "us", "them", "him", "her",
+    "his", "hers", "their", "theirs", "our", "ours", "your", "yours", "my", "mine",
+    # 일본어
+    "彼", "彼女", "私", "僕", "俺", "君", "あなた",
+    # 중국어
+    "他", "她", "它", "我", "你", "您", "我们", "你们", "他们", "她们",
 })
 
 SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다. {lang_directive}
@@ -215,10 +221,11 @@ class ContextBuilder:
             for label in [static.get("name", ""), *(static.get("titles") or [])]:
                 if label and label.strip().lower() not in _PRONOUNS:
                     label_to_id.setdefault(label, cid)
-        # leading word boundary만 적용: 단어 중간(기준) 오치환은 막되,
-        # 한글 조사(준은/김민준은)가 붙은 이름은 정상 치환되도록 trailing boundary 제외
+        # leading: 단어 중간(기준/Johnson) 오치환 방지 (\w 경계)
+        # trailing: 라틴문자·숫자만 차단 (영어 Johnson 방지). CJK 조사(준은/田中は)는
+        #           라틴이 아니므로 허용되어 한·일·중 모두 정상 치환
         for label in sorted(label_to_id, key=len, reverse=True):
-            pat = re.compile(r"(?<!\w)" + re.escape(label))
+            pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?![A-Za-z0-9_])")
             text = pat.sub(label_to_id[label], text)
         return text
 
