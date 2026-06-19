@@ -106,6 +106,21 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
     )
 
 
+def _npc_honorific_label(char: dict, char_states: dict, viewer_id: str | None, game_language: str = "ko") -> str:
+    """NPC 호칭 라벨: 호칭 → 실명 → 대명사."""
+    static = char.get("static") or {}
+    cid = char.get("character_id", "")
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+    if viewer_id:
+        rel = char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {})
+        honorific = (rel.get("호칭") or "").strip()
+        if honorific:
+            return honorific
+    return static.get("name") or (
+        default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
+    )
+
+
 def _send_scene_push(
     db: Client, instance_id: str, party: "Party", content_title: str,
     exclude_uid: str | None = None,
@@ -194,6 +209,41 @@ def _build_display_labels_mp(
     return labels
 
 
+def _build_honorific_labels_mp(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
+) -> dict[str, str]:
+    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어 닉네임, NPC 호칭→실명→대명사."""
+    char_map = {c.get("character_id"): c for c in characters}
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+    viewer_id = next(iter(id_to_nickname), None)
+    labels: dict[str, str] = {}
+
+    def _resolve(cid: str, temp_role: dict | None = None) -> str:
+        if cid in id_to_nickname:
+            return id_to_nickname[cid]
+        if temp_role:
+            return temp_role.get("role_hint") or (
+                default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
+            )
+        char = char_map.get(cid)
+        return _npc_honorific_label(char, char_states, viewer_id, game_language) if char else cid
+
+    for char_on_scene in scene_data.get("characters_on_scene", []):
+        cid = char_on_scene.get("character_id", "")
+        if not cid or cid in labels:
+            continue
+        labels[cid] = _resolve(cid, char_on_scene.get("temp_role"))
+
+    for e in scene_data.get("dialogue") or []:
+        cid = e.get("character_id", "")
+        if cid and cid not in labels:
+            labels[cid] = _resolve(cid)
+
+    for cid, nickname in id_to_nickname.items():
+        labels.setdefault(cid, nickname)
+    return labels
+
+
 def _apply_display_labels(
     text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict, viewer_id: Optional[str], game_language: str = "ko",
 ) -> str:
@@ -223,24 +273,26 @@ def _apply_display_labels(
 def _build_display_scene(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict:
-    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
-    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
+    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장).
+    situation/outcome: 닉네임+실명, dialogue/choice: 닉네임+호칭."""
+    labels_static = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
+    labels_honorific = _build_honorific_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
     for field in ("situation", "outcome_description"):
         if display.get(field):
-            display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
+            display[field] = _apply_display_labels(display[field], labels_static, char_map, char_states, viewer_id, game_language)
     if isinstance(display.get("dialogue"), list):
         _dlg_entries = [
             {
                 **e,
-                "speech": _apply_display_labels(e.get("speech", ""), labels, char_map, char_states, viewer_id, game_language),
-                "action": _apply_display_labels(e.get("action", ""), labels, char_map, char_states, viewer_id, game_language),
+                "speech": _apply_display_labels(e.get("speech", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
+                "action": _apply_display_labels(e.get("action", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
             }
             for e in display["dialogue"]
         ]
-        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels)
+        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
     player_char_ids = set(id_to_nickname.keys())
     _coin_label = f" (코인 {TEXT_COIN_COST})"
     if display.get("choices"):
@@ -248,9 +300,9 @@ def _build_display_scene(
             {
                 **c,
                 "text": (
-                    f"{labels.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels, char_map, char_states, viewer_id, game_language)}"
+                    f"{labels_honorific.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels_honorific, char_map, char_states, viewer_id, game_language)}"
                     if c.get("character_id") and c.get("character_id") not in player_char_ids
-                    else _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)
+                    else _apply_display_labels(c.get("text", ""), labels_honorific, char_map, char_states, viewer_id, game_language)
                 ) + _coin_label,
             }
             for c in display["choices"]
