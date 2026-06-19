@@ -36,11 +36,12 @@ def _handle(fn):
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        status = 409 if "already" in str(e).lower() else 400
+        raise HTTPException(status_code=status, detail=str(e))
 
 
 def _strip_other_parties(data: dict, uid: str) -> dict:
-    """자기 파티 외 씬 데이터 제거, layer2_state 제거"""
+    """자기 파티 외 씬 데이터 제거, 자기 파티 선택지를 본인 캐릭터만 필터링, layer2_state 제거"""
     rp = data.get("room_players", {})
     info = rp.get(uid)
     my_pid = info.get("party_id") if isinstance(info, dict) else None
@@ -48,13 +49,27 @@ def _strip_other_parties(data: dict, uid: str) -> dict:
     parties = data.get("parties")
     if isinstance(parties, dict):
         for pid, pdata in parties.items():
-            if not isinstance(pdata, dict) or pid == my_pid:
+            if not isinstance(pdata, dict):
                 continue
-            for key in ("current_scene", "display_scene"):
-                scene = pdata.get(key)
-                if isinstance(scene, dict):
-                    status = scene.get("status")
-                    pdata[key] = {"status": status} if status else None
+            if pid != my_pid:
+                for key in ("current_scene", "display_scene"):
+                    scene = pdata.get(key)
+                    if isinstance(scene, dict):
+                        status = scene.get("status")
+                        pdata[key] = {"status": status} if status else None
+                continue
+            # 자기 파티: 본인 캐릭터의 선택지만 필터링
+            members = pdata.get("members") or {}
+            member = members.get(uid)
+            my_cid = member.get("character_id") if isinstance(member, dict) else None
+            if my_cid:
+                for key in ("display_scene", "current_scene"):
+                    scene = pdata.get(key)
+                    if isinstance(scene, dict) and isinstance(scene.get("choices"), list):
+                        scene["choices"] = [
+                            c for c in scene["choices"]
+                            if not c.get("character_id") or c["character_id"] == my_cid
+                        ]
     data.pop("layer2_state", None)
     return data
 

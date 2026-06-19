@@ -60,7 +60,7 @@ def _generate_room_code() -> str:
 
 
 _CHAR_ID_RE = re.compile(
-    r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
+    r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|으로|로)?"
 )
 
 
@@ -68,6 +68,21 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
     """NPC 표시 이름: 실명(static.name) 우선, 없으면 그/그녀."""
     static = char.get("static") or {}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+    return static.get("name") or (
+        default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
+    )
+
+
+def _npc_honorific_label(char: dict, char_states: dict, viewer_id: str | None, game_language: str = "ko") -> str:
+    """NPC 호칭 라벨: 호칭 → 실명 → 대명사."""
+    static = char.get("static") or {}
+    cid = char.get("character_id", "")
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+    if viewer_id:
+        rel = char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {})
+        honorific = (rel.get("호칭") or "").strip()
+        if honorific:
+            return honorific
     return static.get("name") or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
@@ -161,12 +176,49 @@ def _build_display_labels_mp(
     return labels
 
 
+def _build_honorific_labels_mp(
+    scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
+) -> dict[str, str]:
+    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어 닉네임, NPC 호칭→실명→대명사."""
+    char_map = {c.get("character_id"): c for c in characters}
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
+    viewer_id = next(iter(id_to_nickname), None)
+    labels: dict[str, str] = {}
+
+    def _resolve(cid: str, temp_role: dict | None = None) -> str:
+        if cid in id_to_nickname:
+            return id_to_nickname[cid]
+        if temp_role:
+            return temp_role.get("role_hint") or (
+                default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
+            )
+        char = char_map.get(cid)
+        return _npc_honorific_label(char, char_states, viewer_id, game_language) if char else cid
+
+    for char_on_scene in scene_data.get("characters_on_scene", []):
+        cid = char_on_scene.get("character_id", "")
+        if not cid or cid in labels:
+            continue
+        labels[cid] = _resolve(cid, char_on_scene.get("temp_role"))
+
+    for e in scene_data.get("dialogue") or []:
+        cid = e.get("character_id", "")
+        if cid and cid not in labels:
+            labels[cid] = _resolve(cid)
+
+    for cid, nickname in id_to_nickname.items():
+        labels.setdefault(cid, nickname)
+    return labels
+
+
 def _apply_display_labels(
     text: str, labels: dict[str, str], char_map: dict[str, dict], char_states: dict, viewer_id: Optional[str], game_language: str = "ko",
 ) -> str:
     """텍스트 내 character_id를 표시 이름(닉네임/호칭/역할 등)으로 치환."""
     if not text:
         return text
+
+    default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
 
     def _replace(match: re.Match) -> str:
         cid = match.group(1)
@@ -176,7 +228,10 @@ def _apply_display_labels(
             char = char_map.get(cid)
             if char:
                 label = _npc_static_label(char, game_language)
-        label = label or "??"
+        if not label and cid.startswith("temp_"):
+            from app.services.game_service import _label_from_temp_id
+            label = _label_from_temp_id(cid, game_language)
+        label = label or default_terms["male"]
         return label + _select_josa(label, particle)
 
     return _CHAR_ID_RE.sub(_replace, text)
@@ -185,38 +240,56 @@ def _apply_display_labels(
 def _build_display_scene(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict:
-    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장)."""
-    labels = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
+    """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장).
+    situation/outcome: 닉네임+실명, dialogue/choice: 닉네임+호칭."""
+    labels_static = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
+    labels_honorific = _build_honorific_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
     for field in ("situation", "outcome_description"):
         if display.get(field):
-            display[field] = _apply_display_labels(display[field], labels, char_map, char_states, viewer_id, game_language)
+            display[field] = _apply_display_labels(display[field], labels_static, char_map, char_states, viewer_id, game_language)
     if isinstance(display.get("dialogue"), list):
         _dlg_entries = [
             {
                 **e,
-                "speech": _apply_display_labels(e.get("speech", ""), labels, char_map, char_states, viewer_id, game_language),
-                "action": _apply_display_labels(e.get("action", ""), labels, char_map, char_states, viewer_id, game_language),
+                "speech": _apply_display_labels(e.get("speech", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
+                "action": _apply_display_labels(e.get("action", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
             }
             for e in display["dialogue"]
         ]
-        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels)
+        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
     player_char_ids = set(id_to_nickname.keys())
+    _coin_label = f" (코인 {TEXT_COIN_COST})"
     if display.get("choices"):
         display["choices"] = [
             {
                 **c,
                 "text": (
-                    f"{labels.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels, char_map, char_states, viewer_id, game_language)}"
+                    f"{labels_honorific.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels_honorific, char_map, char_states, viewer_id, game_language)}"
                     if c.get("character_id") and c.get("character_id") not in player_char_ids
-                    else _apply_display_labels(c.get("text", ""), labels, char_map, char_states, viewer_id, game_language)
-                ),
+                    else _apply_display_labels(c.get("text", ""), labels_honorific, char_map, char_states, viewer_id, game_language)
+                ) + _coin_label,
             }
             for c in display["choices"]
         ]
+    display["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
     return display
+
+
+def _filter_choices_for_player(result: dict, my_cid: str | None) -> dict:
+    """응답 내 choices/display_scene.choices를 본인 캐릭터만 남긴다."""
+    if not my_cid or not isinstance(result, dict):
+        return result
+    for key in (None, "display_scene"):
+        target = result.get(key) if key else result
+        if isinstance(target, dict) and isinstance(target.get("choices"), list):
+            target["choices"] = [
+                c for c in target["choices"]
+                if not c.get("character_id") or c["character_id"] == my_cid
+            ]
+    return result
 
 
 def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None) -> str | None:
@@ -341,6 +414,7 @@ class PartyService:
             "outcome_description": scene.get("outcome_description") or "",
             "dialogue": scene.get("dialogue") or [],
             "user_action": choice_text or "",
+            "npc_actions": scene.get("npc_actions") or [],
         })
         layer2_state["turn_count"] = turn
         layer2_state["choices_history"] = history[-20:]
@@ -1036,8 +1110,10 @@ class PartyService:
             if s:
                 stage_summary = s
 
+        party = room.parties.get(party_id)
         player_character_ids = [
-            ma.get("character_id") for ma in members_actions if ma.get("character_id")
+            m.character_id for m in (party.members.values() if party else [])
+            if m.status == MemberStatus.ACTIVE and m.character_id
         ]
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
@@ -1055,7 +1131,11 @@ class PartyService:
             player_character_ids=player_character_ids,
         )
 
-        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id})")
+            scene_data = _safety_fallback_scene()
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
 
@@ -1070,7 +1150,7 @@ class PartyService:
         scene_data.pop("referenced_scene_position", None)
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _player_cid_set = set(player_character_ids)
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1080,12 +1160,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
@@ -1117,10 +1195,14 @@ class PartyService:
             raise ValueError("Not in this party")
 
         member = party.members[uid]
+        my_cid = member.character_id
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
-            return await self._process_solo_turn(uid, instance_id, party_id, party, room, req)
+            return _filter_choices_for_player(
+                await self._process_solo_turn(uid, instance_id, party_id, party, room, req),
+                my_cid,
+            )
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
@@ -1139,7 +1221,10 @@ class PartyService:
             rp = refreshed.parties[party_id]
             if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
                 return {"queued": True, "message": "이전 행동 처리 중..."}
-            return await self._process_async_turn(uid, instance_id, party_id, room, choice_text)
+            return _filter_choices_for_player(
+                await self._process_async_turn(uid, instance_id, party_id, room, choice_text),
+                my_cid,
+            )
 
         # ── 동기: 파티 전원 제출 대기 ────────────────────────────
         refreshed = self._get_room(instance_id)
@@ -1182,7 +1267,10 @@ class PartyService:
         })
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
-        return await self._maybe_trigger_sync(instance_id, party_id)
+        return _filter_choices_for_player(
+            await self._maybe_trigger_sync(instance_id, party_id),
+            my_cid,
+        )
 
     async def _process_async_turn(
         self, uid: str, instance_id: str, party_id: str,
@@ -1306,7 +1394,11 @@ class PartyService:
             player_character_ids=[member.character_id] if member.character_id else None,
         )
 
-        scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
+            scene_data = _safety_fallback_scene()
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(
@@ -1317,7 +1409,7 @@ class PartyService:
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
 
-        # 멀티플레이: 플레이어 character_id 이외의 choice는 dialogue에 추가하고 사용자 선택지에서 제거
+        # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _solo_cid = member.character_id
         _player_choices: list = []
         _npc_by_char: dict[str, list] = {}
@@ -1327,12 +1419,10 @@ class PartyService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         # char_states, event stage → 공유 world 반영
@@ -1449,6 +1539,7 @@ class PartyService:
                 "outcome_description": scene.get("outcome_description") or "",
                 "dialogue": scene.get("dialogue") or [],
                 "user_action": choice_text,
+                "npc_actions": scene.get("npc_actions") or [],
             })
             vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
             update_payload.update({

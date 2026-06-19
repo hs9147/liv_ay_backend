@@ -9,6 +9,7 @@ rag_chunks가 제공되면 RAG 모드:
   - 사건: 검색된 event 청크만 사용 (미검색시 전체 폴백)
   - 캐릭터: 항상 전체 포함
 """
+import re
 from typing import Optional
 import logging
 
@@ -20,6 +21,18 @@ _LANG_INSTRUCTION: dict[str, str] = {
     "ja": "すべての応答を日本語で書いてください。",
     "zh": "请用中文回复所有内容。",
 }
+
+# id로 역변환 금지할 인칭대명사 (호칭·이름으로 오인 방지) — 4개 국어
+_PRONOUNS = frozenset({
+    # 한국어
+    "그", "그녀", "그들", "나", "내", "저", "제", "우리", "너", "네", "당신", "그대",
+    # 영어 (주격·목적격, 비교는 lower())
+    "he", "she", "they", "it", "i", "me", "you", "we", "us", "them", "him", "her",
+    # 일본어
+    "彼", "彼女", "私", "僕", "俺", "君", "あなた",
+    # 중국어
+    "他", "她", "它", "我", "你", "您", "我们", "你们", "他们", "她们",
+})
 
 SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다. {lang_directive}
 [스토리 생성 규칙]
@@ -40,10 +53,11 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 [선택지 규칙]
 - choices는 situation와 dialogue에 대한 player({player_ref})의 다음 반응(대사/행동) 선택지이다.
 - 각 choices 항목에는 선택의 주체가 되는 player의 character_id를 character_id 필드로 포함하세요 ({player_ref} 중 하나).
-- 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
-- 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
-- 이동 선택지 1개: choice_type: "move" (가능한 경우만)
-- choice_type마다 1개의 선택지만 제공
+- 각 player character_id별로 다음 선택지를 생성하세요:
+  · 보수적 선택지 1개: choice_type: "conservative", estimated_change 5~10, estimated_risk 5~10
+  · 진보적 선택지 1개: choice_type: "progressive", estimated_change 15~20, estimated_risk 10~25
+  · 이동 선택지 1개: choice_type: "move" (가능한 경우만)
+- id는 choices 배열 전체에서 1부터 순차 부여
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
@@ -52,7 +66,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
-- 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시)을 대화에서 사용. 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
+- 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시됨)은 서버가 character_id를 화면 표시 이름으로 치환할 때 사용합니다(텍스트에는 character_id만 쓸 것). 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
 - reveal_secret: 이번 전개에서 해당 인물의 비밀이 밝혀졌다면 그 내용을 문자열로 해당 char_states 항목의 reveal_secret에 반환 (밝혀지지 않았으면 null)
 - state_changes를 통해 변화 내용을 정확히 반환할 것
 - outcome_description: 이번 행동 결과를 간접·우회적으로 2-3문장 묘사
@@ -83,9 +97,12 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
     {"character_id": "character_id", "speech": "대사", "action": "표정·몸짓 등 행동 묘사 (없으면 빈 문자열)"}
   ],
   "choices": [
-    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "character_id"},
-    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "character_id"},
-    {"id": 3, "text": "선택지", "is_custom": false, "choice_type": "move", "character_id": "character_id"}
+    {"id": 1, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "player_character_id_1"},
+    {"id": 2, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "player_character_id_1"},
+    {"id": 3, "text": "이동 선택지", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_1"},
+    {"id": 4, "text": "선택지", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6, "character_id": "player_character_id_2"},
+    {"id": 5, "text": "선택지", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15, "character_id": "player_character_id_2"},
+    {"id": 6, "text": "이동 선택지", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_2"}
   ],
   "state_changes": {
     "char_states": [
@@ -205,10 +222,14 @@ class ContextBuilder:
                 continue
             static = char.get("static") or {}
             for label in [static.get("name", ""), *(static.get("titles") or [])]:
-                if label:
+                if label and label.strip().lower() not in _PRONOUNS:
                     label_to_id.setdefault(label, cid)
+        # leading: 단어 중간(기준/Johnson) 오치환 방지 (\w 경계)
+        # trailing: 라틴문자·숫자만 차단 (영어 Johnson 방지). CJK 조사(준은/田中は)는
+        #           라틴이 아니므로 허용되어 한·일·중 모두 정상 치환
         for label in sorted(label_to_id, key=len, reverse=True):
-            text = text.replace(label, label_to_id[label])
+            pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?![A-Za-z0-9_])")
+            text = pat.sub(label_to_id[label], text)
         return text
 
     def _build_system(
@@ -348,7 +369,11 @@ class ContextBuilder:
             event_section = "\n".join(ev_lines)
 
         bg = background or {}
-        adult_note = "\n[성인 콘텐츠 허용: 성인용 표현 가능]" if is_adult else ""
+        adult_note = (
+            "\n[성인 콘텐츠 허용: 성인용 표현 가능]"
+            if is_adult
+            else "\n[15세 이하 콘텐츠 기준: 폭력·유혈·성적 묘사·욕설·약물 사용 등 부적절한 표현을 금지하고, 연령에 적합한 건전한 서사를 유지하세요]"
+        )
         rules_section = f"\n[게임 규칙]\n{game_rules}" if game_rules else ""
 
         scene_section = ""
@@ -437,6 +462,11 @@ class ContextBuilder:
                         line += f" ({action})"
                     history_text += f"\n{line}"
             history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
+            for npc_a in h.get("npc_actions") or []:
+                npc_cid = npc_a.get("character_id", "")
+                npc_text = npc_a.get("text", "")
+                if npc_cid and npc_text:
+                    history_text += f"\n({npc_cid} 행동) {npc_text}"
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):

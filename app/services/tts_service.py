@@ -210,30 +210,6 @@ def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, la
     return _finalize_wav(samples, sr, pitch)
 
 
-def _decode_mp3(mp3_bytes: bytes) -> tuple[np.ndarray, int]:
-    """ffmpeg으로 MP3를 모노 PCM(float32)으로 디코딩."""
-    import os
-    import subprocess
-    import tempfile
-
-    import imageio_ffmpeg
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        mp3_path = os.path.join(tmpdir, "input.mp3")
-        wav_path = os.path.join(tmpdir, "output.wav")
-        with open(mp3_path, "wb") as f:
-            f.write(mp3_bytes)
-
-        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        result = subprocess.run(
-            [ffmpeg_exe, "-y", "-i", mp3_path, "-ac", "1", wav_path],
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            raise ValueError(f"ffmpeg mp3 decode failed: {result.stderr.decode(errors='ignore')[:500]}")
-
-        return sf.read(wav_path, dtype="float32")
-
 
 def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     import httpx
@@ -262,20 +238,22 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
     if settings.fal_api_key:
-        # ELEVENLABS_API_KEY 미설정 시 fal.ai의 eleven-v3 text-to-dialogue 엔드포인트로 대체
         voice_name = voice or _ELEVENLABS_FAL_VOICE.get(gender, _ELEVENLABS_FAL_VOICE["female"])
         response = httpx.post(
             "https://fal.run/fal-ai/elevenlabs/text-to-dialogue/eleven-v3",
             headers={"Authorization": f"Key {settings.fal_api_key}"},
-            json={"inputs": [{"text": text, "voice": voice_name}]},
+            json={
+                "inputs": [{"text": text, "voice": voice_name}],
+                "output_format": f"pcm_{_ELEVENLABS_SAMPLE_RATE}",
+            },
             timeout=60.0,
         )
         response.raise_for_status()
         audio_url = response.json()["audio"]["url"]
         audio_resp = httpx.get(audio_url, timeout=30.0)
         audio_resp.raise_for_status()
-        samples, sr = _decode_mp3(audio_resp.content)
-        return _finalize_wav(samples, sr, pitch)
+        samples = np.frombuffer(audio_resp.content, dtype=np.int16).astype(np.float32) / 32768.0
+        return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
     raise ValueError("ELEVENLABS_API_KEY 또는 FAL_API_KEY가 설정되지 않았습니다")
 

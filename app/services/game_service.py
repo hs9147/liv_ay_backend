@@ -28,7 +28,7 @@ from app.models.game import (
 )
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
-from app.services.vertex_ai_service import VertexAIService
+from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -81,6 +81,19 @@ _DEFAULT_ADDRESS_TERM: dict[str, dict[str, str]] = {
     "ja": {"male": "彼", "female": "彼女"},
     "zh": {"male": "他", "female": "她"},
 }
+
+
+def _label_from_temp_id(cid: str, game_language: str = "ko") -> str:
+    """temp_{hint}_{gender}_{age}_{type} 형식의 canonical_id에서 표시 라벨 추출."""
+    parts = cid.split("_", 2)  # ["temp", hint_gender_age_type...]
+    if len(parts) < 2:
+        return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])["male"]
+    remainder = parts[1]  # hint_gender_age_type
+    hint = remainder.split("_")[0]
+    if hint and hint != "stranger":
+        return hint
+    gender = "female" if "_female_" in cid else "male"
+    return _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])[gender]
 
 
 def _localized_title(pub_data: dict, lang: str) -> str:
@@ -136,6 +149,25 @@ def _weighted_npc_choice(choices: list) -> dict:
         if random.random() < 4 / 5:
             return choice
     return choices[-1]
+
+
+_SAFETY_WARNING = "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요."
+
+
+def _safety_fallback_scene() -> dict:
+    return {
+        "situation": "잠시 정적이 흐른다.",
+        "dialogue": [],
+        "choices": [
+            {"id": 1, "text": "주위를 둘러본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 5, "estimated_risk": 5},
+            {"id": 2, "text": "말을 건다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 15},
+            {"id": 3, "text": "이동한다", "is_custom": False, "choice_type": "move"},
+        ],
+        "characters_on_scene": [],
+        "outcome_description": None,
+        "state_changes": {},
+        "warning_message": _SAFETY_WARNING,
+    }
 
 
 class GameService:
@@ -341,6 +373,7 @@ class GameService:
         first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -494,8 +527,8 @@ class GameService:
             _dlg_entries = [
                 {
                     **e,
-                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language),
-                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language),
+                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
+                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
                 }
                 for e in (current_scene.get("dialogue") or [])
             ]
@@ -522,6 +555,7 @@ class GameService:
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
+                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -623,6 +657,11 @@ class GameService:
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
             )
 
+            if scene.get("warning_message") and coin_spent > 0:
+                refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
+                self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
+                coin_spent = 0
+
             state_changes = scene.pop("state_changes", {})
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
@@ -656,7 +695,8 @@ class GameService:
             )
             player_label = session_data.get("player_nickname", "") or "주인공"
             if protagonist_id and player_label:
-                mapped_user_action = mapped_user_action.replace(player_label, protagonist_id)
+                pat = re.compile(r"(?<!\w)" + re.escape(player_label) + r"(?![A-Za-z0-9_])")
+                mapped_user_action = pat.sub(protagonist_id, mapped_user_action)
             mapped_user_action = self.context_builder._map_names_to_ids(
                 mapped_user_action, priv_data.get("characters", [])
             )
@@ -666,6 +706,7 @@ class GameService:
                 "outcome_description": prev_scene.get("outcome_description") or "",
                 "dialogue": prev_scene.get("dialogue") or [],
                 "user_action": mapped_user_action,
+                "npc_actions": prev_scene.get("npc_actions") or [],
             })
 
             history = history[-20:]
@@ -718,6 +759,7 @@ class GameService:
                 **scene,
                 "coin_spent": coin_spent,
                 "coin_balance": coin_balance,
+                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
@@ -745,8 +787,8 @@ class GameService:
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,
                         content_id=content_id,
                     )
-                except Exception as re:
-                    logger.error(f"Coin rollback failed: {re}")
+                except Exception as refund_err:
+                    logger.error(f"Coin rollback failed: {refund_err}")
             session_ref.update({
                 "scene_status": SceneStatus.ERROR.value,
                 "updated_at": _now(),
@@ -809,6 +851,18 @@ class GameService:
                 game_language=session_data.get("game_language") or "ko",
             )
             hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
+        except ContentSafetyError:
+            self.credit.apply_coin(
+                uid=uid, amount=HINT_COIN_COST,
+                tx_type=TransactionType.HINT_REFUND,
+                content_id=content_id,
+            )
+            return {
+                "hint": "이 선택은 예상치 못한 결과로 이어질 수 있습니다.",
+                "coin_spent": 0,
+                "coin_balance": hint_coin_tx["balance_after"] + HINT_COIN_COST,
+                "warning_message": _SAFETY_WARNING,
+            }
         except Exception:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
@@ -1265,12 +1319,12 @@ class GameService:
         return [entry]
 
     _CHAR_ID_RE = re.compile(
-        r"(char_[A-Za-z0-9_]+|temp_[A-Za-z0-9_]+)(은|는|이|가|을|를|과|와|으로|로)?"
+        r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|으로|로)?"
     )
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
         """주인공→NPC 관계의 호칭으로 NPC 표시 이름 결정.
-        호칭 있으면 그대로, 관계 수치가 하나라도 0이 아니면 실명, 모두 0(초면)이면 그/그녀."""
+        호칭 > 실명 > 대명사 순으로 fallback."""
         static = char.get("static") or {}
         cid = char.get("character_id", "")
         rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
@@ -1278,9 +1332,6 @@ class GameService:
         honorific = (rel.get("호칭") or "").strip()
         if honorific:
             return honorific
-        all_zero = not any(rel.get(k, 0) for k in ("호의", "악의", "신뢰", "두려움"))
-        if all_zero:
-            return default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         return static.get("name") or (
             default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         )
@@ -1288,7 +1339,7 @@ class GameService:
     def _build_display_labels(
         self, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
     ) -> dict[str, str]:
-        """characters_on_scene의 각 character_id → 표시 이름 매핑 반환."""
+        """character_id → 표시 이름 매핑 반환 (characters_on_scene + 컨텐츠 전체 캐릭터)."""
         char_map = {c.get("character_id"): c for c in characters}
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
@@ -1314,12 +1365,18 @@ class GameService:
             labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         if player_nickname and protagonist_id and protagonist_id not in labels:
             labels[protagonist_id] = player_nickname
+        for char in characters:
+            cid = char.get("character_id", "")
+            if cid and cid not in labels:
+                labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         return labels
 
     def _apply_character_labels(
-        self, text: str, scene_data: dict, characters: list[dict], char_states: dict, player_nickname: str = "", game_language: str = "ko",
+        self, text: str, scene_data: dict, characters: list[dict], char_states: dict,
+        player_nickname: str = "", game_language: str = "ko", speaker_id: str | None = None,
     ) -> str:
-        """텍스트 내 character_id(char_*/temp_*)를 표시 이름(실명/호칭/대명사/role_hint/닉네임)으로 치환."""
+        """텍스트 내 character_id(char_*/temp_*)를 표시 이름으로 치환.
+        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용)."""
         if not text:
             return text
         labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
@@ -1327,16 +1384,27 @@ class GameService:
         protagonist_id = next(
             (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
         )
+        default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
 
         def _replace(match: re.Match) -> str:
             cid = match.group(1)
             particle = match.group(2) or ""
-            label = labels.get(cid)
+            label = None
+            if speaker_id and speaker_id != protagonist_id:
+                # NPC 화자 → 주인공을 NPC 시점 호칭으로 치환
+                if cid == protagonist_id:
+                    rel = char_states.get(speaker_id, {}).get("relationships", {}).get(protagonist_id, {})
+                    label = (rel.get("호칭") or "").strip() or player_nickname
+                # NPC 화자 → 다른 캐릭터는 기본 라벨
+            if not label:
+                label = labels.get(cid)
             if not label:
                 char = char_map.get(cid)
                 if char:
                     label = self._npc_display_label(char, char_states, protagonist_id, game_language)
-            label = label or "??"
+            if not label and cid.startswith("temp_"):
+                label = _label_from_temp_id(cid, game_language)
+            label = label or default_terms["male"]
             return label + _select_josa(label, particle)
 
         return self._CHAR_ID_RE.sub(_replace, text)
@@ -1376,7 +1444,7 @@ class GameService:
                 continue
 
             text = self._apply_character_labels(
-                speech, scene, characters, char_states, player_nickname, game_language,
+                speech, scene, characters, char_states, player_nickname, game_language, speaker_id=cid,
             ) if speech else ""
             if not text:
                 continue
@@ -1523,7 +1591,12 @@ class GameService:
             prev_characters_on_scene=prev_characters_on_scene,
         )
 
-        scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
+            scene_data = _safety_fallback_scene()
+            ai_cost_krw = 0.0
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
@@ -1583,7 +1656,7 @@ class GameService:
 
         state_changes = scene_data.pop("state_changes", {})
 
-        # 싱글플레이: 플레이어 character_id 이외의 choice는 'character_id: text' 형태로 dialogue에 추가 후 choices에서 제거
+        # 싱글플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _protagonist_id = next(
             (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")), None,
         )
@@ -1595,12 +1668,10 @@ class GameService:
                 _npc_by_char.setdefault(_cid, []).append(_c)
             else:
                 _player_choices.append(_c)
-        _npc_entries = [
-            {"character_id": _cid, "speech": _weighted_npc_choice(_cs).get("text", ""), "action": ""}
+        scene_data["npc_actions"] = [
+            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
             for _cid, _cs in _npc_by_char.items()
         ]
-        if _npc_entries:
-            scene_data["dialogue"] = list(scene_data.get("dialogue") or []) + _npc_entries
         scene_data["choices"] = _player_choices
 
         if "background_image_url" not in scene_data and prev_background_image_url:
@@ -1634,8 +1705,8 @@ class GameService:
         _dlg_entries = [
             {
                 **e,
-                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language),
-                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language),
+                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
+                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
             }
             for e in raw_dialogue
         ]
