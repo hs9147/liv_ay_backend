@@ -1308,7 +1308,7 @@ class GameService:
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
         """주인공→NPC 관계의 호칭으로 NPC 표시 이름 결정.
-        호칭 있으면 그대로, 관계 수치가 하나라도 0이 아니면 실명, 모두 0(초면)이면 그/그녀."""
+        호칭 > 실명 > 대명사 순으로 fallback."""
         static = char.get("static") or {}
         cid = char.get("character_id", "")
         rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
@@ -1316,9 +1316,6 @@ class GameService:
         honorific = (rel.get("호칭") or "").strip()
         if honorific:
             return honorific
-        all_zero = not any(rel.get(k, 0) for k in ("호의", "악의", "신뢰", "두려움"))
-        if all_zero:
-            return default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         return static.get("name") or (
             default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         )
