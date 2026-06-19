@@ -28,7 +28,7 @@ from app.models.game import (
 )
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
-from app.services.vertex_ai_service import VertexAIService
+from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -149,6 +149,25 @@ def _weighted_npc_choice(choices: list) -> dict:
         if random.random() < 4 / 5:
             return choice
     return choices[-1]
+
+
+_SAFETY_WARNING = "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요."
+
+
+def _safety_fallback_scene() -> dict:
+    return {
+        "situation": "잠시 정적이 흐른다.",
+        "dialogue": [],
+        "choices": [
+            {"id": 1, "text": "주위를 둘러본다", "is_custom": False, "choice_type": "conservative", "estimated_change": 5, "estimated_risk": 5},
+            {"id": 2, "text": "말을 건다", "is_custom": False, "choice_type": "progressive", "estimated_change": 15, "estimated_risk": 15},
+            {"id": 3, "text": "이동한다", "is_custom": False, "choice_type": "move"},
+        ],
+        "characters_on_scene": [],
+        "outcome_description": None,
+        "state_changes": {},
+        "warning_message": _SAFETY_WARNING,
+    }
 
 
 class GameService:
@@ -1575,7 +1594,12 @@ class GameService:
             prev_characters_on_scene=prev_characters_on_scene,
         )
 
-        scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        try:
+            scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
+        except ContentSafetyError:
+            logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
+            scene_data = _safety_fallback_scene()
+            ai_cost_krw = 0.0
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 

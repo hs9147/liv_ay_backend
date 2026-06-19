@@ -12,6 +12,10 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+
+class ContentSafetyError(Exception):
+    """AI가 안전 정책으로 응답을 거부했을 때 발생."""
+
 _vertexai_initialized = False
 
 # 선택지 타입별 값 범위 (스펙 1.3 기준)
@@ -231,6 +235,12 @@ class VertexAIService:
             contents=user_message,
             config=config,
         )
+
+        if response.candidates:
+            finish_reason = response.candidates[0].finish_reason
+            if finish_reason == types.FinishReason.SAFETY:
+                logger.warning("AI response blocked by safety filter")
+                raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.")
 
         cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)
