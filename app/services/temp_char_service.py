@@ -55,13 +55,19 @@ class TempCharService:
 
         return scene_data
 
-    def _rename_character_ids(self, scene_data: dict, id_map: dict[str, str]) -> None:
-        pattern = re.compile(
-            "|".join(re.escape(old_id) for old_id in sorted(id_map, key=len, reverse=True))
-        )
+    _SAFE_ID_RE = re.compile(r"^(char_|temp_)")
 
-        def _sub(text):
-            return pattern.sub(lambda m: id_map[m.group(0)], text) if isinstance(text, str) and text else text
+    def _rename_character_ids(self, scene_data: dict, id_map: dict[str, str]) -> None:
+        safe_ids = {k: v for k, v in id_map.items() if self._SAFE_ID_RE.match(k)}
+        if safe_ids:
+            pattern = re.compile(
+                "|".join(re.escape(old_id) for old_id in sorted(safe_ids, key=len, reverse=True))
+            )
+            _sub = lambda text: (
+                pattern.sub(lambda m: safe_ids[m.group(0)], text) if isinstance(text, str) and text else text
+            )
+        else:
+            _sub = lambda text: text
 
         for field in ("situation", "outcome_description"):
             if scene_data.get(field):
@@ -81,34 +87,16 @@ class TempCharService:
             if choice.get("text"):
                 choice["text"] = _sub(choice["text"])
 
+        # char_states·relationship_delta는 AI 응답 스키마상 항상 list
         char_states = (scene_data.get("state_changes") or {}).get("char_states")
-        if isinstance(char_states, list):
-            for entry in char_states:
-                if not isinstance(entry, dict):
-                    continue
-                if entry.get("character_id") in id_map:
-                    entry["character_id"] = id_map[entry["character_id"]]
-                rel_delta = entry.get("relationship_delta")
-                if isinstance(rel_delta, list):
-                    for rd in rel_delta:
-                        if isinstance(rd, dict) and rd.get("character_id") in id_map:
-                            rd["character_id"] = id_map[rd["character_id"]]
-                elif isinstance(rel_delta, dict):
-                    for old_id, new_id in id_map.items():
-                        if old_id in rel_delta:
-                            rel_delta[new_id] = rel_delta.pop(old_id)
-        elif isinstance(char_states, dict):
-            for old_id, new_id in id_map.items():
-                if old_id in char_states:
-                    char_states[new_id] = char_states.pop(old_id)
-            for state in char_states.values():
-                if not isinstance(state, dict):
-                    continue
-                rel_delta = state.get("relationship_delta")
-                if rel_delta and isinstance(rel_delta, dict):
-                    for old_id, new_id in id_map.items():
-                        if old_id in rel_delta:
-                            rel_delta[new_id] = rel_delta.pop(old_id)
+        for entry in char_states or []:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("character_id") in id_map:
+                entry["character_id"] = id_map[entry["character_id"]]
+            for rd in entry.get("relationship_delta") or []:
+                if isinstance(rd, dict) and rd.get("character_id") in id_map:
+                    rd["character_id"] = id_map[rd["character_id"]]
 
     def _normalize_temp_role(self, temp_role: object) -> tuple[str, str, str, str]:
         if not isinstance(temp_role, dict):
