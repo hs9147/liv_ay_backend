@@ -186,6 +186,14 @@ class GameService:
     def _session_ref(self, session_id: str):
         return self.db.collection("gameSessions").document(session_id)
 
+    def _delete_multi_instance(self, instance_id: str) -> None:
+        ref = self.db.collection("multiInstances").document(instance_id)
+        for msg_doc in ref.collection("messages").list_documents():
+            msg_doc.delete()
+        for noti_doc in ref.collection("notifications").list_documents():
+            noti_doc.delete()
+        ref.delete()
+
     def _content_priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
@@ -244,7 +252,13 @@ class GameService:
             .where("player_uids", "array_contains", uid)
             .get()
         )
-        room_list = [d.to_dict() for d in room_docs]
+        room_list = []
+        for d in room_docs:
+            data = d.to_dict()
+            if not data.get("player_uids"):
+                self._delete_multi_instance(d.id)
+                continue
+            room_list.append(data)
 
         if not session_list and not room_list:
             return []
