@@ -768,10 +768,14 @@ class PartyService:
         if not remaining:
             self._delete_room(instance_id)
         elif is_host:
-            self._room_ref(instance_id).update({
+            ref = self._room_ref(instance_id)
+            ref.update({
                 "status": InstanceStatus.ENDED.value,
                 "updated_at": _now(),
             })
+            import time
+            time.sleep(0.5)
+            self._delete_room(instance_id)
         return {"status": "left"}
 
     def end_game(self, uid: str, instance_id: str) -> dict:
