@@ -410,6 +410,8 @@ class GameService:
             "char_states": layer2_after.get("char_states", {}),
             "debug": {
                 "world_state": self._world_state_debug(layer2_after.get("world_state", {})),
+                "canonical_characters": first_scene.pop("_debug_canonical_characters", []),
+                "chars_to_show": first_scene.pop("_debug_chars_to_show", []),
             },
         }
 
@@ -607,7 +609,11 @@ class GameService:
                     player_nickname=_player_nickname,
                     game_language=session_data.get("game_language") or "ko",
                 ),
-                "debug": {"world_state": layer2.get("world_state", {})},
+                "debug": {
+                    "world_state": layer2.get("world_state", {}),
+                    "canonical_characters": [],
+                    "chars_to_show": [],
+                },
             }
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
@@ -813,6 +819,8 @@ class GameService:
                     ],
                     "referenced_scene_id": referenced_scene_id,
                     "referenced_scene_position": referenced_scene_position,
+                    "canonical_characters": scene.pop("_debug_canonical_characters", []),
+                    "chars_to_show": scene.pop("_debug_chars_to_show", []),
                 },
             }
 
@@ -1627,6 +1635,18 @@ class GameService:
             prev_characters_on_scene=prev_characters_on_scene,
         )
 
+        # 디버그용: 프롬프트에 포함된 캐릭터 목록
+        active_event_ids_set = set(world_state_for_rag.get("active_event_ids", []))
+        _scenes_meta = priv_data.get("scenes", [])
+        _chars_to_show = self.context_builder._resolve_active_characters(
+            priv_data.get("characters", []), active_event_ids_set,
+            _scenes_meta, prev_characters_on_scene,
+        )
+        _canonical_names: list[str] = []
+        for s in _scenes_meta:
+            if s.get("event_id") in active_event_ids_set:
+                _canonical_names.extend(s.get("canonical_characters") or [])
+
         try:
             scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
         except ContentSafetyError:
@@ -1763,6 +1783,10 @@ class GameService:
         ) or None
 
         scene_data["state_changes"] = state_changes
+        scene_data["_debug_canonical_characters"] = sorted(set(_canonical_names))
+        scene_data["_debug_chars_to_show"] = [
+            c.get("character_id", "") for c in _chars_to_show
+        ]
         return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
