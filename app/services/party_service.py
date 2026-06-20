@@ -274,7 +274,6 @@ def _build_display_scene(
             }
             for c in display["choices"]
         ]
-    display["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
     return display
 
 

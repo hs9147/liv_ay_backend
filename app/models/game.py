@@ -64,7 +64,6 @@ class GameScene(BaseModel):
     dialogue: list[DialogueLine] = Field(default_factory=list)
     choices: list[Choice] = Field(default_factory=list)
     background_image_url: Optional[str] = None
-    coin_spent: int = 0
     outcome_description: Optional[str] = None  # 이전 유저 행동 결과 간접 묘사
     bgm_hint: Optional[BgmHint] = None
     sfx_hints: list[dict] = Field(default_factory=list)

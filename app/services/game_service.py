@@ -373,7 +373,6 @@ class GameService:
         first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
-        first_scene["custom_text_coin_cost"] = CUSTOM_TEXT_COIN_COST
 
         # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -553,9 +552,7 @@ class GameService:
                     current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname, _game_language,
                 ) or None,
                 "background_image_url": current_scene.get("background_image_url"),
-                "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
-                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -586,7 +583,6 @@ class GameService:
             return {
                 "status": "waiting",
                 "message": "다른 플레이어의 제출을 기다리는 중입니다.",
-                "coin_spent": 0,
                 "coin_balance": self._get_coin_balance(uid),
             }
 
@@ -757,9 +753,7 @@ class GameService:
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
             return {
                 **scene,
-                "coin_spent": coin_spent,
                 "coin_balance": coin_balance,
-                "custom_text_coin_cost": CUSTOM_TEXT_COIN_COST,
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
@@ -859,7 +853,6 @@ class GameService:
             )
             return {
                 "hint": "이 선택은 예상치 못한 결과로 이어질 수 있습니다.",
-                "coin_spent": 0,
                 "coin_balance": hint_coin_tx["balance_after"] + HINT_COIN_COST,
                 "warning_message": _SAFETY_WARNING,
             }
@@ -873,7 +866,6 @@ class GameService:
 
         return {
             "hint": hint_data.get("hint", ""),
-            "coin_spent": HINT_COIN_COST,
             "coin_balance": hint_coin_tx["balance_after"],
         }
 
