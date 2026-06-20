@@ -1035,6 +1035,9 @@ class PartyService:
             party_updates[f"parties.{party_id}.current_scene"] = {
                 "status": SceneStatus.PROCESSING.value
             }
+            party_updates[f"parties.{party_id}.display_scene"] = {
+                "status": SceneStatus.PROCESSING.value
+            }
 
         self._room_ref(instance_id).update({
             "status": InstanceStatus.ACTIVE.value,
@@ -1064,9 +1067,10 @@ class PartyService:
                     is_first=True,
                 )
             except Exception as e:
-                logger.error(f"Failed to generate first scene for party {party_id}: {e}")
+                logger.error(f"Failed to generate first scene for party {party_id}: {e}", exc_info=True)
                 self._room_ref(instance_id).update({
                     f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
+                    f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
                 })
 
         await asyncio.gather(*[gen_party_scene(pid) for pid in party_ids])
@@ -1315,6 +1319,7 @@ class PartyService:
         now = _now()
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": {"status": SceneStatus.PROCESSING.value},
+            f"parties.{party_id}.display_scene": {"status": SceneStatus.PROCESSING.value},
             f"parties.{party_id}.timer_state.is_paused": True,
             f"parties.{party_id}.timer_state.paused_at": now,
             "updated_at": now,
@@ -1334,6 +1339,7 @@ class PartyService:
         except Exception:
             self._room_ref(instance_id).update({
                 f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
             })
             raise
 
@@ -1516,8 +1522,10 @@ class PartyService:
         # 큐 순서대로 state_changes 순차 반영
         for pid, party, result, err in results:
             if err or result is None:
+                logger.error(f"Failed to generate scene for party {pid}: {err}", exc_info=err)
                 self._room_ref(instance_id).update({
                     f"parties.{pid}.current_scene": {"status": SceneStatus.ERROR.value},
+                    f"parties.{pid}.display_scene": {"status": SceneStatus.ERROR.value},
                 })
                 continue
             sc = result.get("state_changes", {})
