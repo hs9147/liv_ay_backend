@@ -30,7 +30,9 @@ def get_video_service() -> VideoGenService:
     return VideoGenService(get_db())
 
 class SceneMediaRequest(BaseModel):
-    session_id: str
+    session_id: str = ""
+    instance_id: str = ""
+    party_id: str = ""
     scene_id: str
     style: ImageStyle = ImageStyle.ANIME
 
@@ -161,6 +163,8 @@ async def generate_scene_image(
             session_id=body.session_id,
             scene_id=body.scene_id,
             style=body.style,
+            instance_id=body.instance_id or None,
+            party_id=body.party_id or None,
         )
         return result
     except ValueError as e:
@@ -181,6 +185,8 @@ async def generate_scene_video(
             session_id=body.session_id,
             scene_id=body.scene_id,
             style=body.style,
+            instance_id=body.instance_id or None,
+            party_id=body.party_id or None,
         )
         return result
     except ValueError as e:
