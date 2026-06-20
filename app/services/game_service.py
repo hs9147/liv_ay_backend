@@ -203,6 +203,25 @@ class GameService:
         ))
         return {**world_state, "stage": stage}
 
+    def _build_reload_debug(self, layer2: dict, priv_data: dict, current_scene: dict) -> dict:
+        world_state = layer2.get("world_state", {})
+        active_event_ids_set = set(world_state.get("active_event_ids", []))
+        scenes_meta = priv_data.get("scenes", [])
+        characters = priv_data.get("characters", [])
+        prev_characters_on_scene = current_scene.get("characters_on_scene")
+        chars_to_show = self.context_builder._resolve_active_characters(
+            characters, active_event_ids_set, scenes_meta, prev_characters_on_scene,
+        )
+        canonical_names: list[str] = []
+        for s in scenes_meta:
+            if s.get("event_id") in active_event_ids_set:
+                canonical_names.extend(s.get("canonical_characters") or [])
+        return {
+            "world_state": self._world_state_debug(world_state),
+            "canonical_characters": sorted(set(canonical_names)),
+            "chars_to_show": [c.get("character_id", "") for c in chars_to_show],
+        }
+
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
         docs = (
@@ -544,6 +563,11 @@ class GameService:
             "players": players,
             "first_scene": first_scene,
             "char_states": layer2_state.get("char_states", {}),
+            "debug": {
+                "world_state": self._world_state_debug(layer2_state.get("world_state", {})),
+                "canonical_characters": first_scene.pop("_debug_canonical_characters", []),
+                "chars_to_show": first_scene.pop("_debug_chars_to_show", []),
+            },
         }
 
     # ── 다음 장면 ────────────────────────────────────────────
@@ -609,11 +633,7 @@ class GameService:
                     player_nickname=_player_nickname,
                     game_language=session_data.get("game_language") or "ko",
                 ),
-                "debug": {
-                    "world_state": layer2.get("world_state", {}),
-                    "canonical_characters": [],
-                    "chars_to_show": [],
-                },
+                "debug": self._build_reload_debug(layer2, priv_data, current_scene),
             }
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
