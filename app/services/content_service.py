@@ -1265,6 +1265,9 @@ class ContentService:
             seen_pairs.add(pair)
             updated_rels.append({**rel, "char_a": a, "char_b": b})
 
+        if char_a.get("is_protagonist"):
+            char_b["is_protagonist"] = True
+
         characters = [c for c in characters if c.get("character_id") != char_a_id]
 
         self._priv_ref(content_id).update({
