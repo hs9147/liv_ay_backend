@@ -365,6 +365,19 @@ class GameService:
                 curr_stage=1,
             )
 
+        # 첫 씬 state_changes 적용
+        state_changes = first_scene.pop("state_changes", {})
+        self.story_manager.apply_state_changes(
+            layer2_init, state_changes,
+            events=priv_data.get("events", []),
+            characters=priv_data.get("characters", []),
+            estimated_change=10,
+            estimated_risk=10,
+            actor_id=uid,
+            characters_on_scene=first_scene.get("characters_on_scene"),
+        )
+        first_scene.pop("npc_actions", None)
+
         first_scene["tts_configs"] = self._compute_tts_configs(
             priv_data, layer2_init, first_scene, raw_dialogue,
             player_nickname=player_nickname, game_language=game_language,
@@ -374,9 +387,10 @@ class GameService:
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
 
-        # 초기화 후 변경된 char_states + thumbnail을 한 번에 기록
+        # 초기화 후 변경된 char_states/world_state + thumbnail을 한 번에 기록
         session_update: dict = {
             "layer2_state.char_states": layer2_init.get("char_states", {}),
+            "layer2_state.world_state": layer2_init.get("world_state", {}),
             "layer2_state.history_reference_need": layer2_init.get("history_reference_need", 0.0),
         }
         thumbnail_url = pub_data.get("thumbnail_url")
@@ -475,6 +489,29 @@ class GameService:
             game_language=session_data.get("game_language") or "ko",
         )
 
+        # 도입 사건 기준 전체 캐릭터 목표 초기 생성
+        intro_events = priv_data.get("events", [])
+        if intro_events:
+            await self._update_char_goals(
+                char_states=layer2_state.get("char_states", {}),
+                characters=priv_data.get("characters", []),
+                event_name=intro_events[0].get("name", ""),
+                curr_stage=1,
+            )
+
+        # 첫 씬 state_changes 적용
+        state_changes = first_scene.pop("state_changes", {})
+        self.story_manager.apply_state_changes(
+            layer2_state, state_changes,
+            events=priv_data.get("events", []),
+            characters=priv_data.get("characters", []),
+            estimated_change=10,
+            estimated_risk=10,
+            actor_id=uid,
+            characters_on_scene=first_scene.get("characters_on_scene"),
+        )
+        first_scene.pop("npc_actions", None)
+
         self._increment_play_stats(uid, content_id, is_new_session=True)
 
         first_scene["tts_configs"] = self._compute_tts_configs(
@@ -490,6 +527,13 @@ class GameService:
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
             first_scene["background_image_url"] = thumbnail_url
+
+        # 변경된 char_states/world_state 저장
+        session_ref.update({
+            "layer2_state.char_states": layer2_state.get("char_states", {}),
+            "layer2_state.world_state": layer2_state.get("world_state", {}),
+            "layer2_state.history_reference_need": layer2_state.get("history_reference_need", 0.0),
+        })
 
         logger.info(f"Multi game started: session={req.session_id}, players={players}")
         return {
