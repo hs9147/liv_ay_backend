@@ -1431,7 +1431,7 @@ class GameService:
         return [entry]
 
     _CHAR_ID_RE = re.compile(
-        r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
+        r"(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
     )
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
