@@ -243,6 +243,9 @@ class VertexAIService:
         if finish_reason == types.FinishReason.SAFETY:
             logger.warning("AI response blocked by safety filter")
             raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.")
+        if finish_reason == types.FinishReason.MAX_TOKENS:
+            logger.warning("AI response truncated (MAX_TOKENS)")
+            raise ContentSafetyError("AI 응답이 토큰 제한으로 잘렸습니다. 다시 시도해주세요.")
 
         cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)
