@@ -842,12 +842,23 @@ class ContentService:
         start = (page - 1) * size
         paged = docs[start:start + size]
 
+        author_uids = {doc.to_dict()["author_uid"] for doc in paged}
+        author_grades: dict[str, str] = {}
+        if author_uids:
+            user_refs = [self.db.collection("users").document(uid) for uid in author_uids]
+            for udoc in self.db.get_all(user_refs):
+                if udoc.exists:
+                    udata = udoc.to_dict() or {}
+                    g = udata.get("creator_grade", {})
+                    author_grades[udoc.id] = g.get("grade") if isinstance(g, dict) else (g or "player")
+
         items = []
         for doc in paged:
             d = doc.to_dict()
+            a_uid = d["author_uid"]
             items.append({
                 "content_id": d["content_id"],
-                "author_uid": d["author_uid"],
+                "author_uid": a_uid,
                 "author_nickname": d.get("author_nickname", ""),
                 "title": d["title"],
                 "synopsis": d["synopsis"],
@@ -862,6 +873,7 @@ class ContentService:
                 "play_count": d.get("play_count", 0),
                 "max_players": d.get("max_players", 1),
                 "protagonist_gender": d.get("protagonist_gender", "unknown"),
+                "author_is_pro_creator": author_grades.get(a_uid) == "pro_creator",
                 "created_at": d.get("created_at"),
             })
 

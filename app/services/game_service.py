@@ -270,6 +270,21 @@ class GameService:
         pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
 
+        unique_cids = set(content_ids)
+        rated_cids: set[str] = set()
+        for cid in unique_cids:
+            try:
+                review_ref = (
+                    self.db.collection("ratings")
+                    .document(cid)
+                    .collection("reviews")
+                    .document(uid)
+                )
+                if review_ref.get().exists:
+                    rated_cids.add(cid)
+            except Exception:
+                pass
+
         result = [
             {
                 "slot": d.get("slot"),
@@ -280,6 +295,7 @@ class GameService:
                 "content_title": _localized_title(pub_docs.get(d["content_id"], {}), lang),
                 "turn_count": d.get("layer2_state", {}).get("turn_count", 0),
                 "is_my_content": d.get("is_my_content", False),
+                "has_rated": d["content_id"] in rated_cids,
                 "updated_at": d.get("updated_at"),
             }
             for d in session_list
@@ -296,6 +312,7 @@ class GameService:
                 "content_title": _localized_title(pub_docs.get(r["content_id"], {}), lang),
                 "turn_count": party.get("turn_count", 0),
                 "is_my_content": False,
+                "has_rated": r["content_id"] in rated_cids,
                 "updated_at": r.get("updated_at"),
             })
 
@@ -1050,6 +1067,23 @@ class GameService:
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
         session_ref.update({"status": "completed", "updated_at": _now()})
+
+        turn_count = layer2.get("turn_count", 0)
+        should_rate = False
+        if turn_count >= 10:
+            try:
+                review_ref = (
+                    self.db.collection("ratings")
+                    .document(content_id)
+                    .collection("reviews")
+                    .document(uid)
+                )
+                if not review_ref.get().exists:
+                    should_rate = True
+            except Exception:
+                pass
+        result["should_show_rating"] = should_rate
+
         return result
 
     # ── 내부 헬퍼 ────────────────────────────────────────────
