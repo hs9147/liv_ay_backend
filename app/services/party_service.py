@@ -499,6 +499,7 @@ class PartyService:
             "host_uid": uid,
             "game_language": game_language,
             "status": InstanceStatus.WAITING.value,
+            "is_public": req.is_public,
             "game_mode": req.game_mode,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
@@ -569,7 +570,8 @@ class PartyService:
             .limit(20)
             .get()
         )
-        return [d.to_dict() for d in docs]
+        # 비공개 방은 목록에서 제외 (레거시 방은 필드 부재 시 공개로 간주)
+        return [r for r in (d.to_dict() for d in docs) if r.get("is_public", True)]
 
     def _join_room(self, uid: str, instance_id: str) -> dict:
         from google.cloud.firestore import ArrayUnion

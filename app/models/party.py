@@ -108,6 +108,7 @@ class MultiInstance(BaseModel):
     host_uid: str
     game_language: str = "ko"
     status: InstanceStatus = InstanceStatus.WAITING
+    is_public: bool = True
     game_mode: str = "sync"
     turn_time_limit: int = 0
     timeout_change: str = "none"
@@ -134,6 +135,7 @@ class MultiInstance(BaseModel):
 class RoomCreateRequest(BaseModel):
     content_id: str
     game_mode: str = "sync"
+    is_public: bool = True
     turn_time_limit: int = Field(default=0, ge=0)
     timeout_change: str = "none"
     max_players: int = Field(default=4, ge=1, le=10)
