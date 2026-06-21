@@ -70,7 +70,7 @@ def _now() -> datetime:
 
 
 _JOSA_PAIRS: dict[str, tuple[str, str]] = {}
-for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("으로", "로")):
+for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("아", "야"), ("으로", "로")):
     _JOSA_PAIRS[_batchim] = (_batchim, _no_batchim)
     _JOSA_PAIRS[_no_batchim] = (_batchim, _no_batchim)
 
@@ -1431,7 +1431,7 @@ class GameService:
         return [entry]
 
     _CHAR_ID_RE = re.compile(
-        r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|의|으로|로)?"
+        r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
     )
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:

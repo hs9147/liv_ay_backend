@@ -60,7 +60,7 @@ def _generate_room_code() -> str:
 
 
 _CHAR_ID_RE = re.compile(
-    r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|의|으로|로)?"
+    r"(char_[\w]+|temp_[\w]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
 )
 
 
