@@ -443,3 +443,41 @@ async def get_dm(
             current_user.uid, instance_id, target_uid, limit=limit
         )
     })
+
+
+# ── Party Media ─────────────────────────────────────────────
+
+@router.post("/{instance_id}/party/{party_id}/media")
+async def share_party_media(
+    instance_id: str,
+    party_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    url = body.get("url", "").strip()
+    media_type = body.get("type", "image")
+    thumbnail_url = body.get("thumbnail_url", "")
+    if not url:
+        raise HTTPException(status_code=400, detail="url is required")
+    if media_type not in ("image", "video"):
+        raise HTTPException(status_code=400, detail="type must be image or video")
+    return _handle(lambda: chat.share_party_media(
+        current_user.uid, instance_id, party_id,
+        url=url, media_type=media_type, thumbnail_url=thumbnail_url,
+    ))
+
+
+@router.get("/{instance_id}/party/{party_id}/media")
+async def get_party_media(
+    instance_id: str,
+    party_id: str,
+    limit: int = 50,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    return _handle(lambda: {
+        "media": chat.get_party_media(
+            current_user.uid, instance_id, party_id, limit=limit
+        )
+    })

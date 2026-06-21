@@ -535,6 +535,12 @@ class ContentService:
         title_i18n = extraction_result.get("title_i18n") or {}
         synopsis_i18n = extraction_result.get("synopsis_i18n") or {}
 
+        protagonist_gender = "unknown"
+        for c in characters:
+            if c.get("is_protagonist"):
+                protagonist_gender = (c.get("static") or {}).get("gender", "unknown")
+                break
+
         pub_data = {
             "content_id": content_id,
             "author_uid": uid,
@@ -544,6 +550,7 @@ class ContentService:
             "synopsis_i18n": synopsis_i18n,
             "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
+            "protagonist_gender": protagonist_gender,
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
@@ -783,6 +790,8 @@ class ContentService:
         trending_only: bool = False,
         include_adult: bool = False,
         search_q: Optional[str] = None,
+        category: Optional[str] = None,
+        play_mode: Optional[str] = None,
     ) -> dict:
         query = (
             self.db.collection("contents_public")
@@ -819,6 +828,16 @@ class ContentService:
                     filtered.append(doc)
             docs = filtered
 
+        if category == "female":
+            docs = [d for d in docs if (d.to_dict() if hasattr(d, 'to_dict') else d).get("protagonist_gender") != "male"]
+        elif category == "male":
+            docs = [d for d in docs if (d.to_dict() if hasattr(d, 'to_dict') else d).get("protagonist_gender") != "female"]
+
+        if play_mode == "single":
+            docs = [d for d in docs if (d.to_dict() if hasattr(d, 'to_dict') else d).get("max_players", 1) <= 1]
+        elif play_mode == "multi":
+            docs = [d for d in docs if (d.to_dict() if hasattr(d, 'to_dict') else d).get("max_players", 1) > 1]
+
         total = len(docs)
         start = (page - 1) * size
         paged = docs[start:start + size]
@@ -842,6 +861,7 @@ class ContentService:
                 "is_trending": d.get("is_trending", False),
                 "play_count": d.get("play_count", 0),
                 "max_players": d.get("max_players", 1),
+                "protagonist_gender": d.get("protagonist_gender", "unknown"),
                 "created_at": d.get("created_at"),
             })
 

@@ -361,6 +361,37 @@ async def update_notification_setting(
     return {"notifications_enabled": body.enabled}
 
 
+class PreferencesRequest(BaseModel):
+    preferred_category: Optional[str] = None
+    preferred_play_mode: Optional[str] = None
+
+
+@router.patch("/preferences")
+async def update_preferences(
+    body: PreferencesRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    updates: dict = {"updated_at": datetime.now(timezone.utc)}
+    if body.preferred_category is not None:
+        if body.preferred_category not in ("female", "male", "all"):
+            raise HTTPException(status_code=400, detail="Invalid category")
+        updates["preferred_category"] = body.preferred_category
+    if body.preferred_play_mode is not None:
+        if body.preferred_play_mode not in ("single", "multi", "all"):
+            raise HTTPException(status_code=400, detail="Invalid play_mode")
+        updates["preferred_play_mode"] = body.preferred_play_mode
+    if len(updates) == 1:
+        raise HTTPException(status_code=400, detail="No preference to update")
+    db = get_db()
+    db.collection("users").document(current_user.uid).update(updates)
+    result = {}
+    if body.preferred_category is not None:
+        result["preferred_category"] = body.preferred_category
+    if body.preferred_play_mode is not None:
+        result["preferred_play_mode"] = body.preferred_play_mode
+    return result
+
+
 @router.post("/withdraw")
 async def request_withdraw(
     current_user: AuthenticatedUser = Depends(get_current_user),
