@@ -433,12 +433,12 @@ async def get_creator_status(
 async def claim_monthly_gem(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """프로 구독 월정액 60보석 수령"""
+    """프로 구독 월정액 150보석 수령"""
     credit = get_credit_engine()
     try:
         result = credit.grant_monthly_gem(current_user.uid)
         return {
-            "message": f"60보석이 지급되었습니다.",
+            "message": "150보석이 지급되었습니다.",
             "gem_balance": result["balance_after"],
         }
     except ValueError as e:

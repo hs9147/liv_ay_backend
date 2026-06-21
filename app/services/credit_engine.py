@@ -178,106 +178,182 @@ class CreditEngine:
         return result
 
     def grant_monthly_gem(self, uid: str) -> dict:
-        """프로 구독 월정액 150보석 (30일 1회)"""
+        """프로 구독 월정액 150보석 (30일 1회) — 단일 트랜잭션 (중복 수령 방지)"""
+        transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        user_data = user_ref.get().to_dict() or {}
-
-        sub = user_data.get("subscription") or {}
-        if sub.get("plan", "free") != "pro":
-            raise ValueError("프로 구독자만 보석을 받을 수 있습니다.")
-
-        expires_at = sub.get("expires_at")
-        if expires_at and isinstance(expires_at, datetime) and _now() > expires_at:
-            raise ValueError("구독이 만료되었습니다.")
-
-        next_grant = sub.get("next_gem_grant")
-        if next_grant and isinstance(next_grant, datetime) and _now() < next_grant:
-            raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
-
-        now = _now()
-        amount = 150
-        current_gem = user_data.get("credits", {}).get("gem", 0)
-        new_balance = current_gem + amount
-
         tx_ref = self._tx_ref()
-        user_ref.update({
-            "credits.gem": new_balance,
-            "subscription.next_gem_grant": now + timedelta(days=30),
-            "updated_at": now,
-        })
-        tx_ref.set({
-            "tx_id": tx_ref.id,
-            "uid": uid,
-            "type": TransactionType.PRO_MONTHLY_GEM.value,
-            "currency": CurrencyType.GEM.value,
-            "amount": amount,
-            "balance_after": new_balance,
-            "expires_at": None,
-            "created_at": now,
-        })
-        logger.info(f"Monthly gem granted: {uid}, amount={amount}")
-        return {"balance_after": new_balance, "amount": amount}
+        now = _now()
+
+        @firestore.transactional
+        def _apply_monthly_gem(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
+
+            data = snapshot.to_dict()
+            sub = data.get("subscription") or {}
+            if sub.get("plan", "free") != "pro":
+                raise ValueError("프로 구독자만 보석을 받을 수 있습니다.")
+
+            expires_at = sub.get("expires_at")
+            if expires_at and isinstance(expires_at, datetime) and now > expires_at:
+                raise ValueError("구독이 만료되었습니다.")
+
+            next_grant = sub.get("next_gem_grant")
+            if next_grant and isinstance(next_grant, datetime) and now < next_grant:
+                raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
+
+            amount = 150
+            new_balance = data.get("credits", {}).get("gem", 0) + amount
+
+            transaction.update(user_ref, {
+                "credits.gem": new_balance,
+                "subscription.next_gem_grant": now + timedelta(days=30),
+                "updated_at": now,
+            })
+            transaction.set(tx_ref, {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.PRO_MONTHLY_GEM.value,
+                "currency": CurrencyType.GEM.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "expires_at": None,
+                "created_at": now,
+            })
+            return {"balance_after": new_balance, "amount": amount}
+
+        result = _apply_monthly_gem(transaction)
+        logger.info(f"Monthly gem granted: {uid}, amount=150")
+        return result
 
     # ── 공개 API: 보상 (첫 계정만) ───────────────────────
 
     def grant_phone_verify_reward(self, uid: str) -> dict:
-        """전화번호 인증 5보석 — 기기/전화번호 첫 계정만"""
+        """전화번호 인증 5보석 — 기기/전화번호 첫 계정만 (단일 트랜잭션)"""
+        transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        user_data = user_ref.get().to_dict() or {}
+        tx_ref = self._tx_ref()
+        now = _now()
 
-        self._assert_reward_eligible(user_data)
+        @firestore.transactional
+        def _apply(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
 
-        if user_data.get("reward_flags", {}).get("phone_verified"):
-            raise ValueError("Phone verify reward already claimed")
+            data = snapshot.to_dict()
+            self._assert_reward_eligible(data)
+            if data.get("reward_flags", {}).get("phone_verified"):
+                raise ValueError("Phone verify reward already claimed")
 
-        result = self.apply_gem(
-            uid=uid,
-            amount=5,
-            rate=0,
-            tx_type=TransactionType.PHONE_VERIFY_REWARD,
-        )
-        user_ref.update({"reward_flags.phone_verified": True})
-        return result
+            amount = 5
+            new_balance = data.get("credits", {}).get("gem", 0) + amount
+            transaction.update(user_ref, {
+                "credits.gem": new_balance,
+                "reward_flags.phone_verified": True,
+                "updated_at": now,
+            })
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.PHONE_VERIFY_REWARD.value,
+                "currency": CurrencyType.GEM.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "expires_at": None,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply(transaction)
 
     def grant_first_content_reward(self, uid: str) -> dict:
-        """첫 콘텐츠 게시 100코인 — 기기/전화번호 첫 계정만"""
+        """첫 콘텐츠 게시 100코인 — 기기/전화번호 첫 계정만 (단일 트랜잭션)"""
+        transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        user_data = user_ref.get().to_dict() or {}
+        tx_ref = self._tx_ref()
+        now = _now()
+        amount = REWARD_COINS[TransactionType.FIRST_CONTENT_REWARD]
 
-        self._assert_reward_eligible(user_data)
+        @firestore.transactional
+        def _apply(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise ValueError(f"User {uid} not found")
 
-        if user_data.get("reward_flags", {}).get("first_content_posted"):
-            raise ValueError("First content reward already claimed")
+            data = snapshot.to_dict()
+            self._assert_reward_eligible(data)
+            if data.get("reward_flags", {}).get("first_content_posted"):
+                raise ValueError("First content reward already claimed")
 
-        result = self.apply_coin(
-            uid,
-            amount=REWARD_COINS[TransactionType.FIRST_CONTENT_REWARD],
-            tx_type=TransactionType.FIRST_CONTENT_REWARD,
-        )
-        user_ref.update({"reward_flags.first_content_posted": True})
-        return result
+            new_balance = data.get("credits", {}).get("coin", 0) + amount
+            transaction.update(user_ref, {
+                "credits.coin": new_balance,
+                "reward_flags.first_content_posted": True,
+                "updated_at": now,
+            })
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.FIRST_CONTENT_REWARD.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "expires_at": None,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply(transaction)
 
     def grant_viral_content_reward(self, uid: str, content_id: str) -> dict:
-        """흥행 기대치 90점+ 200코인 — 기기/전화번호 첫 계정만, 콘텐츠별 1회"""
+        """흥행 기대치 90점+ 200코인 — 기기/전화번호 첫 계정만, 콘텐츠별 1회 (단일 트랜잭션)"""
+        transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
-        user_data = user_ref.get().to_dict() or {}
-
-        self._assert_reward_eligible(user_data)
-
         content_ref = self.db.collection("contents_private").document(content_id)
-        content_data = content_ref.get().to_dict() or {}
+        tx_ref = self._tx_ref()
+        now = _now()
+        amount = REWARD_COINS[TransactionType.VIRAL_CONTENT_REWARD]
 
-        if content_data.get("viral_reward_granted"):
-            raise ValueError("Viral reward already granted for this content")
+        @firestore.transactional
+        def _apply(transaction: FSTransaction) -> dict:
+            # 트랜잭션 규칙: 모든 읽기를 쓰기보다 먼저 수행
+            user_snap = user_ref.get(transaction=transaction)
+            content_snap = content_ref.get(transaction=transaction)
+            if not user_snap.exists:
+                raise ValueError(f"User {uid} not found")
 
-        result = self.apply_coin(
-            uid,
-            amount=REWARD_COINS[TransactionType.VIRAL_CONTENT_REWARD],
-            tx_type=TransactionType.VIRAL_CONTENT_REWARD,
-            content_id=content_id,
-        )
-        content_ref.update({"viral_reward_granted": True})
-        return result
+            user_data = user_snap.to_dict()
+            self._assert_reward_eligible(user_data)
+
+            content_data = content_snap.to_dict() or {}
+            if content_data.get("viral_reward_granted"):
+                raise ValueError("Viral reward already granted for this content")
+
+            new_balance = user_data.get("credits", {}).get("coin", 0) + amount
+            transaction.update(content_ref, {"viral_reward_granted": True})
+            transaction.update(user_ref, {
+                "credits.coin": new_balance,
+                "updated_at": now,
+            })
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.VIRAL_CONTENT_REWARD.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "content_id": content_id,
+                "expires_at": None,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        return _apply(transaction)
 
     # ── 공개 API: 교환/지출/환불 (모든 계정) ────────────
 

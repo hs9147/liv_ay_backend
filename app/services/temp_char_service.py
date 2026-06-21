@@ -5,6 +5,7 @@
 """
 import logging
 import re
+import string
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ class TempCharService:
             safe_hint = role_hint.replace(" ", "_")[:20] or "stranger"
             canonical_id = f"temp_{safe_hint}_{gender}_{age_group}_{char_type}"
             if canonical_id in used_ids:
-                for alt_suffix in ("A", "B", "C"):
+                for alt_suffix in string.ascii_uppercase:
                     alt = f"temp_{safe_hint}_{gender}_{age_group}_{alt_suffix}"
                     if alt not in used_ids:
                         canonical_id = alt

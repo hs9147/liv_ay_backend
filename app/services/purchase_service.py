@@ -14,6 +14,7 @@ from typing import Optional
 
 import httpx
 import jwt
+from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import Client
 
 from app.models.settlement import PRODUCT_MAP
@@ -59,18 +60,18 @@ class PurchaseService:
         if not receipt_valid:
             raise ValueError("Invalid receipt")
 
-        # 중복 결제 방지
-        if self._is_duplicate_order(order_id):
-            raise ValueError("Duplicate order")
-
         now = _now()
+        price = product.get("price_krw", 0)
+
+        # 중복 결제 방지 — order_id 멱등 락 (지급 전 원자적 선점)
+        self._claim_order(uid, product_id, order_id, price, now)
+
         user_ref = self.db.collection("users").document(uid)
         user_data = user_ref.get().to_dict() or {}
 
         result = {"product_id": product_id, "message": ""}
 
         # 보석 지급
-        price = product.get("price_krw", 0)
         gem_amount = product.get("gem_amount", 0)
         gem_rate = price / gem_amount if price > 0 and product.get("gem_amount", 0) > 0 else 0
 
@@ -95,9 +96,6 @@ class PurchaseService:
         if product_id == "pro_monthly":
             result.update(self._process_pro_subscription(uid, user_data, now))
 
-        # 결제 기록
-        self._record_purchase(uid, product_id, order_id, price, now)
-
         logger.info(f"Purchase processed: uid={uid}, product={product_id}, order={order_id}")
         return result
 
@@ -111,7 +109,7 @@ class PurchaseService:
             "subscription.plan": "pro",
             "subscription.started_at": now,
             "subscription.expires_at": expires_at,
-            "subscription.next_gem_grant": now,
+            "subscription.next_gem_grant": now + timedelta(days=30),
         })
 
         # 월정액 150보석 지급
@@ -252,9 +250,9 @@ class PurchaseService:
         from app.core.config import get_settings
         settings = get_settings()
 
-        # StoreKit 2: receipt는 JWS 문자열 (header.payload.signature)
+        # StoreKit 2: receipt는 Apple이 서명한 JWS 문자열 (header.payload.signature)
         try:
-            payload = jwt.decode(receipt, options={"verify_signature": False})
+            header = jwt.get_unverified_header(receipt)
         except jwt.DecodeError:
             # StoreKit 1 호환: 기존 verifyReceipt 사용
             if settings.apple_shared_secret:
@@ -262,17 +260,94 @@ class PurchaseService:
             logger.warning("Apple receipt is not JWS and no shared secret configured")
             return False, ""
 
+        # JWS 서명 검증: x5c 인증서 체인을 신뢰된 Apple Root CA에 고정 후 leaf 키로 서명 확인
+        sig_verified = False
+        x5c = header.get("x5c")
+        if settings.apple_root_cert_path and x5c:
+            try:
+                leaf = self._verify_apple_cert_chain(x5c, settings.apple_root_cert_path)
+                payload = jwt.decode(
+                    receipt,
+                    key=leaf.public_key(),
+                    algorithms=["ES256"],
+                    options={"verify_aud": False},
+                )
+                sig_verified = True
+            except Exception as e:
+                logger.warning(f"Apple JWS signature verification failed: {e}")
+                return False, ""
+        else:
+            # 루트 인증서 미설정 → payload만 디코드하고 진위는 Server API로 확인
+            payload = jwt.decode(receipt, options={"verify_signature": False})
+
         transaction_id = payload.get("transactionId", "")
         if not transaction_id:
             return False, ""
 
-        # App Store Server API v2로 트랜잭션 확인
-        if settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key:
-            verified = await self._verify_transaction_via_api(transaction_id, settings)
-            if not verified:
-                return False, ""
+        # App Store Server API v2 트랜잭션 확인.
+        # 서명을 검증하지 못한 경우 위조 JWS 통과를 막기 위해 API 확인을 필수로 강제한다.
+        api_creds = bool(
+            settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key
+        )
+        if not sig_verified and not api_creds:
+            logger.error("Apple receipt: neither JWS signature nor Server API verification available; rejecting")
+            return False, ""
+        if api_creds and not await self._verify_transaction_via_api(transaction_id, settings):
+            return False, ""
 
         return True, transaction_id
+
+    @staticmethod
+    def _verify_apple_cert_chain(x5c: list[str], root_cert_path: str):
+        """StoreKit2 JWS의 x5c 인증서 체인을 검증하고 leaf 인증서를 반환한다.
+        - 체인 내부 서명(leaf ← intermediate ← root)을 암호학적으로 검증
+        - 최상위 인증서를 신뢰된 Apple Root CA(설정 파일)에 고정(pinning)
+        - 각 인증서 유효기간 확인
+        검증 실패 시 예외를 발생시킨다."""
+        import base64
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+
+        with open(root_cert_path, "rb") as f:
+            root_bytes = f.read()
+        try:
+            trusted_root = x509.load_pem_x509_certificate(root_bytes)
+        except ValueError:
+            trusted_root = x509.load_der_x509_certificate(root_bytes)
+
+        certs = [x509.load_der_x509_certificate(base64.b64decode(c)) for c in x5c]
+        if not certs:
+            raise ValueError("empty x5c chain")
+
+        now = datetime.now(timezone.utc)
+        for cert in certs:
+            not_before = getattr(cert, "not_valid_before_utc", None) \
+                or cert.not_valid_before.replace(tzinfo=timezone.utc)
+            not_after = getattr(cert, "not_valid_after_utc", None) \
+                or cert.not_valid_after.replace(tzinfo=timezone.utc)
+            if not (not_before <= now <= not_after):
+                raise ValueError("certificate expired or not yet valid")
+
+        # 체인 내부 서명 검증 (각 인증서는 다음 인증서가 서명)
+        for i in range(len(certs) - 1):
+            PurchaseService._verify_cert_signed_by(certs[i], certs[i + 1])
+
+        # 최상위 인증서를 신뢰된 Apple Root CA에 고정
+        top = certs[-1]
+        if top.fingerprint(hashes.SHA256()) != trusted_root.fingerprint(hashes.SHA256()):
+            PurchaseService._verify_cert_signed_by(top, trusted_root)
+
+        return certs[0]
+
+    @staticmethod
+    def _verify_cert_signed_by(cert, issuer) -> None:
+        """cert가 issuer의 공개키로 서명되었는지 검증한다 (실패 시 InvalidSignature)."""
+        from cryptography.hazmat.primitives.asymmetric import ec, padding
+        pub = issuer.public_key()
+        if isinstance(pub, ec.EllipticCurvePublicKey):
+            pub.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(cert.signature_hash_algorithm))
+        else:
+            pub.verify(cert.signature, cert.tbs_certificate_bytes, padding.PKCS1v15(), cert.signature_hash_algorithm)
 
     async def _verify_transaction_via_api(self, transaction_id: str, settings) -> bool:
         """App Store Server API v2로 트랜잭션 조회"""
@@ -351,25 +426,19 @@ class PurchaseService:
 
     # ── 공통 ─────────────────────────────────────────────────────
 
-    def _is_duplicate_order(self, order_id: str) -> bool:
-        """중복 결제 방지"""
-        try:
-            doc = self.db.collection("purchases").document(order_id).get()
-            return doc.exists
-        except Exception:
-            return False
-
-    def _record_purchase(
+    def _claim_order(
         self, uid: str, product_id: str, order_id: str, price_krw: int, ts: datetime
     ) -> None:
-        """결제 기록 저장"""
+        """결제 멱등 락 — order_id 문서를 원자적으로 선점한다.
+        이미 존재하면(동시/재생 요청) AlreadyExists → 중복 결제로 거부한다.
+        보석 지급 '전'에 호출하여 재생 공격으로 인한 중복 지급을 차단한다."""
         try:
-            self.db.collection("purchases").document(order_id).set({
+            self.db.collection("purchases").document(order_id).create({
                 "order_id": order_id,
                 "uid": uid,
                 "product_id": product_id,
                 "price_krw": price_krw,
                 "created_at": ts,
             })
-        except Exception as e:
-            logger.error(f"Purchase record failed: {e}")
+        except AlreadyExists:
+            raise ValueError("Duplicate order")
