@@ -154,3 +154,61 @@ class ChatService:
         msgs = _query(uid, target_uid) + _query(target_uid, uid)
         msgs.sort(key=lambda m: m.get("sent_at") or datetime.min.replace(tzinfo=timezone.utc))
         return msgs[-limit:]
+
+    # ── 파티 미디어 공유 ─────────────────────────────────────
+
+    _MEDIA_SUB = "party_media"
+
+    def _party_media_ref(self, instance_id: str):
+        return self._room_ref(instance_id).collection(self._MEDIA_SUB)
+
+    def share_party_media(
+        self, uid: str, instance_id: str, party_id: str,
+        url: str, media_type: str,
+        thumbnail_url: str = "",
+    ) -> dict:
+        room = self._get_room_data(instance_id)
+        parties = room.get("parties", {})
+        if party_id not in parties:
+            raise ValueError("Party not found")
+        members = parties[party_id].get("members", {})
+        if uid not in members:
+            raise PermissionError("Not in this party")
+
+        room_players = room.get("room_players", {})
+        nickname = room_players.get(uid, {}).get("nickname", uid[:8])
+
+        media_id = str(uuid.uuid4())[:12]
+        now = _now()
+        doc = {
+            "media_id": media_id,
+            "party_id": party_id,
+            "shared_by_uid": uid,
+            "shared_by_nickname": nickname,
+            "url": url,
+            "thumbnail_url": thumbnail_url,
+            "type": media_type,
+            "shared_at": now,
+        }
+        self._party_media_ref(instance_id).document(media_id).set(doc)
+        return doc
+
+    def get_party_media(
+        self, uid: str, instance_id: str, party_id: str,
+        limit: int = 50,
+    ) -> list[dict]:
+        room = self._get_room_data(instance_id)
+        parties = room.get("parties", {})
+        if party_id not in parties:
+            raise ValueError("Party not found")
+        members = parties[party_id].get("members", {})
+        if uid not in members:
+            raise PermissionError("Not in this party")
+
+        query = (
+            self._party_media_ref(instance_id)
+            .where(filter=FieldFilter("party_id", "==", party_id))
+            .order_by("shared_at", direction="DESCENDING")
+            .limit(limit)
+        )
+        return [d.to_dict() for d in query.get()]
