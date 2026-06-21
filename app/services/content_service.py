@@ -1430,6 +1430,22 @@ class ContentService:
             if _now() < next_allowed:
                 raise CooldownError(next_allowed)
 
+        characters = priv_data.get("characters", [])
+        max_players = pub_data.get("max_players", 1)
+        if max_players <= 1:
+            has_protagonist = any(c.get("is_protagonist") for c in characters)
+            if not has_protagonist:
+                raise ValueError("주인공이 지정되지 않았습니다.")
+        else:
+            playable_count = sum(
+                1 for c in characters
+                if (c.get("static") or {}).get("is_playable", True)
+            )
+            if playable_count < max_players:
+                raise ValueError(
+                    f"플레이어블 캐릭터 수({playable_count})가 참가자 수({max_players})보다 적습니다."
+                )
+
         from app.services.monitor_service import MonitorService
         from app.models.monitor import RequestType
         monitor = MonitorService(self.db)
