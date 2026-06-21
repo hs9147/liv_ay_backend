@@ -865,6 +865,8 @@ class SceneEventExtractService:
         _identity = char_identity_map or {}
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
+        # given_name/full_name 유래의 실명형 별칭만 별도 추적 (일반 호칭과 구분해 중복 병합 판단에 사용)
+        char_name_aliases: dict[str, set[str]] = {}
         scene_titles_map: dict[str, dict[str, set[str]]] = {}
 
         for scene in scenes:
@@ -891,6 +893,7 @@ class SceneEventExtractService:
                     for alt in [gn, fn]:
                         if alt and alt != canonical:
                             char_titles.setdefault(canonical, set()).add(alt)
+                            char_name_aliases.setdefault(canonical, set()).add(alt)
                             scene_titles.add(alt)
                 logger.debug(
                     "[extract] scene=%s | chars=%s",
@@ -906,6 +909,36 @@ class SceneEventExtractService:
                     deduped.append(s)
                     seen_ids.add(s["scene_id"])
             char_scenes[name] = deduped
+
+        # 실명형 별칭(given_name/full_name)이 정규 실명 캐릭터의 호칭으로 연결돼 있는데
+        # 동일 이름이 독립 캐릭터로도 남아 중복되는 경우, 정규 캐릭터로 병합한다.
+        # (일반 호칭은 다수 캐릭터가 공유할 수 있어 제외하고 실명형 별칭만 대상으로 한다.)
+        name_alias_owner: dict[str, str] = {}
+        for owner, aliases in char_name_aliases.items():
+            if owner not in char_scenes:
+                continue
+            for a in aliases:
+                if a != owner:
+                    name_alias_owner.setdefault(a, owner)
+        merged_name_aliases: dict[str, str] = {}
+        for name in list(char_scenes.keys()):
+            owner = name_alias_owner.get(name)
+            if not owner or owner == name or owner not in char_scenes:
+                continue
+            char_scenes[owner].extend(char_scenes.pop(name))
+            merged_name_aliases[name] = owner
+            # 병합 대상의 호칭/별칭도 owner로 이전 (N 자체는 owner의 호칭이 됨)
+            owner_titles = char_titles.setdefault(owner, set())
+            owner_titles.update(char_titles.pop(name, set()))
+            owner_titles.add(name)
+            owner_titles.discard(owner)
+            seen_ids = set()
+            deduped = []
+            for s in char_scenes[owner]:
+                if s["scene_id"] not in seen_ids:
+                    deduped.append(s)
+                    seen_ids.add(s["scene_id"])
+            char_scenes[owner] = deduped
 
         # 호칭 전용 항목 제거: char_titles에만 있고 char_scenes에 독립 등장하지 않는 것
         all_titles = {t for ts in char_titles.values() for t in ts} - set(char_scenes.keys())
@@ -933,6 +966,9 @@ class SceneEventExtractService:
         for name, titles in char_titles.items():
             for t in titles:
                 title_to_canonical.setdefault(t, name)
+        # 병합된 실명형 별칭은 정규 캐릭터로 강제 리다이렉트 (static/behavioral 취합이 owner로 모이도록)
+        for alias, owner in merged_name_aliases.items():
+            title_to_canonical[alias] = owner
 
         # 씬별 character_static / character_behavioral 취합 (AI 입력 구성 및 최종 병합에 사용)
         char_static_map: dict[str, dict] = {}
