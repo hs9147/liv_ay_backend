@@ -239,6 +239,9 @@ async def my_contents(
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),
             "eval_score": d.get("eval_score", 0),
+            "max_players": d.get("max_players", 1),
+            "avg_rating": d.get("avg_rating", 0.0),
+            "rating_count": d.get("rating_count", 0),
             "created_at": d.get("created_at"),
             "updated_at": d.get("updated_at"),
         })
