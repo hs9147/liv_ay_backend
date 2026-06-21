@@ -43,8 +43,8 @@ class TempCharService:
             safe_hint = role_hint.replace(" ", "_")[:20] or "stranger"
             canonical_id = f"temp_{safe_hint}_{gender}_{age_group}_{char_type}"
             if canonical_id in used_ids:
-                for suffix_idx in range(2, 10):
-                    alt = f"{canonical_id}_{suffix_idx}"
+                for alt_suffix in ("A", "B", "C"):
+                    alt = f"temp_{safe_hint}_{gender}_{age_group}_{alt_suffix}"
                     if alt not in used_ids:
                         canonical_id = alt
                         break
