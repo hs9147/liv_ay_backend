@@ -913,13 +913,18 @@ class SceneEventExtractService:
         # 실명형 별칭(given_name/full_name)이 정규 실명 캐릭터의 호칭으로 연결돼 있는데
         # 동일 이름이 독립 캐릭터로도 남아 중복되는 경우, 정규 캐릭터로 병합한다.
         # (일반 호칭은 다수 캐릭터가 공유할 수 있어 제외하고 실명형 별칭만 대상으로 한다.)
-        name_alias_owner: dict[str, str] = {}
+        # 외자(한 글자) 이름은 서로 다른 인물이 공유할 수 있으므로, 같은 이름-별칭을
+        # 둘 이상의 정규 캐릭터가 주장하면 모호하다고 보고 병합하지 않는다.
+        alias_owners: dict[str, set[str]] = {}
         for owner, aliases in char_name_aliases.items():
             if owner not in char_scenes:
                 continue
             for a in aliases:
                 if a != owner:
-                    name_alias_owner.setdefault(a, owner)
+                    alias_owners.setdefault(a, set()).add(owner)
+        name_alias_owner: dict[str, str] = {
+            a: next(iter(owners)) for a, owners in alias_owners.items() if len(owners) == 1
+        }
         merged_name_aliases: dict[str, str] = {}
         for name in list(char_scenes.keys()):
             owner = name_alias_owner.get(name)
