@@ -16,6 +16,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
+from google.cloud import firestore
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -363,7 +364,8 @@ def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
 
 
 
-def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> None:
+def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> tuple[int, bool]:
+    """행동 코인 차감. (차감액, 커스텀여부) 반환 — 실패 시 환불에 사용."""
     from app.services.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
@@ -377,11 +379,105 @@ def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> None
         )
     except ValueError:
         raise ValueError("Insufficient coin balance")
+    return coin_cost, is_custom
+
+
+def _refund_coin(db, uid: str, amount: int, is_custom: bool, content_id: str) -> None:
+    """씬 생성 실패 시 차감된 행동 코인을 환불한다."""
+    if amount <= 0:
+        return
+    from app.services.credit_engine import CreditEngine
+    from app.models.transaction import TransactionType
+    try:
+        CreditEngine(db).apply_coin(
+            uid=uid, amount=amount,
+            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND,
+            content_id=content_id,
+        )
+    except Exception:
+        logger.error(f"Coin refund failed for uid={uid}, amount={amount}", exc_info=True)
+
+
+def _refund_party_members(db, members_actions: list, content_id: str) -> None:
+    """동기 턴 씬 생성 실패 시 해당 파티 멤버들의 행동 코인을 환불한다."""
+    for ma in members_actions:
+        muid = ma.get("uid")
+        if not muid:  # 세계 변화 힌트 등 합성 항목(uid="")은 제외
+            continue
+        ct = ma.get("choice_text")
+        is_custom = ct is not None and not ct.startswith("[")
+        _refund_coin(db, muid, 10 if is_custom else 3, is_custom, content_id)
+
+
+def _party_leader_uid(party) -> str | None:
+    """파티 리더 = 가장 먼저 합류한 활성/솔로 멤버 (생성자). 리더 부재 시 None."""
+    members = [
+        m for m in party.members.values()
+        if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO)
+    ]
+    if not members:
+        return None
+    return min(members, key=lambda m: (m.joined_at is None, m.joined_at)).uid
+
+
+def _split_npc_actions(scene_data: dict, player_cid_set: set) -> None:
+    """플레이어 character_id 이외의 choice를 NPC 행동으로 분리해 scene_data에 in-place 반영."""
+    player_choices: list = []
+    npc_by_char: dict[str, list] = {}
+    for c in scene_data.get("choices", []):
+        cid = c.get("character_id")
+        if cid and cid not in player_cid_set:
+            npc_by_char.setdefault(cid, []).append(c)
+        else:
+            player_choices.append(c)
+    scene_data["npc_actions"] = [
+        {"character_id": cid, "text": _weighted_npc_choice(cs).get("text", "")}
+        for cid, cs in npc_by_char.items()
+    ]
+    scene_data["choices"] = player_choices
 
 
 def _enqueue(room_ref, item: dict) -> None:
     from google.cloud.firestore import ArrayUnion
     room_ref.update({"turn_queue": ArrayUnion([item])})
+
+
+# 스토리지 context는 게임 중 정적이므로 매 턴 재다운로드 대신 짧은 TTL로 캐싱한다.
+_CONTEXT_CACHE: dict[str, tuple[float, str]] = {}
+_CONTEXT_CACHE_TTL = 300.0
+_CONTEXT_CACHE_MAX = 64
+
+
+def _load_context_cached(url: str) -> str:
+    """context_storage_url 기준 TTL 캐시. 동일 게임 내 반복 다운로드를 줄인다."""
+    if not url:
+        return ""
+    import time
+    from app.services.content_service import _download_context_from_storage
+    now = time.monotonic()
+    hit = _CONTEXT_CACHE.get(url)
+    if hit and now - hit[0] < _CONTEXT_CACHE_TTL:
+        return hit[1]
+    ctx = _download_context_from_storage(url)
+    _CONTEXT_CACHE[url] = (now, ctx)
+    if len(_CONTEXT_CACHE) > _CONTEXT_CACHE_MAX:
+        oldest = min(_CONTEXT_CACHE, key=lambda k: _CONTEXT_CACHE[k][0])
+        _CONTEXT_CACHE.pop(oldest, None)
+    return ctx
+
+
+@firestore.transactional
+def _claim_sync_queue(transaction, room_ref, active_party_ids: set) -> list | None:
+    """동기 턴 처리를 원자적으로 1회만 트리거. 모든 활성 파티가 큐에 적재됐으면
+    큐를 비우고 그 스냅샷을 반환, 아직이면 None. (중복 트리거 레이스 방지)"""
+    snap = room_ref.get(transaction=transaction)
+    data = snap.to_dict() or {}
+    queue = data.get("turn_queue") or []
+    queued_ids = {item["actor_id"] for item in queue}
+    if not active_party_ids.issubset(queued_ids):
+        return None
+    transaction.update(room_ref, {"turn_queue": []})
+    return queue
 
 
 
@@ -448,8 +544,7 @@ class PartyService:
         if not priv.exists:
             raise ValueError("Content data not found")
         priv_data = priv.to_dict()
-        from app.services.content_service import _download_context_from_storage
-        priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        priv_data["context"] = _load_context_cached(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
     def _nickname_for(self, uid: str) -> str:
@@ -1198,20 +1293,7 @@ class PartyService:
         scene_data.pop("history_reference_need", None)
 
         # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
-        _player_cid_set = set(player_character_ids)
-        _player_choices: list = []
-        _npc_by_char: dict[str, list] = {}
-        for _c in scene_data.get("choices", []):
-            _cid = _c.get("character_id")
-            if _cid and _cid not in _player_cid_set:
-                _npc_by_char.setdefault(_cid, []).append(_c)
-            else:
-                _player_choices.append(_c)
-        scene_data["npc_actions"] = [
-            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
-            for _cid, _cs in _npc_by_char.items()
-        ]
-        scene_data["choices"] = _player_choices
+        _split_npc_actions(scene_data, set(player_character_ids))
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
@@ -1253,6 +1335,11 @@ class PartyService:
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
+        # 동기(턴제) 모드는 제출 시점에 본인 행동 코인을 차감한다.
+        # (async/solo는 씬 처리 시점에 차감. 잔액 부족 시 ValueError로 기록 전 중단)
+        # 중복 제출 시 재차감하지 않도록 기존 제출 여부로 가드한다.
+        if room.game_mode != "async" and not member.action_submitted:
+            _charge_coin(self.db, uid, choice_text, room.content_id)
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.action_submitted": True,
             f"parties.{party_id}.members.{uid}.submitted_action": {
@@ -1269,7 +1356,7 @@ class PartyService:
             if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
                 return {"queued": True, "message": "이전 행동 처리 중..."}
             return _filter_choices_for_player(
-                await self._process_async_turn(uid, instance_id, party_id, room, choice_text),
+                await self._process_async_turn(uid, instance_id, party_id, refreshed, choice_text),
                 my_cid,
             )
 
@@ -1327,11 +1414,12 @@ class PartyService:
         pub_data, priv_data = self._load_content(room.content_id)
         layer2_state = _load_layer2(room)
 
-        party = self._get_room(instance_id).parties[party_id]
+        # 호출부에서 제출 직후의 최신 room을 전달하므로 재조회 없이 사용한다.
+        party = room.parties[party_id]
         member = party.members[uid]
 
-        # 코인 차감
-        _charge_coin(self.db, uid, choice_text, room.content_id)
+        # 코인 차감 (실패 시 환불을 위해 차감 정보 보관)
+        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
 
         # 경과 시간 기반 변화 힌트
         elapsed_secs = party.timer_state.elapsed_seconds()
@@ -1364,9 +1452,15 @@ class PartyService:
                 room=room,
             )
         except Exception:
+            # 실패 복구: 차감 코인 환불 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+            _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             self._room_ref(instance_id).update({
                 f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
                 f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.timer_state.is_paused": False,
+                f"parties.{party_id}.timer_state.paused_at": None,
+                f"parties.{party_id}.members.{uid}.action_submitted": False,
+                f"parties.{party_id}.members.{uid}.submitted_action": None,
             })
             raise
 
@@ -1409,7 +1503,7 @@ class PartyService:
         layer2_state = _load_layer2(room)
         choice_text = _resolve_choice_text(req, party.current_scene)
 
-        _charge_coin(self.db, uid, choice_text, room.content_id)
+        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
 
         member = party.members[uid]
         actor_layer2 = _build_actor_layer2(layer2_state, uid)
@@ -1424,30 +1518,35 @@ class PartyService:
         rag_service = RagService(self.db)
         temp_char_svc = TempCharService()
 
-        scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
-        _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
-
-        system_prompt, user_msg = context_builder.build_game_prompt(
-            characters=priv_data.get("characters", []),
-            background=priv_data.get("background", {}),
-            is_adult=pub_data.get("is_adult", False),
-            layer2_state=actor_layer2,
-            events=priv_data.get("events", []),
-            choice_text=choice_text,
-            scene_chunks=scene_chunks,
-            stage_summary=_collect_stage_summaries(layer2_state),
-            game_rules=priv_data.get("game_rules", ""),
-            scenes_meta=priv_data.get("scenes", []),
-            game_language=room.game_language or "ko",
-            is_multiplayer=True,
-            player_character_ids=[member.character_id] if member.character_id else None,
-        )
-
+        # 생성 단계 실패 시 차감 코인을 환불한다.
         try:
-            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
-        except ContentSafetyError:
-            logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
-            scene_data = _safety_fallback_scene()
+            scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
+            _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
+
+            system_prompt, user_msg = context_builder.build_game_prompt(
+                characters=priv_data.get("characters", []),
+                background=priv_data.get("background", {}),
+                is_adult=pub_data.get("is_adult", False),
+                layer2_state=actor_layer2,
+                events=priv_data.get("events", []),
+                choice_text=choice_text,
+                scene_chunks=scene_chunks,
+                stage_summary=_collect_stage_summaries(layer2_state),
+                game_rules=priv_data.get("game_rules", ""),
+                scenes_meta=priv_data.get("scenes", []),
+                game_language=room.game_language or "ko",
+                is_multiplayer=True,
+                player_character_ids=[member.character_id] if member.character_id else None,
+            )
+
+            try:
+                scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+            except ContentSafetyError:
+                logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
+                scene_data = _safety_fallback_scene()
+        except Exception:
+            _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
+            raise
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(
@@ -1460,19 +1559,7 @@ class PartyService:
 
         # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _solo_cid = member.character_id
-        _player_choices: list = []
-        _npc_by_char: dict[str, list] = {}
-        for _c in scene_data.get("choices", []):
-            _cid = _c.get("character_id")
-            if _cid and _cid != _solo_cid:
-                _npc_by_char.setdefault(_cid, []).append(_c)
-            else:
-                _player_choices.append(_c)
-        scene_data["npc_actions"] = [
-            {"character_id": _cid, "text": _weighted_npc_choice(_cs).get("text", "")}
-            for _cid, _cs in _npc_by_char.items()
-        ]
-        scene_data["choices"] = _player_choices
+        _split_npc_actions(scene_data, {_solo_cid} if _solo_cid else set())
 
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
@@ -1508,15 +1595,16 @@ class PartyService:
     async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
         """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리"""
         room = self._get_room(instance_id)
-        queue = room.turn_queue or []
-        queued_ids = {item["actor_id"] for item in queue}
 
-        # 활성 파티 수 (솔로 제외 — 솔로는 별도 처리)
+        # 활성 파티 (솔로 제외 — 솔로는 별도 처리)
         active_party_ids = {
             pid for pid, p in room.parties.items()
             if any(m.status == MemberStatus.ACTIVE for m in p.members.values())
         }
-        if not active_party_ids.issubset(queued_ids):
+        # 모든 활성 파티가 큐에 적재됐는지 트랜잭션으로 원자적 확인·점유한다.
+        # 동시 요청이 같은 턴을 중복 처리하는 레이스를 방지한다.
+        queue = _claim_sync_queue(self.db.transaction(), self._room_ref(instance_id), active_party_ids)
+        if queue is None:
             return {"waiting": True, "message": "다른 파티의 행동을 기다리는 중..."}
 
         pub_data, priv_data = self._load_content(room.content_id)
@@ -1550,10 +1638,23 @@ class PartyService:
         for pid, party, result, err in results:
             if err or result is None:
                 logger.error(f"Failed to generate scene for party {pid}: {err}", exc_info=err)
-                self._room_ref(instance_id).update({
+                _q_item = next((item for item in queue if item["actor_id"] == pid), None)
+                # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
+                if _q_item:
+                    _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
+                fail_update: dict = {
                     f"parties.{pid}.current_scene": {"status": SceneStatus.ERROR.value},
                     f"parties.{pid}.display_scene": {"status": SceneStatus.ERROR.value},
-                })
+                    f"parties.{pid}.timer_state": {
+                        "is_paused": False, "turn_started_at": _now(),
+                        "elapsed_before_pause": 0.0, "paused_at": None,
+                    },
+                }
+                if party:
+                    for member_uid in party.members:
+                        fail_update[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
+                        fail_update[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+                self._room_ref(instance_id).update(fail_update)
                 continue
             sc = result.get("state_changes", {})
             if sc:
@@ -1574,7 +1675,9 @@ class PartyService:
         layer2_state["turn_count"] = turn
         history = layer2_state.get("choices_history", [])
         now2 = _now()
-        update_payload: dict = {"layer2_state": layer2_state, "turn_queue": [], "updated_at": now2}
+        # turn_queue는 _claim_sync_queue에서 이미 비웠으므로 재차 비우지 않는다.
+        # (처리 중 적재된 다음 턴 항목 보존)
+        update_payload: dict = {"layer2_state": layer2_state, "updated_at": now2}
 
         for pid, party, result, err in results:
             if result is None:
@@ -1719,6 +1822,9 @@ class PartyService:
         party = room.parties[party_id]
         if proposer_uid not in party.members:
             raise PermissionError("Not in this party")
+        # 추방 발의는 파티 리더(가장 먼저 합류한 활성 멤버)만 가능
+        if proposer_uid != _party_leader_uid(party):
+            raise PermissionError("Only the party leader can propose an expel vote")
         if target_uid not in party.members:
             raise ValueError("Target not in this party")
 
