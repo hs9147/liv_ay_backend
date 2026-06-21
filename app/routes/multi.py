@@ -199,7 +199,7 @@ async def stream_room(
                 serialized = _strip_other_parties(serialized, uid)
                 loop.call_soon_threadsafe(queue.put_nowait, serialized)
 
-        unsubscribe = room_ref.on_snapshot(on_snapshot)
+        watch = room_ref.on_snapshot(on_snapshot)
         try:
             while True:
                 try:
@@ -210,7 +210,7 @@ async def stream_room(
         except asyncio.CancelledError:
             pass
         finally:
-            unsubscribe()
+            watch.unsubscribe()
 
     return StreamingResponse(
         event_generator(),
