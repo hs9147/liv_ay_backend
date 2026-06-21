@@ -193,7 +193,7 @@ class VertexAIService:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
-            max_output_tokens=4096, response_schema=SceneResponseSchema,
+            max_output_tokens=8192, response_schema=SceneResponseSchema,
         )
         return self._parse_scene(raw), cost
 
