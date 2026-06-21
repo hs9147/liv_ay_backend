@@ -1049,7 +1049,7 @@ class PartyService:
 
         async def gen_party_scene(party_id: str):
             try:
-                await self._generate_party_scene(
+                result = await self._generate_party_scene(
                     instance_id=instance_id,
                     party_id=party_id,
                     content_id=room.content_id,
@@ -1060,14 +1060,45 @@ class PartyService:
                     room=room,
                     is_first=True,
                 )
+                return party_id, result
             except Exception as e:
                 logger.error(f"Failed to generate first scene for party {party_id}: {e}", exc_info=True)
                 self._room_ref(instance_id).update({
                     f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
                     f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
                 })
+                return party_id, None
 
-        await asyncio.gather(*[gen_party_scene(pid) for pid in party_ids])
+        results = await asyncio.gather(*[gen_party_scene(pid) for pid in party_ids])
+
+        # 첫 장면 state_changes를 공유 layer2_state에 반영 후 1회 저장.
+        # 병렬 생성 중 동시 변경을 피하기 위해 gather 완료 후 순차 적용한다.
+        applied = False
+        for party_id, result in results:
+            if not result:
+                continue
+            state_changes = result.get("state_changes") or {}
+            if not state_changes:
+                continue
+            party = room.parties.get(party_id)
+            player_character_ids = [
+                m.character_id for m in (party.members.values() if party else [])
+                if m.status == MemberStatus.ACTIVE and m.character_id
+            ]
+            self.story_manager.apply_state_changes(
+                layer2_state, state_changes,
+                events=priv_data.get("events", []),
+                characters=priv_data.get("characters", []),
+                characters_on_scene=result["scene"].get("characters_on_scene"),
+                player_character_ids=player_character_ids or None,
+            )
+            applied = True
+        if applied:
+            self._room_ref(instance_id).update({
+                "layer2_state": layer2_state,
+                "updated_at": _now(),
+            })
+
         return {"status": "active", "party_count": len(party_ids)}
 
     # ── 장면 생성 ─────────────────────────────────────────────
