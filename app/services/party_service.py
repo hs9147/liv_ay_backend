@@ -362,14 +362,6 @@ def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
             chunk["text"] = context_text[off:off + sz]
 
 
-def _char_name(characters: list[dict], character_id: str | None) -> str:
-    if not character_id:
-        return ""
-    for c in characters:
-        if c.get("character_id") == character_id:
-            return c.get("static", {}).get("name", "")
-    return ""
-
 
 def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> None:
     from app.services.credit_engine import CreditEngine
@@ -1111,17 +1103,19 @@ class PartyService:
         scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
         _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
 
-        # 멤버 행동 텍스트 결합 (여러 명이면 각자 캐릭터+행동 형태로)
+        # 멤버 행동 텍스트 결합 (캐릭터 id: 행동 형태)
         choice_text: str | None = None
         if members_actions:
             if len(members_actions) == 1:
-                choice_text = members_actions[0].get("choice_text")
+                cid = members_actions[0].get("character_id") or ""
+                ct = members_actions[0].get("choice_text") or ""
+                choice_text = f"{cid}: {ct}" if cid else ct
             else:
                 parts = []
                 for ma in members_actions:
-                    cname = _char_name(priv_data.get("characters", []), ma.get("character_id"))
+                    cid = ma.get("character_id") or ""
                     action = ma.get("choice_text") or ""
-                    parts.append(f"[{cname}] {action}" if cname else action)
+                    parts.append(f"{cid}: {action}" if cid else action)
                 choice_text = "\n".join(parts)
 
         stage_summary: str | None = None
@@ -1554,7 +1548,8 @@ class PartyService:
                 continue
             scene = result["scene"]
             choice_text = " / ".join(
-                a.get("choice_text") or "" for a in next(
+                f"{a.get('character_id', '')}: {a.get('choice_text') or ''}" if a.get("character_id") else (a.get("choice_text") or "")
+                for a in next(
                     (item["members_actions"] for item in queue if item["actor_id"] == pid), []
                 )
             )
