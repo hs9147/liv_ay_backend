@@ -14,6 +14,7 @@ from typing import Optional
 
 import httpx
 import jwt
+from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import Client
 
 from app.models.settlement import PRODUCT_MAP
@@ -59,18 +60,18 @@ class PurchaseService:
         if not receipt_valid:
             raise ValueError("Invalid receipt")
 
-        # 중복 결제 방지
-        if self._is_duplicate_order(order_id):
-            raise ValueError("Duplicate order")
-
         now = _now()
+        price = product.get("price_krw", 0)
+
+        # 중복 결제 방지 — order_id 멱등 락 (지급 전 원자적 선점)
+        self._claim_order(uid, product_id, order_id, price, now)
+
         user_ref = self.db.collection("users").document(uid)
         user_data = user_ref.get().to_dict() or {}
 
         result = {"product_id": product_id, "message": ""}
 
         # 보석 지급
-        price = product.get("price_krw", 0)
         gem_amount = product.get("gem_amount", 0)
         gem_rate = price / gem_amount if price > 0 and product.get("gem_amount", 0) > 0 else 0
 
@@ -94,9 +95,6 @@ class PurchaseService:
         # 프로 구독 처리
         if product_id == "pro_monthly":
             result.update(self._process_pro_subscription(uid, user_data, now))
-
-        # 결제 기록
-        self._record_purchase(uid, product_id, order_id, price, now)
 
         logger.info(f"Purchase processed: uid={uid}, product={product_id}, order={order_id}")
         return result
@@ -266,11 +264,15 @@ class PurchaseService:
         if not transaction_id:
             return False, ""
 
-        # App Store Server API v2로 트랜잭션 확인
-        if settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key:
-            verified = await self._verify_transaction_via_api(transaction_id, settings)
-            if not verified:
-                return False, ""
+        # App Store Server API v2로 트랜잭션 확인.
+        # JWS 서명을 자체 검증하지 않으므로 API 확인을 필수로 강제한다.
+        # 자격증명 미설정 시 위조 JWS 통과를 막기 위해 fail-closed.
+        if not (settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key):
+            logger.error("App Store Server API credentials not configured; rejecting transaction")
+            return False, ""
+
+        if not await self._verify_transaction_via_api(transaction_id, settings):
+            return False, ""
 
         return True, transaction_id
 
@@ -351,25 +353,19 @@ class PurchaseService:
 
     # ── 공통 ─────────────────────────────────────────────────────
 
-    def _is_duplicate_order(self, order_id: str) -> bool:
-        """중복 결제 방지"""
-        try:
-            doc = self.db.collection("purchases").document(order_id).get()
-            return doc.exists
-        except Exception:
-            return False
-
-    def _record_purchase(
+    def _claim_order(
         self, uid: str, product_id: str, order_id: str, price_krw: int, ts: datetime
     ) -> None:
-        """결제 기록 저장"""
+        """결제 멱등 락 — order_id 문서를 원자적으로 선점한다.
+        이미 존재하면(동시/재생 요청) AlreadyExists → 중복 결제로 거부한다.
+        보석 지급 '전'에 호출하여 재생 공격으로 인한 중복 지급을 차단한다."""
         try:
-            self.db.collection("purchases").document(order_id).set({
+            self.db.collection("purchases").document(order_id).create({
                 "order_id": order_id,
                 "uid": uid,
                 "product_id": product_id,
                 "price_krw": price_krw,
                 "created_at": ts,
             })
-        except Exception as e:
-            logger.error(f"Purchase record failed: {e}")
+        except AlreadyExists:
+            raise ValueError("Duplicate order")
