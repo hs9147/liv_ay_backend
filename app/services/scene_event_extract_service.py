@@ -44,6 +44,19 @@ COMPRESSED_LEN = 500
 SAME_EVENT_THRESHOLD = 0.6
 MAX_PARALLEL = 3  # 동시 AI 호출 제한
 
+_PRONOUNS = frozenset({
+    "그", "그녀", "나", "너", "저", "자기", "이분", "저분", "그분",
+    "우리", "너희", "그들", "자신", "본인", "당신", "누군가",
+    "he", "him", "she", "her", "i", "me", "you", "they", "them",
+    "we", "us", "myself", "himself", "herself", "yourself", "themselves",
+    "it", "someone", "somebody",
+    "彼", "彼女", "私", "僕", "俺", "あなた", "君", "誰か",
+    "他", "她", "我", "你", "我们", "他们", "自己", "某人",
+})
+
+def _is_pronoun(name: str) -> bool:
+    return name.strip().lower() in _PRONOUNS
+
 # ── 프롬프트 ────────────────────────────────────────────────────
 
 SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니다.
@@ -252,14 +265,16 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 def _get_char_ref(char_obj: dict) -> str:
     """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
-    return (
-        char_obj.get("full_name") or
-        char_obj.get("given_name") or
-        (char_obj.get("alias") or [""])[0] or
-        char_obj.get("surname") or
-        (char_obj.get("title") or [""])[0] or
-        ""
-    )
+    for val in (
+        char_obj.get("full_name"),
+        char_obj.get("given_name"),
+        (char_obj.get("alias") or [None])[0],
+        char_obj.get("surname"),
+        (char_obj.get("title") or [None])[0],
+    ):
+        if val and not _is_pronoun(val):
+            return val
+    return ""
 
 
 def _clamp_opt(value, lo: int, hi: int) -> int | None:
@@ -567,6 +582,9 @@ class SceneEventExtractService:
                 c if isinstance(c, dict) else {"full_name": str(c)}
                 for c in char_objs_raw
             ]
+            char_objs = [c for c in char_objs if _get_char_ref(c)]
+            raw_static = data.get("character_static") or {}
+            raw_behavioral = data.get("character_behavioral") or {}
             results.append({
                 "scene_id": scene["scene_id"],
                 "text": scene["text"],
@@ -576,8 +594,8 @@ class SceneEventExtractService:
                 "char_objects": char_objs,
                 "characters": [r for c in char_objs if (r := _get_char_ref(c))],
                 "character_titles": {},
-                "character_static": data.get("character_static") or {},
-                "character_behavioral": data.get("character_behavioral") or {},
+                "character_static": {k: v for k, v in raw_static.items() if not _is_pronoun(k)},
+                "character_behavioral": {k: v for k, v in raw_behavioral.items() if not _is_pronoun(k)},
             })
         return results
 
