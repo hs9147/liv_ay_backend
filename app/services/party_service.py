@@ -27,7 +27,10 @@ from app.models.party import (
 )
 from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager
-from app.services.game_service import _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str
+from app.services.game_service import (
+    _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
+    TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +265,7 @@ def _build_display_scene(
         ]
         display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
     player_char_ids = set(id_to_nickname.keys())
-    _coin_label = f" (코인 {TEXT_COIN_COST})"
+    # 코인 비용은 프론트가 자체 상수로 표시한다. 어뷰징 방지를 위해 백엔드 응답에 비용을 싣지 않는다.
     if display.get("choices"):
         display["choices"] = [
             {
@@ -271,7 +274,7 @@ def _build_display_scene(
                     f"{labels_honorific.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels_honorific, char_map, char_states, viewer_id, game_language)}"
                     if c.get("character_id") and c.get("character_id") not in player_char_ids
                     else _apply_display_labels(c.get("text", ""), labels_honorific, char_map, char_states, viewer_id, game_language)
-                ) + _coin_label,
+                ),
             }
             for c in display["choices"]
         ]
@@ -370,7 +373,7 @@ def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> tupl
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
     is_custom = choice_text is not None and not choice_text.startswith("[")
-    coin_cost = 10 if is_custom else 3
+    coin_cost = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
     try:
         credit.apply_coin(
             uid=uid, amount=-coin_cost,
@@ -406,7 +409,7 @@ def _refund_party_members(db, members_actions: list, content_id: str) -> None:
             continue
         ct = ma.get("choice_text")
         is_custom = ct is not None and not ct.startswith("[")
-        _refund_coin(db, muid, 10 if is_custom else 3, is_custom, content_id)
+        _refund_coin(db, muid, CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST, is_custom, content_id)
 
 
 def _party_leader_uid(party) -> str | None:
