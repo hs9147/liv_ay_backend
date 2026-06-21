@@ -1052,6 +1052,18 @@ class GameService:
                 new_on_scene.append(ch)
         scene_data["characters_on_scene"] = new_on_scene
 
+        # ── dialogue / choices / 텍스트: A → B 교체 ──
+        for entry in scene_data.get("dialogue") or []:
+            if entry.get("character_id") == char_a_id:
+                entry["character_id"] = char_b_id
+        for choice in scene_data.get("choices") or []:
+            if choice.get("character_id") == char_a_id:
+                choice["character_id"] = char_b_id
+        for field in ("situation", "outcome_description"):
+            val = scene_data.get(field)
+            if val and isinstance(val, str) and char_a_id in val:
+                scene_data[field] = val.replace(char_a_id, char_b_id)
+
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
         session_ref = self._session_ref(req.session_id)

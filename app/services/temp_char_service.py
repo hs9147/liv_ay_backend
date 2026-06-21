@@ -29,6 +29,7 @@ class TempCharService:
         chars_on_scene = scene_data.get("characters_on_scene", [])
         resolved = []
         id_map: dict[str, str] = {}
+        used_ids: set[str] = set(content_character_ids)
 
         for char in chars_on_scene:
             char_id = char.get("character_id", "")
@@ -41,6 +42,13 @@ class TempCharService:
 
             safe_hint = role_hint.replace(" ", "_")[:20] or "stranger"
             canonical_id = f"temp_{safe_hint}_{gender}_{age_group}_{char_type}"
+            if canonical_id in used_ids:
+                for alt_suffix in ("A", "B", "C"):
+                    alt = f"temp_{safe_hint}_{gender}_{age_group}_{alt_suffix}"
+                    if alt not in used_ids:
+                        canonical_id = alt
+                        break
+            used_ids.add(canonical_id)
             if char_id and char_id != canonical_id:
                 id_map[char_id] = canonical_id
             char["character_id"] = canonical_id
