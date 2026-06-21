@@ -266,6 +266,8 @@ class UserService:
             "nickname_changed_at": data.get("nickname_changed_at").isoformat()
                 if isinstance(data.get("nickname_changed_at"), datetime) else None,
             "notifications_enabled": data.get("notifications_enabled", False),
+            "preferred_category": data.get("preferred_category", "all"),
+            "preferred_play_mode": data.get("preferred_play_mode", "all"),
         }
 
     # ── 전화번호 정규화 ───────────────────────────────────

@@ -164,6 +164,8 @@ async def list_contents(
     trending: bool = Query(default=False),
     adult: bool = Query(default=False),
     q: Optional[str] = Query(default=None, description="키워드 검색 (제목/시노프시스 포함 여부)"),
+    category: Optional[str] = Query(default=None, description="female|male"),
+    play_mode: Optional[str] = Query(default=None, description="single|multi"),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 목록 조회. q 파라미터로 제목·시노프시스 키워드 검색 가능."""
@@ -187,6 +189,8 @@ async def list_contents(
         trending_only=trending,
         include_adult=include_adult,
         search_q=q,
+        category=category,
+        play_mode=play_mode,
     )
 
 
