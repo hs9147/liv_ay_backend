@@ -409,6 +409,17 @@ def _refund_party_members(db, members_actions: list, content_id: str) -> None:
         _refund_coin(db, muid, 10 if is_custom else 3, is_custom, content_id)
 
 
+def _party_leader_uid(party) -> str | None:
+    """파티 리더 = 가장 먼저 합류한 활성/솔로 멤버 (생성자). 리더 부재 시 None."""
+    members = [
+        m for m in party.members.values()
+        if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO)
+    ]
+    if not members:
+        return None
+    return min(members, key=lambda m: (m.joined_at is None, m.joined_at)).uid
+
+
 def _split_npc_actions(scene_data: dict, player_cid_set: set) -> None:
     """플레이어 character_id 이외의 choice를 NPC 행동으로 분리해 scene_data에 in-place 반영."""
     player_choices: list = []
@@ -1811,9 +1822,9 @@ class PartyService:
         party = room.parties[party_id]
         if proposer_uid not in party.members:
             raise PermissionError("Not in this party")
-        # 추방 발의는 호스트만 가능
-        if proposer_uid != room.host_uid:
-            raise PermissionError("Only the host can propose an expel vote")
+        # 추방 발의는 파티 리더(가장 먼저 합류한 활성 멤버)만 가능
+        if proposer_uid != _party_leader_uid(party):
+            raise PermissionError("Only the party leader can propose an expel vote")
         if target_uid not in party.members:
             raise ValueError("Target not in this party")
 
