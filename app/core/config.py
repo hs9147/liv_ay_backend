@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     apple_api_key_id: str | None = Field(default=None, env="APPLE_API_KEY_ID")
     apple_api_issuer_id: str | None = Field(default=None, env="APPLE_API_ISSUER_ID")
     apple_api_private_key: str | None = Field(default=None, env="APPLE_API_PRIVATE_KEY")
+    # StoreKit2 JWS 서명 검증용 Apple Root CA - G3 인증서 경로 (PEM/DER)
+    # 미설정 시 서명 검증을 건너뛰고 Server API 검증으로 대체
+    apple_root_cert_path: str | None = Field(default=None, env="APPLE_ROOT_CERT_PATH")
 
     # App
     app_env: str = Field(default="development", env="APP_ENV")
