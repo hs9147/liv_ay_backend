@@ -461,7 +461,7 @@ class ContextBuilder:
                     if action:
                         line += f" ({action})"
                     history_text += f"\n{line}"
-            history_text += f"\n({player_ref} 응답) {h.get('user_action', '')}"
+            history_text += f"\n{player_ref}: {h.get('user_action', '')}"
             for npc_a in h.get("npc_actions") or []:
                 npc_cid = npc_a.get("character_id", "")
                 npc_text = npc_a.get("text", "")
@@ -540,7 +540,7 @@ class ContextBuilder:
 
         if choice_text:
             mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
-            action = f"\n[{player_ref} 응답]\n{mapped_choice_text}"
+            action = f"\n[{player_ref} 응답]\n{player_ref}: {mapped_choice_text}"
             instruction = f"\n\n[{player_ref} 응답]에 대한 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
