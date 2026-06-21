@@ -301,7 +301,7 @@ class ContextBuilder:
             if static.get("hidden"):
                 lines.append(f"- 내부정보 (AI만 인지, 직접 발설 금지): {static['hidden']}")
 
-            char_text = f"\n[캐릭터: {name} / ID: {cid}]\n" + self._map_names_to_ids("\n".join(lines), chars_to_show)
+            char_text = f"\n[캐릭터: {cid}]\n" + self._map_names_to_ids("\n".join(lines), chars_to_show)
 
             # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
@@ -317,7 +317,7 @@ class ContextBuilder:
 
         roster_section = ""
         if all_characters:
-            lines = ["\n[전체 캐릭터 목록 — character_id/이름/호칭]"]
+            lines = ["\n[전체 캐릭터 목록 — character_id/호칭]"]
             for c in all_characters:
                 cid = c.get("character_id", "")
                 static = c.get("static") or {}
@@ -327,7 +327,7 @@ class ContextBuilder:
                 else:
                     titles = [t for t in (static.get("titles") or []) if t and t != name]
                 title_str = ", ".join(titles) if titles else "없음"
-                lines.append(f"- {cid}: {name} (호칭: {title_str})")
+                lines.append(f"- {cid} (호칭: {title_str})")
             roster_section = "\n".join(lines)
 
         event_section = ""
