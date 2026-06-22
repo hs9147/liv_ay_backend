@@ -141,6 +141,7 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - place: 주요 장소 (없으면 빈 문자열)
 - character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
   full_name > given_name > alias > surname > title 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등) 제외.
+  입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 호칭의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
@@ -625,6 +626,14 @@ class SceneEventExtractService:
         current_event_id = f"evt_{event_counter:03d}"
         finished_events: list[dict] = []
         scene_event_map: dict[str, str] = {}
+        # 순차 검토로 누적되는 실명(canonical) 목록 — 이후 사건의 동일인 판단에 컨텍스트로 전달
+        known_canonicals: list[str] = []
+
+        def _accumulate_canonicals(event_data: dict) -> None:
+            for g in (event_data.get("character_groups") or []):
+                c = g.get("canonical")
+                if c and c not in known_canonicals:
+                    known_canonicals.append(c)
 
         for i, scene in enumerate(scenes):
             sid = scene["scene_id"]
@@ -668,8 +677,10 @@ class SceneEventExtractService:
                         accumulated_summary, accumulated_scene_ids, current_event_id,
                         priority=0 if event_counter == 1 else 1,
                         partial_meta=partial_meta,
+                        known_canonicals=known_canonicals,
                     )
                     finished_events.append(event_data)
+                    _accumulate_canonicals(event_data)
                     partial_meta = {}
 
                     # 새 사건 시작
@@ -685,8 +696,10 @@ class SceneEventExtractService:
                 accumulated_summary, accumulated_scene_ids, current_event_id,
                 priority=0 if event_counter == 1 else 1,
                 partial_meta=partial_meta,
+                known_canonicals=known_canonicals,
             )
             finished_events.append(event_data)
+            _accumulate_canonicals(event_data)
 
         await push({
             "type": "progress",
@@ -737,15 +750,21 @@ class SceneEventExtractService:
         event_id: str,
         priority: int,
         partial_meta: dict,
+        known_canonicals: list[str] | None = None,
     ) -> dict:
         """사건 완성: AI로 메타데이터 추출."""
         scenes_text = "\n".join(
             f"[{sid}] {s}" for sid, s in zip(scene_ids, accumulated_summary.split('\n'))
             if s.strip()
         )
+        known_block = (
+            f"기존 실명 목록(이 인물들과 동일·연속이면 canonical 재사용): {known_canonicals}\n\n"
+            if known_canonicals else ""
+        )
         user = (
             f"event_id: {event_id}\n"
             f"씬 목록: {scene_ids}\n\n"
+            f"{known_block}"
             f"씬 요약:\n{scenes_text}"
         )
         try:
