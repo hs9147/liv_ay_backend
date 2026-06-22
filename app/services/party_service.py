@@ -361,26 +361,40 @@ def _merge_known_characters(
     return list(known.values())
 
 
-def _map_party_nicknames_to_ids(
+_REF_TOKEN_RE = re.compile(r"\{(?:(npc|nick):)?([^}]+)\}")
+
+
+def _resolve_ref_tokens(
     text: str | None, room: "MultiInstance", party: "Party",
 ) -> str | None:
-    """직접 입력 텍스트 내 파티원 닉네임·캐릭터 실명을 character_id로 치환.
-    (주소록에서 삽입한 player 토큰이 AI 프롬프트에서 id로 해석되도록)"""
+    """직접 입력 텍스트 내 {npc:이름}, {nick:닉네임}, {이름} 토큰을 character_id로 치환.
+    npc → known_characters에서 검색, nick → 파티원 닉네임에서 검색, 태그 없으면 전체 검색."""
     if not text:
         return text
-    label_to_id: dict[str, str] = {}
+    npc_map: dict[str, str] = {}
+    for kc in (party.known_characters or []):
+        cid = kc.get("character_id", "")
+        name = kc.get("name", "")
+        if cid and name:
+            npc_map.setdefault(name, cid)
+
+    nick_map: dict[str, str] = {}
     for uid, m in party.members.items():
         if not m.character_id:
             continue
         player = room.room_players.get(uid)
         if player and player.nickname:
-            label_to_id.setdefault(player.nickname, m.character_id)
-        if m.character_name:
-            label_to_id.setdefault(m.character_name, m.character_id)
-    for label in sorted(label_to_id, key=len, reverse=True):
-        pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?![A-Za-z0-9_])")
-        text = pat.sub(label_to_id[label], text)
-    return text
+            nick_map.setdefault(player.nickname, m.character_id)
+
+    def _replace(match: re.Match) -> str:
+        tag, name = match.group(1), match.group(2)
+        if tag == "npc":
+            return npc_map.get(name, match.group(0))
+        if tag == "nick":
+            return nick_map.get(name, match.group(0))
+        return npc_map.get(name, nick_map.get(name, match.group(0)))
+
+    return _REF_TOKEN_RE.sub(_replace, text)
 
 
 def _init_party_state(world_state: dict) -> dict:
@@ -1338,9 +1352,9 @@ class PartyService:
             m.character_id for m in (party.members.values() if party else [])
             if m.status == MemberStatus.ACTIVE and m.character_id
         ]
-        # 직접 입력 주소록에서 삽입한 파티원 닉네임/실명을 character_id로 치환
+        # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
         if party:
-            choice_text = _map_party_nicknames_to_ids(choice_text, room, party)
+            choice_text = _resolve_ref_tokens(choice_text, room, party)
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -1597,8 +1611,8 @@ class PartyService:
         pub_data, priv_data = self._load_content(room.content_id)
         layer2_state = _load_layer2(room)
         choice_text = _resolve_choice_text(req, party.current_scene)
-        # 직접 입력 주소록에서 삽입한 파티원 닉네임/실명을 character_id로 치환
-        choice_text = _map_party_nicknames_to_ids(choice_text, room, party)
+        # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
+        choice_text = _resolve_ref_tokens(choice_text, room, party)
 
         charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
 

@@ -795,7 +795,8 @@ class GameService:
                 pat = re.compile(r"(?<!\w)" + re.escape(player_label) + r"(?![A-Za-z0-9_])")
                 mapped_user_action = pat.sub(protagonist_id, mapped_user_action)
             mapped_user_action = self.context_builder._map_names_to_ids(
-                mapped_user_action, priv_data.get("characters", [])
+                mapped_user_action, priv_data.get("characters", []),
+                exclude_ids={protagonist_id} if protagonist_id else None,
             )
             prev_scene = session_data.get("current_scene") or {}
             history.append({

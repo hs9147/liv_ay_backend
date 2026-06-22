@@ -212,14 +212,19 @@ class ContextBuilder:
             or (c.get("static", {}).get("name", "") in canon_names)
         ] or characters
 
-    def _map_names_to_ids(self, text: str, chars_to_show: list[dict]) -> str:
-        """텍스트 내 캐릭터 실명·호칭을 character_id로 치환 (프롬프트 입력 전처리: custom_text, scene_chunk)."""
+    def _map_names_to_ids(
+        self, text: str, chars_to_show: list[dict],
+        exclude_ids: set[str] | None = None,
+    ) -> str:
+        """텍스트 내 캐릭터 실명·호칭을 character_id로 치환 (프롬프트 입력 전처리: custom_text, scene_chunk).
+        exclude_ids에 포함된 캐릭터의 실명·호칭은 치환하지 않는다 (직접 입력 시 플레이어 캐릭터 보호용).
+        """
         if not text:
             return text
         label_to_id: dict[str, str] = {}
         for char in chars_to_show:
             cid = char.get("character_id", "")
-            if not cid:
+            if not cid or (exclude_ids and cid in exclude_ids):
                 continue
             static = char.get("static") or {}
             for label in [static.get("name", ""), *(static.get("titles") or [])]:
@@ -542,15 +547,20 @@ class ContextBuilder:
 {stage_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
 {char_section}"""
 
+        if is_multiplayer and player_character_ids:
+            _exclude = set(player_character_ids)
+        else:
+            _exclude = {protagonist_id} if protagonist_id else None
+
         if choice_text:
-            mapped_choice_text = self._map_names_to_ids(choice_text, map_chars or [])
+            mapped_choice_text = self._map_names_to_ids(choice_text, map_chars or [], exclude_ids=_exclude)
             action = f"\n[{player_ref} 응답]\n{player_ref}: {mapped_choice_text}"
             instruction = f"\n\n[{player_ref} 응답]에 대한 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
             instruction = "\n\n스토리의 첫 장면을 생성하세요."
 
-        return self._map_names_to_ids(state_text + action + instruction, map_chars or [])
+        return self._map_names_to_ids(state_text + action + instruction, map_chars or [], exclude_ids=_exclude)
 
     def _history_window_size(self, history_reference_need: float) -> int:
         """history_reference_need(0.0~1.0)를 대화 이력 참조 턴 수로 변환.
