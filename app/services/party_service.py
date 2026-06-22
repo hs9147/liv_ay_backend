@@ -1484,17 +1484,22 @@ class PartyService:
                 room=room,
             )
         except Exception:
-            # 실패 복구: 차감 코인 환불 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+            # 실패 복구: 차감 코인 환불 + 이전 씬 그대로 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+            logger.error(
+                f"Async scene generation failed (instance={instance_id}, party={party_id})",
+                exc_info=True,
+            )
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             self._room_ref(instance_id).update({
-                f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
-                f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.display_scene": party.display_scene or {"status": SceneStatus.ERROR.value},
                 f"parties.{party_id}.timer_state.is_paused": False,
                 f"parties.{party_id}.timer_state.paused_at": None,
                 f"parties.{party_id}.members.{uid}.action_submitted": False,
                 f"parties.{party_id}.members.{uid}.submitted_action": None,
             })
-            raise
+            # 이전 씬 그대로 응답 (재시도 가능)
+            return {"waiting": False, "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
 
         scene, state_changes = result["scene"], result.get("state_changes", {})
         if state_changes:
@@ -1577,8 +1582,20 @@ class PartyService:
                 logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
                 scene_data = _safety_fallback_scene()
         except Exception:
+            # 실패 복구: 차감 코인 환불 + 이전 솔로 씬 그대로 응답 (재시도 가능)
+            logger.error(
+                f"Solo scene generation failed (instance={instance_id}, party={party_id})",
+                exc_info=True,
+            )
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
-            raise
+            prev = self.db.collection(_COLLECTION).document(instance_id)\
+                .collection("solo_scenes").document(uid).get()
+            prev_display = prev.to_dict().get("display_scene") if prev.exists else party.display_scene
+            return {
+                "display_scene": prev_display,
+                "is_solo": True,
+                "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
+            }
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(
@@ -1674,9 +1691,10 @@ class PartyService:
                 # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
                 if _q_item:
                     _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
+                # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
                 fail_update: dict = {
-                    f"parties.{pid}.current_scene": {"status": SceneStatus.ERROR.value},
-                    f"parties.{pid}.display_scene": {"status": SceneStatus.ERROR.value},
+                    f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
+                    f"parties.{pid}.display_scene": (party.display_scene if party else None) or {"status": SceneStatus.ERROR.value},
                     f"parties.{pid}.timer_state": {
                         "is_paused": False, "turn_started_at": _now(),
                         "elapsed_before_pause": 0.0, "paused_at": None,
@@ -1760,7 +1778,9 @@ class PartyService:
                     "turn_count": turn,
                     "waiting": False,
                 }
-        return {"turn_count": turn, "waiting": False}
+        # 요청 파티 씬 생성 실패 → 이전 씬 그대로 유지하고 재시도 안내
+        return {"turn_count": turn, "waiting": False,
+                "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
 
     # ── 타임아웃 처리 ─────────────────────────────────────────
 
