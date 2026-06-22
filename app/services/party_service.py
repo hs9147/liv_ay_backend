@@ -962,6 +962,38 @@ class PartyService:
             self._delete_room(instance_id)
         return {"status": "left"}
 
+    def leave_room(self, uid: str, instance_id: str) -> dict:
+        """방에서 완전히 나간다. 남은 참가자가 없으면 방을 삭제한다."""
+        from google.cloud.firestore import ArrayRemove, DELETE_FIELD
+        room = self._get_room(instance_id)
+        if uid not in room.room_players:
+            return {"status": "left"}
+
+        is_host = uid == room.host_uid
+        party_id = room.room_players[uid].party_id
+        update = {
+            f"room_players.{uid}": DELETE_FIELD,
+            "player_uids": ArrayRemove([uid]),
+            "updated_at": _now(),
+        }
+        if party_id and party_id in room.parties:
+            update[f"parties.{party_id}.members.{uid}.status"] = MemberStatus.LEFT.value
+        self._room_ref(instance_id).update(update)
+
+        remaining = [u for u in room.room_players if u != uid]
+        if not remaining:
+            self._delete_room(instance_id)
+        elif is_host:
+            ref = self._room_ref(instance_id)
+            ref.update({
+                "status": InstanceStatus.ENDED.value,
+                "updated_at": _now(),
+            })
+            import time
+            time.sleep(0.5)
+            self._delete_room(instance_id)
+        return {"status": "left"}
+
     def end_game(self, uid: str, instance_id: str) -> dict:
         room = self._get_room(instance_id)
         if uid != room.host_uid:
