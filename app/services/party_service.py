@@ -268,8 +268,8 @@ def _build_display_scene(
     if isinstance(display.get("dialogue"), list):
         _dlg_entries = []
         for e in display["dialogue"]:
-            # 화자별 호칭 적용: 화자 시점의 관계 호칭으로 speech/action 내 인물을 치환
-            # (플레이어 화자→NPC 호칭, NPC 화자→플레이어 호칭)
+            # 화자별 호칭 적용: 화자 시점의 관계 호칭으로 speech/action 내 NPC를 치환
+            # (플레이어는 항상 닉네임, NPC는 화자 시점 호칭)
             speaker_id = e.get("character_id") or viewer_id
             spk_labels = _build_honorific_labels_mp(
                 scene_data, characters, char_states, id_to_nickname, game_language,
@@ -284,17 +284,29 @@ def _build_display_scene(
     player_char_ids = set(id_to_nickname.keys())
     # 코인 비용은 프론트가 자체 상수로 표시한다. 어뷰징 방지를 위해 백엔드 응답에 비용을 싣지 않는다.
     if display.get("choices"):
-        display["choices"] = [
-            {
-                **c,
-                "text": (
-                    f"{labels_honorific.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels_honorific, char_map, char_states, viewer_id, game_language)}"
-                    if c.get("character_id") and c.get("character_id") not in player_char_ids
-                    else _apply_display_labels(c.get("text", ""), labels_honorific, char_map, char_states, viewer_id, game_language)
-                ),
-            }
-            for c in display["choices"]
-        ]
+        # 선택지 주체(플레이어) 시점으로 NPC 호칭 적용 (viewer별 라벨 맵 캐시)
+        _viewer_labels: dict[str | None, dict] = {}
+
+        def _labels_for(v: str | None) -> dict:
+            if v not in _viewer_labels:
+                _viewer_labels[v] = _build_honorific_labels_mp(
+                    scene_data, characters, char_states, id_to_nickname, game_language, viewer_id=v,
+                )
+            return _viewer_labels[v]
+
+        new_choices = []
+        for c in display["choices"]:
+            cid = c.get("character_id")
+            is_npc_choice = bool(cid) and cid not in player_char_ids
+            # 플레이어 선택지는 그 플레이어 시점, NPC 행동 선택지는 기본(첫 플레이어) 시점
+            choice_viewer = viewer_id if is_npc_choice else (cid or viewer_id)
+            applied = _apply_display_labels(
+                c.get("text", ""), _labels_for(choice_viewer), char_map, char_states, choice_viewer, game_language,
+            )
+            if is_npc_choice:
+                applied = f"{labels_honorific.get(cid, cid)}: {applied}"
+            new_choices.append({**c, "text": applied})
+        display["choices"] = new_choices
     return display
 
 
