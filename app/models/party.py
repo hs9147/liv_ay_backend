@@ -91,6 +91,8 @@ class Party(BaseModel):
     timer_state: TimerState = Field(default_factory=TimerState)
     members: dict[str, PartyMember] = Field(default_factory=dict)
     active_votes: dict[str, PartyVote] = Field(default_factory=dict)
+    # 파티가 지금까지 마주친 NPC/단역 누적 목록 [{character_id, name}] — 직접 입력 주소록용
+    known_characters: list[dict] = Field(default_factory=list)
 
 
 class RoomPlayer(BaseModel):
