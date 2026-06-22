@@ -121,6 +121,15 @@ async def join_room_by_id(
     return _handle(lambda: svc.join_room_by_id(current_user.uid, instance_id))
 
 
+@router.post("/room/{instance_id}/leave")
+async def leave_room(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.leave_room(current_user.uid, instance_id))
+
+
 @router.post("/room/{instance_id}/start")
 async def start_game(
     instance_id: str,
