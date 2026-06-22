@@ -143,16 +143,6 @@ def _dlg_entries_to_str(dialogue: list[dict], labels: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def _is_name_form(honorific: str, real_name: str | None) -> bool:
-    """호칭이 캐릭터 실명/이름 형태인지 판정 (부분 포함 양방향).
-    플레이어를 이름으로 부르지 않도록 닉네임+호칭 결합 시 필터링에 사용."""
-    h = (honorific or "").strip()
-    n = (real_name or "").strip()
-    if not h or not n:
-        return False
-    return h == n or h in n or n in h
-
-
 def _weighted_npc_choice(choices: list) -> dict:
     """앞 선택지와 나머지의 확률 4:1로 순차 선택. n=2→80/20, n=3→80/16/4."""
     for choice in choices[:-1]:
@@ -1524,19 +1514,9 @@ class GameService:
             cid = match.group(1)
             particle = match.group(2) or ""
             label = None
-            if speaker_id and speaker_id != protagonist_id:
-                # NPC 화자 → 주인공은 닉네임 기반으로 부른다(실명/이름 금지).
-                # NPC 시점 호칭이 있으면 '닉네임+호칭', 없으면 닉네임.
-                if cid == protagonist_id:
-                    rel = char_states.get(speaker_id, {}).get("relationships", {}).get(protagonist_id, {})
-                    honorific = (rel.get("호칭") or "").strip()
-                    real_name = ((char_map.get(protagonist_id) or {}).get("static") or {}).get("name")
-                    label = (
-                        f"{player_nickname}{honorific}"
-                        if honorific and honorific != player_nickname and not _is_name_form(honorific, real_name)
-                        else player_nickname
-                    )
-                # NPC 화자 → 다른 캐릭터는 기본 라벨
+            if speaker_id and speaker_id != protagonist_id and cid == protagonist_id:
+                # NPC 화자가 주인공을 부를 때도 닉네임으로만 표기 (실명/이름/호칭 사용 안 함)
+                label = player_nickname
             if not label:
                 label = labels.get(cid)
             if not label:

@@ -29,7 +29,7 @@ from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
-    _is_name_form, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
 )
 
 logger = logging.getLogger(__name__)
@@ -182,11 +182,10 @@ def _build_display_labels_mp(
 
 def _build_honorific_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
-    viewer_id: str | None = None, honor_players: bool = False,
+    viewer_id: str | None = None,
 ) -> dict[str, str]:
-    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어 닉네임, NPC 호칭→실명→대명사.
-    viewer_id가 주어지면 그 화자 시점의 관계 호칭을 사용한다.
-    honor_players=True면 플레이어도 화자 시점 호칭으로 치환한다(대사 화자별 적용용)."""
+    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어는 항상 닉네임, NPC 호칭→실명→대명사.
+    viewer_id가 주어지면 그 화자 시점의 NPC 관계 호칭을 사용한다."""
     char_map = {c.get("character_id"): c for c in characters}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
     if viewer_id is None:
@@ -194,23 +193,16 @@ def _build_honorific_labels_mp(
     labels: dict[str, str] = {}
 
     def _resolve(cid: str, temp_role: dict | None = None) -> str:
-        is_player = cid in id_to_nickname
-        # NPC는 항상, 플레이어는 honor_players일 때 화자(viewer) 시점 관계 호칭 조회
-        honorific = ""
-        if viewer_id and viewer_id != cid and (honor_players or not is_player):
+        # 플레이어는 항상 닉네임으로만 표기 (실명/이름/호칭 사용 안 함)
+        if cid in id_to_nickname:
+            return id_to_nickname[cid]
+        # NPC: 화자(viewer) 시점 관계 호칭 우선
+        if viewer_id and viewer_id != cid:
             honorific = (
                 char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {}).get("호칭") or ""
             ).strip()
-        if is_player:
-            # 플레이어는 항상 닉네임 기반으로 부른다. 호칭이 있으면 '닉네임+호칭',
-            # 캐릭터 실명/이름으로는 부르지 않는다.
-            nickname = id_to_nickname[cid]
-            real_name = ((char_map.get(cid) or {}).get("static") or {}).get("name")
-            if honorific and honorific != nickname and not _is_name_form(honorific, real_name):
-                return f"{nickname}{honorific}"
-            return nickname
-        if honorific:
-            return honorific
+            if honorific:
+                return honorific
         if temp_role:
             return temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
@@ -281,7 +273,7 @@ def _build_display_scene(
             speaker_id = e.get("character_id") or viewer_id
             spk_labels = _build_honorific_labels_mp(
                 scene_data, characters, char_states, id_to_nickname, game_language,
-                viewer_id=speaker_id, honor_players=True,
+                viewer_id=speaker_id,
             )
             _dlg_entries.append({
                 **e,
