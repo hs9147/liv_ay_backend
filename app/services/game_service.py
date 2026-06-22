@@ -1514,12 +1514,9 @@ class GameService:
             cid = match.group(1)
             particle = match.group(2) or ""
             label = None
-            if speaker_id and speaker_id != protagonist_id:
-                # NPC 화자 → 주인공을 NPC 시점 호칭으로 치환
-                if cid == protagonist_id:
-                    rel = char_states.get(speaker_id, {}).get("relationships", {}).get(protagonist_id, {})
-                    label = (rel.get("호칭") or "").strip() or player_nickname
-                # NPC 화자 → 다른 캐릭터는 기본 라벨
+            if speaker_id and speaker_id != protagonist_id and cid == protagonist_id:
+                # NPC 화자가 주인공을 부를 때도 닉네임으로만 표기 (실명/이름/호칭 사용 안 함)
+                label = player_nickname
             if not label:
                 label = labels.get(cid)
             if not label:

@@ -182,22 +182,33 @@ def _build_display_labels_mp(
 
 def _build_honorific_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
+    viewer_id: str | None = None,
 ) -> dict[str, str]:
-    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어 닉네임, NPC 호칭→실명→대명사."""
+    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어는 항상 닉네임, NPC 호칭→실명→대명사.
+    viewer_id가 주어지면 그 화자 시점의 NPC 관계 호칭을 사용한다."""
     char_map = {c.get("character_id"): c for c in characters}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
-    viewer_id = next(iter(id_to_nickname), None)
+    if viewer_id is None:
+        viewer_id = next(iter(id_to_nickname), None)
     labels: dict[str, str] = {}
 
     def _resolve(cid: str, temp_role: dict | None = None) -> str:
+        # 플레이어는 항상 닉네임으로만 표기 (실명/이름/호칭 사용 안 함)
         if cid in id_to_nickname:
             return id_to_nickname[cid]
+        # NPC: 화자(viewer) 시점 관계 호칭 우선
+        if viewer_id and viewer_id != cid:
+            honorific = (
+                char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {}).get("호칭") or ""
+            ).strip()
+            if honorific:
+                return honorific
         if temp_role:
             return temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
-        return _npc_honorific_label(char, char_states, viewer_id, game_language) if char else cid
+        return _npc_honorific_label(char, char_states, None, game_language) if char else cid
 
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
@@ -255,29 +266,47 @@ def _build_display_scene(
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels_static, char_map, char_states, viewer_id, game_language)
     if isinstance(display.get("dialogue"), list):
-        _dlg_entries = [
-            {
+        _dlg_entries = []
+        for e in display["dialogue"]:
+            # 화자별 호칭 적용: 화자 시점의 관계 호칭으로 speech/action 내 NPC를 치환
+            # (플레이어는 항상 닉네임, NPC는 화자 시점 호칭)
+            speaker_id = e.get("character_id") or viewer_id
+            spk_labels = _build_honorific_labels_mp(
+                scene_data, characters, char_states, id_to_nickname, game_language,
+                viewer_id=speaker_id,
+            )
+            _dlg_entries.append({
                 **e,
-                "speech": _apply_display_labels(e.get("speech", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
-                "action": _apply_display_labels(e.get("action", ""), labels_honorific, char_map, char_states, viewer_id, game_language),
-            }
-            for e in display["dialogue"]
-        ]
+                "speech": _apply_display_labels(e.get("speech", ""), spk_labels, char_map, char_states, speaker_id, game_language),
+                "action": _apply_display_labels(e.get("action", ""), spk_labels, char_map, char_states, speaker_id, game_language),
+            })
         display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
     player_char_ids = set(id_to_nickname.keys())
     # 코인 비용은 프론트가 자체 상수로 표시한다. 어뷰징 방지를 위해 백엔드 응답에 비용을 싣지 않는다.
     if display.get("choices"):
-        display["choices"] = [
-            {
-                **c,
-                "text": (
-                    f"{labels_honorific.get(c.get('character_id'), c.get('character_id',''))}: {_apply_display_labels(c.get('text', ''), labels_honorific, char_map, char_states, viewer_id, game_language)}"
-                    if c.get("character_id") and c.get("character_id") not in player_char_ids
-                    else _apply_display_labels(c.get("text", ""), labels_honorific, char_map, char_states, viewer_id, game_language)
-                ),
-            }
-            for c in display["choices"]
-        ]
+        # 선택지 주체(플레이어) 시점으로 NPC 호칭 적용 (viewer별 라벨 맵 캐시)
+        _viewer_labels: dict[str | None, dict] = {}
+
+        def _labels_for(v: str | None) -> dict:
+            if v not in _viewer_labels:
+                _viewer_labels[v] = _build_honorific_labels_mp(
+                    scene_data, characters, char_states, id_to_nickname, game_language, viewer_id=v,
+                )
+            return _viewer_labels[v]
+
+        new_choices = []
+        for c in display["choices"]:
+            cid = c.get("character_id")
+            is_npc_choice = bool(cid) and cid not in player_char_ids
+            # 플레이어 선택지는 그 플레이어 시점, NPC 행동 선택지는 기본(첫 플레이어) 시점
+            choice_viewer = viewer_id if is_npc_choice else (cid or viewer_id)
+            applied = _apply_display_labels(
+                c.get("text", ""), _labels_for(choice_viewer), char_map, char_states, choice_viewer, game_language,
+            )
+            if is_npc_choice:
+                applied = f"{labels_honorific.get(cid, cid)}: {applied}"
+            new_choices.append({**c, "text": applied})
+        display["choices"] = new_choices
     return display
 
 
