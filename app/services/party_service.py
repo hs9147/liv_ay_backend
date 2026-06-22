@@ -195,15 +195,22 @@ def _build_honorific_labels_mp(
 
     def _resolve(cid: str, temp_role: dict | None = None) -> str:
         is_player = cid in id_to_nickname
-        # NPC는 항상, 플레이어는 honor_players일 때 화자(viewer) 시점 관계 호칭 우선
+        # NPC는 항상, 플레이어는 honor_players일 때 화자(viewer) 시점 관계 호칭 조회
+        honorific = ""
         if viewer_id and viewer_id != cid and (honor_players or not is_player):
             honorific = (
                 char_states.get(viewer_id, {}).get("relationships", {}).get(cid, {}).get("호칭") or ""
             ).strip()
-            if honorific:
-                return honorific
         if is_player:
-            return id_to_nickname[cid]
+            # 플레이어는 항상 닉네임 기반으로 부른다. 호칭이 있으면 '닉네임+호칭',
+            # 캐릭터 실명/이름으로는 부르지 않는다.
+            nickname = id_to_nickname[cid]
+            real_name = ((char_map.get(cid) or {}).get("static") or {}).get("name")
+            if honorific and honorific != nickname and honorific != real_name:
+                return f"{nickname}{honorific}"
+            return nickname
+        if honorific:
+            return honorific
         if temp_role:
             return temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
