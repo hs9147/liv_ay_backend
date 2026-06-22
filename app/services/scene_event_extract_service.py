@@ -267,6 +267,17 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
     return existing + "; " + new_val
 
 
+def _name_parts(name: str) -> list[str]:
+    """실명에서 성씨·이름 부분을 반환 (자기 자신 제외)."""
+    if not name or len(name) < 2:
+        return []
+    if ' ' in name:
+        return [p for p in name.split(None, 1) if p and p != name]
+    if all('가' <= c <= '힯' or '一' <= c <= '鿿' for c in name):
+        return [name[0], name[1:]]
+    return []
+
+
 def _get_char_ref(char_obj: dict) -> str:
     """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
     for val in (
@@ -1223,6 +1234,10 @@ class SceneEventExtractService:
                 static = char_static_map.setdefault(name, {})
                 for k, v in secrets.items():
                     static[k] = _merge_text(static.get(k, ""), v)
+
+        for name in all_names:
+            for part in _name_parts(name):
+                char_titles.setdefault(name, set()).add(part)
 
         protagonist = max(all_names, key=lambda n: len(char_scenes.get(n) or []), default=None)
 
