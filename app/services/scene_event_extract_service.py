@@ -268,14 +268,10 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 
 def _name_parts(name: str) -> list[str]:
-    """실명에서 성씨·이름 부분을 반환 (자기 자신 제외)."""
-    if not name or len(name) < 2:
+    """실명에서 성씨·이름 부분을 반환 (띄어쓰기가 있는 경우만)."""
+    if not name or ' ' not in name:
         return []
-    if ' ' in name:
-        return [p for p in name.split(None, 1) if p and p != name]
-    if all('가' <= c <= '힯' or '一' <= c <= '鿿' for c in name):
-        return [name[0], name[1:]]
-    return []
+    return [p for p in name.split(None, 1) if p and p != name]
 
 
 def _get_char_ref(char_obj: dict) -> str:
