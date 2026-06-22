@@ -547,11 +547,12 @@ class ContextBuilder:
 {stage_section}- 대화 이력:{history_text if history_text else " (게임 시작)"}
 {char_section}"""
 
+        if is_multiplayer and player_character_ids:
+            _exclude = set(player_character_ids)
+        else:
+            _exclude = {protagonist_id} if protagonist_id else None
+
         if choice_text:
-            if is_multiplayer and player_character_ids:
-                _exclude = set(player_character_ids)
-            else:
-                _exclude = {protagonist_id} if protagonist_id else None
             mapped_choice_text = self._map_names_to_ids(choice_text, map_chars or [], exclude_ids=_exclude)
             action = f"\n[{player_ref} 응답]\n{player_ref}: {mapped_choice_text}"
             instruction = f"\n\n[{player_ref} 응답]에 대한 situation과 dialog를 JSON으로 생성하세요."
@@ -559,7 +560,7 @@ class ContextBuilder:
             action = ""
             instruction = "\n\n스토리의 첫 장면을 생성하세요."
 
-        return self._map_names_to_ids(state_text + action + instruction, map_chars or [])
+        return self._map_names_to_ids(state_text + action + instruction, map_chars or [], exclude_ids=_exclude)
 
     def _history_window_size(self, history_reference_need: float) -> int:
         """history_reference_need(0.0~1.0)를 대화 이력 참조 턴 수로 변환.

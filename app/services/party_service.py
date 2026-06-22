@@ -394,7 +394,13 @@ def _resolve_ref_tokens(
             return nick_map.get(name, match.group(0))
         return npc_map.get(name, nick_map.get(name, match.group(0)))
 
-    return _REF_TOKEN_RE.sub(_replace, text)
+    text = _REF_TOKEN_RE.sub(_replace, text)
+
+    # 태그 없이 입력한 플레이어 닉네임도 character_id로 치환 (실명은 치환하지 않음 — context_builder에서 제외 처리)
+    for nick in sorted(nick_map, key=len, reverse=True):
+        pat = re.compile(r"(?<!\w)" + re.escape(nick) + r"(?![A-Za-z0-9_])")
+        text = pat.sub(nick_map[nick], text)
+    return text
 
 
 def _init_party_state(world_state: dict) -> dict:
