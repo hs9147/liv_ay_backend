@@ -170,6 +170,7 @@ class ContextBuilder:
             stage_summary=stage_summary,
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
+            all_characters=characters,
         )
         return system, user_msg
 
@@ -420,8 +421,11 @@ class ContextBuilder:
         stage_summary: Optional[str] = None,
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
+        all_characters: list[dict] | None = None,
     ) -> str:
-        
+        # 이름→id 치환은 현재 씬 등장인물(chars_to_show)이 아닌 전체 캐릭터를 기준으로 한다.
+        # (이전 씬에만 등장한 인물이나 주소록에서 삽입한 인물도 정상 치환되도록)
+        map_chars = all_characters if all_characters is not None else chars_to_show
         protagonist_id = next(
             (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
             "",
@@ -539,14 +543,14 @@ class ContextBuilder:
 {char_section}"""
 
         if choice_text:
-            mapped_choice_text = self._map_names_to_ids(choice_text, chars_to_show or [])
+            mapped_choice_text = self._map_names_to_ids(choice_text, map_chars or [])
             action = f"\n[{player_ref} 응답]\n{player_ref}: {mapped_choice_text}"
             instruction = f"\n\n[{player_ref} 응답]에 대한 situation과 dialog를 JSON으로 생성하세요."
         else:
             action = ""
             instruction = "\n\n스토리의 첫 장면을 생성하세요."
 
-        return self._map_names_to_ids(state_text + action + instruction, chars_to_show or [])
+        return self._map_names_to_ids(state_text + action + instruction, map_chars or [])
 
     def _history_window_size(self, history_reference_need: float) -> int:
         """history_reference_need(0.0~1.0)를 대화 이력 참조 턴 수로 변환.

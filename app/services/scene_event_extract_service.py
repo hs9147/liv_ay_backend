@@ -71,6 +71,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
   - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
   - title: 호칭 목록 (예: ["선생님", "오빠"]) — 인칭대명사 제외, 관계/역할 기반 호칭만
+  캐릭터는 독립된 인물 단위로 추출한다. 같은 인물을 성 호칭(예: "김 선생", "박 사장"), 이름, 실명으로 다르게 부르더라도
+  별도 인물로 나누지 말고 하나의 인물로 묶는다. 성 호칭은 surname(성)과 title(호칭)로 분리해 같은 인물에 기록한다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
   같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
@@ -141,6 +143,7 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - place: 주요 장소 (없으면 빈 문자열)
 - character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
   full_name > given_name > alias > surname > title 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등) 제외.
+  같은 인물의 실명, 이름, 성, 성 호칭(예: "김 선생")은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
   입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 호칭의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다.
 
 반드시 JSON만 반환합니다.
@@ -909,7 +912,8 @@ class SceneEventExtractService:
                             scene_titles.add(a)
                     gn = char_obj.get("given_name")
                     fn = char_obj.get("full_name")
-                    for alt in [gn, fn]:
+                    sn = char_obj.get("surname")
+                    for alt in [gn, fn, sn]:
                         if alt and alt != canonical:
                             char_titles.setdefault(canonical, set()).add(alt)
                             char_name_aliases.setdefault(canonical, set()).add(alt)
@@ -929,10 +933,10 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[name] = deduped
 
-        # 실명형 별칭(given_name/full_name)이 정규 실명 캐릭터의 호칭으로 연결돼 있는데
-        # 동일 이름이 독립 캐릭터로도 남아 중복되는 경우, 정규 캐릭터로 병합한다.
+        # 실명형 별칭(given_name/full_name/surname)이 정규 실명 캐릭터의 호칭으로 연결돼 있는데
+        # 동일 이름(이름·성)이 독립 캐릭터로도 남아 중복되는 경우, 정규 캐릭터로 병합한다.
         # (일반 호칭은 다수 캐릭터가 공유할 수 있어 제외하고 실명형 별칭만 대상으로 한다.)
-        # 외자(한 글자) 이름은 서로 다른 인물이 공유할 수 있으므로, 같은 이름-별칭을
+        # 성·외자(한 글자) 이름은 서로 다른 인물이 공유할 수 있으므로, 같은 이름-별칭을
         # 둘 이상의 정규 캐릭터가 주장하면 모호하다고 보고 병합하지 않는다.
         alias_owners: dict[str, set[str]] = {}
         for owner, aliases in char_name_aliases.items():

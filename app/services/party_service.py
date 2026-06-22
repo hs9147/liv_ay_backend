@@ -334,6 +334,55 @@ def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None)
     return None
 
 
+def _merge_known_characters(
+    existing: list[dict] | None, scene_data: dict,
+    characters: list[dict], player_char_ids: set[str],
+) -> list[dict]:
+    """씬 등장 NPC/단역을 기존 known 목록에 누적(character_id 기준 중복 제거).
+    player 캐릭터는 제외. 콘텐츠 캐릭터는 실명, 단역(temp_*)은 role_hint를 name으로 쓴다.
+    temp의 정규화 role_hint+성별+연령대는 canonical_id에 인코딩돼 있어 id 동일성으로 재사용된다."""
+    name_by_id = {
+        c.get("character_id", ""): (c.get("static") or {}).get("name", "")
+        for c in characters
+    }
+    known: dict[str, dict] = {
+        k["character_id"]: k for k in (existing or []) if k.get("character_id")
+    }
+    for ch in scene_data.get("characters_on_scene", []):
+        cid = ch.get("character_id", "")
+        if not cid or cid in player_char_ids or cid in known:
+            continue
+        if cid.startswith("temp_"):
+            name = (ch.get("temp_role") or {}).get("role_hint", "") or ""
+        else:
+            name = name_by_id.get(cid, "")
+        if name:
+            known[cid] = {"character_id": cid, "name": name}
+    return list(known.values())
+
+
+def _map_party_nicknames_to_ids(
+    text: str | None, room: "MultiInstance", party: "Party",
+) -> str | None:
+    """직접 입력 텍스트 내 파티원 닉네임·캐릭터 실명을 character_id로 치환.
+    (주소록에서 삽입한 player 토큰이 AI 프롬프트에서 id로 해석되도록)"""
+    if not text:
+        return text
+    label_to_id: dict[str, str] = {}
+    for uid, m in party.members.items():
+        if not m.character_id:
+            continue
+        player = room.room_players.get(uid)
+        if player and player.nickname:
+            label_to_id.setdefault(player.nickname, m.character_id)
+        if m.character_name:
+            label_to_id.setdefault(m.character_name, m.character_id)
+    for label in sorted(label_to_id, key=len, reverse=True):
+        pat = re.compile(r"(?<!\w)" + re.escape(label) + r"(?![A-Za-z0-9_])")
+        text = pat.sub(label_to_id[label], text)
+    return text
+
+
 def _init_party_state(world_state: dict) -> dict:
     return {
         "active_event_ids": list(world_state.get("active_event_ids", [])),
@@ -1289,6 +1338,9 @@ class PartyService:
             m.character_id for m in (party.members.values() if party else [])
             if m.status == MemberStatus.ACTIVE and m.character_id
         ]
+        # 직접 입력 주소록에서 삽입한 파티원 닉네임/실명을 character_id로 치환
+        if party:
+            choice_text = _map_party_nicknames_to_ids(choice_text, room, party)
         system_prompt, user_msg = context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -1333,9 +1385,15 @@ class PartyService:
             scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
         )
 
+        known_characters = _merge_known_characters(
+            party.known_characters if party else [],
+            scene_data, priv_data.get("characters", []), set(player_character_ids),
+        )
+
         self._room_ref(instance_id).update({
             f"parties.{party_id}.current_scene": scene_data,
             f"parties.{party_id}.display_scene": display_scene,
+            f"parties.{party_id}.known_characters": known_characters,
             "updated_at": _now(),
         })
 
@@ -1484,17 +1542,22 @@ class PartyService:
                 room=room,
             )
         except Exception:
-            # 실패 복구: 차감 코인 환불 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+            # 실패 복구: 차감 코인 환불 + 이전 씬 그대로 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+            logger.error(
+                f"Async scene generation failed (instance={instance_id}, party={party_id})",
+                exc_info=True,
+            )
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             self._room_ref(instance_id).update({
-                f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
-                f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.display_scene": party.display_scene or {"status": SceneStatus.ERROR.value},
                 f"parties.{party_id}.timer_state.is_paused": False,
                 f"parties.{party_id}.timer_state.paused_at": None,
                 f"parties.{party_id}.members.{uid}.action_submitted": False,
                 f"parties.{party_id}.members.{uid}.submitted_action": None,
             })
-            raise
+            # 이전 씬 그대로 응답 (재시도 가능)
+            return {"waiting": False, "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
 
         scene, state_changes = result["scene"], result.get("state_changes", {})
         if state_changes:
@@ -1534,6 +1597,8 @@ class PartyService:
         pub_data, priv_data = self._load_content(room.content_id)
         layer2_state = _load_layer2(room)
         choice_text = _resolve_choice_text(req, party.current_scene)
+        # 직접 입력 주소록에서 삽입한 파티원 닉네임/실명을 character_id로 치환
+        choice_text = _map_party_nicknames_to_ids(choice_text, room, party)
 
         charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
 
@@ -1577,8 +1642,20 @@ class PartyService:
                 logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
                 scene_data = _safety_fallback_scene()
         except Exception:
+            # 실패 복구: 차감 코인 환불 + 이전 솔로 씬 그대로 응답 (재시도 가능)
+            logger.error(
+                f"Solo scene generation failed (instance={instance_id}, party={party_id})",
+                exc_info=True,
+            )
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
-            raise
+            prev = self.db.collection(_COLLECTION).document(instance_id)\
+                .collection("solo_scenes").document(uid).get()
+            prev_display = prev.to_dict().get("display_scene") if prev.exists else party.display_scene
+            return {
+                "display_scene": prev_display,
+                "is_solo": True,
+                "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
+            }
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         scene_data = temp_char_svc.resolve_scene_characters(
@@ -1612,6 +1689,16 @@ class PartyService:
         display_scene = _build_display_scene(
             scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
         )
+
+        # 솔로 중 마주친 NPC/단역도 파티 주소록에 누적
+        known_characters = _merge_known_characters(
+            party.known_characters, scene_data, priv_data.get("characters", []),
+            {member.character_id} if member.character_id else set(),
+        )
+        self._room_ref(instance_id).update({
+            f"parties.{party_id}.known_characters": known_characters,
+            "updated_at": _now(),
+        })
 
         self.db.collection(_COLLECTION).document(instance_id)\
             .collection("solo_scenes").document(uid).set({
@@ -1674,9 +1761,10 @@ class PartyService:
                 # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
                 if _q_item:
                     _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
+                # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
                 fail_update: dict = {
-                    f"parties.{pid}.current_scene": {"status": SceneStatus.ERROR.value},
-                    f"parties.{pid}.display_scene": {"status": SceneStatus.ERROR.value},
+                    f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
+                    f"parties.{pid}.display_scene": (party.display_scene if party else None) or {"status": SceneStatus.ERROR.value},
                     f"parties.{pid}.timer_state": {
                         "is_paused": False, "turn_started_at": _now(),
                         "elapsed_before_pause": 0.0, "paused_at": None,
@@ -1760,7 +1848,9 @@ class PartyService:
                     "turn_count": turn,
                     "waiting": False,
                 }
-        return {"turn_count": turn, "waiting": False}
+        # 요청 파티 씬 생성 실패 → 이전 씬 그대로 유지하고 재시도 안내
+        return {"turn_count": turn, "waiting": False,
+                "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
 
     # ── 타임아웃 처리 ─────────────────────────────────────────
 

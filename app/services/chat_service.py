@@ -205,10 +205,12 @@ class ChatService:
         if uid not in members:
             raise PermissionError("Not in this party")
 
-        query = (
-            self._party_media_ref(instance_id)
+        # where + order_by 복합 인덱스 의존을 피하기 위해 필터만 쿼리하고 메모리에서 정렬한다.
+        docs = [
+            d.to_dict()
+            for d in self._party_media_ref(instance_id)
             .where(filter=FieldFilter("party_id", "==", party_id))
-            .order_by("shared_at", direction="DESCENDING")
-            .limit(limit)
-        )
-        return [d.to_dict() for d in query.get()]
+            .get()
+        ]
+        docs.sort(key=lambda m: (m.get("shared_at") is not None, m.get("shared_at")), reverse=True)
+        return docs[:limit]
