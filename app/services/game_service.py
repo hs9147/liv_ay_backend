@@ -143,6 +143,16 @@ def _dlg_entries_to_str(dialogue: list[dict], labels: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
+def _is_name_form(honorific: str, real_name: str | None) -> bool:
+    """호칭이 캐릭터 실명/이름 형태인지 판정 (부분 포함 양방향).
+    플레이어를 이름으로 부르지 않도록 닉네임+호칭 결합 시 필터링에 사용."""
+    h = (honorific or "").strip()
+    n = (real_name or "").strip()
+    if not h or not n:
+        return False
+    return h == n or h in n or n in h
+
+
 def _weighted_npc_choice(choices: list) -> dict:
     """앞 선택지와 나머지의 확률 4:1로 순차 선택. n=2→80/20, n=3→80/16/4."""
     for choice in choices[:-1]:
@@ -1523,7 +1533,7 @@ class GameService:
                     real_name = ((char_map.get(protagonist_id) or {}).get("static") or {}).get("name")
                     label = (
                         f"{player_nickname}{honorific}"
-                        if honorific and honorific != player_nickname and honorific != real_name
+                        if honorific and honorific != player_nickname and not _is_name_form(honorific, real_name)
                         else player_nickname
                     )
                 # NPC 화자 → 다른 캐릭터는 기본 라벨

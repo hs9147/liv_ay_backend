@@ -29,7 +29,7 @@ from app.models.game import SceneStatus
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
-    TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    _is_name_form, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
 )
 
 logger = logging.getLogger(__name__)
@@ -206,7 +206,7 @@ def _build_honorific_labels_mp(
             # 캐릭터 실명/이름으로는 부르지 않는다.
             nickname = id_to_nickname[cid]
             real_name = ((char_map.get(cid) or {}).get("static") or {}).get("name")
-            if honorific and honorific != nickname and honorific != real_name:
+            if honorific and honorific != nickname and not _is_name_form(honorific, real_name):
                 return f"{nickname}{honorific}"
             return nickname
         if honorific:
