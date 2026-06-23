@@ -1272,7 +1272,18 @@ class PartyService:
         char_states = self.story_manager.init_char_states(
             characters, priv_data.get("initial_relations", [])
         )
-        world_state = self.story_manager.init_world_state(events)
+        # 선택된 캐릭터 이름 수집 → 가장 먼저 등장하는 이벤트의 world_state를 초기값으로 사용
+        id_to_name = {c.get("character_id", ""): (c.get("static") or {}).get("name", "")
+                      for c in characters}
+        selected_names = [
+            id_to_name.get(m.character_id, "")
+            for p in room.parties.values()
+            for m in p.members.values()
+            if m.character_id
+        ]
+        intro_event = self.story_manager.find_intro_event(events, selected_names)
+        intro_world = intro_event.get("world_state") if intro_event else None
+        world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
         now = _now()
 
         layer2_state: dict = {
@@ -1510,9 +1521,10 @@ class PartyService:
         _split_npc_actions(scene_data, set(player_character_ids))
 
         # 배경 이미지: 글로벌 풀(시대·장소·스타일)에서 조회해 씬에 부착.
-        # 캐시 미스 시 백그라운드 생성(다음 턴부터 캐시) + 이전 배경 유지. 과금 없음.
+        # 캐시 미스 시 백그라운드 생성(다음 턴부터 캐시) + 이전 배경/커버 이미지 폴백. 과금 없음.
         self._apply_pool_background(
             scene_data, content_id, priv_data, actor_layer2, party, self._resolve_style(room),
+            pub_data=pub_data,
         )
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
@@ -1543,42 +1555,67 @@ class PartyService:
         except ValueError:
             return ImageStyle.GAME_SCENE
 
+    _NIGHT_PERIODS = frozenset({"밤", "night", "저녁", "새벽", "dawn", "evening"})
+
     def _apply_pool_background(
         self, scene_data: dict, content_id: str, priv_data: dict,
         layer2_state: dict, party: "Party | None", style: "ImageStyle",
+        pub_data: dict | None = None,
     ) -> None:
-        """글로벌 배경 풀에서 (시대·장소·스타일) 배경을 조회해 scene_data에 부착한다.
+        """글로벌 배경 풀에서 (시대·장소·스타일·시간대) 배경을 조회해 scene_data에 부착한다.
 
+        - 장소 없음 → 커버 이미지(thumbnail_url) 폴백
+        - 시간대 → day/night 두 값으로 정규화 (미설정 시 day)
         - 캐시 히트: 풀 URL을 즉시 사용
-        - 캐시 미스: 이전 씬 배경을 유지하고, 백그라운드로 생성(다음 턴부터 캐시 사용)
+        - 캐시 미스: 이전 씬 배경 → 커버 이미지 순으로 폴백, 백그라운드 생성
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
         style: 방 설정의 배경 이미지 스타일 (파티·솔로 공통).
         """
         from app.services.image_gen_service import ImageGenService
 
         era = (priv_data.get("background") or {}).get("era", "")
-        site = (layer2_state.get("world_state") or {}).get("current_site") or {}
+        ws = (layer2_state.get("world_state") or {})
+        site = ws.get("current_site") or {}
         location = " ".join(filter(None, [site.get("region", ""), site.get("place", "")]))
+        cover_url = (pub_data or {}).get("thumbnail_url", "")
+
+        # 장소가 없으면 풀 조회/생성 불가 → 커버 이미지 폴백
+        if not location:
+            if cover_url:
+                scene_data["background_image_url"] = cover_url
+            return
+
+        # 시간대: day/night 정규화
+        raw_tp = ((ws.get("current_time") or {}).get("time_period") or "").strip().lower()
+        time_period = "night" if raw_tp in self._NIGHT_PERIODS else "day"
+
+        # world_state 사본에 정규화된 time_period 주입 (프롬프트 생성용)
+        ws = dict(ws)
+        ct = ws.get("current_time") or {}
+        ws["current_time"] = {**ct, "time_period": time_period}
 
         image_svc = ImageGenService(self.db)
-        pooled_url = image_svc.bg_pool.get_image_url(era, location, style)
+        pooled_url = image_svc.bg_pool.get_image_url(era, location, style, time_period)
         if pooled_url:
             scene_data["background_image_url"] = pooled_url
             return
 
-        # 캐시 미스: 이전 배경 유지
+        # 캐시 미스: 이전 배경 → 커버 이미지 순으로 폴백
         prev_bg = (party.current_scene or {}).get("background_image_url") if party else None
         if prev_bg:
             scene_data["background_image_url"] = prev_bg
+        elif cover_url:
+            scene_data["background_image_url"] = cover_url
 
         # 백그라운드 생성 (응답을 막지 않음). 모듈 레벨 집합으로 태스크 참조를 유지한다.
         task = asyncio.create_task(image_svc.generate_pool_background(
             content_id=content_id,
             era=era,
             location=location,
-            world_state=layer2_state.get("world_state") or {},
+            world_state=ws,
             style=style,
             scene_data=scene_data,
+            time_period=time_period,
         ))
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
@@ -1858,6 +1895,7 @@ class PartyService:
         # 배경 이미지: 글로벌 풀에서 조회 + 캐시 미스 시 백그라운드 생성 (과금 없음, 방 설정 스타일)
         self._apply_pool_background(
             scene_data, room.content_id, priv_data, actor_layer2, party, self._resolve_style(room),
+            pub_data=pub_data,
         )
 
         # char_states, event stage → 공유 world 반영
