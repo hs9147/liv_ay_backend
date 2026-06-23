@@ -26,6 +26,7 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
+from app.services.report_service import assert_not_banned
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
@@ -671,6 +672,7 @@ class PartyService:
     # ── Room CRUD ─────────────────────────────────────────────
 
     def create_room(self, uid: str, req: RoomCreateRequest) -> dict:
+        assert_not_banned(self.db, uid)
         pub_data, _ = self._load_content(req.content_id)
 
         content_max = pub_data.get("max_players", 1)
@@ -803,6 +805,7 @@ class PartyService:
         return {"instance_id": instance_id}
 
     def join_room_by_code(self, uid: str, room_code: str) -> dict:
+        assert_not_banned(self.db, uid)
         docs = (
             self.db.collection(_COLLECTION)
             .where(filter=FieldFilter("room_code", "==", room_code))
@@ -815,6 +818,7 @@ class PartyService:
         return self._join_room(uid, instance_id)
 
     def join_room_by_id(self, uid: str, instance_id: str) -> dict:
+        assert_not_banned(self.db, uid)
         return self._join_room(uid, instance_id)
 
     # ── Party 관리 ────────────────────────────────────────────
@@ -1506,6 +1510,7 @@ class PartyService:
     async def submit_action(
         self, uid: str, instance_id: str, party_id: str, req: ActionSubmitRequest
     ) -> dict:
+        assert_not_banned(self.db, uid)
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.ACTIVE:
             raise ValueError("Game is not active")

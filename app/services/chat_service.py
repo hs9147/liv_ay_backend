@@ -7,6 +7,8 @@ from typing import Optional
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.services.report_service import assert_not_banned
+
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "multiInstances"
@@ -48,6 +50,7 @@ class ChatService:
     def send_party_message(
         self, uid: str, instance_id: str, party_id: str, content: str
     ) -> dict:
+        assert_not_banned(self.db, uid)
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
@@ -109,6 +112,7 @@ class ChatService:
     def send_dm(
         self, uid: str, instance_id: str, target_uid: str, content: str
     ) -> dict:
+        assert_not_banned(self.db, uid)
         room = self._get_room_data(instance_id)
         room_players = room.get("room_players", {})
         if uid not in room_players:
@@ -179,6 +183,7 @@ class ChatService:
         url: str, media_type: str,
         thumbnail_url: str = "",
     ) -> dict:
+        assert_not_banned(self.db, uid)
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
