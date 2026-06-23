@@ -100,6 +100,7 @@ class RoomPlayer(BaseModel):
     nickname: str = ""
     party_id: Optional[str] = None
     joined_at: Optional[datetime] = None
+    image_style: Optional[str] = None   # 사용자가 선택한 장면 스타일 (배경 풀 키에 사용)
 
 
 class MultiInstance(BaseModel):
@@ -158,6 +159,7 @@ class CharacterSelectRequest(BaseModel):
 class ActionSubmitRequest(BaseModel):
     choice_id: Optional[int] = None
     custom_text: Optional[str] = None
+    style: Optional[str] = None
 
 
 class VoteRespondRequest(BaseModel):
