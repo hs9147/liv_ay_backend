@@ -37,6 +37,9 @@ _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 �
 
 logger = logging.getLogger(__name__)
 
+# 백그라운드 배경 생성 태스크 참조 보관 (GC로 중단되지 않도록)
+_BG_TASKS: set = set()
+
 _COLLECTION = "multiInstances"
 
 
@@ -1505,6 +1508,10 @@ class PartyService:
         # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _split_npc_actions(scene_data, set(player_character_ids))
 
+        # 배경 이미지: 글로벌 풀(시대·장소·스타일)에서 조회해 씬에 부착.
+        # 캐시 미스 시 백그라운드 생성(다음 턴부터 캐시) + 이전 배경 유지. 과금 없음.
+        self._apply_pool_background(scene_data, content_id, priv_data, actor_layer2, party)
+
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
@@ -1524,6 +1531,47 @@ class PartyService:
         })
 
         return {"scene": scene_data, "display_scene": display_scene, "state_changes": state_changes}
+
+    def _apply_pool_background(
+        self, scene_data: dict, content_id: str, priv_data: dict,
+        layer2_state: dict, party: "Party | None",
+    ) -> None:
+        """글로벌 배경 풀에서 (시대·장소·스타일) 배경을 조회해 scene_data에 부착한다.
+
+        - 캐시 히트: 풀 URL을 즉시 사용
+        - 캐시 미스: 이전 씬 배경을 유지하고, 백그라운드로 생성(다음 턴부터 캐시 사용)
+        멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
+        """
+        from app.services.image_gen_service import ImageGenService
+        from app.models.image import ImageStyle
+
+        era = (priv_data.get("background") or {}).get("era", "")
+        site = (layer2_state.get("world_state") or {}).get("current_site") or {}
+        location = " ".join(filter(None, [site.get("region", ""), site.get("place", "")]))
+        style = ImageStyle.GAME_SCENE
+
+        image_svc = ImageGenService(self.db)
+        pooled_url = image_svc.bg_pool.get_image_url(era, location, style)
+        if pooled_url:
+            scene_data["background_image_url"] = pooled_url
+            return
+
+        # 캐시 미스: 이전 배경 유지
+        prev_bg = (party.current_scene or {}).get("background_image_url") if party else None
+        if prev_bg:
+            scene_data["background_image_url"] = prev_bg
+
+        # 백그라운드 생성 (응답을 막지 않음). 모듈 레벨 집합으로 태스크 참조를 유지한다.
+        task = asyncio.create_task(image_svc.generate_pool_background(
+            content_id=content_id,
+            era=era,
+            location=location,
+            world_state=layer2_state.get("world_state") or {},
+            style=style,
+            scene_data=scene_data,
+        ))
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
 
     # ── 행동 제출 ─────────────────────────────────────────────
 
@@ -1796,6 +1844,9 @@ class PartyService:
         # 멀티플레이: 플레이어 character_id 이외의 choice는 NPC 행동으로 분리하여 다음 씬에 반영
         _solo_cid = member.character_id
         _split_npc_actions(scene_data, {_solo_cid} if _solo_cid else set())
+
+        # 배경 이미지: 글로벌 풀에서 조회 + 캐시 미스 시 백그라운드 생성 (과금 없음)
+        self._apply_pool_background(scene_data, room.content_id, priv_data, actor_layer2, party)
 
         # char_states, event stage → 공유 world 반영
         # current_time/site → layer2_state.party_states[uid] 반영 (actor_id=uid)
