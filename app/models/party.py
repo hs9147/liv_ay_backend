@@ -100,7 +100,6 @@ class RoomPlayer(BaseModel):
     nickname: str = ""
     party_id: Optional[str] = None
     joined_at: Optional[datetime] = None
-    image_style: Optional[str] = None   # 사용자가 선택한 장면 스타일 (배경 풀 키에 사용)
 
 
 class MultiInstance(BaseModel):
@@ -113,6 +112,7 @@ class MultiInstance(BaseModel):
     status: InstanceStatus = InstanceStatus.WAITING
     is_public: bool = True
     game_mode: str = "sync"
+    image_style: str = "anime"   # 방 배경 이미지 스타일 (배경 풀 키에 사용)
     turn_time_limit: int = 0
     timeout_change: str = "none"
     max_players: int = Field(default=1, ge=1, le=10)
@@ -139,6 +139,7 @@ class RoomCreateRequest(BaseModel):
     content_id: str
     game_mode: str = "sync"
     is_public: bool = True
+    image_style: str = "anime"
     turn_time_limit: int = Field(default=0, ge=0)
     timeout_change: str = "none"
     max_players: int = Field(default=4, ge=1, le=10)
@@ -159,7 +160,6 @@ class CharacterSelectRequest(BaseModel):
 class ActionSubmitRequest(BaseModel):
     choice_id: Optional[int] = None
     custom_text: Optional[str] = None
-    style: Optional[str] = None
 
 
 class VoteRespondRequest(BaseModel):

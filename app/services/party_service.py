@@ -708,6 +708,7 @@ class PartyService:
             "status": InstanceStatus.WAITING.value,
             "is_public": req.is_public,
             "game_mode": req.game_mode,
+            "image_style": req.image_style,
             "turn_time_limit": req.turn_time_limit,
             "timeout_change": req.timeout_change,
             "max_players": max_players,
@@ -1511,7 +1512,7 @@ class PartyService:
         # 배경 이미지: 글로벌 풀(시대·장소·스타일)에서 조회해 씬에 부착.
         # 캐시 미스 시 백그라운드 생성(다음 턴부터 캐시) + 이전 배경 유지. 과금 없음.
         self._apply_pool_background(
-            scene_data, content_id, priv_data, actor_layer2, party, self._resolve_host_style(room),
+            scene_data, content_id, priv_data, actor_layer2, party, self._resolve_style(room),
         )
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
@@ -1534,13 +1535,11 @@ class PartyService:
 
         return {"scene": scene_data, "display_scene": display_scene, "state_changes": state_changes}
 
-    def _resolve_host_style(self, room: "MultiInstance") -> "ImageStyle":
-        """호스트가 선택한 장면 스타일을 반환한다 (미설정 시 GAME_SCENE)."""
+    def _resolve_style(self, room: "MultiInstance") -> "ImageStyle":
+        """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_SCENE)."""
         from app.models.image import ImageStyle
-        rp = room.room_players.get(room.host_uid)
-        raw = rp.image_style if rp else None
         try:
-            return ImageStyle(raw) if raw else ImageStyle.GAME_SCENE
+            return ImageStyle(room.image_style) if room.image_style else ImageStyle.GAME_SCENE
         except ValueError:
             return ImageStyle.GAME_SCENE
 
@@ -1553,7 +1552,7 @@ class PartyService:
         - 캐시 히트: 풀 URL을 즉시 사용
         - 캐시 미스: 이전 씬 배경을 유지하고, 백그라운드로 생성(다음 턴부터 캐시 사용)
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
-        style: 호스트가 선택한 스타일 (파티·솔로 공통).
+        style: 방 설정의 배경 이미지 스타일 (파티·솔로 공통).
         """
         from app.services.image_gen_service import ImageGenService
 
@@ -1601,14 +1600,6 @@ class PartyService:
 
         member = party.members[uid]
         my_cid = member.character_id
-
-        # 사용자가 선택한 장면 스타일을 룸 플레이어에 보관 (배경 풀 키에 사용).
-        # 멀티 배경은 호스트의 스타일을 공통 적용하므로 모든 멤버의 선택을 저장해 둔다.
-        if req.style and uid in room.room_players:
-            room.room_players[uid].image_style = req.style
-            self._room_ref(instance_id).update({
-                f"room_players.{uid}.image_style": req.style,
-            })
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
@@ -1864,9 +1855,9 @@ class PartyService:
         _solo_cid = member.character_id
         _split_npc_actions(scene_data, {_solo_cid} if _solo_cid else set())
 
-        # 배경 이미지: 글로벌 풀에서 조회 + 캐시 미스 시 백그라운드 생성 (과금 없음, 호스트 스타일)
+        # 배경 이미지: 글로벌 풀에서 조회 + 캐시 미스 시 백그라운드 생성 (과금 없음, 방 설정 스타일)
         self._apply_pool_background(
-            scene_data, room.content_id, priv_data, actor_layer2, party, self._resolve_host_style(room),
+            scene_data, room.content_id, priv_data, actor_layer2, party, self._resolve_style(room),
         )
 
         # char_states, event stage → 공유 world 반영
