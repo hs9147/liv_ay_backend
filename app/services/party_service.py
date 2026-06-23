@@ -29,7 +29,7 @@ from app.models.game import SceneStatus
 from app.services.report_service import assert_not_banned
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
-    _select_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
+    _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
 )
 
@@ -259,7 +259,7 @@ def _apply_display_labels(
         label = label or default_terms["male"]
         return label + _select_josa(label, particle)
 
-    return _CHAR_ID_RE.sub(_replace, text)
+    return _normalize_josa(_CHAR_ID_RE.sub(_replace, text))
 
 
 def _build_display_scene(

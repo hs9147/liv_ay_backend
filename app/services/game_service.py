@@ -121,6 +121,28 @@ def _select_josa(label: str, particle: str) -> str:
     return batchim_form if jong != 0 else no_batchim_form
 
 
+_JOSA_PAREN_RE = re.compile(
+    r"([가-힣])(으로|로|은|는|이|가|을|를|과|와)\s*[(（]\s*(으로|로|은|는|이|가|을|를|과|와)\s*[)）]"
+)
+
+
+def _normalize_josa(text: str) -> str:
+    """AI가 출력한 이중 조사 병기(예: 철수을(를))를 앞 글자 받침에 맞춰 하나로 정규화.
+    괄호 안팎이 같은 조사쌍일 때만 보정하고, 그 외 일반 괄호는 건드리지 않는다.
+    이름 치환 이후에 호출해야 한다 (괄호 앞 글자가 표시 이름의 마지막 글자가 되도록)."""
+    if not text:
+        return text
+
+    def _sub(m: re.Match) -> str:
+        word_end, p1, p2 = m.group(1), m.group(2), m.group(3)
+        pair = _JOSA_PAIRS.get(p1)
+        if not pair or p2 not in pair:
+            return m.group(0)
+        return word_end + _select_josa(word_end, p1)
+
+    return _JOSA_PAREN_RE.sub(_sub, text)
+
+
 def _dlg_to_str(dialogue: list) -> str:
     """dialogue list를 메모리 요약용 짧은 문자열로 변환."""
     return " / ".join(
@@ -1529,7 +1551,7 @@ class GameService:
             label = label or default_terms["male"]
             return label + _select_josa(label, particle)
 
-        return self._CHAR_ID_RE.sub(_replace, text)
+        return _normalize_josa(self._CHAR_ID_RE.sub(_replace, text))
 
     _PAREN_RE = re.compile(r"[(（][^)）]*[)）]")
 
