@@ -76,7 +76,7 @@ def _generate_room_code() -> str:
 
 
 _CHAR_ID_RE = re.compile(
-    r"(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
+    r"\{?(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?\}?"
 )
 
 
@@ -400,11 +400,12 @@ def _resolve_ref_tokens(
 
     def _replace(match: re.Match) -> str:
         tag, name = match.group(1), match.group(2)
+        # 해결 실패 시 중괄호를 남기지 않고 이름만 반환 (표시 텍스트에 { } 누출 방지)
         if tag == "npc":
-            return npc_map.get(name, match.group(0))
+            return npc_map.get(name, name)
         if tag == "nick":
-            return nick_map.get(name, match.group(0))
-        return npc_map.get(name, nick_map.get(name, match.group(0)))
+            return nick_map.get(name, name)
+        return npc_map.get(name) or nick_map.get(name) or name
 
     return _REF_TOKEN_RE.sub(_replace, text)
 
