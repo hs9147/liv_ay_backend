@@ -320,16 +320,15 @@ class StoryManager:
                     return ev
         return events[0]
 
-    def init_world_state(self, events: list[dict], initial_world: dict | None = None, intro_event_id: str | None = None) -> dict:
-        """사건 목록을 기반으로 월드 상태 초기화. intro_event_id 사건을 stage 1로 즉시 활성화.
+    def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
+        """사건 목록을 기반으로 월드 상태 초기화 (모든 사건 stage 0, 활성 없음).
 
-        intro_event_id: 활성화할 도입 사건 ID. 미지정 시 events[0] 사용.
         initial_world: 도입 사건의 world_state (era/period/date/time_of_day/region/place)를 초기값으로 사용.
+        활성화할 사건은 activate_intro_event()로 별도 결정한다.
         """
-        intro_id = intro_event_id or (events[0]["event_id"] if events else None)
         events_state = {
             e["event_id"]: {
-                "stage": 1.0 if e["event_id"] == intro_id else 0.0,
+                "stage": 0.0,
                 "stage_summary": "",
                 "similarity": 0.0,
             }
@@ -348,10 +347,33 @@ class StoryManager:
                 "place": iw.get("place", ""),
             },
             "events": events_state,
-            "active_event_ids": [intro_id] if intro_id else [],
+            "active_event_ids": [],
             "finished_event_ids": [],
-            "possible_event_ids": [intro_id] if intro_id else [],
+            "possible_event_ids": [],
         }
+
+    def activate_intro_event(
+        self, events: list[dict], world_state: dict, char_states: dict,
+        characters: list[dict], intro_event_id: str | None = None,
+    ) -> str | None:
+        """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
+
+        intro_event_id: 활성화할 도입 사건 ID (find_intro_event 결과). 미지정 시 events[0] 사용.
+        반환: 활성화된 event_id (없으면 None).
+        """
+        intro_id = intro_event_id or (events[0]["event_id"] if events else None)
+        events_state = world_state.get("events", {})
+        if intro_id and intro_id in events_state:
+            events_state[intro_id]["stage"] = 1.0
+            world_state["active_event_ids"] = [intro_id]
+        name_to_id = build_name_to_id(characters)
+        possible = self.compute_possible_events(
+            events, world_state, char_states, name_to_id=name_to_id,
+        )
+        if intro_id and intro_id not in possible:
+            possible.insert(0, intro_id)
+        world_state["possible_event_ids"] = possible
+        return intro_id
 
     def compute_possible_events(
         self,

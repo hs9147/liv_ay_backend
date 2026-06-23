@@ -1293,8 +1293,11 @@ class PartyService:
         ]
         intro_event = self.story_manager.find_intro_event(events, selected_names)
         intro_world = intro_event.get("world_state") if intro_event else None
-        intro_event_id = intro_event.get("event_id") if intro_event else None
-        world_state = self.story_manager.init_world_state(events, initial_world=intro_world, intro_event_id=intro_event_id)
+        world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
+        self.story_manager.activate_intro_event(
+            events, world_state, char_states, characters,
+            intro_event_id=intro_event.get("event_id") if intro_event else None,
+        )
         now = _now()
 
         layer2_state: dict = {
