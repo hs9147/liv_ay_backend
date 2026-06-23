@@ -176,7 +176,12 @@ def _build_display_labels_mp(
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
-        return _npc_static_label(char, game_language) if char else cid
+        if char:
+            return _npc_static_label(char, game_language)
+        if cid.startswith("temp_"):
+            from app.services.game_service import _label_from_temp_id
+            return _label_from_temp_id(cid, game_language)
+        return cid
 
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
@@ -223,7 +228,12 @@ def _build_honorific_labels_mp(
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
-        return _npc_honorific_label(char, char_states, None, game_language) if char else cid
+        if char:
+            return _npc_honorific_label(char, char_states, None, game_language)
+        if cid.startswith("temp_"):
+            from app.services.game_service import _label_from_temp_id
+            return _label_from_temp_id(cid, game_language)
+        return cid
 
     for char_on_scene in scene_data.get("characters_on_scene", []):
         cid = char_on_scene.get("character_id", "")
