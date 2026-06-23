@@ -206,11 +206,14 @@ class ContextBuilder:
         else:
             canon_names = set()
 
-        return [
+        player_ids = set(player_character_ids or [])
+        result = [
             c for c in characters
             if c.get("is_protagonist")
             or (c.get("static", {}).get("name", "") in canon_names)
+            or (c.get("character_id", "") in player_ids)
         ] or characters
+        return result
 
     def _map_names_to_ids(
         self, text: str, chars_to_show: list[dict],

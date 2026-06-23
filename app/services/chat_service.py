@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 _COLLECTION = "multiInstances"
 _CHAT_SUB = "messages"
+_READ_STATE_SUB = "read_state"
 
 
 def _now() -> datetime:
@@ -26,6 +27,15 @@ class ChatService:
 
     def _messages_ref(self, instance_id: str):
         return self._room_ref(instance_id).collection(_CHAT_SUB)
+
+    def _mark_read(self, uid: str, instance_id: str, channel: str) -> None:
+        """이어하기 배지용: 채널(party/dm/media)의 마지막 확인 시각을 기록.
+
+        room 문서가 아닌 read_state 서브컬렉션에 저장해 SSE 룸 스트림을 건드리지 않는다.
+        """
+        self._room_ref(instance_id).collection(_READ_STATE_SUB).document(uid).set(
+            {channel: _now()}, merge=True
+        )
 
     def _get_room_data(self, instance_id: str) -> dict:
         doc = self._room_ref(instance_id).get()
@@ -91,6 +101,7 @@ class ChatService:
                 query = query.start_after(cursor_doc)
 
         docs = query.limit(limit).get()
+        self._mark_read(uid, instance_id, "party")
         return [d.to_dict() for d in reversed(list(docs))]
 
     # ── 1:1 DM ───────────────────────────────────────────────
@@ -153,6 +164,7 @@ class ChatService:
 
         msgs = _query(uid, target_uid) + _query(target_uid, uid)
         msgs.sort(key=lambda m: m.get("sent_at") or datetime.min.replace(tzinfo=timezone.utc))
+        self._mark_read(uid, instance_id, "dm")
         return msgs[-limit:]
 
     # ── 파티 미디어 공유 ─────────────────────────────────────
@@ -213,4 +225,5 @@ class ChatService:
             .get()
         ]
         docs.sort(key=lambda m: (m.get("shared_at") is not None, m.get("shared_at")), reverse=True)
+        self._mark_read(uid, instance_id, "media")
         return docs[:limit]

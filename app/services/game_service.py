@@ -1455,7 +1455,7 @@ class GameService:
         rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
         default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
         honorific = (rel.get("호칭") or "").strip()
-        if honorific:
+        if honorific and honorific != "미설정":
             return honorific
         return static.get("name") or (
             default_terms["female"] if static.get("gender") == "female" else default_terms["male"]

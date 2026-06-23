@@ -59,6 +59,15 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _is_unread(ts, read_ts) -> bool:
+    """메시지/미디어 시각이 마지막 확인 시각 이후면 미확인."""
+    if ts is None:
+        return False
+    if read_ts is None:
+        return True
+    return ts > read_ts
+
+
 def _generate_room_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
 
@@ -1007,6 +1016,8 @@ class PartyService:
             msg_doc.delete()
         for noti_doc in ref.collection("notifications").list_documents():
             noti_doc.delete()
+        for rs_doc in ref.collection("read_state").list_documents():
+            rs_doc.delete()
         ref.delete()
 
     def get_notifications(self, uid: str, instance_id: str) -> list[dict]:
@@ -1037,11 +1048,56 @@ class PartyService:
         return result
 
     def get_unread_counts(self, uid: str, instance_ids: list[str]) -> dict[str, int]:
+        """이어하기 배지 수 = 미확인 알림 + 파티 채팅 + DM + 공유 미디어."""
         counts: dict[str, int] = {}
         for iid in instance_ids:
-            ref = self._room_ref(iid).collection("notifications")
-            docs = ref.where(filter=FieldFilter("uid", "==", uid)).where(filter=FieldFilter("read", "==", False)).get()
-            counts[iid] = len(docs)
+            room_ref = self._room_ref(iid)
+
+            # 미확인 알림
+            total = len(
+                room_ref.collection("notifications")
+                .where(filter=FieldFilter("uid", "==", uid))
+                .where(filter=FieldFilter("read", "==", False))
+                .get()
+            )
+
+            room_doc = room_ref.get()
+            if room_doc.exists:
+                room = room_doc.to_dict() or {}
+                read_doc = room_ref.collection("read_state").document(uid).get()
+                read_state = (read_doc.to_dict() or {}) if read_doc.exists else {}
+                party_id = (room.get("room_players") or {}).get(uid, {}).get("party_id")
+
+                # 내가 속한 파티의 미확인 채팅 + 공유 미디어
+                if party_id:
+                    read_party = read_state.get("party")
+                    for d in room_ref.collection("messages").where(
+                        filter=FieldFilter("party_id", "==", party_id)
+                    ).get():
+                        m = d.to_dict()
+                        if (m.get("type") == "party" and m.get("sender_uid") != uid
+                                and _is_unread(m.get("sent_at"), read_party)):
+                            total += 1
+
+                    read_media = read_state.get("media")
+                    for d in room_ref.collection("party_media").where(
+                        filter=FieldFilter("party_id", "==", party_id)
+                    ).get():
+                        m = d.to_dict()
+                        if (m.get("shared_by_uid") != uid
+                                and _is_unread(m.get("shared_at"), read_media)):
+                            total += 1
+
+                # 나에게 온 미확인 DM
+                read_dm = read_state.get("dm")
+                for d in room_ref.collection("messages").where(
+                    filter=FieldFilter("target_uid", "==", uid)
+                ).get():
+                    m = d.to_dict()
+                    if m.get("type") == "dm" and _is_unread(m.get("sent_at"), read_dm):
+                        total += 1
+
+            counts[iid] = total
         return counts
 
     def _execute_leave_party(self, uid: str, instance_id: str, party_id: str) -> None:
