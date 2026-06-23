@@ -258,6 +258,25 @@ class ImageGenService:
         else:
             scene_data, content_id, layer2_state = self._fetch_scene(session_id)
 
+        world_state = layer2_state.get("world_state", {})
+        era = self._get_era(content_id)
+        location = world_state.get("place", "")
+
+        # 풀 히트: 생성/과금 없이 캐시된 배경 반환
+        pooled_url = self.bg_pool.get_image_url(era, location, style)
+        if pooled_url:
+            logger.info(f"Using pooled background image: {pooled_url}")
+            self._update_session_background(session_id, pooled_url)
+            return {
+                "image_url": pooled_url,
+                "gem_spent": 0,
+                "gem_balance": self._get_gem_balance(uid),
+                "style": style,
+                "media_id": "",
+                "from_pool": True,
+            }
+
+        # 보석 차감 (잔액 게이트)
         try:
             tx = self.credit.apply_gem(
                 uid=uid,
@@ -270,11 +289,27 @@ class ImageGenService:
         except ValueError:
             raise ValueError("Insufficient gem balance")
 
+        # 생성 중복 방지: 이미 생성 중이면 보석 환불 후 폴백 반환
+        if not self.bg_pool.mark_generating(era, location, style):
+            logger.info(f"Background generation in progress: {era}/{location}/{style.value}")
+            self._refund_scene_gem(uid, content_id)
+            fallback_url = (scene_data or {}).get("background_image_url", "")
+            return {
+                "image_url": fallback_url,
+                "gem_spent": 0,
+                "gem_balance": self._get_gem_balance(uid),
+                "style": style,
+                "media_id": "",
+                "generation_in_progress": True,
+            }
+
         try:
             result = await self._generate_background_image(
                 scene_data=scene_data,
                 content_id=content_id,
-                layer2_state=layer2_state,
+                era=era,
+                location=location,
+                world_state=world_state,
                 style=style,
                 uid=uid,
                 session_id=session_id,
@@ -286,16 +321,9 @@ class ImageGenService:
 
         except Exception as e:
             logger.error(f"Scene image generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=SCENE_IMAGE_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
+            # 생성 중 플래그 해제 → 다음 시도가 막히지 않도록
+            self.bg_pool.clear_generating(era, location, style)
+            self._refund_scene_gem(uid, content_id)
             raise ValueError("Scene image generation failed. Gem has been refunded.")
 
     # ── 배경 이미지 생성 (독립 함수) ──────────────────────
@@ -303,93 +331,74 @@ class ImageGenService:
         self,
         scene_data: dict,
         content_id: str,
-        layer2_state: dict,
+        era: str,
+        location: str,
+        world_state: dict,
         style: ImageStyle,
         uid: str,
         session_id: str,
         scene_id: str,
     ) -> dict:
-        """배경 이미지 생성 (글로벌 풀 캐시, 콘텐츠 무관).
+        """순수 배경 이미지 생성 (캐릭터 참조 없음) 후 글로벌 풀에 저장.
 
-        풀 키: (era, location, style) - content_id 미포함
-        → 모든 콘텐츠가 같은 조합의 배경 이미지 공유
+        풀 캐시 조회·중복 방지는 호출자가 담당한다. 이 함수는 실제 생성만 수행하므로
+        백그라운드 배치 작업에서도 재사용할 수 있다.
 
-        반환: {image_url, style, media_id, from_pool, generation_in_progress}
+        반환: {image_url, style, media_id}
         """
-        world_state = layer2_state.get("world_state", {})
-        era = self._get_era(content_id)
-        location = world_state.get("place", "")
+        positive, negative = await self.prompt_gen.scene_prompt(
+            scene_data, [], style,
+            is_adult=self._get_is_adult(content_id),
+            era=era,
+            world_state=world_state,
+        )
 
-        # 풀에서 조회
-        pooled_url = self.bg_pool.get_image_url(era, location, style)
-        if pooled_url:
-            logger.info(f"Using pooled background image: {pooled_url}")
-            try:
-                self.db.collection("gameSessions").document(session_id).update({
-                    "current_scene.background_image_url": pooled_url,
-                })
-            except Exception as _se:
-                logger.warning(f"Failed to update session background_image_url: {_se}")
-            return {
-                "image_url": pooled_url,
-                "style": style,
-                "media_id": "",
-                "from_pool": True,
-            }
+        raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[])
+        webp_bytes = await self._load_from_url(raw_url)
+        gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
 
-        # 생성 시작 표시 (중복 생성 방지)
-        if not self.bg_pool.mark_generating(era, location, style):
-            logger.info(f"Background generation in progress: {era}/{location}/{style.value}")
-            current_scene = scene_data or {}
-            fallback_url = current_scene.get("background_image_url", "")
-            return {
-                "image_url": fallback_url,
-                "style": style,
-                "media_id": "",
-                "from_pool": False,
-                "generation_in_progress": True,
-            }
+        media_id = await self._save_media_metadata(
+            uid=uid,
+            media_type="image",
+            url=gs_url,
+            scene_id=scene_id,
+            content_id=content_id,
+        )
 
+        # 풀에 저장 (in_progress 플래그 해제 포함)
+        self.bg_pool.add_image_to_pool(era, location, style, gs_url)
+        self._update_session_background(session_id, gs_url)
+
+        logger.info(f"Background generated and pooled: {gs_url}")
+        return {
+            "image_url": gs_url,
+            "style": style,
+            "media_id": media_id,
+        }
+
+    def _update_session_background(self, session_id: str, url: str) -> None:
         try:
-            # 순수 배경 생성 (캐릭터 참조 없음)
-            positive, negative = await self.prompt_gen.scene_prompt(
-                scene_data, [], style,
-                is_adult=self._get_is_adult(content_id),
-                era=era,
-                world_state=world_state,
-            )
+            self.db.collection("gameSessions").document(session_id).update({
+                "current_scene.background_image_url": url,
+            })
+        except Exception as _se:
+            logger.warning(f"Failed to update session background_image_url: {_se}")
 
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[])
-            webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
+    def _get_gem_balance(self, uid: str) -> int:
+        data = self.db.collection("users").document(uid).get().to_dict() or {}
+        return (data.get("credits") or {}).get("gem", 0)
 
-            media_id = await self._save_media_metadata(
+    def _refund_scene_gem(self, uid: str, content_id: str) -> None:
+        try:
+            self.credit.apply_gem(
                 uid=uid,
-                media_type="image",
-                url=gs_url,
-                scene_id=scene_id,
+                amount=SCENE_IMAGE_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
                 content_id=content_id,
             )
-
-            # 풀에 저장
-            self.bg_pool.add_image_to_pool(era, location, style, gs_url)
-
-            try:
-                self.db.collection("gameSessions").document(session_id).update({
-                    "current_scene.background_image_url": gs_url,
-                })
-            except Exception as _se:
-                logger.warning(f"Failed to update session background_image_url: {_se}")
-
-            logger.info(f"Background generated and pooled: {gs_url}")
-            return {
-                "image_url": gs_url,
-                "style": style,
-                "media_id": media_id,
-            }
-        except Exception as e:
-            logger.error(f"Background image generation failed: {e}")
-            raise
+        except Exception as re:
+            logger.error(f"Gem refund failed: {re}")
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────
     def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:

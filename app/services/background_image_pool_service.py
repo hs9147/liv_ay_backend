@@ -9,7 +9,7 @@
   - 생성된 이미지 자동 저장
 """
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Optional
 from google.cloud.firestore import Client
 from app.models.image import ImageStyle
@@ -124,4 +124,21 @@ class BackgroundImagePoolService:
             return True
         except Exception as e:
             logger.warning(f"Failed to add background image to pool: {e}")
+            return False
+
+    def clear_generating(self, era: str, location: str, style: ImageStyle) -> bool:
+        """생성 실패 시 in_progress 스텁 제거 (완성된 이미지는 보존).
+
+        반환: 성공 여부
+        """
+        try:
+            key = self._pool_key(era, location, style)
+            doc_ref = self.db.collection("background_image_pool").document(key)
+            doc = doc_ref.get()
+            # 이미지가 없는(생성 중이던) 문서만 삭제 — 캐시된 이미지는 건드리지 않음
+            if doc.exists and not (doc.to_dict() or {}).get("image_url"):
+                doc_ref.delete()
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to clear generating flag: {e}")
             return False
