@@ -300,6 +300,26 @@ class StoryManager:
 
         return char_states
 
+    @staticmethod
+    def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
+        """character_names 중 하나라도 등장하는 가장 빠른 이벤트를 반환한다.
+
+        character_groups[].canonical 또는 refs에 이름이 포함되면 등장으로 판정.
+        매칭 실패 시 events[0] 폴백.
+        """
+        if not events:
+            return None
+        names = {n.lower() for n in character_names if n}
+        if not names:
+            return events[0]
+        for ev in events:
+            for g in ev.get("character_groups") or []:
+                canonical = (g.get("canonical") or "").lower()
+                refs = [r.lower() for r in (g.get("refs") or [])]
+                if canonical in names or names & set(refs):
+                    return ev
+        return events[0]
+
     def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
         """사건 목록을 기반으로 월드 상태 초기화. 도입부(첫 번째 사건)는 stage 1로 즉시 활성화.
 
