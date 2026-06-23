@@ -1,18 +1,23 @@
 """
-배경 이미지 풀 서비스 - 멀티플레이 장면 배경 캐싱 및 생성.
+배경 이미지 풀 서비스 - 콘텐츠와 무관한 글로벌 배경 이미지 캐시.
 
 배경 이미지 풀:
-  - (era, location, style) 조합으로 색인된 캐시
-  - 백그라운드 프로세스로 미리 생성
+  - (era, location, style) 조합으로 색인 (content_id 미포함 → 공용 사용)
+  - 모든 콘텐츠가 같은 era/location/style 조합 이미지 공유
   - 장면 생성 시 풀에서 조회하여 사용
+  - 생성 중복 방지 (in-progress 플래그)
+  - 생성된 이미지 자동 저장
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 from google.cloud.firestore import Client
 from app.models.image import ImageStyle
 
 logger = logging.getLogger(__name__)
+
+# 생성 진행 중 타임아웃 (초)
+GENERATION_TIMEOUT_SECONDS = 300
 
 
 def _now() -> datetime:
@@ -35,19 +40,63 @@ class BackgroundImagePoolService:
         return key or "default"
 
     def get_image_url(self, era: str, location: str, style: ImageStyle) -> Optional[str]:
-        """풀에서 배경 이미지 조회.
+        """풀에서 배경 이미지 조회 (생성 중 상태 확인 포함).
 
-        반환: 이미지 URL (없으면 None)
+        반환:
+          - 완성된 이미지 URL
+          - None (없음, 생성 준비 또는 생성 중)
         """
         try:
             key = self._pool_key(era, location, style)
             doc = self.db.collection("background_image_pool").document(key).get()
             if doc.exists:
                 data = doc.to_dict() or {}
-                return data.get("image_url")
+                # 완성된 이미지가 있으면 반환
+                if data.get("image_url"):
+                    return data.get("image_url")
+                # 생성 중이면 None 반환 (중복 생성 방지)
+                if data.get("in_progress"):
+                    logger.info(f"Background image generation in progress: {key}")
+                    return None
         except Exception as e:
             logger.warning(f"Failed to get background image from pool: {e}")
         return None
+
+    def mark_generating(self, era: str, location: str, style: ImageStyle) -> bool:
+        """생성 시작 시 in_progress 표시 (중복 생성 방지).
+
+        반환: 성공 여부
+        """
+        try:
+            key = self._pool_key(era, location, style)
+            doc = self.db.collection("background_image_pool").document(key).get()
+
+            if doc.exists:
+                data = doc.to_dict() or {}
+                # 이미 완성된 이미지가 있으면 표시하지 않음
+                if data.get("image_url"):
+                    return False
+                # 생성 중이고 타임아웃이 아니면 표시하지 않음
+                if data.get("in_progress"):
+                    in_progress_at = data.get("in_progress_at")
+                    if in_progress_at:
+                        elapsed = (_now() - in_progress_at).total_seconds()
+                        if elapsed < GENERATION_TIMEOUT_SECONDS:
+                            logger.warning(f"Generation already in progress: {key}")
+                            return False
+
+            # 생성 중 표시
+            self.db.collection("background_image_pool").document(key).set({
+                "era": era,
+                "location": location,
+                "style": style.value,
+                "in_progress": True,
+                "in_progress_at": _now(),
+            }, merge=True)
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to mark generation in progress: {e}")
+            return False
 
     def add_image_to_pool(
         self,
@@ -56,7 +105,7 @@ class BackgroundImagePoolService:
         style: ImageStyle,
         image_url: str,
     ) -> bool:
-        """풀에 배경 이미지 저장.
+        """풀에 배경 이미지 저장 (in_progress 플래그 제거).
 
         반환: 성공 여부
         """
@@ -67,6 +116,7 @@ class BackgroundImagePoolService:
                 "location": location,
                 "style": style.value,
                 "image_url": image_url,
+                "in_progress": False,
                 "created_at": _now(),
                 "updated_at": _now(),
             }, merge=True)
@@ -74,69 +124,4 @@ class BackgroundImagePoolService:
             return True
         except Exception as e:
             logger.warning(f"Failed to add background image to pool: {e}")
-            return False
-
-    def mark_needed(self, era: str, location: str, style: ImageStyle) -> bool:
-        """생성이 필요한 조합으로 표시 (백그라운드 프로세스용).
-
-        반환: 성공 여부
-        """
-        try:
-            key = self._pool_key(era, location, style)
-            doc = self.db.collection("background_image_pool").document(key).get()
-
-            # 이미 이미지가 있으면 표시하지 않음
-            if doc.exists and doc.to_dict().get("image_url"):
-                return True
-
-            # 생성 요청으로 표시
-            self.db.collection("background_image_pool").document(key).set({
-                "era": era,
-                "location": location,
-                "style": style.value,
-                "needed": True,
-                "marked_at": _now(),
-            }, merge=True)
-            return True
-        except Exception as e:
-            logger.warning(f"Failed to mark background image as needed: {e}")
-            return False
-
-    def get_pending_generations(self, limit: int = 10) -> list[dict]:
-        """생성이 필요한 이미지 조합 조회.
-
-        반환: (era, location, style, key) 튜플 리스트
-        """
-        try:
-            docs = self.db.collection("background_image_pool").where(
-                "needed", "==", True
-            ).limit(limit).stream()
-
-            result = []
-            for doc in docs:
-                data = doc.to_dict() or {}
-                result.append({
-                    "key": doc.id,
-                    "era": data.get("era", ""),
-                    "location": data.get("location", ""),
-                    "style": ImageStyle(data.get("style", "game_scene")),
-                })
-            return result
-        except Exception as e:
-            logger.warning(f"Failed to get pending background generations: {e}")
-            return []
-
-    def clear_needed_flag(self, key: str) -> bool:
-        """생성 완료 후 needed 플래그 제거.
-
-        반환: 성공 여부
-        """
-        try:
-            self.db.collection("background_image_pool").document(key).update({
-                "needed": False,
-                "updated_at": _now(),
-            })
-            return True
-        except Exception as e:
-            logger.warning(f"Failed to clear needed flag: {e}")
             return False
