@@ -332,23 +332,24 @@ class ImageGenService:
         world_state: dict,
         style: ImageStyle,
         scene_data: dict | None = None,
+        time_period: str = "day",
     ) -> Optional[str]:
         """멀티플레이 배경 이미지를 글로벌 풀에서 조회하거나 새로 생성한다.
 
         - 과금 없음 (사용자 요청이 아닌 백엔드 자체 동작)
         - 캐릭터 없는 순수 배경
-        - (era, location, style) 키로 콘텐츠 무관 공용 캐시
+        - (era, location, style, time_period) 키로 콘텐츠 무관 공용 캐시
         - 중복 생성 방지 (in_progress 가드)
 
         반환: 배경 이미지 URL (이미 생성 중이거나 실패 시 None)
         """
         # 풀 조회 (캐시 히트 시 즉시 반환)
-        pooled_url = self.bg_pool.get_image_url(era, location, style)
+        pooled_url = self.bg_pool.get_image_url(era, location, style, time_period)
         if pooled_url:
             return pooled_url
 
         # 중복 생성 방지: 다른 요청이 이미 생성 중이면 생성하지 않음
-        if not self.bg_pool.mark_generating(era, location, style):
+        if not self.bg_pool.mark_generating(era, location, style, time_period):
             return None
 
         try:
@@ -362,13 +363,13 @@ class ImageGenService:
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
 
-            self.bg_pool.add_image_to_pool(era, location, style, gs_url)
-            logger.info(f"Pool background generated: {era}/{location}/{style.value} -> {gs_url}")
+            self.bg_pool.add_image_to_pool(era, location, style, gs_url, time_period)
+            logger.info(f"Pool background generated: {era}/{location}/{style.value}/{time_period} -> {gs_url}")
             return gs_url
         except Exception as e:
             logger.error(f"Pool background generation failed: {e}")
             # 생성 중 플래그 해제 → 다음 시도가 막히지 않도록
-            self.bg_pool.clear_generating(era, location, style)
+            self.bg_pool.clear_generating(era, location, style, time_period)
             return None
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────

@@ -2,8 +2,8 @@
 배경 이미지 풀 서비스 - 콘텐츠와 무관한 글로벌 배경 이미지 캐시.
 
 배경 이미지 풀:
-  - (era, location, style) 조합으로 색인 (content_id 미포함 → 공용 사용)
-  - 모든 콘텐츠가 같은 era/location/style 조합 이미지 공유
+  - (era, location, style, time_period) 조합으로 색인 (content_id 미포함 → 공용 사용)
+  - 모든 콘텐츠가 같은 era/location/style/time_period 조합 이미지 공유
   - 장면 생성 시 풀에서 조회하여 사용
   - 생성 중복 방지 (in-progress 플래그)
   - 생성된 이미지 자동 저장
@@ -30,16 +30,17 @@ class BackgroundImagePoolService:
     def __init__(self, db: Client):
         self.db = db
 
-    def _pool_key(self, era: str, location: str, style: ImageStyle) -> str:
-        """(era, location, style) → Firestore 문서 ID."""
+    def _pool_key(self, era: str, location: str, style: ImageStyle, time_period: str = "day") -> str:
+        """(era, location, style, time_period) → Firestore 문서 ID."""
         # Firestore 문서 ID에서 특수 문자 제거 (/, \\)
         safe_era = (era or "").replace("/", "_").replace("\\", "_")[:100]
         safe_location = (location or "").replace("/", "_").replace("\\", "_")[:100]
         safe_style = style.value if style else "default"
-        key = f"{safe_era}_{safe_location}_{safe_style}"
+        safe_tp = (time_period or "day")[:20]
+        key = f"{safe_era}_{safe_location}_{safe_style}_{safe_tp}"
         return key or "default"
 
-    def get_image_url(self, era: str, location: str, style: ImageStyle) -> Optional[str]:
+    def get_image_url(self, era: str, location: str, style: ImageStyle, time_period: str = "day") -> Optional[str]:
         """풀에서 배경 이미지 조회 (생성 중 상태 확인 포함).
 
         반환:
@@ -47,7 +48,7 @@ class BackgroundImagePoolService:
           - None (없음, 생성 준비 또는 생성 중)
         """
         try:
-            key = self._pool_key(era, location, style)
+            key = self._pool_key(era, location, style, time_period)
             doc = self.db.collection("background_image_pool").document(key).get()
             if doc.exists:
                 data = doc.to_dict() or {}
@@ -62,13 +63,13 @@ class BackgroundImagePoolService:
             logger.warning(f"Failed to get background image from pool: {e}")
         return None
 
-    def mark_generating(self, era: str, location: str, style: ImageStyle) -> bool:
+    def mark_generating(self, era: str, location: str, style: ImageStyle, time_period: str = "day") -> bool:
         """생성 시작 시 in_progress 표시 (중복 생성 방지).
 
         반환: 성공 여부
         """
         try:
-            key = self._pool_key(era, location, style)
+            key = self._pool_key(era, location, style, time_period)
             doc = self.db.collection("background_image_pool").document(key).get()
 
             if doc.exists:
@@ -90,6 +91,7 @@ class BackgroundImagePoolService:
                 "era": era,
                 "location": location,
                 "style": style.value,
+                "time_period": time_period,
                 "in_progress": True,
                 "in_progress_at": _now(),
             }, merge=True)
@@ -104,17 +106,19 @@ class BackgroundImagePoolService:
         location: str,
         style: ImageStyle,
         image_url: str,
+        time_period: str = "day",
     ) -> bool:
         """풀에 배경 이미지 저장 (in_progress 플래그 제거).
 
         반환: 성공 여부
         """
         try:
-            key = self._pool_key(era, location, style)
+            key = self._pool_key(era, location, style, time_period)
             self.db.collection("background_image_pool").document(key).set({
                 "era": era,
                 "location": location,
                 "style": style.value,
+                "time_period": time_period,
                 "image_url": image_url,
                 "in_progress": False,
                 "created_at": _now(),
@@ -126,13 +130,13 @@ class BackgroundImagePoolService:
             logger.warning(f"Failed to add background image to pool: {e}")
             return False
 
-    def clear_generating(self, era: str, location: str, style: ImageStyle) -> bool:
+    def clear_generating(self, era: str, location: str, style: ImageStyle, time_period: str = "day") -> bool:
         """생성 실패 시 in_progress 스텁 제거 (완성된 이미지는 보존).
 
         반환: 성공 여부
         """
         try:
-            key = self._pool_key(era, location, style)
+            key = self._pool_key(era, location, style, time_period)
             doc_ref = self.db.collection("background_image_pool").document(key)
             doc = doc_ref.get()
             # 이미지가 없는(생성 중이던) 문서만 삭제 — 캐시된 이미지는 건드리지 않음

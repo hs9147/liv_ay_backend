@@ -1544,15 +1544,17 @@ class PartyService:
         except ValueError:
             return ImageStyle.GAME_SCENE
 
+    _NIGHT_PERIODS = frozenset({"밤", "night", "저녁", "새벽", "dawn", "evening"})
+
     def _apply_pool_background(
         self, scene_data: dict, content_id: str, priv_data: dict,
         layer2_state: dict, party: "Party | None", style: "ImageStyle",
         pub_data: dict | None = None,
     ) -> None:
-        """글로벌 배경 풀에서 (시대·장소·스타일) 배경을 조회해 scene_data에 부착한다.
+        """글로벌 배경 풀에서 (시대·장소·스타일·시간대) 배경을 조회해 scene_data에 부착한다.
 
         - 장소 없음 → 커버 이미지(thumbnail_url) 폴백
-        - 시간대 없음 → 낮(day) 기본값
+        - 시간대 → day/night 두 값으로 정규화 (미설정 시 day)
         - 캐시 히트: 풀 URL을 즉시 사용
         - 캐시 미스: 이전 씬 배경 → 커버 이미지 순으로 폴백, 백그라운드 생성
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
@@ -1572,14 +1574,17 @@ class PartyService:
                 scene_data["background_image_url"] = cover_url
             return
 
-        # 시간대가 없으면 '낮' 기본값을 world_state 사본에 주입
-        current_time = ws.get("current_time") or {}
-        if not current_time.get("time_period"):
-            ws = dict(ws)
-            ws["current_time"] = {**current_time, "time_period": "day"}
+        # 시간대: day/night 정규화
+        raw_tp = ((ws.get("current_time") or {}).get("time_period") or "").strip().lower()
+        time_period = "night" if raw_tp in self._NIGHT_PERIODS else "day"
+
+        # world_state 사본에 정규화된 time_period 주입 (프롬프트 생성용)
+        ws = dict(ws)
+        ct = ws.get("current_time") or {}
+        ws["current_time"] = {**ct, "time_period": time_period}
 
         image_svc = ImageGenService(self.db)
-        pooled_url = image_svc.bg_pool.get_image_url(era, location, style)
+        pooled_url = image_svc.bg_pool.get_image_url(era, location, style, time_period)
         if pooled_url:
             scene_data["background_image_url"] = pooled_url
             return
@@ -1599,6 +1604,7 @@ class PartyService:
             world_state=ws,
             style=style,
             scene_data=scene_data,
+            time_period=time_period,
         ))
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
