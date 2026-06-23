@@ -447,19 +447,6 @@ class ContentService:
             _to_event_dict(e.model_dump() if hasattr(e, "model_dump") else e)
             for e in raw_events
         ]
-        # 도입부 사건(첫 번째)은 게임 시작과 함께 자동 활성화되므로 트리거 불필요
-        if events:
-            events[0]["triggers"] = {
-                "current_time": None,
-                "event_stages": [],
-                "event_results": [],
-                "required_characters": [],
-                "forbidden_characters": [],
-                "character_locations": [],
-                "character_states": [],
-                "character_relations": [],
-            }
-
         raw_chars = extraction_result.get("characters", [])
         extracted_characters = [
             c.model_dump() if hasattr(c, "model_dump") else c
