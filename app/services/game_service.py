@@ -69,6 +69,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _rating_eligible(db, content_id: str, uid: str, pub_data: dict) -> bool:
+    """별점 요청 공통 게이트: 평가 활성 + 아직 미평가일 때만 True.
+    싱글(진행 중·종료)과 멀티(종료/퇴장)에서 동일하게 사용한다."""
+    if not pub_data.get("ratings_enabled", False):
+        return False
+    review_ref = (
+        db.collection("ratings").document(content_id).collection("reviews").document(uid)
+    )
+    return not review_ref.get().exists
+
+
 _JOSA_PAIRS: dict[str, tuple[str, str]] = {}
 for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("아", "야"), ("으로", "로")):
     _JOSA_PAIRS[_batchim] = (_batchim, _no_batchim)
@@ -1097,7 +1108,7 @@ class GameService:
             raise PermissionError("Not your session")
         content_id = session_data["content_id"]
 
-        _, priv_data = self._load_content(content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -1107,14 +1118,7 @@ class GameService:
         should_rate = False
         if turn_count >= 10:
             try:
-                review_ref = (
-                    self.db.collection("ratings")
-                    .document(content_id)
-                    .collection("reviews")
-                    .document(uid)
-                )
-                if not review_ref.get().exists:
-                    should_rate = True
+                should_rate = _rating_eligible(self.db, content_id, uid, pub_data)
             except Exception:
                 pass
         result["should_show_rating"] = should_rate
@@ -1891,15 +1895,7 @@ class GameService:
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
-            if not pub_data.get("ratings_enabled", False):
-                return False
-            review_ref = (
-                self.db.collection("ratings")
-                .document(content_id)
-                .collection("reviews")
-                .document(uid)
-            )
-            if review_ref.get().exists:
+            if not _rating_eligible(self.db, content_id, uid, pub_data):
                 return False
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:

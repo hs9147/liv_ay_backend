@@ -30,8 +30,10 @@ from app.services.report_service import assert_not_banned
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
-    TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
 )
+
+_RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
 
 logger = logging.getLogger(__name__)
 
@@ -959,6 +961,7 @@ class PartyService:
             raise ValueError("Not in this party")
 
         is_host = uid == room.host_uid
+        should_rate = self._multi_should_rate(room, uid)
         self._execute_leave_party(uid, instance_id, party_id)
 
         remaining = [u for u in room.player_uids if u != uid]
@@ -973,15 +976,30 @@ class PartyService:
             import time
             time.sleep(0.5)
             self._delete_room(instance_id)
-        return {"status": "left"}
+        return {"status": "left", "should_show_rating": should_rate}
+
+    def _multi_should_rate(self, room: "MultiInstance", uid: str) -> bool:
+        """멀티 종료/퇴장 시 별점 요청 여부 — 싱글과 동일 게이트(평가 활성+미평가) + 최소 진행 턴."""
+        try:
+            if uid not in room.room_players:
+                return False
+            party_id = room.room_players[uid].party_id
+            turn = room.parties[party_id].turn_count if party_id and party_id in room.parties else 0
+            if turn < _RATING_MIN_TURNS:
+                return False
+            pub_data, _ = self._load_content(room.content_id)
+            return _rating_eligible(self.db, room.content_id, uid, pub_data)
+        except Exception:
+            return False
 
     def leave_room(self, uid: str, instance_id: str) -> dict:
         """방에서 완전히 나간다. 남은 참가자가 없으면 방을 삭제한다."""
         from google.cloud.firestore import ArrayRemove, DELETE_FIELD
         room = self._get_room(instance_id)
         if uid not in room.room_players:
-            return {"status": "left"}
+            return {"status": "left", "should_show_rating": False}
 
+        should_rate = self._multi_should_rate(room, uid)
         is_host = uid == room.host_uid
         party_id = room.room_players[uid].party_id
         update = {
@@ -1005,14 +1023,15 @@ class PartyService:
             import time
             time.sleep(0.5)
             self._delete_room(instance_id)
-        return {"status": "left"}
+        return {"status": "left", "should_show_rating": should_rate}
 
     def end_game(self, uid: str, instance_id: str) -> dict:
         room = self._get_room(instance_id)
         if uid != room.host_uid:
             raise PermissionError("Only the host can end the game")
+        should_rate = self._multi_should_rate(room, uid)
         self._delete_room(instance_id)
-        return {"status": "deleted"}
+        return {"status": "deleted", "should_show_rating": should_rate}
 
     def _delete_room(self, instance_id: str) -> None:
         ref = self._room_ref(instance_id)
