@@ -102,6 +102,29 @@ async def apply_media(
         raise HTTPException(status_code=status, detail=str(e))
 
 
+# ── 커버/캐릭터 이미지 없음 처리 ─────────────────────────────────
+@router.post("/clear")
+async def clear_content_image(
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """커버/캐릭터 이미지를 '없음'으로 초기화.
+    body: {content_id, target: 'cover'|'character', character_id?}
+    """
+    content_id = (body.get("content_id") or "").strip()
+    target = body.get("target", "cover")
+    character_id = body.get("character_id", "")
+    if not content_id:
+        raise HTTPException(status_code=400, detail="content_id is required")
+    from app.services.image_gen_service import ImageGenService
+    svc = ImageGenService(get_db())
+    try:
+        return svc.clear_content_image(current_user.uid, content_id, target, character_id)
+    except ValueError as e:
+        status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
+
+
 # ── 미디어 삭제 ──────────────────────────────────────────────────
 @router.delete("/{media_id}")
 async def delete_media(

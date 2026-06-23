@@ -15,7 +15,7 @@ from app.models.party import (
 )
 from app.services.party_service import PartyService
 from app.services.chat_service import ChatService
-
+from app.services.report_service import ReportService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/multi", tags=["multi"])
@@ -27,6 +27,10 @@ def get_party_service() -> PartyService:
 
 def get_chat_service() -> ChatService:
     return ChatService(get_db())
+
+
+def get_report_service() -> ReportService:
+    return ReportService(get_db())
 
 
 def _handle(fn):
@@ -490,3 +494,28 @@ async def get_party_media(
             current_user.uid, instance_id, party_id, limit=limit
         )
     })
+
+
+# ── 사용자 신고 ─────────────────────────────────────────────
+
+@router.post("/{instance_id}/report")
+async def report_user(
+    instance_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: ReportService = Depends(get_report_service),
+):
+    reported_uid = (body.get("reported_uid") or "").strip()
+    if not reported_uid:
+        raise HTTPException(status_code=400, detail="reported_uid is required")
+    message_type = body.get("message_type", "party")
+    conversation = body.get("conversation") or []
+    reason = body.get("reason", "")
+    return _handle(lambda: svc.report_user(
+        reporter_uid=current_user.uid,
+        instance_id=instance_id,
+        reported_uid=reported_uid,
+        message_type=message_type,
+        conversation=conversation,
+        reason=reason,
+    ))

@@ -58,7 +58,11 @@ async def get_current_user(
         db = get_db()
         user_doc = db.collection("users").document(uid).get()
         if user_doc.exists:
-            is_admin = user_doc.to_dict().get("is_admin", False)
+            data = user_doc.to_dict()
+            # 신고 누적 영구정지 계정은 로그인/모든 API 차단
+            if (data.get("report_ban") or {}).get("permanent"):
+                raise HTTPException(status_code=403, detail="계정이 영구 정지되었습니다.")
+            is_admin = data.get("is_admin", False)
 
     return AuthenticatedUser(
         uid=uid,

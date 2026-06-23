@@ -438,6 +438,45 @@ class ImageGenService:
         doc_ref.update({"expires_at": None})
         return {"media_id": media_id, "type": media_type, "url": url}
 
+    def clear_content_image(
+        self, uid: str, content_id: str, target: str, character_id: str = "",
+    ) -> dict:
+        """커버/캐릭터 이미지를 '없음'으로 설정(필드를 빈 값으로 초기화).
+        사용 중이던 이미지는 24시간 만료로 전환한다.
+        """
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        if not pub_doc.exists:
+            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+        if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+            raise ValueError("접근 권한이 없습니다.")
+
+        if target == "cover":
+            self._expire_previous_in_use(uid, "cover", content_id)
+            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": ""})
+
+        elif target == "character":
+            if not character_id:
+                raise ValueError("character_id가 필요합니다.")
+            self._expire_previous_in_use(uid, "character", content_id, character_id)
+            priv_doc = self.db.collection("contents_private").document(content_id).get()
+            if not priv_doc.exists:
+                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            characters = (priv_doc.to_dict() or {}).get("characters", [])
+            updated = False
+            for char in characters:
+                if char.get("character_id") == character_id:
+                    char.setdefault("static", {})["base_image_url"] = ""
+                    updated = True
+                    break
+            if not updated:
+                raise ValueError("캐릭터를 찾을 수 없습니다.")
+            self.db.collection("contents_private").document(content_id).update({"characters": characters})
+
+        else:
+            raise ValueError(f"알 수 없는 target입니다: {target}")
+
+        return {"content_id": content_id, "target": target, "url": ""}
+
     # ── 프롬프트 빌드 (캐릭터/배경) ───────────────────────────
     async def _build_prompt(
         self,
