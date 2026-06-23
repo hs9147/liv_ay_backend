@@ -69,6 +69,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _rating_eligible(db, content_id: str, uid: str, pub_data: dict) -> bool:
+    """별점 요청 공통 게이트: 평가 활성 + 아직 미평가일 때만 True.
+    싱글(진행 중·종료)과 멀티(종료/퇴장)에서 동일하게 사용한다."""
+    if not pub_data.get("ratings_enabled", False):
+        return False
+    review_ref = (
+        db.collection("ratings").document(content_id).collection("reviews").document(uid)
+    )
+    return not review_ref.get().exists
+
+
 _JOSA_PAIRS: dict[str, tuple[str, str]] = {}
 for _batchim, _no_batchim in (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("아", "야"), ("으로", "로")):
     _JOSA_PAIRS[_batchim] = (_batchim, _no_batchim)
@@ -119,6 +130,28 @@ def _select_josa(label: str, particle: str) -> str:
     if batchim_form == "으로":
         return "로" if jong in (0, 8) else "으로"
     return batchim_form if jong != 0 else no_batchim_form
+
+
+_JOSA_PAREN_RE = re.compile(
+    r"([가-힣])(으로|로|은|는|이|가|을|를|과|와)\s*[(（]\s*(으로|로|은|는|이|가|을|를|과|와)\s*[)）]"
+)
+
+
+def _normalize_josa(text: str) -> str:
+    """AI가 출력한 이중 조사 병기(예: 철수을(를))를 앞 글자 받침에 맞춰 하나로 정규화.
+    괄호 안팎이 같은 조사쌍일 때만 보정하고, 그 외 일반 괄호는 건드리지 않는다.
+    이름 치환 이후에 호출해야 한다 (괄호 앞 글자가 표시 이름의 마지막 글자가 되도록)."""
+    if not text:
+        return text
+
+    def _sub(m: re.Match) -> str:
+        word_end, p1, p2 = m.group(1), m.group(2), m.group(3)
+        pair = _JOSA_PAIRS.get(p1)
+        if not pair or p2 not in pair:
+            return m.group(0)
+        return word_end + _select_josa(word_end, p1)
+
+    return _JOSA_PAREN_RE.sub(_sub, text)
 
 
 def _dlg_to_str(dialogue: list) -> str:
@@ -1075,7 +1108,7 @@ class GameService:
             raise PermissionError("Not your session")
         content_id = session_data["content_id"]
 
-        _, priv_data = self._load_content(content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -1085,14 +1118,7 @@ class GameService:
         should_rate = False
         if turn_count >= 10:
             try:
-                review_ref = (
-                    self.db.collection("ratings")
-                    .document(content_id)
-                    .collection("reviews")
-                    .document(uid)
-                )
-                if not review_ref.get().exists:
-                    should_rate = True
+                should_rate = _rating_eligible(self.db, content_id, uid, pub_data)
             except Exception:
                 pass
         result["should_show_rating"] = should_rate
@@ -1444,7 +1470,7 @@ class GameService:
         return [entry]
 
     _CHAR_ID_RE = re.compile(
-        r"(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?"
+        r"\{?(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?\}?"
     )
 
     def _npc_display_label(self, char: dict, char_states: dict, protagonist_id: Optional[str], game_language: str = "ko") -> str:
@@ -1529,7 +1555,7 @@ class GameService:
             label = label or default_terms["male"]
             return label + _select_josa(label, particle)
 
-        return self._CHAR_ID_RE.sub(_replace, text)
+        return _normalize_josa(self._CHAR_ID_RE.sub(_replace, text))
 
     _PAREN_RE = re.compile(r"[(（][^)）]*[)）]")
 
@@ -1869,15 +1895,7 @@ class GameService:
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
-            if not pub_data.get("ratings_enabled", False):
-                return False
-            review_ref = (
-                self.db.collection("ratings")
-                .document(content_id)
-                .collection("reviews")
-                .document(uid)
-            )
-            if review_ref.get().exists:
+            if not _rating_eligible(self.db, content_id, uid, pub_data):
                 return False
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:

@@ -265,6 +265,7 @@ class ContentStructureExtractService:
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
                     "gender": self._gender(static.get("gender")),
+                    "race": self._race(static.get("race")),
                     "age_group": str(static.get("age_group", "불명"))[:20],
                     "voice_tone": str(static.get("voice_tone") or "") if str(static.get("voice_tone") or "") in _VALID_VOICE_TONES else None,
                     "personality": str(static.get("personality") or "")[:500],
@@ -439,6 +440,13 @@ class ContentStructureExtractService:
     def _gender(self, value: Any) -> str:
         gender = str(value or "unknown").lower()
         return gender if gender in {"male", "female", "unknown"} else "unknown"
+
+    def _race(self, value: Any) -> str:
+        """인간(기본값)은 비워 두고, 인간이 아닌 종족만 반영."""
+        race = str(value or "").strip()
+        if race.lower() in {"인간", "human", ""}:
+            return ""
+        return race[:60]
 
     def _optional_int(self, value: Any) -> int | None:
         try:
