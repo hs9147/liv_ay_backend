@@ -534,7 +534,7 @@ class StoryManager:
                             current[key] = max(0, min(100, current.get(key, 0) + round(delta[key] * multiplier)))
                     # 플레이어→누구(부르는 호칭) 또는 누구→플레이어(불리는 호칭) 모두 허용
                     # NPC-NPC 쌍만 차단
-                    if delta.get("호칭") and delta["호칭"].strip().lower() not in _PRONOUNS and (
+                    if delta.get("호칭") and delta["호칭"].strip() != "미설정" and delta["호칭"].strip().lower() not in _PRONOUNS and (
                         not player_char_ids
                         or cid in player_char_ids
                         or other_id in player_char_ids
