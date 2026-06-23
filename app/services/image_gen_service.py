@@ -33,6 +33,7 @@ from app.models.transaction import TransactionType
 from app.services.prompt_gen_service import PromptGenService
 from app.services.credit_engine import CreditEngine
 from app.services.monitor_service import MonitorService
+from app.services.background_image_pool_service import BackgroundImagePoolService
 from app.models.monitor import RequestType
 
 from google.genai import types
@@ -71,6 +72,7 @@ class ImageGenService:
         self.credit = CreditEngine(db)
         self.prompt_gen = PromptGenService()
         self.monitor = MonitorService(db)
+        self.bg_pool = BackgroundImagePoolService(db)
 
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
     async def generate_character(
@@ -269,14 +271,38 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
+            # 배경 이미지 풀에서 조회
+            world_state = layer2_state.get("world_state", {})
+            era = self._get_era(content_id)
+            location = world_state.get("place", "")
+            pooled_url = self.bg_pool.get_image_url(era, location, style)
+
+            if pooled_url:
+                logger.info(f"Using pooled background image: {pooled_url}")
+                try:
+                    self.db.collection("gameSessions").document(session_id).update({
+                        "current_scene.background_image_url": pooled_url,
+                    })
+                except Exception as _se:
+                    logger.warning(f"Failed to update session background_image_url: {_se}")
+
+                return {
+                    "image_url": pooled_url,
+                    "gem_spent": SCENE_IMAGE_GEM_COST,
+                    "gem_balance": gem_balance,
+                    "style": style,
+                    "media_id": "",
+                    "from_pool": True,
+                }
+
             char_states = layer2_state.get("char_states", {})
             chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
             positive, negative = await self.prompt_gen.scene_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
-                era=self._get_era(content_id),
-                world_state=layer2_state.get("world_state", {}),
+                era=era,
+                world_state=world_state,
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
@@ -290,6 +316,9 @@ class ImageGenService:
                 scene_id=scene_id,
                 content_id=content_id,
             )
+
+            # 생성된 이미지를 풀에 저장
+            self.bg_pool.add_image_to_pool(era, location, style, gs_url)
 
             try:
                 self.db.collection("gameSessions").document(session_id).update({
