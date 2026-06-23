@@ -426,7 +426,7 @@ class GameService:
         }
         self._session_ref(session_id).set(session_doc)
 
-        first_scene, _, raw_dialogue, _, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _, _, state_changes = await self._generate_scene(
             session_id=session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -449,7 +449,6 @@ class GameService:
             )
 
         # 첫 씬 state_changes 적용
-        state_changes = first_scene.pop("state_changes", {})
         self.story_manager.apply_state_changes(
             layer2_init, state_changes,
             events=priv_data.get("events", []),
@@ -564,7 +563,7 @@ class GameService:
         })
 
         layer2_state = session_data.get("layer2_state", {})
-        first_scene, _, raw_dialogue, _, _, _ = await self._generate_scene(
+        first_scene, _, raw_dialogue, _, _, _, state_changes = await self._generate_scene(
             session_id=req.session_id,
             content_id=content_id,
             pub_data=pub_data,
@@ -585,7 +584,6 @@ class GameService:
             )
 
         # 첫 씬 state_changes 적용
-        state_changes = first_scene.pop("state_changes", {})
         self.story_manager.apply_state_changes(
             layer2_state, state_changes,
             events=priv_data.get("events", []),
@@ -773,7 +771,7 @@ class GameService:
             raise ValueError(str(e))
 
         try:
-            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw = await self._generate_scene(
+            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(
                 session_id=req.session_id,
                 content_id=content_id,
                 pub_data=pub_data,
@@ -792,7 +790,6 @@ class GameService:
                 self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
                 coin_spent = 0
 
-            state_changes = scene.pop("state_changes", {})
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
                 events=priv_data.get("events", []),
@@ -1652,7 +1649,8 @@ class GameService:
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
-        """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw)."""
+        """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
+        state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
         turn_count = layer2_state.get("turn_count", 0)
 
         stage_summary: Optional[str] = None
@@ -1886,12 +1884,11 @@ class GameService:
             scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname, game_language,
         ) or None
 
-        scene_data["state_changes"] = state_changes
         scene_data["_debug_canonical_characters"] = sorted(set(_canonical_names))
         scene_data["_debug_chars_to_show"] = [
             c.get("character_id", "") for c in _chars_to_show
         ]
-        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw
+        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
