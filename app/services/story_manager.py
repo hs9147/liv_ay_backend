@@ -320,12 +320,13 @@ class StoryManager:
                     return ev
         return events[0]
 
-    def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
-        """사건 목록을 기반으로 월드 상태 초기화. 도입부(첫 번째 사건)는 stage 1로 즉시 활성화.
+    def init_world_state(self, events: list[dict], initial_world: dict | None = None, intro_event_id: str | None = None) -> dict:
+        """사건 목록을 기반으로 월드 상태 초기화. intro_event_id 사건을 stage 1로 즉시 활성화.
 
-        initial_world: evt_001의 world_state (era/period/date/time_of_day/region/place)를 초기값으로 사용.
+        intro_event_id: 활성화할 도입 사건 ID. 미지정 시 events[0] 사용.
+        initial_world: 도입 사건의 world_state (era/period/date/time_of_day/region/place)를 초기값으로 사용.
         """
-        intro_id = events[0]["event_id"] if events else None
+        intro_id = intro_event_id or (events[0]["event_id"] if events else None)
         events_state = {
             e["event_id"]: {
                 "stage": 1.0 if e["event_id"] == intro_id else 0.0,

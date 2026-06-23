@@ -386,7 +386,8 @@ class GameService:
         protagonist_name = (protagonist.get("static") or {}).get("name", "") if protagonist else ""
         intro_event = self.story_manager.find_intro_event(events, [protagonist_name])
         intro_world = intro_event.get("world_state") if intro_event else None
-        world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
+        intro_event_id = intro_event.get("event_id") if intro_event else None
+        world_state = self.story_manager.init_world_state(events, initial_world=intro_world, intro_event_id=intro_event_id)
 
         player_nickname = user_data.get("nickname", "")
         selected_character = protagonist_name if player_nickname and protagonist_name else None
@@ -438,12 +439,11 @@ class GameService:
 
         # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
         layer2_init = session_doc["layer2_state"]
-        intro_events = priv_data.get("events", [])
-        if intro_events:
+        if intro_event:
             await self._update_char_goals(
                 char_states=layer2_init.get("char_states", {}),
                 characters=priv_data.get("characters", []),
-                event_name=intro_events[0].get("name", ""),
+                event_name=intro_event.get("name", ""),
                 curr_stage=1,
             )
 
@@ -573,12 +573,14 @@ class GameService:
         )
 
         # 도입 사건 기준 전체 캐릭터 목표 초기 생성
-        intro_events = priv_data.get("events", [])
-        if intro_events:
+        active_ids = (layer2_state.get("world_state") or {}).get("active_event_ids", [])
+        all_events = priv_data.get("events", [])
+        intro_ev = next((e for e in all_events if e.get("event_id") in active_ids), all_events[0] if all_events else None)
+        if intro_ev:
             await self._update_char_goals(
                 char_states=layer2_state.get("char_states", {}),
                 characters=priv_data.get("characters", []),
-                event_name=intro_events[0].get("name", ""),
+                event_name=intro_ev.get("name", ""),
                 curr_stage=1,
             )
 
