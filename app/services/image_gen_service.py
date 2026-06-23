@@ -314,17 +314,17 @@ class ImageGenService:
                 }
 
             try:
-                char_states = layer2_state.get("char_states", {})
-                chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-                ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+                # 배경 이미지 풀용: 캐릭터 참조 없이 순수 배경 생성
+                # (풀에 캐시되는 이미지이므로 특정 장면의 캐릭터를 포함하지 않음)
                 positive, negative = await self.prompt_gen.scene_prompt(
-                    scene_data, chars_info, style,
+                    scene_data, [], style,
                     is_adult=self._get_is_adult(content_id),
                     era=era,
                     world_state=world_state,
                 )
 
-                raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
+                # 캐릭터 참조 이미지 없이 생성
+                raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[])
                 webp_bytes = await self._load_from_url(raw_url)
                 gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
 
@@ -336,7 +336,7 @@ class ImageGenService:
                     content_id=content_id,
                 )
 
-                # 생성된 이미지를 풀에 저장
+                # 생성된 이미지를 풀에 저장 (캐릭터 없는 순수 배경)
                 self.bg_pool.add_image_to_pool(era, location, style, gs_url)
 
                 try:
