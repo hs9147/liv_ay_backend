@@ -197,9 +197,9 @@ def _check_trigger_conditions(
             if not any(_rel_ok(na, nb) for na in names_a for nb in names_b if na != nb):
                 return False
 
-    for char_name in triggers.get("required_characters", []):
-        if char_name not in active_chars:
-            return False
+    req_chars = triggers.get("required_characters", [])
+    if req_chars and not any(c in active_chars for c in req_chars):
+        return False
 
     for char_name in triggers.get("forbidden_characters", []):
         if char_name in active_chars:
@@ -359,9 +359,16 @@ class StoryManager:
         """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
 
         intro_event_id: 활성화할 도입 사건 ID (find_intro_event 결과). 미지정 시 events[0] 사용.
+        도입 사건의 트리거는 게임 시작 시 클리어 (자동 활성화이므로 트리거 불필요).
         반환: 활성화된 event_id (없으면 None).
         """
         intro_id = intro_event_id or (events[0]["event_id"] if events else None)
+        # 도입 사건의 트리거 클리어 — 게임 시작과 함께 무조건 활성화되므로
+        if intro_id:
+            for ev in events:
+                if ev.get("event_id") == intro_id:
+                    ev["triggers"] = {}
+                    break
         events_state = world_state.get("events", {})
         if intro_id and intro_id in events_state:
             events_state[intro_id]["stage"] = 1.0
