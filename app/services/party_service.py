@@ -281,9 +281,12 @@ def _build_display_scene(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict:
     """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장).
-    situation/outcome: 닉네임+실명, dialogue/choice: 닉네임+호칭."""
+    - situation/outcome: 플레이어=닉네임, NPC=실명
+    - dialogue 발화 내용 / 플레이어 선택지: 플레이어=닉네임, NPC=주체(화자/선택자) 시점 호칭
+    - dialogue 화자 이름 / NPC 행동 선택지 주체: 플레이어=닉네임, NPC=실명
+    시점 호칭이 없을 때 폴백: 주체 관계 호칭 없음 → NPC 실명 → 그/그녀(대명사),
+    temp 캐릭터는 role_hint → canonical_id hint → 대명사."""
     labels_static = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
-    labels_honorific = _build_honorific_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
@@ -305,7 +308,8 @@ def _build_display_scene(
                 "speech": _apply_display_labels(e.get("speech", ""), spk_labels, char_map, char_states, speaker_id, game_language),
                 "action": _apply_display_labels(e.get("action", ""), spk_labels, char_map, char_states, speaker_id, game_language),
             })
-        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
+        # 화자 이름 라벨은 실명(플레이어 닉네임/NPC 실명) 사용 — 시점 호칭 아님
+        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_static)
     player_char_ids = set(id_to_nickname.keys())
     # 코인 비용은 프론트가 자체 상수로 표시한다. 어뷰징 방지를 위해 백엔드 응답에 비용을 싣지 않는다.
     if display.get("choices"):
@@ -329,7 +333,8 @@ def _build_display_scene(
                 c.get("text", ""), _labels_for(choice_viewer), char_map, char_states, choice_viewer, game_language,
             )
             if is_npc_choice:
-                applied = f"{labels_honorific.get(cid, cid)}: {applied}"
+                # NPC 행동 선택지 주체(앞 접두 이름)는 실명 표기
+                applied = f"{labels_static.get(cid, cid)}: {applied}"
             new_choices.append({**c, "text": applied})
         display["choices"] = new_choices
     return display
