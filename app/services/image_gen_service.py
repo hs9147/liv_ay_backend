@@ -309,7 +309,10 @@ class ImageGenService:
         session_id: str,
         scene_id: str,
     ) -> dict:
-        """배경 이미지 생성 (풀 캐시 활용, 중복 생성 방지).
+        """배경 이미지 생성 (글로벌 풀 캐시, 콘텐츠 무관).
+
+        풀 키: (era, location, style) - content_id 미포함
+        → 모든 콘텐츠가 같은 조합의 배경 이미지 공유
 
         반환: {image_url, style, media_id, from_pool, generation_in_progress}
         """
