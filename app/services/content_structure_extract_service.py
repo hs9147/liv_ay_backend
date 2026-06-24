@@ -46,12 +46,6 @@ def _find_anchor(text: str, anchor: str, start: int) -> int:
     return -1
 
 
-def _name_parts(name: str) -> list[str]:
-    """실명에서 성씨·이름 부분을 반환 (띄어쓰기가 있는 경우만)."""
-    if not name or ' ' not in name:
-        return []
-    return [p for p in name.split(None, 1) if p and p != name]
-
 
 class ContentStructureExtractionError(RuntimeError):
     """Raised when Vertex AI returns no usable structure."""
@@ -262,7 +256,7 @@ class ContentStructureExtractService:
 
             characters.append(SceneExtractedCharacter(
                 name=name,
-                titles=_name_parts(name),
+                titles=[],
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
                     "gender": self._gender(static.get("gender")),
