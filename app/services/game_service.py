@@ -1074,6 +1074,24 @@ class GameService:
         char_states[char_b_id] = state_b
         char_states.pop(char_a_id, None)
 
+        # ── temp 호칭 → NPC 관계 호칭 이전 ──
+        temp_title = ""
+        for ch in (scene_data.get("characters_on_scene") or []):
+            if ch.get("character_id") == char_a_id:
+                temp_title = ((ch.get("temp_role") or {}).get("title") or "").strip()
+                break
+        if temp_title:
+            for cid, state in char_states.items():
+                if not state.get("is_protagonist"):
+                    continue
+                rels = state.setdefault("relationships", {})
+                b_rel = rels.get(char_b_id)
+                if b_rel is None:
+                    rels[char_b_id] = {"호칭": temp_title}
+                elif not (b_rel.get("호칭") or "").strip() or b_rel.get("호칭") == "미설정":
+                    b_rel["호칭"] = temp_title
+                break
+
         # ── scene_data.characters_on_scene: A → B 교체 ──
         chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
         new_on_scene: list = []
