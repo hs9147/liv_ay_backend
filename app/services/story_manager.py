@@ -585,6 +585,8 @@ class StoryManager:
                     "is_protagonist": False,
                     "values": "",
                     "emotion": {k: 50 for k in EMOTION_KEYS},
+                    "energy": {"체력": 100, "이성": 100, "의지": 100},
+                    "impairment": {"부상": 0, "스트레스": 0, "피로": 0},
                     "relationships": {},
                     "revealed_secrets": [],
                 }
