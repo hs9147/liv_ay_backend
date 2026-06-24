@@ -95,26 +95,21 @@ def _apply_stat_delta(changes: dict, state: dict, delta_key: str, stat_group: st
             current[key] = max(0, min(100, current.get(key, defaults.get(key, 50)) + round(delta[key] * multiplier)))
     state[stat_group] = current
 
-# 감정 stat 영문 별칭 → char_states emotion dict 키
-_EMOTION_STAT_MAP = {
+# 조건 stat 영문 별칭 → char_states 한글 키 (emotion/energy/impairment 전체)
+_STAT_EN_KO = {
     "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
+    "stamina": "체력", "reason": "이성", "will": "의지",
+    "injury": "부상", "stress": "스트레스", "fatigue": "피로",
 }
 
 
 def _get_stat_value(char_state: dict, stat: str) -> int | None:
     """char_state에서 stat 값을 조회. 추적되지 않는 stat은 None 반환."""
-    emotion = char_state.get("emotion", {})
-    mapped = _EMOTION_STAT_MAP.get(stat)
-    if mapped is not None:
-        return emotion.get(mapped)
-    if stat in emotion:
-        return emotion.get(stat)
-    energy = char_state.get("energy", {})
-    if stat in energy:
-        return energy.get(stat)
-    impairment = char_state.get("impairment", {})
-    if stat in impairment:
-        return impairment.get(stat)
+    key = _STAT_EN_KO.get(stat, stat)
+    for group in ("emotion", "energy", "impairment"):
+        g = char_state.get(group, {})
+        if key in g:
+            return g.get(key)
     return None
 
 
@@ -355,7 +350,7 @@ class StoryManager:
     @staticmethod
     def _seed_initial_states(char_states: dict, triggers: dict, characters: list[dict]) -> None:
         """도입 사건의 상태/관계 조건을 char_states 초기값으로 시드한다.
-        조건의 min/max 평균을 사용. 기존 트리거 평가가 다루는 emotion stat과 관계만 매핑한다."""
+        조건의 min/max 평균을 사용. emotion/energy/impairment stat과 관계를 매핑한다."""
         if not triggers:
             return
         name_to_id = build_name_to_id(characters)
@@ -368,10 +363,14 @@ class StoryManager:
 
         for cond in triggers.get("character_states", []):
             cid = name_to_id.get(cond.get("character_name", ""), "")
-            key = _EMOTION_STAT_MAP.get(cond.get("stat", ""))
+            key = _STAT_EN_KO.get(cond.get("stat", ""), cond.get("stat", ""))
             val = _avg(cond)
-            if key and val is not None and cid in char_states:
-                char_states[cid].setdefault("emotion", {})[key] = val
+            if val is None or cid not in char_states:
+                continue
+            for group, keys in _STAT_KEYS.items():
+                if key in keys:
+                    char_states[cid].setdefault(group, {})[key] = val
+                    break
 
         rel_map = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
         for cond in triggers.get("character_relations", []):

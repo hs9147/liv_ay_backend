@@ -129,7 +129,8 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
 - forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
 - character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
 - character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
-  stat 값: joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
+  stat 값: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
+    (감정: joy/anger/sadness/pleasure, 에너지: stamina/reason/will[0:고갈~100:충만], 장애: injury/stress/fatigue[0:없음~100:심각])
   min_value/max_value: 0~100 사이의 정수
 - character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}] (없으면 [])
   relation 값: affection|hostility|trust|fear

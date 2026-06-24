@@ -70,9 +70,9 @@ class TriggerEventResult(BaseModel):
 
 
 class TriggerCharacterState(BaseModel):
-    """캐릭터 감정/정신/신체 상태 조건 (서버 사이드 판단)"""
+    """캐릭터 감정/에너지/장애 상태 조건 (서버 사이드 판단)"""
     character_name: str
-    stat: str  # joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
+    stat: str  # joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
     min_value: Optional[int] = None
     max_value: Optional[int] = None
 
