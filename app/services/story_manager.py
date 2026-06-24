@@ -352,6 +352,37 @@ class StoryManager:
             "possible_event_ids": [],
         }
 
+    @staticmethod
+    def _seed_initial_states(char_states: dict, triggers: dict, characters: list[dict]) -> None:
+        """도입 사건의 상태/관계 조건을 char_states 초기값으로 시드한다.
+        조건의 min/max 평균을 사용. 기존 트리거 평가가 다루는 emotion stat과 관계만 매핑한다."""
+        if not triggers:
+            return
+        name_to_id = build_name_to_id(characters)
+
+        def _avg(cond: dict) -> int | None:
+            vals = [v for v in (cond.get("min_value"), cond.get("max_value")) if isinstance(v, (int, float))]
+            if not vals:
+                return None
+            return int(round(max(0, min(100, sum(vals) / len(vals)))))
+
+        for cond in triggers.get("character_states", []):
+            cid = name_to_id.get(cond.get("character_name", ""), "")
+            key = _EMOTION_STAT_MAP.get(cond.get("stat", ""))
+            val = _avg(cond)
+            if key and val is not None and cid in char_states:
+                char_states[cid].setdefault("emotion", {})[key] = val
+
+        rel_map = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
+        for cond in triggers.get("character_relations", []):
+            id_a = name_to_id.get(cond.get("char_a", ""), "")
+            id_b = name_to_id.get(cond.get("char_b", ""), "")
+            key = rel_map.get(cond.get("relation", ""))
+            val = _avg(cond)
+            rels = char_states.get(id_a, {}).get("relationships", {})
+            if key and val is not None and id_b in rels:
+                rels[id_b][key] = val
+
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
         characters: list[dict], intro_event_id: str | None = None,
@@ -363,10 +394,11 @@ class StoryManager:
         반환: 활성화된 event_id (없으면 None).
         """
         intro_id = intro_event_id or (events[0]["event_id"] if events else None)
-        # 도입 사건의 트리거 클리어 — 게임 시작과 함께 무조건 활성화되므로
+        # 도입 사건의 상태/관계 조건을 초기값으로 시드한 뒤 트리거 클리어 (자동 활성화이므로 트리거 불필요)
         if intro_id:
             for ev in events:
                 if ev.get("event_id") == intro_id:
+                    self._seed_initial_states(char_states, ev.get("triggers") or {}, characters)
                     ev["triggers"] = {}
                     break
         events_state = world_state.get("events", {})
