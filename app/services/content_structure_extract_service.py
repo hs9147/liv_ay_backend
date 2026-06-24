@@ -99,7 +99,7 @@ USER_PROMPT_TEMPLATE = """
     {{
       "static": {{
         "name": "인물 이름",
-        "intro": "캐릭터를 소개하는 100자 이내 한 문장 요약",
+        "intro": "캐릭터를 소개하는 100자 이내 한 문장 요약 (능력·비밀은 직접 드러내지 말고 암시적으로만 표현, 줄거리·반전 스포일러 금지)",
         "gender": "male|female|unknown",
         "age": null,
         "age_groups": "아동|청소년|청년|성인|중년|고령"
