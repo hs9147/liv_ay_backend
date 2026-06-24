@@ -910,9 +910,7 @@ class SceneEventExtractService:
                     sn = char_obj.get("surname")
                     for alt in [gn, fn, sn]:
                         if alt and alt != canonical:
-                            char_titles.setdefault(canonical, set()).add(alt)
                             char_name_aliases.setdefault(canonical, set()).add(alt)
-                            scene_titles.add(alt)
                 logger.debug(
                     "[extract] scene=%s | chars=%s",
                     sid, [_get_char_ref(c) for c in char_objs],
