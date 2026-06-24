@@ -1165,11 +1165,6 @@ class SceneEventExtractService:
                 character_locations=e.get("character_locations") or [],
                 character_states=e.get("character_states") or [],
                 character_relations=e.get("character_relations") or [],
-                character_behavioral={
-                    name: {k: v for k, v in beh.items() if k in _BEHAVIORAL_KEYS}
-                    for name in _collect_characters_for_event(e, scenes)
-                    if (beh := char_behavioral_map.get(name))
-                },
                 world_state=e.get("world_state") or {},
             ))
 
@@ -1341,11 +1336,3 @@ class SceneEventExtractService:
         return result
 
 
-def _collect_characters_for_event(event: dict, scenes: list[dict]) -> list[str]:
-    """사건에 속한 씬에 등장하는 캐릭터 이름 수집."""
-    scene_ids = set(event.get("scene_ids") or [])
-    names: set[str] = set()
-    for s in scenes:
-        if s["scene_id"] in scene_ids:
-            names.update(s.get("characters") or [])
-    return list(names)
