@@ -1770,6 +1770,7 @@ class GameService:
         _chars_to_show = self.context_builder._resolve_active_characters(
             priv_data.get("characters", []), active_event_ids_set,
             _scenes_meta, prev_characters_on_scene,
+            events=priv_data.get("events", []),
         )
         _canonical_names: list[str] = []
         for s in _scenes_meta:

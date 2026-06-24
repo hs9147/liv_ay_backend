@@ -154,6 +154,7 @@ class ContextBuilder:
         chars_to_show = self._resolve_active_characters(
             characters, active_event_ids, scenes_meta,
             prev_characters_on_scene, player_character_ids,
+            events=events or [],
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -182,9 +183,25 @@ class ContextBuilder:
         scenes_meta: list[dict] | None,
         prev_characters_on_scene: list[dict] | None = None,
         player_character_ids: list[str] | None = None,
+        events: list[dict] | None = None,
     ) -> list[dict]:
+        # active 사건의 required_characters(발생 전제 = 무대에 있어야 하는 인물)는 항상 등장으로 취급
+        required_names: set[str] = {
+            name
+            for ev in (events or [])
+            if ev.get("event_id") in active_event_ids
+            for name in ((ev.get("triggers") or {}).get("required_characters") or [])
+        }
+
         if prev_characters_on_scene:
             onstage_ids = {c.get("character_id", "") for c in prev_characters_on_scene}
+
+            if required_names:
+                onstage_ids |= {
+                    c.get("character_id", "")
+                    for c in characters
+                    if c.get("static", {}).get("name", "") in required_names
+                }
 
             if player_character_ids:
                 onstage_ids |= set(player_character_ids)
@@ -206,6 +223,7 @@ class ContextBuilder:
             }
         else:
             canon_names = set()
+        canon_names |= required_names
 
         player_ids = set(player_character_ids or [])
         result = [
