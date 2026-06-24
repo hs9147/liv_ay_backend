@@ -47,14 +47,10 @@ def _find_anchor(text: str, anchor: str, start: int) -> int:
 
 
 def _name_parts(name: str) -> list[str]:
-    """실명에서 성씨·이름 부분을 반환."""
-    if not name:
+    """실명에서 성씨·이름 부분을 반환 (띄어쓰기가 있는 경우만)."""
+    if not name or ' ' not in name:
         return []
-    if ' ' in name:
-        return [p for p in name.split(None, 1) if p and p != name]
-    if len(name) >= 3:
-        return [name[0], name[1:]]
-    return []
+    return [p for p in name.split(None, 1) if p and p != name]
 
 
 class ContentStructureExtractionError(RuntimeError):
