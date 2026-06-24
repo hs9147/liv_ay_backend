@@ -99,6 +99,7 @@ USER_PROMPT_TEMPLATE = """
     {{
       "static": {{
         "name": "인물 이름",
+        "intro": "캐릭터를 소개하는 100자 이내 한 문장 요약",
         "gender": "male|female|unknown",
         "age": null,
         "age_groups": "아동|청소년|청년|성인|중년|고령"
@@ -259,6 +260,7 @@ class ContentStructureExtractService:
                 titles=[],
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
+                    "intro": str(static.get("intro") or ""),
                     "gender": self._gender(static.get("gender")),
                     "race": self._race(static.get("race")),
                     "age_group": str(static.get("age_group", "불명"))[:20],

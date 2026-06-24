@@ -471,6 +471,7 @@ class ContentService:
                 "character_id": char_id,
                 "static": {
                     "name": name,
+                    "intro": s.get("intro") or "",
                     "titles": c.get("titles", []),
                     "gender": s.get("gender") or "unknown",
                     "age": s.get("age"),
