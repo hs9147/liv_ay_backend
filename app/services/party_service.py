@@ -79,7 +79,7 @@ def _generate_room_code() -> str:
 
 
 _CHAR_ID_RE = re.compile(
-    r"\{?(char_[a-zA-Z0-9_]+|temp_[a-zA-Z0-9_]+)(은|는|이|가|을|를|과|와|의|아|야|으로|로)?\}?"
+    r"\{?(char_[a-zA-Z0-9_]+|temp_\w+_[A-Z])(은|는|이|가|을|를|과|와|의|아|야|으로|로)?\}?"
 )
 
 
@@ -172,7 +172,7 @@ def _build_display_labels_mp(
         if cid in id_to_nickname:
             return id_to_nickname[cid]
         if temp_role:
-            return temp_role.get("role_hint") or (
+            return temp_role.get("name") or temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
@@ -224,7 +224,7 @@ def _build_honorific_labels_mp(
             if honorific:
                 return honorific
         if temp_role:
-            return temp_role.get("role_hint") or (
+            return temp_role.get("title") or temp_role.get("name") or temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
@@ -281,9 +281,12 @@ def _build_display_scene(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict:
     """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장).
-    situation/outcome: 닉네임+실명, dialogue/choice: 닉네임+호칭."""
+    - situation/outcome: 플레이어=닉네임, NPC=실명
+    - dialogue 발화 내용 / 플레이어 선택지: 플레이어=닉네임, NPC=주체(화자/선택자) 시점 호칭
+    - dialogue 화자 이름 / NPC 행동 선택지 주체: 플레이어=닉네임, NPC=실명
+    시점 호칭이 없을 때 폴백: 주체 관계 호칭 없음 → NPC 실명 → 그/그녀(대명사),
+    temp 캐릭터는 role_hint → canonical_id hint → 대명사."""
     labels_static = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
-    labels_honorific = _build_honorific_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
@@ -305,7 +308,8 @@ def _build_display_scene(
                 "speech": _apply_display_labels(e.get("speech", ""), spk_labels, char_map, char_states, speaker_id, game_language),
                 "action": _apply_display_labels(e.get("action", ""), spk_labels, char_map, char_states, speaker_id, game_language),
             })
-        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_honorific)
+        # 화자 이름 라벨은 실명(플레이어 닉네임/NPC 실명) 사용 — 시점 호칭 아님
+        display["dialogue"] = _dlg_entries_to_str(_dlg_entries, labels_static)
     player_char_ids = set(id_to_nickname.keys())
     # 코인 비용은 프론트가 자체 상수로 표시한다. 어뷰징 방지를 위해 백엔드 응답에 비용을 싣지 않는다.
     if display.get("choices"):
@@ -329,7 +333,8 @@ def _build_display_scene(
                 c.get("text", ""), _labels_for(choice_viewer), char_map, char_states, choice_viewer, game_language,
             )
             if is_npc_choice:
-                applied = f"{labels_honorific.get(cid, cid)}: {applied}"
+                # NPC 행동 선택지 주체(앞 접두 이름)는 실명 표기
+                applied = f"{labels_static.get(cid, cid)}: {applied}"
             new_choices.append({**c, "text": applied})
         display["choices"] = new_choices
     return display
@@ -364,8 +369,10 @@ def _merge_known_characters(
     characters: list[dict], player_char_ids: set[str],
 ) -> list[dict]:
     """씬 등장 NPC/단역을 기존 known 목록에 누적(character_id 기준 중복 제거).
-    player 캐릭터는 제외. 콘텐츠 캐릭터는 실명, 단역(temp_*)은 role_hint를 name으로 쓴다.
-    temp의 정규화 role_hint+성별+연령대는 canonical_id에 인코딩돼 있어 id 동일성으로 재사용된다."""
+    player 캐릭터는 제외. 콘텐츠 캐릭터는 실명을 쓴다.
+    단역(temp_*)은 실명(temp_role.name)이 있는 '유효 단역'만 등록하고, 같은 실명은
+    한 번만 등록한다(canonical_id 드리프트로 한 인물이 여러 이름으로 보이는 현상 방지).
+    익명 군중(name 없음)은 본문에만 표시되고 연락처에는 누적하지 않는다."""
     name_by_id = {
         c.get("character_id", ""): (c.get("static") or {}).get("name", "")
         for c in characters
@@ -373,16 +380,20 @@ def _merge_known_characters(
     known: dict[str, dict] = {
         k["character_id"]: k for k in (existing or []) if k.get("character_id")
     }
+    seen_names = {k.get("name", "") for k in known.values() if k.get("name")}
     for ch in scene_data.get("characters_on_scene", []):
         cid = ch.get("character_id", "")
         if not cid or cid in player_char_ids or cid in known:
             continue
         if cid.startswith("temp_"):
-            name = (ch.get("temp_role") or {}).get("role_hint", "") or ""
+            name = ((ch.get("temp_role") or {}).get("name") or "").strip()
+            if not name or name in seen_names:
+                continue
         else:
             name = name_by_id.get(cid, "")
         if name:
             known[cid] = {"character_id": cid, "name": name}
+            seen_names.add(name)
     return list(known.values())
 
 
