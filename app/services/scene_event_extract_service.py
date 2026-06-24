@@ -1196,9 +1196,6 @@ class SceneEventExtractService:
                     continue
                 if k == "age_group" and v not in _VALID_AGE_GROUPS:
                     continue
-                if k == "intro":
-                    existing[k] = str(v)[:100]
-                    continue
                 if k in _FIXED_STATIC_FIELDS:
                     if not existing.get(k):
                         existing[k] = v

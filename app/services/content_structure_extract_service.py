@@ -260,7 +260,7 @@ class ContentStructureExtractService:
                 titles=[],
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
-                    "intro": str(static.get("intro") or "")[:100],
+                    "intro": str(static.get("intro") or ""),
                     "gender": self._gender(static.get("gender")),
                     "race": self._race(static.get("race")),
                     "age_group": str(static.get("age_group", "불명"))[:20],
