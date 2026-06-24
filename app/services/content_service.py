@@ -333,6 +333,7 @@ class ContentService:
         now = _now()
         limits = _get_tier_limits(user_data or {})
 
+        is_new = content_id is None
         if content_id:
             pub_doc = self._pub_ref(content_id).get()
             if not pub_doc.exists:
@@ -349,22 +350,27 @@ class ContentService:
         if not context_url:
             raise RuntimeError("컨텍스트 GCS 업로드에 실패했습니다.")
 
-        batch = self.db.batch()
-        batch.set(self._pub_ref(content_id), {
+        pub_fields: dict = {
             "content_id": content_id,
             "author_uid": uid,
             "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title or "",
             "synopsis": synopsis or "",
             "status": ContentStatus.DRAFT.value,
-            "eval_score": 0,
-            "is_published": False,
-            "is_adult": False,
-            "is_hidden": False,
-            "is_featured": False,
-            "is_trending": False,
             "updated_at": now,
-        }, merge=True)
+        }
+        if is_new:
+            pub_fields.update({
+                "eval_score": 0,
+                "is_published": False,
+                "is_adult": False,
+                "is_hidden": False,
+                "is_featured": False,
+                "is_trending": False,
+            })
+
+        batch = self.db.batch()
+        batch.set(self._pub_ref(content_id), pub_fields, merge=True)
         batch.set(self._priv_ref(content_id), {
             "content_id": content_id,
             "author_uid": uid,
