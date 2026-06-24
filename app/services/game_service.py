@@ -1858,7 +1858,7 @@ class GameService:
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
         _labels = self._build_display_labels(scene_data, _chars, _states, player_nickname, game_language)
-        # dialogue 발화자 중 characters_on_scene에 없는 항목 라벨 보완 (NPC 흡수 엔트리·미등장 단역)
+        # dialogue 발화자 중 characters_on_scene에 없는 항목 라벨 보완 (NPC 흡수 엔트리)
         _char_map_by_id = {c.get("character_id"): c for c in _chars}
         for _entry in raw_dialogue:
             _cid = _entry.get("character_id", "")
@@ -1866,9 +1866,6 @@ class GameService:
                 _char = _char_map_by_id.get(_cid)
                 if _char:
                     _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
-                elif _cid.startswith("temp_"):
-                    # characters_on_scene에 없는 단역 화자: canonical_id에서 라벨 추출(raw id 노출 방지)
-                    _labels[_cid] = _label_from_temp_id(_cid, game_language)
         scene_data["situation"] = self._apply_character_labels(
             scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
         )
