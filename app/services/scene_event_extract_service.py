@@ -70,9 +70,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
   - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
-  - title: 호칭 목록 (예: ["선생님", "오빠"]) — 인칭대명사 제외, 관계/역할 기반 호칭만
-  캐릭터는 독립된 인물 단위로 추출한다. 같은 인물을 성 호칭(예: "김 선생", "박 사장"), 이름, 실명으로 다르게 부르더라도
-  별도 인물로 나누지 말고 하나의 인물로 묶는다. 성 호칭은 surname(성)과 title(호칭)로 분리해 같은 인물에 기록한다.
+  캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명으로 다르게 부르더라도
+  별도 인물로 나누지 말고 하나의 인물로 묶는다. 일반 명사(선생님, 의사, 오빠 등)·대명사(그, 그녀 등) 호칭은 수집하지 않는다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
   같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
@@ -91,7 +90,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string], "title"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
+{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -143,9 +142,9 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
 - character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
-  full_name > given_name > alias > surname > title 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등) 제외.
-  같은 인물의 실명, 이름, 성, 성 호칭(예: "김 선생")은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
-  입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 호칭의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다.
+  full_name > given_name > alias > surname 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등)·일반 명사(선생님, 의사 등) 제외.
+  같은 인물의 실명, 이름, 성씨, 별명은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
+  입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 별명의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다.
 
 반드시 JSON만 반환합니다.
 JSON Schema:
@@ -269,13 +268,12 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 
 def _get_char_ref(char_obj: dict) -> str:
-    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
+    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname)."""
     for val in (
         char_obj.get("full_name"),
         char_obj.get("given_name"),
         (char_obj.get("alias") or [None])[0],
         char_obj.get("surname"),
-        (char_obj.get("title") or [None])[0],
     ):
         if val and not _is_pronoun(val):
             return val
@@ -903,10 +901,6 @@ class SceneEventExtractService:
                     canonical = _identity.get(ref, ref)
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
-                    for t in (char_obj.get("title") or []):
-                        if t and t != canonical:
-                            char_titles.setdefault(canonical, set()).add(t)
-                            scene_titles.add(t)
                     for a in (char_obj.get("alias") or []):
                         if a and a != canonical:
                             char_titles.setdefault(canonical, set()).add(a)
