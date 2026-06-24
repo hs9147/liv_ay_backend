@@ -62,8 +62,8 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 
 [상태 변화 규칙]
 - 감정: 희/노/애/락 각 0-100 범위 (emotion_delta)
-- 정신: 평온/이성/의지 각 0-100 범위 (mental_delta) — 0:나쁨, 100:좋음
-- 신체: 체력/피로/부상 각 0-100 범위 (physical_delta) — 0:나쁨, 100:좋음
+- 에너지: 체력/이성/의지 각 0-100 범위 (energy_delta) — 0:고갈, 100:충만
+- 장애: 부상/스트레스/피로 각 0-100 범위 (impairment_delta) — 0:없음, 100:심각
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
@@ -111,8 +111,8 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
       {
         "character_id": "char_a1b2c3d4",
         "emotion_delta": {"희": 5, "노": -2, "애": 0, "락": 3},
-        "mental_delta": {"평온": -10, "이성": 0, "의지": -5},
-        "physical_delta": {"체력": -5, "피로": -10, "부상": 0},
+        "energy_delta": {"체력": -5, "이성": 0, "의지": -5},
+        "impairment_delta": {"부상": 0, "스트레스": 10, "피로": 10},
         "location": {"region": "지역명", "place": "장소명"},
         "relationship_delta": [
           {"character_id": "char_b2c3d4e5", "호의": 10, "악의": -5, "신뢰": 5, "두려움": 0, "호칭": "변경 시에만 포함"}
@@ -526,15 +526,15 @@ class ContextBuilder:
                 continue
             emotion = s.get("emotion", {})
             emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items()) if isinstance(emotion, dict) else str(emotion)
-            mental = s.get("mental", {})
-            physical = s.get("physical", {})
+            energy = s.get("energy", {})
+            impairment = s.get("impairment", {})
             location = s.get("location", {})
             rels = s.get("relationships", {})
             line = f"\n  {cid}: 감정=({emo_str})"
-            if mental:
-                line += f", 정신=({'/'.join(f'{k}:{v}' for k, v in mental.items())})"
-            if physical:
-                line += f", 신체=({'/'.join(f'{k}:{v}' for k, v in physical.items())})"
+            if energy:
+                line += f", 에너지=({'/'.join(f'{k}:{v}' for k, v in energy.items())})"
+            if impairment:
+                line += f", 장애=({'/'.join(f'{k}:{v}' for k, v in impairment.items())})"
             loc_str = " ".join(filter(None, [location.get("region", ""), location.get("place", "")]))
             if loc_str:
                 line += f", 위치={loc_str}"

@@ -83,16 +83,16 @@ class _EmotionDelta(BaseModel):
     락: int = 0
 
 
-class _MentalDelta(BaseModel):
-    평온: int = 0
+class _EnergyDelta(BaseModel):
+    체력: int = 0
     이성: int = 0
     의지: int = 0
 
 
-class _PhysicalDelta(BaseModel):
-    체력: int = 0
-    피로: int = 0
+class _ImpairmentDelta(BaseModel):
     부상: int = 0
+    스트레스: int = 0
+    피로: int = 0
 
 
 class _LocationDelta(BaseModel):
@@ -112,8 +112,8 @@ class _RelationshipDelta(BaseModel):
 class _CharStateDelta(BaseModel):
     character_id: str
     emotion_delta: Optional[_EmotionDelta] = None
-    mental_delta: Optional[_MentalDelta] = None
-    physical_delta: Optional[_PhysicalDelta] = None
+    energy_delta: Optional[_EnergyDelta] = None
+    impairment_delta: Optional[_ImpairmentDelta] = None
     location: Optional[_LocationDelta] = None
     relationship_delta: Optional[list[_RelationshipDelta]] = None
     reveal_secret: Optional[str] = None

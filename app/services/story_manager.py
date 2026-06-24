@@ -67,20 +67,20 @@ CHANGE_MODIFIER_FLOOR = 0.34
 CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
-MENTAL_KEYS = ("평온", "이성", "의지")       # 스트레스-평온 / 광기-이성 / 무기력-의지
-PHYSICAL_KEYS = ("체력", "피로", "부상")     # 0:나쁨 ~ 100:좋음
+ENERGY_KEYS = ("체력", "이성", "의지")        # 에너지: 0:고갈 ~ 100:충만 (high=좋음)
+IMPAIRMENT_KEYS = ("부상", "스트레스", "피로")  # 장애: 0:없음 ~ 100:심각 (high=나쁨)
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
 _STAT_DEFAULTS = {
     "emotion": {k: 50 for k in EMOTION_KEYS},
-    "mental": {"평온": 50, "이성": 100, "의지": 100},
-    "physical": {"체력": 100, "피로": 100, "부상": 100},
+    "energy": {k: 100 for k in ENERGY_KEYS},
+    "impairment": {k: 0 for k in IMPAIRMENT_KEYS},
 }
 _STAT_KEYS = {
     "emotion": EMOTION_KEYS,
-    "mental": MENTAL_KEYS,
-    "physical": PHYSICAL_KEYS,
+    "energy": ENERGY_KEYS,
+    "impairment": IMPAIRMENT_KEYS,
 }
 
 
@@ -109,12 +109,12 @@ def _get_stat_value(char_state: dict, stat: str) -> int | None:
         return emotion.get(mapped)
     if stat in emotion:
         return emotion.get(stat)
-    mental = char_state.get("mental", {})
-    if stat in mental:
-        return mental.get(stat)
-    physical = char_state.get("physical", {})
-    if stat in physical:
-        return physical.get(stat)
+    energy = char_state.get("energy", {})
+    if stat in energy:
+        return energy.get(stat)
+    impairment = char_state.get("impairment", {})
+    if stat in impairment:
+        return impairment.get(stat)
     return None
 
 
@@ -274,8 +274,8 @@ class StoryManager:
                     "place": init.get("place") or "",
                 },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "mental": {"평온": 50, "이성": 50, "의지": 50},
-                "physical": {"체력": 100, "피로": 100, "부상": 100},
+                "energy": {"체력": 100, "이성": 100, "의지": 100},
+                "impairment": {"부상": 0, "스트레스": 0, "피로": 0},
                 "relationships": {
                     other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": ""}
                     for other_id in char_ids if other_id != cid
@@ -592,8 +592,8 @@ class StoryManager:
             state = char_states[cid]
 
             _apply_stat_delta(changes, state, "emotion_delta", "emotion", multiplier)
-            _apply_stat_delta(changes, state, "mental_delta", "mental", multiplier)
-            _apply_stat_delta(changes, state, "physical_delta", "physical", multiplier)
+            _apply_stat_delta(changes, state, "energy_delta", "energy", multiplier)
+            _apply_stat_delta(changes, state, "impairment_delta", "impairment", multiplier)
 
             location = changes.get("location", {})
             if location:
