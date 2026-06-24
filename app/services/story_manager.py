@@ -551,6 +551,7 @@ class StoryManager:
                 continue
             if cid not in char_states:
                 char_states[cid] = {
+                    "is_protagonist": False,
                     "values": "",
                     "emotion": {k: 50 for k in EMOTION_KEYS},
                     "relationships": {},
