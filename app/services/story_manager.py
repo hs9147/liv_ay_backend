@@ -297,10 +297,10 @@ class StoryManager:
 
     @staticmethod
     def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
-        """character_names 중 하나라도 등장하는 가장 빠른 이벤트를 반환한다.
+        """character_names 중 하나라도 required_characters에 포함된(OR 조건) 가장 빠른 이벤트를 반환한다.
 
-        character_groups[].canonical 또는 refs에 이름이 포함되면 등장으로 판정.
-        매칭 실패 시 events[0] 폴백.
+        등장인물 판정은 이벤트의 triggers.required_characters를 OR로 비교한다
+        (compute_possible_events의 required_characters 로직과 동일). 매칭 실패 시 events[0] 폴백.
         """
         if not events:
             return None
@@ -308,11 +308,9 @@ class StoryManager:
         if not names:
             return events[0]
         for ev in events:
-            for g in ev.get("character_groups") or []:
-                canonical = (g.get("canonical") or "").lower()
-                refs = [r.lower() for r in (g.get("refs") or [])]
-                if canonical in names or names & set(refs):
-                    return ev
+            req = {str(c).lower() for c in ((ev.get("triggers") or {}).get("required_characters") or [])}
+            if names & req:
+                return ev
         return events[0]
 
     def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
