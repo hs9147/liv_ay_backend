@@ -80,6 +80,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - age: 정수 (연령대만 언급된 경우 생략)
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - race: 종족 (인간이 아닌 경우만 기재, 예: 엘프·마족·드워프·뱀파이어·수인. 인간·미지정은 생략)
   - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
   - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
 - character_behavioral: 씬에서 명시되거나 강하게 암시된 인물별 행동·심리 정보. null·빈 문자열 필드는 키 자체를 생략한다.
@@ -198,6 +199,7 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
   - gender: "male" | "female" | "unknown"
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - race: 종족 (인간이 아닌 경우만 기재, 예: 엘프·마족·드워프·뱀파이어·수인. 인간·미지정은 생략)
   - personality, job, appearance, atmosphere, speech_style, talent: 문자열
 - character_behavioral: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 행동정보 및 비밀 (목적·계획·할일 제외). 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다.
   - 행동정보: background(작품의 시작 이전 시점의 과거 이력·사연), values, restrictions, desires, abilities, trauma
