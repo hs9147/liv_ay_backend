@@ -192,6 +192,7 @@ class AudioSettings(BaseModel):
 class CharacterStatic(BaseModel):
     """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부색, 분위기), 기본 이미지"""
     name: str
+    intro: str = ""         # 소개: 캐릭터를 소개하는 100자 이내 요약
     titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
     age: Optional[int] = None

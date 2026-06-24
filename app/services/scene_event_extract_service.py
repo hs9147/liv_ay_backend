@@ -193,6 +193,7 @@ SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭
 
 규칙:
 - character_static: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 캐릭터 고정 정보. 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
+  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약 (역할·성격·특징을 압축, 100자 초과 금지)
   - gender: "male" | "female" | "unknown"
   - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
@@ -1194,6 +1195,9 @@ class SceneEventExtractService:
                 if k == "voice_tone" and v not in _VALID_VOICE_TONES:
                     continue
                 if k == "age_group" and v not in _VALID_AGE_GROUPS:
+                    continue
+                if k == "intro":
+                    existing[k] = str(v)[:100]
                     continue
                 if k in _FIXED_STATIC_FIELDS:
                     if not existing.get(k):
