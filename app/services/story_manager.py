@@ -359,11 +359,15 @@ class StoryManager:
                 return None
             return int(round(max(0, min(100, sum(vals) / len(vals)))))
 
+        # 초기값 시드는 대상 char id가 특정돼야 적용 가능 — char id 누락 조건(anyone)은 제외.
+        # (possible_event 트리거 평가에서는 char id 누락을 anyone으로 처리하는 것과 대비된다.)
         for cond in triggers.get("character_states", []):
-            cid = name_to_id.get(cond.get("character_name", ""), "")
+            cid = name_to_id.get((cond.get("character_name") or "").strip(), "")
+            if not cid or cid not in char_states:
+                continue
             key = _STAT_EN_KO.get(cond.get("stat", ""), cond.get("stat", ""))
             val = _avg(cond)
-            if val is None or cid not in char_states:
+            if val is None:
                 continue
             for group, keys in _STAT_KEYS.items():
                 if key in keys:
@@ -372,8 +376,10 @@ class StoryManager:
 
         rel_map = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
         for cond in triggers.get("character_relations", []):
-            id_a = name_to_id.get(cond.get("char_a", ""), "")
-            id_b = name_to_id.get(cond.get("char_b", ""), "")
+            id_a = name_to_id.get((cond.get("char_a") or "").strip(), "")
+            id_b = name_to_id.get((cond.get("char_b") or "").strip(), "")
+            if not id_a or not id_b:
+                continue
             key = rel_map.get(cond.get("relation", ""))
             val = _avg(cond)
             rels = char_states.get(id_a, {}).get("relationships", {})
