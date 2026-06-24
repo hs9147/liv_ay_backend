@@ -1583,7 +1583,7 @@ class ContentService:
                 "next_grade": "creator",
                 "conditions": {
                     "attendance_days": {"current": attendance, "required": CREATOR_CONDITIONS["attendance_days"], "met": attendance >= CREATOR_CONDITIONS["attendance_days"]},
-                    "eval_score_90": {"current": best_eval, "required": CREATOR_CONDITIONS["eval_score"], "met": best_eval >= CREATOR_CONDITIONS["eval_score"]},
+                    "eval_score_80": {"current": best_eval, "required": CREATOR_CONDITIONS["eval_score"], "met": best_eval >= CREATOR_CONDITIONS["eval_score"]},
                     "unique_users_10": {"current": best_unique, "required": CREATOR_CONDITIONS["unique_users"], "met": best_unique >= CREATOR_CONDITIONS["unique_users"]},
                 },
             }
