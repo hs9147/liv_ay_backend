@@ -70,8 +70,9 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
   - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
-  캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명으로 다르게 부르더라도
-  별도 인물로 나누지 말고 하나의 인물로 묶는다. 일반 명사(선생님, 의사, 오빠 등)·대명사(그, 그녀 등) 호칭은 수집하지 않는다.
+  - title: 호칭 목록. {이름} 단독, 또는 {이름·성씨·일반 명사}를 2개 이상 조합한 것(일반 명사끼리의 조합도 가능)만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 단, 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우에는 {성씨} 단독도 포함 (예: "Smith", "야마다"). 단어 하나짜리 일반 명사 단독(선생님, 의사, 오빠)·인칭대명사(그, 그녀)는 제외.
+  캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명, 호칭으로 다르게 부르더라도
+  별도 인물로 나누지 말고 하나의 인물로 묶는다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
   같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
 - character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
@@ -90,7 +91,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
 
 반드시 JSON만 반환합니다.
 JSON Schema:
-{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
+{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string], "title"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
 
@@ -269,12 +270,13 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 
 def _get_char_ref(char_obj: dict) -> str:
-    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname)."""
+    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
     for val in (
         char_obj.get("full_name"),
         char_obj.get("given_name"),
         (char_obj.get("alias") or [None])[0],
         char_obj.get("surname"),
+        (char_obj.get("title") or [None])[0],
     ):
         if val and not _is_pronoun(val):
             return val
@@ -902,13 +904,19 @@ class SceneEventExtractService:
                     canonical = _identity.get(ref, ref)
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
-                    for a in (char_obj.get("alias") or []):
-                        if a and a != canonical:
-                            char_titles.setdefault(canonical, set()).add(a)
-                            scene_titles.add(a)
+                    # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
+                    for t in [*(char_obj.get("alias") or []), *(char_obj.get("title") or [])]:
+                        if t and t != canonical:
+                            char_titles.setdefault(canonical, set()).add(t)
+                            scene_titles.add(t)
                     gn = char_obj.get("given_name")
                     fn = char_obj.get("full_name")
                     sn = char_obj.get("surname")
+                    # {이름} 단독, {성+이름} 조합은 호칭으로 인정. {성씨} 단독은 호칭이 아니므로 병합 판단에만 사용.
+                    for alt in [gn, fn]:
+                        if alt and alt != canonical:
+                            char_titles.setdefault(canonical, set()).add(alt)
+                            scene_titles.add(alt)
                     for alt in [gn, fn, sn]:
                         if alt and alt != canonical:
                             char_name_aliases.setdefault(canonical, set()).add(alt)
