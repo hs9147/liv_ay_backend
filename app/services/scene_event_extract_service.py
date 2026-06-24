@@ -70,7 +70,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
   - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
-  - title: 호칭 목록. {이름} 단독, 또는 {이름·성씨·일반 명사}를 2개 이상 조합한 것(일반 명사끼리의 조합도 가능)만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 단, 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우에는 {성씨} 단독도 포함 (예: "Smith", "야마다"). 단어 하나짜리 일반 명사 단독(선생님, 의사, 오빠)·인칭대명사(그, 그녀)는 제외.
+  - title: 호칭 목록. {이름} 단독, 또는 {이름·성씨·일반 명사(인칭대명사 제외)}를 2개 이상 조합한 것(일반 명사끼리의 조합도 가능)만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 단, 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우에는 {성씨} 단독도 포함 (예: "Smith", "야마다"). 단어 하나짜리 일반 명사 단독(선생님, 의사, 오빠)·인칭대명사(그, 그녀, 그분 등)는 제외.
   캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명, 호칭으로 다르게 부르더라도
   별도 인물로 나누지 말고 하나의 인물로 묶는다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
@@ -907,8 +907,9 @@ class SceneEventExtractService:
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
                     # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
+                    # 인칭대명사는 호칭에서 제외한다.
                     for t in [*(char_obj.get("alias") or []), *(char_obj.get("title") or [])]:
-                        if t and t != canonical:
+                        if t and t != canonical and not _is_pronoun(t):
                             char_titles.setdefault(canonical, set()).add(t)
                             scene_titles.add(t)
                     gn = char_obj.get("given_name")
@@ -916,7 +917,7 @@ class SceneEventExtractService:
                     sn = char_obj.get("surname")
                     # {이름} 단독, {성+이름} 조합은 호칭으로 인정. {성씨} 단독은 호칭이 아니므로 병합 판단에만 사용.
                     for alt in [gn, fn]:
-                        if alt and alt != canonical:
+                        if alt and alt != canonical and not _is_pronoun(alt):
                             char_titles.setdefault(canonical, set()).add(alt)
                             scene_titles.add(alt)
                     for alt in [gn, fn, sn]:
@@ -964,6 +965,31 @@ class SceneEventExtractService:
             owner_titles.update(char_titles.pop(name, set()))
             owner_titles.add(name)
             owner_titles.discard(owner)
+            seen_ids = set()
+            deduped = []
+            for s in char_scenes[owner]:
+                if s["scene_id"] not in seen_ids:
+                    deduped.append(s)
+                    seen_ids.add(s["scene_id"])
+            char_scenes[owner] = deduped
+
+        # 호칭으로만 등장한 씬을 실명(canonical) 등장으로 병합/누적.
+        # 호칭이 단일 canonical에만 속할 때만 병합 (공유 호칭은 모호하므로 제외).
+        title_owners: dict[str, set[str]] = {}
+        for owner, titles in char_titles.items():
+            if owner not in char_scenes:
+                continue
+            for t in titles:
+                if t != owner:
+                    title_owners.setdefault(t, set()).add(owner)
+        for name in list(char_scenes.keys()):
+            owners = title_owners.get(name)
+            if not owners or len(owners) != 1:
+                continue
+            owner = next(iter(owners))
+            if owner == name or owner not in char_scenes:
+                continue
+            char_scenes[owner].extend(char_scenes.pop(name))
             seen_ids = set()
             deduped = []
             for s in char_scenes[owner]:
