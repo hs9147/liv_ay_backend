@@ -1074,6 +1074,24 @@ class GameService:
         char_states[char_b_id] = state_b
         char_states.pop(char_a_id, None)
 
+        # ── temp 호칭 → NPC 관계 호칭 이전 ──
+        temp_title = ""
+        for ch in (scene_data.get("characters_on_scene") or []):
+            if ch.get("character_id") == char_a_id:
+                temp_title = ((ch.get("temp_role") or {}).get("title") or "").strip()
+                break
+        if temp_title:
+            for cid, state in char_states.items():
+                if not state.get("is_protagonist"):
+                    continue
+                rels = state.setdefault("relationships", {})
+                b_rel = rels.get(char_b_id)
+                if b_rel is None:
+                    rels[char_b_id] = {"호칭": temp_title}
+                elif not (b_rel.get("호칭") or "").strip() or b_rel.get("호칭") == "미설정":
+                    b_rel["호칭"] = temp_title
+                break
+
         # ── scene_data.characters_on_scene: A → B 교체 ──
         chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
         new_on_scene: list = []
@@ -1805,14 +1823,24 @@ class GameService:
 
         # AI가 판단한 temp→real 병합 처리
         char_links = scene_data.pop("char_links", None) or []
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")),
+            None,
+        )
+        _content_id_set = set(content_char_ids)
         for link in char_links:
             temp_id = link.get("temp_char_id", "")
             real_id = link.get("real_char_id", "")
-            if temp_id and real_id and temp_id != real_id:
-                try:
-                    self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
-                except Exception as e:
-                    logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
+            # 단역(temp_)만 실제 등장인물로 병합 허용. 주인공/비등장인물로의 병합은 거부한다.
+            # (AI가 단역을 주인공에 잘못 연결하면 단역 대사가 주인공 화자로 귀속되는 버그 방지)
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id != _protagonist_id):
+                if temp_id or real_id:
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid temp→non-protagonist link")
+                continue
+            try:
+                self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
+            except Exception as e:
+                logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
         # 다음 장면 생성 시 과거 이력 참조 필요도 (0.0~1.0)
         history_reference_need = scene_data.pop("history_reference_need", 0.0)

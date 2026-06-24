@@ -67,12 +67,14 @@ def _get_tier_limits(user_data: dict) -> dict:
     is_pro = plan == "pro"
     is_pro_creator = grade_name == "pro_creator"
     is_creator = grade_name in ("creator", "pro_creator")
-    content_slots = 10 if (is_pro or is_pro_creator) else (5 if is_creator else 3)
+    # 프로 구독(pro) 또는 pro_creator 등급은 최상위 작성 한도를 동일하게 적용
+    is_pro_tier = is_pro or is_pro_creator
+    content_slots = 10 if is_pro_tier else (5 if is_creator else 3)
     return {
         "content_slots": content_slots,
-        "context_max_length": 100_000 if is_pro_creator else (12_000 if is_creator else 5_000),
-        "max_characters": 30 if is_pro_creator else (5 if is_creator else 3),
-        "max_events": 100 if is_pro_creator else (12 if is_creator else 9),
+        "context_max_length": 100_000 if is_pro_tier else (12_000 if is_creator else 5_000),
+        "max_characters": 30 if is_pro_tier else (5 if is_creator else 3),
+        "max_events": 100 if is_pro_tier else (12 if is_creator else 9),
     }
 
 
@@ -85,7 +87,7 @@ class CooldownError(Exception):
 # ── 상수 ───────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
-CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 90, "unique_users": 10}
+CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 80, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
 EVAL_COOLDOWN_MINUTES: dict[str, int] = {
     "user": 60,
@@ -1581,7 +1583,7 @@ class ContentService:
                 "next_grade": "creator",
                 "conditions": {
                     "attendance_days": {"current": attendance, "required": CREATOR_CONDITIONS["attendance_days"], "met": attendance >= CREATOR_CONDITIONS["attendance_days"]},
-                    "eval_score_90": {"current": best_eval, "required": CREATOR_CONDITIONS["eval_score"], "met": best_eval >= CREATOR_CONDITIONS["eval_score"]},
+                    "eval_score_80": {"current": best_eval, "required": CREATOR_CONDITIONS["eval_score"], "met": best_eval >= CREATOR_CONDITIONS["eval_score"]},
                     "unique_users_10": {"current": best_unique, "required": CREATOR_CONDITIONS["unique_users"], "met": best_unique >= CREATOR_CONDITIONS["unique_users"]},
                 },
             }
