@@ -67,12 +67,14 @@ def _get_tier_limits(user_data: dict) -> dict:
     is_pro = plan == "pro"
     is_pro_creator = grade_name == "pro_creator"
     is_creator = grade_name in ("creator", "pro_creator")
-    content_slots = 10 if (is_pro or is_pro_creator) else (5 if is_creator else 3)
+    # 프로 구독(pro) 또는 pro_creator 등급은 최상위 작성 한도를 동일하게 적용
+    is_pro_tier = is_pro or is_pro_creator
+    content_slots = 10 if is_pro_tier else (5 if is_creator else 3)
     return {
         "content_slots": content_slots,
-        "context_max_length": 100_000 if is_pro_creator else (12_000 if is_creator else 5_000),
-        "max_characters": 30 if is_pro_creator else (5 if is_creator else 3),
-        "max_events": 100 if is_pro_creator else (12 if is_creator else 9),
+        "context_max_length": 100_000 if is_pro_tier else (12_000 if is_creator else 5_000),
+        "max_characters": 30 if is_pro_tier else (5 if is_creator else 3),
+        "max_events": 100 if is_pro_tier else (12 if is_creator else 9),
     }
 
 
