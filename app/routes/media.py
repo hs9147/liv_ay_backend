@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
@@ -87,16 +87,25 @@ async def get_character_images(
 @router.post("/{media_id}/apply")
 async def apply_media(
     media_id: str,
+    body: dict = Body(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """보관함의 이전 이미지를 콘텐츠에 적용.
     - cover: 콘텐츠 표지(thumbnail_url) 변경
     - character: 캐릭터 이미지(base_image_url) 변경
+    body(선택): {content_id, target: 'cover'|'character', character_id} 지정 시
+    미디어의 원본 대상이 아니라 현재 편집 대상에 적용(다른 콘텐츠/캐릭터 이미지 재사용).
     """
+    b = body or {}
     from app.services.image_gen_service import ImageGenService
     svc = ImageGenService(get_db())
     try:
-        return svc.apply_media(current_user.uid, media_id)
+        return svc.apply_media(
+            current_user.uid, media_id,
+            content_id=(b.get("content_id") or None),
+            target=(b.get("target") or None),
+            character_id=(b.get("character_id") or None),
+        )
     except ValueError as e:
         status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
