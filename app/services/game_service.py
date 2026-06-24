@@ -1507,8 +1507,13 @@ class GameService:
                 continue
             temp_role = char_on_scene.get("temp_role")
             if temp_role:
-                labels[cid] = temp_role.get("role_hint") or (
-                    default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
+                # NPC와 동일하게 주인공→단역 관계 호칭 우선, 이후 title→실명→role_hint→대명사
+                rel = char_states.get(protagonist_id, {}).get("relationships", {}).get(cid, {})
+                honorific = (rel.get("호칭") or "").strip()
+                labels[cid] = (
+                    (honorific if honorific and honorific != "미설정" else "")
+                    or temp_role.get("title") or temp_role.get("name") or temp_role.get("role_hint")
+                    or (default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"])
                 )
                 continue
             char = char_map.get(cid)

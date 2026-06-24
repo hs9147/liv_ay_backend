@@ -144,6 +144,8 @@ class _TempRole(BaseModel):
     role_hint: Optional[str] = None
     suffix: Optional[str] = None
     age_group: Optional[str] = None
+    name: Optional[str] = None
+    title: Optional[str] = None
 
 
 class _CharOnScene(BaseModel):

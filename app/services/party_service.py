@@ -172,7 +172,7 @@ def _build_display_labels_mp(
         if cid in id_to_nickname:
             return id_to_nickname[cid]
         if temp_role:
-            return temp_role.get("role_hint") or (
+            return temp_role.get("name") or temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
@@ -224,7 +224,7 @@ def _build_honorific_labels_mp(
             if honorific:
                 return honorific
         if temp_role:
-            return temp_role.get("role_hint") or (
+            return temp_role.get("title") or temp_role.get("name") or temp_role.get("role_hint") or (
                 default_terms["female"] if temp_role.get("gender") == "female" else default_terms["male"]
             )
         char = char_map.get(cid)
@@ -383,7 +383,8 @@ def _merge_known_characters(
         if not cid or cid in player_char_ids or cid in known:
             continue
         if cid.startswith("temp_"):
-            name = (ch.get("temp_role") or {}).get("role_hint", "") or ""
+            tr = ch.get("temp_role") or {}
+            name = tr.get("name") or tr.get("role_hint", "") or ""
         else:
             name = name_by_id.get(cid, "")
         if name:
