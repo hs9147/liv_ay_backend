@@ -263,6 +263,7 @@ class ContentStructureExtractService:
                     "intro": str(static.get("intro") or ""),
                     "gender": self._gender(static.get("gender")),
                     "race": self._race(static.get("race")),
+                    "age": self._optional_int(static.get("age")),
                     "age_group": str(static.get("age_group", "불명"))[:20],
                     "voice_tone": str(static.get("voice_tone") or "") if str(static.get("voice_tone") or "") in _VALID_VOICE_TONES else None,
                     "personality": str(static.get("personality") or "")[:500],
