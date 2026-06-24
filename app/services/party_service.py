@@ -369,8 +369,10 @@ def _merge_known_characters(
     characters: list[dict], player_char_ids: set[str],
 ) -> list[dict]:
     """씬 등장 NPC/단역을 기존 known 목록에 누적(character_id 기준 중복 제거).
-    player 캐릭터는 제외. 콘텐츠 캐릭터는 실명, 단역(temp_*)은 role_hint를 name으로 쓴다.
-    temp의 정규화 role_hint+성별+연령대는 canonical_id에 인코딩돼 있어 id 동일성으로 재사용된다."""
+    player 캐릭터는 제외. 콘텐츠 캐릭터는 실명을 쓴다.
+    단역(temp_*)은 실명(temp_role.name)이 있는 '유효 단역'만 등록하고, 같은 실명은
+    한 번만 등록한다(canonical_id 드리프트로 한 인물이 여러 이름으로 보이는 현상 방지).
+    익명 군중(name 없음)은 본문에만 표시되고 연락처에는 누적하지 않는다."""
     name_by_id = {
         c.get("character_id", ""): (c.get("static") or {}).get("name", "")
         for c in characters
@@ -378,17 +380,20 @@ def _merge_known_characters(
     known: dict[str, dict] = {
         k["character_id"]: k for k in (existing or []) if k.get("character_id")
     }
+    seen_names = {k.get("name", "") for k in known.values() if k.get("name")}
     for ch in scene_data.get("characters_on_scene", []):
         cid = ch.get("character_id", "")
         if not cid or cid in player_char_ids or cid in known:
             continue
         if cid.startswith("temp_"):
-            tr = ch.get("temp_role") or {}
-            name = tr.get("name") or tr.get("role_hint", "") or ""
+            name = ((ch.get("temp_role") or {}).get("name") or "").strip()
+            if not name or name in seen_names:
+                continue
         else:
             name = name_by_id.get(cid, "")
         if name:
             known[cid] = {"character_id": cid, "name": name}
+            seen_names.add(name)
     return list(known.values())
 
 
