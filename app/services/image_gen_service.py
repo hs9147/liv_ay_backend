@@ -442,11 +442,19 @@ class ImageGenService:
             doc.reference.update({"expires_at": deadline})
 
     # ── 이전 이미지 적용 ──────────────────────────────────
-    def apply_media(self, uid: str, media_id: str) -> dict:
+    def apply_media(
+        self, uid: str, media_id: str,
+        content_id: str | None = None, target: str | None = None,
+        character_id: str | None = None,
+    ) -> dict:
         """media_library 항목을 콘텐츠에 적용.
         - cover: contents_public.thumbnail_url 갱신
         - character: characters[].static.base_image_url 갱신
         기존 사용 중 이미지는 24시간 만료로 전환, 이 항목은 expires_at=None으로 설정.
+
+        content_id/target/character_id가 주어지면 미디어의 원본 대상이 아니라 해당
+        '현재 편집 대상'에 적용한다(다른 콘텐츠/캐릭터 이미지 재사용). 이 경우 대상이
+        소유하는 media_library 항목을 새로 등록한다.
         """
         doc_ref = self.db.collection("media_library").document(media_id)
         doc = doc_ref.get()
@@ -456,38 +464,59 @@ class ImageGenService:
         if data.get("uid") != uid:
             raise ValueError("접근 권한이 없습니다.")
 
-        media_type = data.get("type")
-        content_id = data.get("content_id", "")
-        character_id = data.get("character_id", "")
         url = data.get("url", "")
+        src_type = data.get("type")
+        eff_type = target or src_type
+        eff_content = content_id or data.get("content_id", "")
+        eff_char = (character_id or "") if eff_type == "character" else ""
+        if not eff_content:
+            raise ValueError("content_id가 없습니다.")
 
-        if media_type == "cover":
-            self._expire_previous_in_use(uid, "cover", content_id)
-            self.db.collection("contents_public").document(content_id).update({"thumbnail_url": url})
+        if eff_type == "cover":
+            self._expire_previous_in_use(uid, "cover", eff_content)
+            self.db.collection("contents_public").document(eff_content).update({"thumbnail_url": url})
 
-        elif media_type == "character":
-            if not character_id:
+        elif eff_type == "character":
+            if not eff_char:
                 raise ValueError("character_id가 없는 미디어입니다.")
-            self._expire_previous_in_use(uid, "character", content_id, character_id)
-            priv_doc = self.db.collection("contents_private").document(content_id).get()
+            self._expire_previous_in_use(uid, "character", eff_content, eff_char)
+            priv_doc = self.db.collection("contents_private").document(eff_content).get()
             if not priv_doc.exists:
                 raise ValueError("콘텐츠를 찾을 수 없습니다.")
             characters = (priv_doc.to_dict() or {}).get("characters", [])
             updated = False
             for char in characters:
-                if char.get("character_id") == character_id:
+                if char.get("character_id") == eff_char:
                     char.setdefault("static", {})["base_image_url"] = url
                     updated = True
                     break
             if not updated:
                 raise ValueError("캐릭터를 찾을 수 없습니다.")
-            self.db.collection("contents_private").document(content_id).update({"characters": characters})
+            self.db.collection("contents_private").document(eff_content).update({"characters": characters})
 
         else:
-            raise ValueError(f"적용할 수 없는 미디어 타입입니다: {media_type}")
+            raise ValueError(f"적용할 수 없는 미디어 타입입니다: {eff_type}")
 
-        doc_ref.update({"expires_at": None})
-        return {"media_id": media_id, "type": media_type, "url": url}
+        # 소스와 동일 대상이면 해당 항목을 사용 중으로, 다른 대상이면 대상 소유 항목 신규 등록
+        same_target = (
+            eff_type == src_type
+            and eff_content == data.get("content_id", "")
+            and eff_char == ((data.get("character_id", "") if eff_type == "character" else ""))
+        )
+        if same_target:
+            doc_ref.update({"expires_at": None})
+        else:
+            self.db.collection("media_library").document(uuid.uuid4().hex).set({
+                "uid": uid,
+                "type": eff_type,
+                "url": url,
+                "scene_id": "",
+                "content_id": eff_content,
+                "character_id": eff_char,
+                "created_at": _now(),
+                "expires_at": None,
+            })
+        return {"media_id": media_id, "type": eff_type, "url": url}
 
     def clear_content_image(
         self, uid: str, content_id: str, target: str, character_id: str = "",

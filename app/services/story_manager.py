@@ -67,20 +67,20 @@ CHANGE_MODIFIER_FLOOR = 0.34
 CHANGE_MODIFIER_FACTOR = 0.85
 
 EMOTION_KEYS = ("희", "노", "애", "락")
-MENTAL_KEYS = ("평온", "이성", "의지")       # 스트레스-평온 / 광기-이성 / 무기력-의지
-PHYSICAL_KEYS = ("체력", "피로", "부상")     # 0:나쁨 ~ 100:좋음
+ENERGY_KEYS = ("체력", "이성", "의지")        # 에너지: 0:고갈 ~ 100:충만 (high=좋음)
+IMPAIRMENT_KEYS = ("부상", "스트레스", "피로")  # 장애: 0:없음 ~ 100:심각 (high=나쁨)
 
 STAGE_NAMES = ["미발생", "도입", "전개", "위기", "절정", "결론", "종료"]
 
 _STAT_DEFAULTS = {
     "emotion": {k: 50 for k in EMOTION_KEYS},
-    "mental": {"평온": 50, "이성": 100, "의지": 100},
-    "physical": {"체력": 100, "피로": 100, "부상": 100},
+    "energy": {k: 100 for k in ENERGY_KEYS},
+    "impairment": {k: 0 for k in IMPAIRMENT_KEYS},
 }
 _STAT_KEYS = {
     "emotion": EMOTION_KEYS,
-    "mental": MENTAL_KEYS,
-    "physical": PHYSICAL_KEYS,
+    "energy": ENERGY_KEYS,
+    "impairment": IMPAIRMENT_KEYS,
 }
 
 
@@ -95,26 +95,21 @@ def _apply_stat_delta(changes: dict, state: dict, delta_key: str, stat_group: st
             current[key] = max(0, min(100, current.get(key, defaults.get(key, 50)) + round(delta[key] * multiplier)))
     state[stat_group] = current
 
-# 감정 stat 영문 별칭 → char_states emotion dict 키
-_EMOTION_STAT_MAP = {
+# 조건 stat 영문 별칭 → char_states 한글 키 (emotion/energy/impairment 전체)
+_STAT_EN_KO = {
     "joy": "희", "anger": "노", "sadness": "애", "pleasure": "락",
+    "stamina": "체력", "reason": "이성", "will": "의지",
+    "injury": "부상", "stress": "스트레스", "fatigue": "피로",
 }
 
 
 def _get_stat_value(char_state: dict, stat: str) -> int | None:
     """char_state에서 stat 값을 조회. 추적되지 않는 stat은 None 반환."""
-    emotion = char_state.get("emotion", {})
-    mapped = _EMOTION_STAT_MAP.get(stat)
-    if mapped is not None:
-        return emotion.get(mapped)
-    if stat in emotion:
-        return emotion.get(stat)
-    mental = char_state.get("mental", {})
-    if stat in mental:
-        return mental.get(stat)
-    physical = char_state.get("physical", {})
-    if stat in physical:
-        return physical.get(stat)
+    key = _STAT_EN_KO.get(stat, stat)
+    for group in ("emotion", "energy", "impairment"):
+        g = char_state.get(group, {})
+        if key in g:
+            return g.get(key)
     return None
 
 
@@ -274,8 +269,8 @@ class StoryManager:
                     "place": init.get("place") or "",
                 },
                 "emotion": {k: 50 for k in EMOTION_KEYS},
-                "mental": {"평온": 50, "이성": 50, "의지": 50},
-                "physical": {"체력": 100, "피로": 100, "부상": 100},
+                "energy": {"체력": 100, "이성": 100, "의지": 100},
+                "impairment": {"부상": 0, "스트레스": 0, "피로": 0},
                 "relationships": {
                     other_id: {"호의": 0, "악의": 0, "신뢰": 0, "두려움": 0, "호칭": ""}
                     for other_id in char_ids if other_id != cid
@@ -302,10 +297,10 @@ class StoryManager:
 
     @staticmethod
     def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
-        """character_names 중 하나라도 등장하는 가장 빠른 이벤트를 반환한다.
+        """character_names 중 하나라도 required_characters에 포함된(OR 조건) 가장 빠른 이벤트를 반환한다.
 
-        character_groups[].canonical 또는 refs에 이름이 포함되면 등장으로 판정.
-        매칭 실패 시 events[0] 폴백.
+        등장인물 판정은 이벤트의 triggers.required_characters를 OR로 비교한다
+        (compute_possible_events의 required_characters 로직과 동일). 매칭 실패 시 events[0] 폴백.
         """
         if not events:
             return None
@@ -313,11 +308,9 @@ class StoryManager:
         if not names:
             return events[0]
         for ev in events:
-            for g in ev.get("character_groups") or []:
-                canonical = (g.get("canonical") or "").lower()
-                refs = [r.lower() for r in (g.get("refs") or [])]
-                if canonical in names or names & set(refs):
-                    return ev
+            req = {str(c).lower() for c in ((ev.get("triggers") or {}).get("required_characters") or [])}
+            if names & req:
+                return ev
         return events[0]
 
     def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
@@ -352,6 +345,47 @@ class StoryManager:
             "possible_event_ids": [],
         }
 
+    @staticmethod
+    def _seed_initial_states(char_states: dict, triggers: dict, characters: list[dict]) -> None:
+        """도입 사건의 상태/관계 조건을 char_states 초기값으로 시드한다.
+        조건의 min/max 평균을 사용. emotion/energy/impairment stat과 관계를 매핑한다."""
+        if not triggers:
+            return
+        name_to_id = build_name_to_id(characters)
+
+        def _avg(cond: dict) -> int | None:
+            vals = [v for v in (cond.get("min_value"), cond.get("max_value")) if isinstance(v, (int, float))]
+            if not vals:
+                return None
+            return int(round(max(0, min(100, sum(vals) / len(vals)))))
+
+        # 초기값 시드는 대상 char id가 특정돼야 적용 가능 — char id 누락 조건(anyone)은 제외.
+        # (possible_event 트리거 평가에서는 char id 누락을 anyone으로 처리하는 것과 대비된다.)
+        for cond in triggers.get("character_states", []):
+            cid = name_to_id.get((cond.get("character_name") or "").strip(), "")
+            if not cid or cid not in char_states:
+                continue
+            key = _STAT_EN_KO.get(cond.get("stat", ""), cond.get("stat", ""))
+            val = _avg(cond)
+            if val is None:
+                continue
+            for group, keys in _STAT_KEYS.items():
+                if key in keys:
+                    char_states[cid].setdefault(group, {})[key] = val
+                    break
+
+        rel_map = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
+        for cond in triggers.get("character_relations", []):
+            id_a = name_to_id.get((cond.get("char_a") or "").strip(), "")
+            id_b = name_to_id.get((cond.get("char_b") or "").strip(), "")
+            if not id_a or not id_b:
+                continue
+            key = rel_map.get(cond.get("relation", ""))
+            val = _avg(cond)
+            rels = char_states.get(id_a, {}).get("relationships", {})
+            if key and val is not None and id_b in rels:
+                rels[id_b][key] = val
+
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
         characters: list[dict], intro_event_id: str | None = None,
@@ -363,10 +397,11 @@ class StoryManager:
         반환: 활성화된 event_id (없으면 None).
         """
         intro_id = intro_event_id or (events[0]["event_id"] if events else None)
-        # 도입 사건의 트리거 클리어 — 게임 시작과 함께 무조건 활성화되므로
+        # 도입 사건의 상태/관계 조건을 초기값으로 시드한 뒤 트리거 클리어 (자동 활성화이므로 트리거 불필요)
         if intro_id:
             for ev in events:
                 if ev.get("event_id") == intro_id:
+                    self._seed_initial_states(char_states, ev.get("triggers") or {}, characters)
                     ev["triggers"] = {}
                     break
         events_state = world_state.get("events", {})
@@ -554,14 +589,16 @@ class StoryManager:
                     "is_protagonist": False,
                     "values": "",
                     "emotion": {k: 50 for k in EMOTION_KEYS},
+                    "energy": {"체력": 100, "이성": 100, "의지": 100},
+                    "impairment": {"부상": 0, "스트레스": 0, "피로": 0},
                     "relationships": {},
                     "revealed_secrets": [],
                 }
             state = char_states[cid]
 
             _apply_stat_delta(changes, state, "emotion_delta", "emotion", multiplier)
-            _apply_stat_delta(changes, state, "mental_delta", "mental", multiplier)
-            _apply_stat_delta(changes, state, "physical_delta", "physical", multiplier)
+            _apply_stat_delta(changes, state, "energy_delta", "energy", multiplier)
+            _apply_stat_delta(changes, state, "impairment_delta", "impairment", multiplier)
 
             location = changes.get("location", {})
             if location:

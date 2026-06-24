@@ -80,7 +80,8 @@ SYSTEM_PROMPT = """
 - priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
 - allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
 - triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
-- triggers.character_states: stat은 joy/anger/sadness/pleasure/stress/madness/lethargy/stamina/fatigue/injury 중 하나입니다.
+- triggers.character_states: stat은 joy/anger/sadness/pleasure/stamina/reason/will/injury/stress/fatigue 중 하나입니다.
+  (감정: joy/anger/sadness/pleasure · 에너지: stamina/reason/will[0:고갈~100:충만] · 장애: injury/stress/fatigue[0:없음~100:심각])
 - triggers.character_relations: 사건 발생조건용 입니다. 단순한 관계가 아니라 "관계로 인해서 발생"이 명확한 경우에만 사용됩니다.
 - triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
 - triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.

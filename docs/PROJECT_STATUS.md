@@ -406,7 +406,7 @@ uid (doc)
 | 조건 | 판단 | 필드 |
 |------|------|------|
 | 다른 사건 단계 | 서버 | `triggers.event_stages` |
-| 캐릭터 감정/신체 상태 | 서버 | `triggers.character_states` |
+| 캐릭터 감정/에너지/장애 상태 | 서버 | `triggers.character_states` |
 | 캐릭터 관계 수치 | 서버 | `triggers.character_relations` |
 | 필수/금지 캐릭터 | 서버 | `triggers.required_characters` / `forbidden_characters` |
 | 선행 사건 결과 단문 | AI | `triggers.event_results` |
@@ -573,7 +573,6 @@ tests/
 | 항목 | 우선도 | 메모 |
 |------|--------|------|
 | 성인 인증 외부 연동 (PASS/NICE) | P2 백로그 | 현재 플래그만 설정 |
-| 비추적 stat (stress/madness 등) 트리거 조건 | P3 | Layer2에 추가 필요 시 |
 | Scene Cache (Upstash Redis) | P3 | SCENE_CACHE_TTL_SECONDS=3600 상수 존재하나 미구현 |
 | `/game/generate/video` 실제 구현 | — | 라우터는 존재, ImageGenService._generate_video 확인 필요 |
 | `gameSessions` uid 필드 인덱스 | — | players array 쿼리로 전환 완료, uid 인덱스는 레거시 |

@@ -61,8 +61,8 @@ SCENE_CACHE_COLLECTION = "scene_cache"
 SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
 
 _EMOTION_DEFAULTS: dict[str, int] = {"희": 50, "노": 50, "애": 50, "락": 50}
-_MENTAL_DEFAULTS: dict[str, int] = {"평온": 50, "이성": 50, "의지": 50}
-_PHYSICAL_DEFAULTS: dict[str, int] = {"체력": 100, "피로": 100, "부상": 100}
+_ENERGY_DEFAULTS: dict[str, int] = {"체력": 100, "이성": 100, "의지": 100}
+_IMPAIRMENT_DEFAULTS: dict[str, int] = {"부상": 0, "스트레스": 0, "피로": 0}
 
 
 def _now() -> datetime:
@@ -1017,7 +1017,7 @@ class GameService:
     ) -> None:
         """next_scene 내부에서 AI가 판단한 temp→real 병합 수행.
 
-        - stat 수치(emotion/mental/physical): A의 기본값 대비 변화된 값만 B에 반영, 나머지 B 우선
+        - stat 수치(emotion/energy/impairment): A의 기본값 대비 변화된 값만 B에 반영, 나머지 B 우선
         - 관계·revealed_secrets: 합집합
         - 나머지(location, appearance, goals 등): B 우선, 전이 없음
         """
@@ -1031,8 +1031,8 @@ class GameService:
         # ── stat 수치: A의 변화된 값만 B에 적용 ──
         for stat_key, defaults in [
             ("emotion", _EMOTION_DEFAULTS),
-            ("mental", _MENTAL_DEFAULTS),
-            ("physical", _PHYSICAL_DEFAULTS),
+            ("energy", _ENERGY_DEFAULTS),
+            ("impairment", _IMPAIRMENT_DEFAULTS),
         ]:
             a_stat = state_a.get(stat_key) or {}
             b_stat = dict(state_b.get(stat_key) or {})
@@ -1770,6 +1770,7 @@ class GameService:
         _chars_to_show = self.context_builder._resolve_active_characters(
             priv_data.get("characters", []), active_event_ids_set,
             _scenes_meta, prev_characters_on_scene,
+            events=priv_data.get("events", []),
         )
         _canonical_names: list[str] = []
         for s in _scenes_meta:

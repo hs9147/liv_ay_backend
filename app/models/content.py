@@ -70,9 +70,9 @@ class TriggerEventResult(BaseModel):
 
 
 class TriggerCharacterState(BaseModel):
-    """캐릭터 감정/정신/신체 상태 조건 (서버 사이드 판단)"""
+    """캐릭터 감정/에너지/장애 상태 조건 (서버 사이드 판단)"""
     character_name: str
-    stat: str  # joy|anger|sadness|pleasure|stress|madness|lethargy|stamina|fatigue|injury
+    stat: str  # joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
     min_value: Optional[int] = None
     max_value: Optional[int] = None
 
@@ -259,7 +259,6 @@ class Event(BaseModel):
 
     # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
     first_occurrence_condition: Optional[dict] = None   # {time, character_changes}
-    character_behavioral: dict[str, dict] = Field(default_factory=dict)  # {이름: {background,values,...}}
     scene_ids: list[str] = Field(default_factory=list)
     scene_stages: dict[str, list[str]] = Field(default_factory=dict)
     stage_range: list[str] = Field(default_factory=list)
@@ -473,7 +472,6 @@ class SceneExtractedEvent(BaseModel):
     character_locations: list[dict] = Field(default_factory=list)
     character_states: list[dict] = Field(default_factory=list)
     character_relations: list[dict] = Field(default_factory=list)
-    character_behavioral: dict[str, dict] = Field(default_factory=dict)
     world_state: dict = Field(default_factory=dict)       # {era, period, date, time_of_day, region, place}
 
     @model_validator(mode="before")

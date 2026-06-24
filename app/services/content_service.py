@@ -429,12 +429,11 @@ class ContentService:
                 "stage_range": e.get("stage_range", []),
                 "scene_stages": e.get("scene_stages", {}),
                 "first_occurrence_condition": focc or None,
-                "character_behavioral": e.get("character_behavioral") or {},
                 "triggers": {
                     "current_time": focc.get("time") or None,
                     "event_stages": socc.get("event_stages", []),
                     "event_results": socc.get("event_results", []),
-                    "required_characters": e.get("required_characters", []),
+                    "required_characters": e.get("trigger_required_characters") or e.get("required_characters") or [],
                     "forbidden_characters": e.get("forbidden_characters", []),
                     "character_locations": e.get("character_locations", []),
                     "character_states": e.get("character_states", []),
@@ -1253,14 +1252,6 @@ class ContentService:
                     cl["character_name"] = name_b
             if triggers:
                 event["triggers"] = triggers
-
-            char_beh: dict = dict(event.get("character_behavioral") or {})
-            if name_a in char_beh:
-                a_beh = char_beh.pop(name_a)
-                b_beh = char_beh.get(name_b, {})
-                merged_beh = {**a_beh, **{k: v for k, v in b_beh.items() if v}}
-                char_beh[name_b] = merged_beh
-                event["character_behavioral"] = char_beh
 
             focc: dict | None = event.get("first_occurrence_condition")
             if isinstance(focc, dict):
