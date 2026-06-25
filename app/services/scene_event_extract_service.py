@@ -1113,6 +1113,7 @@ class SceneEventExtractService:
         try:
             if len(combined_user) > _SECOND_PASS_SPLIT_THRESHOLD:
                 # 프롬프트가 너무 길어질 것으로 예상되면 캐릭터 분석/사건 분석 호출을 분리
+                logger.debug("[DEBUG] dual second pass system")
                 char_input = (char_block or event_block) + translate_block
                 char_raw, event_raw = await asyncio.gather(
                     _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=8192),
@@ -1128,6 +1129,7 @@ class SceneEventExtractService:
                     "synopsis_i18n": char_data.get("synopsis_i18n") or {},
                 }
             else:
+                logger.debug("[DEBUG] single second pass system")
                 raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192)
                 data = _parse_json(raw)
         except Exception as e:
