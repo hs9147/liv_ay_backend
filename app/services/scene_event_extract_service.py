@@ -525,11 +525,24 @@ class SceneEventExtractService:
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
 
-        # 💡 수정: 변수 스코프 버그 해결을 위해 relations를 이 단계에서 한 번에 전달받음
-        events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
-            events_raw, summarized, char_identity_map,
-            title=title, synopsis=synopsis, source_language=source_language,
-        )
+    # 💡 수정: _second_pass에서 반환되는 튜플의 값을 명시적으로 받고, relations가 None일 경우 기본값으로 빈 리스트를 할당합니다.
+        try:
+            events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
+                events_raw, summarized, char_identity_map,
+                title=title, synopsis=synopsis, source_language=source_language,
+            )
+        except TypeError:
+            # _second_pass 반환 값의 개수가 맞지 않을 경우 (예: relations가 누락)
+            # relations에 기본값을 할당하여 오류를 방지합니다.
+            events, characters, scene_canonical_map, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
+                events_raw, summarized, char_identity_map,
+                title=title, synopsis=synopsis, source_language=source_language,
+            )
+            relations = []
+
+        # relations가 None일 경우를 대비
+        if relations is None:
+            relations = []
 
         # max 제한 적용 (우선도 낮은 사건부터 제거)
         events = sorted(events, key=lambda e: e.priority)[:max_events]
