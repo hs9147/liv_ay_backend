@@ -187,7 +187,7 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
 
 # 2차 분석 프롬프트(캐릭터 정보 + 사건 목록) 길이가 이를 초과하면 캐릭터/사건 분석 호출을 분리
-_SECOND_PASS_SPLIT_THRESHOLD = 8000
+_SECOND_PASS_SPLIT_THRESHOLD = 4000
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -754,7 +754,7 @@ class SceneEventExtractService:
             f"[새 Scene 요약]\n{new_summary}"
         )
         try:
-            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=256)
+            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512)
             data = _parse_json(raw)
             score = float(data.get("sameEventScore", 0.0))
             same = bool(data.get("sameEvent", False))
@@ -788,7 +788,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=1536)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=2048)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -863,7 +863,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=1536)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=2048)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")
@@ -1106,7 +1106,7 @@ class SceneEventExtractService:
         # 관계 호출 실패가 static/behavioral 결과를 무효화하지 않도록 독립 코루틴으로 병렬 실행한다.
         relations_input = f"{char_block}\n\n{event_block}" if char_block else event_block
         rel_task = asyncio.create_task(
-            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=4096)
+            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=8192)
         )
 
         second_pass_ok = True
