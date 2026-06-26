@@ -26,14 +26,14 @@ def _char_portrait_info(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
 _STYLE_NAMES = {
-    ImageStyle.ANIME:          "high qualty japanese animation",
-    ImageStyle.WEBTOON:        "korean webtoon style, manhwa, clean lineart",
-    ImageStyle.COMICS:         "american comic book style, comic shading",
-    ImageStyle.SEMI_REALISTIC: "semi realistic digital art",
-    ImageStyle.REALISTIC:      "realistic, professional photography",
-    ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography",
-    ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art",
-    ImageStyle.GAME_SCENE:     "AAA game cinematic, 3d modeling, CGI",
+    ImageStyle.ANIME:          "high qualty japanese animation.",
+    ImageStyle.WEBTOON:        "korean webtoon style, manhwa, clean lineart.",
+    ImageStyle.COMICS:         "american comic book style, comic shading.",
+    ImageStyle.SEMI_REALISTIC: "semi realistic digital art.",
+    ImageStyle.REALISTIC:      "realistic, professional photography.",
+    ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography.",
+    ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
+    ImageStyle.GAME_SCENE:     "AAA game cinematic, 3d modeling, CGI.",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
