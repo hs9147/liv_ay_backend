@@ -41,7 +41,7 @@ from google.cloud import storage
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-SCENE_VIDEO_GEM_COST = 10
+SCENE_VIDEO_GEM_COST = 12
 VIDEO_WIDTH = 832
 VIDEO_HEIGHT = 1216
 

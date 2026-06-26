@@ -1285,10 +1285,10 @@ class GameService:
         prev_name = STAGE_NAMES[prev_stage] if 0 <= prev_stage < len(STAGE_NAMES) else str(prev_stage)
         curr_name = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
 
-        # 최근 5턴 히스토리 텍스트화
+        # 최근 10턴 히스토리 텍스트화
         history_text = "\n".join(
             f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
-            for h in history[-5:]
+            for h in history[-10:]
         )
 
         possible_section = ""
