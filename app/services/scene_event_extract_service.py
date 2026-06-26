@@ -187,7 +187,7 @@ EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
 
 # 2차 분석 프롬프트(캐릭터 정보 + 사건 목록) 길이가 이를 초과하면 캐릭터/사건 분석 호출을 분리
-_SECOND_PASS_SPLIT_THRESHOLD = 4000
+_SECOND_PASS_SPLIT_THRESHOLD = 8000
 
 SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
 
@@ -1106,7 +1106,7 @@ class SceneEventExtractService:
         # 관계 호출 실패가 static/behavioral 결과를 무효화하지 않도록 독립 코루틴으로 병렬 실행한다.
         relations_input = f"{char_block}\n\n{event_block}" if char_block else event_block
         rel_task = asyncio.create_task(
-            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=8192)
+            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=30000)
         )
 
         second_pass_ok = True
@@ -1116,8 +1116,8 @@ class SceneEventExtractService:
                 logger.debug("[DEBUG] dual second pass system")
                 char_input = (char_block or event_block) + translate_block
                 char_raw, event_raw = await asyncio.gather(
-                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=8192),
-                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=8192),
+                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=30000),
+                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=30000),
                 )
                 char_data = _parse_json(char_raw)
                 event_data = _parse_json(event_raw)
