@@ -1635,12 +1635,12 @@ class PartyService:
         return {"scene": scene_data, "display_scenes": display_scenes, "state_changes": state_changes}
 
     def _resolve_style(self, room: "MultiInstance") -> "ImageStyle":
-        """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_SCENE)."""
+        """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_CG)."""
         from app.models.image import ImageStyle
         try:
-            return ImageStyle(room.image_style) if room.image_style else ImageStyle.GAME_SCENE
+            return ImageStyle(room.image_style) if room.image_style else ImageStyle.GAME_CG
         except ValueError:
-            return ImageStyle.GAME_SCENE
+            return ImageStyle.GAME_CG
 
     _NIGHT_PERIODS = frozenset({"밤", "night", "저녁", "새벽", "dawn", "evening"})
 

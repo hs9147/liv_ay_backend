@@ -33,7 +33,7 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "realistic, professional photography.",
     ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography.",
     ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
-    ImageStyle.GAME_SCENE:     "AAA game cinematic, 3d modeling, CGI.",
+    ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}

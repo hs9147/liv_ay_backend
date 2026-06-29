@@ -630,7 +630,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
             ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
-            ImageStyle.GAME_SCENE:     settings.image_model_game_scene,
+            ImageStyle.GAME_CG:        settings.image_model_game_cg,
         }
         return mapping.get(style)
 
@@ -697,7 +697,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,
             ImageStyle.PIXEL_ART:      settings.sdwebui_model_pixel_art,
-            ImageStyle.GAME_SCENE:     settings.sdwebui_model_game_scene,
+            ImageStyle.GAME_CG:        settings.sdwebui_model_game_cg,
         }.get(style)
 
     async def _call_sd_webui_img2img(
