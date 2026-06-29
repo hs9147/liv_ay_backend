@@ -229,8 +229,6 @@ async def generate_episode_stream(
 
             from app.services.content_service import _download_context_from_storage
             existing_context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-            if not existing_context:
-                existing_context = priv_data.get("context", "")
 
             char_names = [
                 (c.get("static") or {}).get("name", "") or c.get("name", "")
