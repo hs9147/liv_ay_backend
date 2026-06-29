@@ -677,17 +677,30 @@ class SceneEventExtractService:
             })
 
             if i == 0:
-                # 첫 씬 = 도입부, AI 호출 없이 현재 사건에 포함
-                accumulated_summary = summary
-                accumulated_scene_ids = [sid]
-                scene_event_map[sid] = current_event_id
+                # 첫 씬도 사건 관련성 판단
+                first_relevant = await self._judge_event_relevant(summary)
+                if first_relevant:
+                    accumulated_summary = summary
+                    accumulated_scene_ids = [sid]
+                    scene_event_map[sid] = current_event_id
+                else:
+                    accumulated_summary = ""
+                    accumulated_scene_ids = []
             else:
+                # 아직 누적된 사건이 없으면 (이전 씬이 모두 무관) 단독 관련성 판단
+                if not accumulated_summary:
+                    is_relevant = await self._judge_event_relevant(summary)
+                    if is_relevant:
+                        accumulated_summary = summary
+                        accumulated_scene_ids = [sid]
+                        scene_event_map[sid] = current_event_id
+                    continue
+
                 # 동일 사건 판단
                 prev_event_summary = finished_events[-1]["summary"] if finished_events else ""
                 is_same, is_relevant = await self._judge_same_event(accumulated_summary, summary, prev_event_summary)
 
                 if not is_relevant:
-                    # 사건과 무관한 씬 — event에 포함하지 않음 (embedding만 진행)
                     pass
                 elif is_same:
                     accumulated_summary += "\n" + summary
@@ -778,6 +791,18 @@ class SceneEventExtractService:
         except Exception as e:
             logger.warning(f"Same event judgment failed: {e}")
             return True, True
+
+    async def _judge_event_relevant(self, summary: str) -> bool:
+        """단일 씬의 사건 관련성을 판단 (누적 요약이 없을 때 사용)."""
+        user = f"[현재 누적 사건 요약]\n\n[새 Scene 요약]\n{summary}"
+        try:
+            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512)
+            data = _parse_json(raw)
+            relevant = data.get("isEventRelevant", True)
+            return bool(relevant) if relevant is not None else True
+        except Exception as e:
+            logger.warning(f"Event relevance judgment failed: {e}")
+            return True
 
     async def _finalize_event(
         self,
