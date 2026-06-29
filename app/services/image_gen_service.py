@@ -293,12 +293,16 @@ class ImageGenService:
                 content_id=content_id,
             )
 
-            try:
-                self.db.collection("gameSessions").document(session_id).update({
-                    "current_scene.background_image_url": gs_url,
-                })
-            except Exception as _se:
-                logger.warning(f"Failed to update session background_image_url: {_se}")
+            if instance_id and party_id:
+                self._update_multi_background(instance_id, party_id, gs_url)
+            else:
+                try:
+                    self.db.collection("gameSessions").document(session_id).update({
+                        "current_scene.background_image_url": gs_url,
+                        "display_scene.background_image_url": gs_url,
+                    })
+                except Exception as _se:
+                    logger.warning(f"Failed to update session background_image_url: {_se}")
 
             logger.info(f"Scene image generated: {gs_url}")
             return {
@@ -322,6 +326,16 @@ class ImageGenService:
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene image generation failed. Gem has been refunded.")
+
+    def _update_multi_background(self, instance_id: str, party_id: str, image_url: str) -> None:
+        """멀티 파티의 모든 멤버에게 배경 이미지를 반영한다."""
+        try:
+            self.db.collection("multiInstances").document(instance_id).update({
+                f"parties.{party_id}.current_scene.background_image_url": image_url,
+                f"parties.{party_id}.display_scene.background_image_url": image_url,
+            })
+        except Exception as e:
+            logger.warning(f"Failed to update multi background_image_url: {e}")
 
     # ── 멀티 배경 이미지 생성 (백엔드 자체 동작, 0 보석) ──────
     async def generate_pool_background(
@@ -379,7 +393,8 @@ class ImageGenService:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {})
+        scene = data.get("display_scene") or data.get("current_scene") or {}
+        return scene, content_id, (data.get("layer2_state") or {})
 
     def _fetch_multi_scene(self, instance_id: str, party_id: str) -> tuple[dict, str, dict]:
         doc = self.db.collection("multiInstances").document(instance_id).get()

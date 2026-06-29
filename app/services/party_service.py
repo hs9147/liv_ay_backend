@@ -290,6 +290,7 @@ def _build_display_scene(
     char_map = {c.get("character_id"): c for c in characters}
     viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
+    display.pop("_pool_ctx", None)
     for field in ("situation", "outcome_description"):
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels_static, char_map, char_states, viewer_id, game_language)
@@ -1589,12 +1590,9 @@ class PartyService:
     ) -> None:
         """글로벌 배경 풀에서 (시대·장소·스타일·시간대) 배경을 조회해 scene_data에 부착한다.
 
-        - 장소 없음 → 커버 이미지(thumbnail_url) 폴백
-        - 시간대 → day/night 두 값으로 정규화 (미설정 시 day)
-        - 캐시 히트: 풀 URL을 즉시 사용
-        - 캐시 미스: 이전 씬 배경 → 커버 이미지 순으로 폴백, 백그라운드 생성
+        시간/장소에 변화가 없으면 이전 배경(사용자 생성 장면 이미지 포함)을 유지한다.
+        변화가 있을 때만 풀 조회·생성을 수행한다.
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
-        style: 방 설정의 배경 이미지 스타일 (파티·솔로 공통).
         """
         from app.services.image_gen_service import ImageGenService
 
@@ -1614,6 +1612,19 @@ class PartyService:
         raw_tp = ((ws.get("current_time") or {}).get("time_period") or "").strip().lower()
         time_period = "night" if raw_tp in self._NIGHT_PERIODS else "day"
 
+        # 이전 턴과 시간/장소 비교 — 변화 없으면 이전 배경 유지
+        prev_scene = (party.current_scene or {}) if party else {}
+        prev_bg = prev_scene.get("background_image_url")
+        if prev_bg:
+            prev_ws = (party.current_scene or {}).get("_pool_ctx") if party else None
+            if prev_ws and prev_ws.get("location") == location and prev_ws.get("time_period") == time_period:
+                scene_data["background_image_url"] = prev_bg
+                scene_data["_pool_ctx"] = prev_ws
+                return
+
+        # 풀 조회용 컨텍스트를 씬에 기록 (다음 턴 비교용)
+        scene_data["_pool_ctx"] = {"location": location, "time_period": time_period}
+
         # world_state 사본에 정규화된 time_period 주입 (프롬프트 생성용)
         ws = dict(ws)
         ct = ws.get("current_time") or {}
@@ -1626,7 +1637,6 @@ class PartyService:
             return
 
         # 캐시 미스: 이전 배경 → 커버 이미지 순으로 폴백
-        prev_bg = (party.current_scene or {}).get("background_image_url") if party else None
         if prev_bg:
             scene_data["background_image_url"] = prev_bg
         elif cover_url:

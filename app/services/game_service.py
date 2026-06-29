@@ -480,6 +480,7 @@ class GameService:
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
             session_update["current_scene.background_image_url"] = thumbnail_url
+            session_update["display_scene.background_image_url"] = thumbnail_url
             first_scene["background_image_url"] = thumbnail_url
         self._session_ref(session_id).update(session_update)
 
@@ -652,41 +653,10 @@ class GameService:
         if req.choice_id is None and not req.custom_text:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
+            display_scene = session_data.get("display_scene") or current_scene
             _, priv_data = self._load_content(content_id)
-            _chars = priv_data.get("characters", [])
-            _states = layer2.get("char_states", {})
-            _player_nickname = session_data.get("player_nickname", "")
-            _game_language = session_data.get("game_language") or "ko"
-            _protagonist_id = next((c.get("character_id") for c in _chars if c.get("is_protagonist")), None)
-            _labels = self._build_display_labels(current_scene, _chars, _states, _player_nickname, _game_language)
-            _dlg_entries = [
-                {
-                    **e,
-                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
-                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
-                }
-                for e in (current_scene.get("dialogue") or [])
-            ]
             return {
-                **current_scene,
-                "situation": self._apply_character_labels(
-                    current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname, _game_language,
-                ),
-                "dialogue": _dlg_entries_to_str(_dlg_entries, _labels),
-                "choices": [
-                    {
-                        **c,
-                        "text": (
-                            f"{_labels.get(c['character_id'], c['character_id'])}: {self._apply_character_labels(c.get('text', ''), current_scene, _chars, _states, _player_nickname, _game_language)}"
-                            if c.get("character_id") and c.get("character_id") != _protagonist_id
-                            else self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname, _game_language)
-                        ),
-                    }
-                    for c in current_scene.get("choices", [])
-                ],
-                "outcome_description": self._apply_character_labels(
-                    current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname, _game_language,
-                ) or None,
+                **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
                 "should_show_rating": False,
@@ -696,7 +666,7 @@ class GameService:
                 "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": self._compute_tts_configs(
                     priv_data, layer2, current_scene, current_scene.get("dialogue", []),
-                    player_nickname=_player_nickname,
+                    player_nickname=session_data.get("player_nickname", ""),
                     game_language=session_data.get("game_language") or "ko",
                 ),
                 "debug": self._build_reload_debug(layer2, priv_data, current_scene),
@@ -866,6 +836,9 @@ class GameService:
                 "current_scene.bgm_hint": bgm_hint,
                 "current_scene.sfx_hints": sfx_hints,
                 "current_scene.should_show_rating": should_show_rating,
+                "display_scene.bgm_hint": bgm_hint,
+                "display_scene.sfx_hints": sfx_hints,
+                "display_scene.should_show_rating": should_show_rating,
                 "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
             })
@@ -1873,21 +1846,20 @@ class GameService:
         if "background_image_url" not in scene_data and prev_background_image_url:
             scene_data["background_image_url"] = prev_background_image_url
 
+        # choices_history 저장용 원문(character_id 기준) situation/dialogue
+        raw_situation = scene_data.get("situation", "")
+        raw_dialogue = scene_data.get("dialogue") or []
+
         self._session_ref(session_id).update({
             "current_scene": scene_data,
             "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
 
-        # choices_history 저장용 원문(character_id 기준) situation/dialogue
-        raw_situation = scene_data.get("situation", "")
-        raw_dialogue = scene_data.get("dialogue") or []
-
-        # 프론트 응답에서만 character_id를 표시 이름으로 치환 (Firestore에는 원문 그대로 저장됨)
+        # character_id를 표시 이름으로 치환한 display_scene 생성·저장
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
         _labels = self._build_display_labels(scene_data, _chars, _states, player_nickname, game_language)
-        # dialogue 발화자 중 characters_on_scene에 없는 항목 라벨 보완 (NPC 흡수 엔트리)
         _char_map_by_id = {c.get("character_id"): c for c in _chars}
         for _entry in raw_dialogue:
             _cid = _entry.get("character_id", "")
@@ -1895,7 +1867,9 @@ class GameService:
                 _char = _char_map_by_id.get(_cid)
                 if _char:
                     _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
-        scene_data["situation"] = self._apply_character_labels(
+
+        display_scene = dict(scene_data)
+        display_scene["situation"] = self._apply_character_labels(
             scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
         )
         _dlg_entries = [
@@ -1906,8 +1880,8 @@ class GameService:
             }
             for e in raw_dialogue
         ]
-        scene_data["dialogue"] = _dlg_entries_to_str(_dlg_entries, _labels)
-        scene_data["choices"] = [
+        display_scene["dialogue"] = _dlg_entries_to_str(_dlg_entries, _labels)
+        display_scene["choices"] = [
             {
                 **c,
                 "text": (
@@ -1918,15 +1892,19 @@ class GameService:
             }
             for c in scene_data.get("choices", [])
         ]
-        scene_data["outcome_description"] = self._apply_character_labels(
+        display_scene["outcome_description"] = self._apply_character_labels(
             scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname, game_language,
         ) or None
 
-        scene_data["_debug_canonical_characters"] = sorted(set(_canonical_names))
-        scene_data["_debug_chars_to_show"] = [
+        self._session_ref(session_id).update({
+            "display_scene": display_scene,
+        })
+
+        display_scene["_debug_canonical_characters"] = sorted(set(_canonical_names))
+        display_scene["_debug_chars_to_show"] = [
             c.get("character_id", "") for c in _chars_to_show
         ]
-        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
+        return display_scene, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:

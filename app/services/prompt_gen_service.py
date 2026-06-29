@@ -207,8 +207,13 @@ class PromptGenService:
 
         user_data: dict = {
             "situation": scene.get("situation", "")[-500:],
-            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
         }
+        outcome = (scene.get("outcome_description") or "")[-300:]
+        if outcome:
+            user_data["outcome"] = outcome
+        char_visuals = [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]]
+        if char_visuals:
+            user_data["characters"] = char_visuals
         if era:
             user_data["era"] = era
         if location_str:
