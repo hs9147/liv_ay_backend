@@ -385,25 +385,30 @@ async def generate_episode_stream(
             })
             batch.commit()
 
-            # 에피소드를 scene chunk (Firestore) + embedding (pgvector) 인덱싱
-            ep_scene = {
-                "scene_id": ep_id,
-                "event_id": event_id,
-                "event_stage": 0.0,
-                "offset": char_offset,
-                "size": len(episode_text),
-                "character_titles": {},
-                "text": episode_text,
-            }
+            # 에피소드를 5개 scene chunk로 분할하여 RAG 인덱싱
+            from app.services.episode_gen_service import split_episode_into_chunks
+            ep_chunks = split_episode_into_chunks(episode_text, n=5)
+            ep_scenes = [
+                {
+                    "scene_id": f"{ep_id}_s{idx + 1}",
+                    "event_id": event_id,
+                    "event_stage": 0.0,
+                    "offset": char_offset + chunk_offset,
+                    "size": len(chunk_text),
+                    "character_titles": {},
+                    "text": chunk_text,
+                }
+                for idx, (chunk_offset, chunk_text) in enumerate(ep_chunks)
+            ]
             try:
                 from app.services.rag_service import RagService
                 rag_svc = RagService(db)
-                await rag_svc.index_scene_chunks(content_id, [ep_scene])
+                await rag_svc.index_scene_chunks(content_id, ep_scenes)
             except Exception as rag_err:
                 logger.warning(f"Episode RAG indexing failed (non-fatal): {rag_err}")
             try:
                 from app.services.embedding_service import index_scene_embeddings
-                await index_scene_embeddings(content_id, [ep_scene])
+                await index_scene_embeddings(content_id, ep_scenes)
             except Exception as emb_err:
                 logger.warning(f"Episode embedding failed (non-fatal): {emb_err}")
 

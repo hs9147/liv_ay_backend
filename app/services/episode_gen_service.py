@@ -4,6 +4,7 @@
 AI 1회 호출로 에피소드 텍스트 + 사건 + 신규 인물 + 관계를 동시 생성.
 """
 import logging
+import re
 from typing import Optional
 
 from pydantic import BaseModel
@@ -15,6 +16,39 @@ from app.services.scene_event_extract_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+_SENTENCE_END = re.compile(r'[.。!！?？…」』""\n]\s*')
+
+
+def split_episode_into_chunks(text: str, n: int = 5) -> list[tuple[int, str]]:
+    """텍스트를 n등분하되 문장 경계에서 분할. 반환: [(offset_within_text, chunk_text), ...]"""
+    if not text or n <= 0:
+        return []
+    if n == 1:
+        return [(0, text)]
+
+    target_size = len(text) / n
+    chunks: list[tuple[int, str]] = []
+    start = 0
+
+    for i in range(n - 1):
+        ideal = int(target_size * (i + 1))
+        best = ideal
+        # ideal 위치 이후에서 가장 가까운 문장 끝 탐색
+        m = _SENTENCE_END.search(text, ideal)
+        if m and m.end() - ideal < target_size * 0.4:
+            best = m.end()
+        else:
+            # 이전 방향으로 탐색
+            for match in _SENTENCE_END.finditer(text, max(start, ideal - int(target_size * 0.4)), ideal):
+                best = match.end()
+        if best <= start:
+            best = ideal
+        chunks.append((start, text[start:best]))
+        start = best
+
+    chunks.append((start, text[start:]))
+    return [(off, chunk) for off, chunk in chunks if chunk]
 
 
 def _episode_model() -> str | None:
