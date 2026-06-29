@@ -137,6 +137,7 @@ class MultiInstance(BaseModel):
 
 class RoomCreateRequest(BaseModel):
     content_id: str
+    room_name: str = ""
     game_mode: str = "sync"
     is_public: bool = True
     image_style: str = "anime"

@@ -728,6 +728,7 @@ class PartyService:
         room_data = {
             "instance_id": instance_id,
             "room_code": code,
+            "room_name": (req.room_name or "")[:30],
             "content_id": req.content_id,
             "host_uid": uid,
             "game_language": game_language,
