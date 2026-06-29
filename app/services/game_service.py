@@ -162,6 +162,23 @@ def _merge_char_link_state(
         if val and isinstance(val, str) and char_a_id in val:
             scene_data[field] = val.replace(char_a_id, char_b_id)
 
+    # 대화이력에서 temp_id → real_id 치환
+    for entry in layer2.get("choices_history", []):
+        for dlg in entry.get("dialogue") or []:
+            if dlg.get("character_id") == char_a_id:
+                dlg["character_id"] = char_b_id
+            for tf in ("speech", "action"):
+                tv = dlg.get(tf)
+                if tv and isinstance(tv, str) and char_a_id in tv:
+                    dlg[tf] = tv.replace(char_a_id, char_b_id)
+        for npc_act in entry.get("npc_actions") or []:
+            if npc_act.get("character_id") == char_a_id:
+                npc_act["character_id"] = char_b_id
+        for tf in ("outcome_description", "user_action"):
+            tv = entry.get(tf)
+            if tv and isinstance(tv, str) and char_a_id in tv:
+                entry[tf] = tv.replace(char_a_id, char_b_id)
+
 
 def _rating_eligible(db, content_id: str, uid: str, pub_data: dict) -> bool:
     """별점 요청 공통 게이트: 평가 활성 + 아직 미평가일 때만 True.
