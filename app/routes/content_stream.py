@@ -265,6 +265,7 @@ async def generate_episode_stream(
                 source_language=body.source_language,
                 recent_context=recent_context,
                 existing_character_names=char_names,
+                is_adult=body.is_adult,
             )
 
             episode_text = result.get("episode_text", "")

@@ -452,6 +452,7 @@ class EpisodeGenerateRequest(BaseModel):
     episode_number: int = Field(default=1, ge=1)
     user_direction: str = Field(default="", max_length=500)
     source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
+    is_adult: bool = False
     force_new: bool = False
 
 
