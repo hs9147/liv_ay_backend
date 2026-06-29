@@ -658,6 +658,7 @@ class ContentService:
             "characters": characters,
             "scenes": scenes_meta,
             "initial_relations": initial_relations,
+            "episodes": [],
             "updated_at": now,
         }
 
