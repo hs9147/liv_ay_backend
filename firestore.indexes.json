@@ -13,86 +13,6 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_adult",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "contents_public",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "is_published",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_hidden",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_featured",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "featured_until",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "contents_public",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "is_published",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_hidden",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_trending",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "trending_until",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "contents_public",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "author_uid",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "created_at",
-          "order": "DESCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "contents_public",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "is_published",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_hidden",
-          "order": "ASCENDING"
-        },
-        {
           "fieldPath": "created_at",
           "order": "DESCENDING"
         }
@@ -135,6 +55,20 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
+          "fieldPath": "author_uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_published",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "contents_public",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
           "fieldPath": "is_registered",
           "order": "ASCENDING"
         },
@@ -162,6 +96,58 @@
         },
         {
           "fieldPath": "is_adult",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_at",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "contents_public",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "is_registered",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_hidden",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_featured",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_published",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_at",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "contents_public",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "is_registered",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_hidden",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_trending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "is_published",
           "order": "ASCENDING"
         },
         {
@@ -213,16 +199,16 @@
       ]
     },
     {
-      "collectionGroup": "gameSessions",
+      "collectionGroup": "users",
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "uid",
+          "fieldPath": "withdraw_requested_at",
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "updated_at",
-          "order": "DESCENDING"
+          "fieldPath": "is_withdrawn",
+          "order": "ASCENDING"
         }
       ]
     },
@@ -418,20 +404,6 @@
         },
         {
           "fieldPath": "read",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "users",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "withdraw_requested_at",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "is_withdrawn",
           "order": "ASCENDING"
         }
       ]
