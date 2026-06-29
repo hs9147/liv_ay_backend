@@ -29,6 +29,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
+from app.services.report_service import record_safety_violation, assert_no_safety_cooldown
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -477,6 +478,7 @@ class GameService:
 
     # ── 게임 시작 ────────────────────────────────────────────
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
+        assert_no_safety_cooldown(self.db, uid)
         content_id = req.content_id
         pub_data, priv_data = self._load_content(content_id)
 
@@ -551,6 +553,7 @@ class GameService:
             choice_text=None,
             game_language=game_language,
             player_nickname=player_nickname,
+            uid=uid,
         )
 
         # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
@@ -688,6 +691,7 @@ class GameService:
             layer2_state=layer2_state,
             choice_text=None,
             game_language=session_data.get("game_language") or "ko",
+            uid=uid,
         )
 
         # 도입 사건 기준 전체 캐릭터 목표 초기 생성
@@ -754,6 +758,7 @@ class GameService:
 
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        assert_no_safety_cooldown(self.db, uid)
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
@@ -872,6 +877,7 @@ class GameService:
                 is_multiplayer=session_data.get("max_players", 1) > 1,
                 prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
+                uid=uid,
             )
 
             if scene.get("warning_message") and coin_spent > 0:
@@ -1704,6 +1710,7 @@ class GameService:
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
+        uid: str = "",
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -1808,10 +1815,13 @@ class GameService:
 
         try:
             scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
-        except ContentSafetyError:
+        except ContentSafetyError as e:
             logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
             scene_data = _safety_fallback_scene()
             ai_cost_krw = 0.0
+            if e.is_violation and uid:
+                viol = record_safety_violation(self.db, uid)
+                scene_data["warning_message"] = viol["warning"]
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 

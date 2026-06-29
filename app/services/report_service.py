@@ -146,3 +146,73 @@ class ReportService:
             auth.revoke_refresh_tokens(uid)
         except Exception as e:
             logger.error(f"Failed to disable account {uid}: {e}")
+
+
+# ── 안전 필터 위반 누적 ──────────────────────────────────────────────
+
+_SAFETY_VIOLATION_WINDOW = timedelta(hours=24)
+_SAFETY_COOLDOWNS = [
+    (3, timedelta(minutes=10)),
+    (6, timedelta(hours=1)),
+    (10, timedelta(hours=24)),
+]
+_SAFETY_WARNINGS = {
+    0: "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요.",
+    3: "⚠️ 안전 정책 위반이 누적되어 10분간 이용이 제한됩니다.",
+    6: "⚠️ 안전 정책 위반이 반복되어 1시간 동안 이용이 제한됩니다.",
+    10: "⚠️ 안전 정책 위반이 다수 누적되어 24시간 동안 이용이 제한됩니다.",
+}
+
+
+def record_safety_violation(db: Client, uid: str) -> dict:
+    """안전 필터 위반 기록 + 쿨다운 적용. 반환: {count, cooldown_until, warning}."""
+    ref = db.collection(_USERS).document(uid)
+    now = _now()
+    cutoff = now - _SAFETY_VIOLATION_WINDOW
+
+    @firestore.transactional
+    def _txn(transaction) -> dict:
+        snap = ref.get(transaction=transaction)
+        data = snap.to_dict() or {}
+        sv = data.get("safety_violations") or {}
+        timestamps = [t for t in (sv.get("timestamps") or []) if t > cutoff]
+        timestamps.append(now)
+
+        cooldown_until = None
+        for threshold, duration in reversed(_SAFETY_COOLDOWNS):
+            if len(timestamps) >= threshold:
+                cooldown_until = now + duration
+                break
+
+        update: dict = {"safety_violations.timestamps": timestamps}
+        if cooldown_until:
+            update["safety_violations.cooldown_until"] = cooldown_until
+
+        transaction.update(ref, update)
+
+        warning_key = 0
+        for threshold, _ in _SAFETY_COOLDOWNS:
+            if len(timestamps) >= threshold:
+                warning_key = threshold
+        return {
+            "count": len(timestamps),
+            "cooldown_until": cooldown_until,
+            "warning": _SAFETY_WARNINGS.get(warning_key, _SAFETY_WARNINGS[0]),
+        }
+
+    return _txn(db.transaction())
+
+
+def assert_no_safety_cooldown(db: Client, uid: str) -> None:
+    """안전 필터 쿨다운 중이면 PermissionError."""
+    data = (db.collection(_USERS).document(uid).get().to_dict() or {})
+    until = (data.get("safety_violations") or {}).get("cooldown_until")
+    if until and until > _now():
+        remaining = until - _now()
+        if remaining.total_seconds() > 3600:
+            desc = f"{remaining.seconds // 3600 + 1}시간"
+        else:
+            desc = f"{max(remaining.seconds // 60, 1)}분"
+        raise PermissionError(
+            f"안전 정책 위반 누적으로 이용이 제한되었습니다. 약 {desc} 후 해제됩니다."
+        )
