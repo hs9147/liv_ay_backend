@@ -412,7 +412,7 @@ def _parse_json(raw: str) -> dict:
     return _repair_truncated_json(raw)
 
 
-async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2) -> str:
+async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None) -> str:
         # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
         cache_key = hashlib.sha256(
             f"{system}\x00{user}\x00{max_tokens}".encode()
@@ -447,7 +447,7 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int 
             try:
                 # 4. 네이티브 비동기(.aio) 호출로 블로킹 제거
                 response = await client.aio.models.generate_content(
-                    model=settings.vertex_ai_model,
+                    model=model or settings.vertex_ai_model,
                     contents=user,
                     config=config
                 )

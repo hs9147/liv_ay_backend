@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     # Vertex AI
     vertex_ai_model: str | None = Field(default=None, env="VERTEX_AI_MODEL")
 
+    # AI — Gameplay (장면 생성, 힌트 등; 미설정 시 VERTEX_AI_MODEL 사용)
+    ai_provider_gameplay: str = Field(default="vertex", env="AI_PROVIDER_GAMEPLAY")
+    ai_model_gameplay: str | None = Field(default=None, env="AI_MODEL_GAMEPLAY")
+
+    # AI — Episode Generation (에피소드 생성; 미설정 시 VERTEX_AI_MODEL 사용)
+    ai_provider_episode: str = Field(default="vertex", env="AI_PROVIDER_EPISODE")
+    ai_model_episode: str | None = Field(default=None, env="AI_MODEL_EPISODE")
+
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
     supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")

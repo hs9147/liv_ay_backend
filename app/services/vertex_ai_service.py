@@ -236,8 +236,9 @@ class VertexAIService:
             response_schema=response_schema,
         )
 
+        model = settings.ai_model_gameplay or settings.vertex_ai_model
         response = await client.aio.models.generate_content(
-            model=settings.vertex_ai_model,
+            model=model,
             contents=user_message,
             config=config,
         )

@@ -7,6 +7,7 @@
 import asyncio
 import logging
 
+from app.core.config import get_settings
 from app.services.scene_event_extract_service import (
     _split_into_scenes,
     _call_ai,
@@ -17,6 +18,11 @@ from app.services.scene_event_extract_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _episode_model() -> str | None:
+    s = get_settings()
+    return s.ai_model_episode or s.vertex_ai_model
 
 EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가입니다.
 
@@ -91,7 +97,7 @@ class EpisodeGenService:
             parts.append(f"작성 언어: {lang_map.get(source_language, source_language)}")
 
         user_msg = "\n\n".join(parts)
-        raw = await _call_ai(EPISODE_GEN_SYSTEM, user_msg, max_tokens=4096)
+        raw = await _call_ai(EPISODE_GEN_SYSTEM, user_msg, max_tokens=4096, model=_episode_model())
         data = _parse_json(raw)
         text = data.get("episode_text", "")
         if not text:
@@ -113,7 +119,7 @@ class EpisodeGenService:
 
         async def _summarize(scene: dict) -> dict:
             async with sem:
-                raw = await _call_ai(SCENE_SUMMARY_SYSTEM, scene["text"], max_tokens=2048)
+                raw = await _call_ai(SCENE_SUMMARY_SYSTEM, scene["text"], max_tokens=2048, model=_episode_model())
                 return _parse_json(raw)
 
         summaries = await asyncio.gather(*[_summarize(s) for s in scenes])
@@ -159,7 +165,7 @@ class EpisodeGenService:
             existing_names_str = f"\n[기존 실명 목록]: {', '.join(existing_character_names)}"
 
         finalize_user = f"[에피소드 {episode_number} 씬 요약]{existing_names_str}\n\n{combined_summary}"
-        raw = await _call_ai(EVENT_FINALIZE_SYSTEM, finalize_user, max_tokens=2048)
+        raw = await _call_ai(EVENT_FINALIZE_SYSTEM, finalize_user, max_tokens=2048, model=_episode_model())
         event_data = _parse_json(raw)
 
         event_id = f"ev_ep{episode_number:03d}"
