@@ -1103,6 +1103,120 @@ class ContentService:
             self._priv_ref(content_id).update(priv_updates)
         self._expire_removed_character_media(author_uid, content_id, removed_char_ids)
 
+    # ── 편집 진입 스냅샷 ───────────────────────────────
+    def save_entry_snapshot(self, author_uid: str, content_id: str) -> None:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict()
+        if pub_data["author_uid"] != author_uid:
+            raise PermissionError("Not your content")
+        priv_data = self._priv_ref(content_id).get().to_dict() or {}
+
+        context_url = priv_data.get("context_storage_url", "")
+        snapshot_url = ""
+        if context_url:
+            snapshot_path = f"contents/{author_uid}/{content_id}/context_snapshot.txt"
+            context_text = _download_context_from_storage(context_url)
+            if context_text:
+                snapshot_url = self._upload_context_to_storage(snapshot_path, context_text)
+
+        snap_doc = {
+            "pub_data": pub_data,
+            "priv_data": priv_data,
+            "context_snapshot_url": snapshot_url,
+            "created_at": _now(),
+        }
+        self.db.collection("contents_private").document(content_id) \
+            .collection("snapshots").document("entry").set(snap_doc)
+
+    def restore_entry_snapshot(self, author_uid: str, content_id: str) -> bool:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        if (pub.to_dict() or {}).get("author_uid") != author_uid:
+            raise PermissionError("Not your content")
+
+        snap_ref = self.db.collection("contents_private").document(content_id) \
+            .collection("snapshots").document("entry")
+        snap = snap_ref.get()
+        if not snap.exists:
+            return False
+
+        snap_data = snap.to_dict()
+        batch = self.db.batch()
+        batch.set(self._pub_ref(content_id), snap_data["pub_data"])
+
+        priv_restore = snap_data["priv_data"]
+        snapshot_ctx_url = snap_data.get("context_snapshot_url", "")
+        if snapshot_ctx_url:
+            original_path = f"contents/{author_uid}/{content_id}/context.txt"
+            ctx_text = _download_context_from_storage(snapshot_ctx_url)
+            if ctx_text:
+                orig_url = self._upload_context_to_storage(original_path, ctx_text)
+                priv_restore["context_storage_url"] = orig_url
+
+        batch.set(self._priv_ref(content_id), priv_restore)
+        batch.delete(snap_ref)
+        batch.commit()
+        return True
+
+    def delete_entry_snapshot(self, author_uid: str, content_id: str) -> None:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            return
+        if (pub.to_dict() or {}).get("author_uid") != author_uid:
+            return
+        snap_ref = self.db.collection("contents_private").document(content_id) \
+            .collection("snapshots").document("entry")
+        snap_ref.delete()
+
+    # ── 에피소드 삭제 ──────────────────────────────────
+    def delete_episode(self, author_uid: str, content_id: str, episode_id: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        if (pub.to_dict() or {}).get("author_uid") != author_uid:
+            raise PermissionError("Not your content")
+
+        priv_data = self._priv_ref(content_id).get().to_dict() or {}
+        episodes = priv_data.get("episodes", [])
+
+        target = None
+        remaining = []
+        for ep in episodes:
+            if ep.get("episode_id") == episode_id:
+                target = ep
+            else:
+                remaining.append(ep)
+        if target is None:
+            raise ValueError("Episode not found")
+
+        ep_text = target.get("text", "")
+        context_url = priv_data.get("context_storage_url", "")
+        if ep_text and context_url:
+            full_context = _download_context_from_storage(context_url)
+            if ep_text in full_context:
+                new_context = full_context.replace(ep_text, "").strip()
+                new_context = "\n\n".join(p for p in new_context.split("\n\n") if p.strip())
+                new_url = self._upload_context_to_storage(
+                    f"contents/{author_uid}/{content_id}/context.txt", new_context
+                )
+                context_url = new_url
+
+        for i, ep in enumerate(remaining):
+            ep["episode_number"] = i + 1
+
+        now = _now()
+        self._priv_ref(content_id).update({
+            "episodes": remaining,
+            "context_storage_url": context_url,
+            "updated_at": now,
+        })
+        self._pub_ref(content_id).update({"updated_at": now})
+
+        return {"deleted_episode_id": episode_id, "remaining_count": len(remaining)}
+
     # ── 복제 ───────────────────────────────────────────
     def duplicate_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
