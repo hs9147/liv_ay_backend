@@ -1881,6 +1881,16 @@ class GameService:
                 _char = _char_map_by_id.get(_cid)
                 if _char:
                     _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
+                elif _cid.startswith("temp_"):
+                    _labels[_cid] = _label_from_temp_id(_cid, game_language)
+        for _choice in scene_data.get("choices", []):
+            _cid = _choice.get("character_id", "")
+            if _cid and _cid not in _labels:
+                _char = _char_map_by_id.get(_cid)
+                if _char:
+                    _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
+                elif _cid.startswith("temp_"):
+                    _labels[_cid] = _label_from_temp_id(_cid, game_language)
 
         display_scene = dict(scene_data)
         display_scene["situation"] = self._apply_character_labels(

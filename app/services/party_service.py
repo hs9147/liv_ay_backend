@@ -190,9 +190,13 @@ def _build_display_labels_mp(
             continue
         labels[cid] = _resolve(cid, char_on_scene.get("temp_role"))
 
-    # dialogue 발화자 중 characters_on_scene에 없는 항목 보완 (NPC 흡수 엔트리)
+    # dialogue/choices 발화자 중 characters_on_scene에 없는 항목 보완
     for e in scene_data.get("dialogue") or []:
         cid = e.get("character_id", "")
+        if cid and cid not in labels:
+            labels[cid] = _resolve(cid)
+    for c in scene_data.get("choices") or []:
+        cid = c.get("character_id", "")
         if cid and cid not in labels:
             labels[cid] = _resolve(cid)
 
