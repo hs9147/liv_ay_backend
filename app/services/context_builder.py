@@ -545,11 +545,16 @@ class ContextBuilder:
                     if show_ids is not None and other_id not in show_ids:
                         continue
                     if isinstance(v, dict):
+                        nums = (v.get("호의", 0), v.get("악의", 0), v.get("신뢰", 0), v.get("두려움", 0))
+                        honorific = (v.get("호칭") or "").strip()
+                        has_honorific = bool(honorific) and honorific != "미설정"
+                        if not any(nums) and not has_honorific:
+                            continue
                         if cid in player_ids or other_id in player_ids:
-                            rel_parts.append(f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)}/호칭:{v.get('호칭') or '미설정'})")
+                            rel_parts.append(f"{other_id}(호의:{nums[0]}/악의:{nums[1]}/신뢰:{nums[2]}/두려움:{nums[3]}/호칭:{honorific or '미설정'})")
                         else:
-                            rel_parts.append(f"{other_id}(호의:{v.get('호의', 0)}/악의:{v.get('악의', 0)}/신뢰:{v.get('신뢰', 0)}/두려움:{v.get('두려움', 0)})")
-                    else:
+                            rel_parts.append(f"{other_id}(호의:{nums[0]}/악의:{nums[1]}/신뢰:{nums[2]}/두려움:{nums[3]})")
+                    elif v:
                         rel_parts.append(f"{other_id}:{v:+d}")
                 if rel_parts:
                     line += f", 관계=({', '.join(rel_parts)})"
