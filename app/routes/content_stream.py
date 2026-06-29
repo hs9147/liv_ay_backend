@@ -374,6 +374,11 @@ async def generate_episode_stream(
             })
             batch.commit()
 
+            added_char_dicts = [
+                c for c in merged_characters
+                if (c.get("static") or {}).get("name", "") in characters_added
+            ]
+
             await progress_queue.put({
                 "type": "result",
                 "content_id": content_id,
@@ -381,6 +386,7 @@ async def generate_episode_stream(
                 "episode_id": episode_id,
                 "event": event,
                 "characters_added": characters_added,
+                "characters_added_data": added_char_dicts,
                 "episode_text": episode_text,
                 "episode_text_length": len(episode_text),
             })
