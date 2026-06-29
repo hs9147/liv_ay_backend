@@ -329,6 +329,7 @@ class ContentPrivate(BaseModel):
     background: Optional[Background] = None
     initial_relations: list[CharacterRelationship] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    episodes: list[dict] = Field(default_factory=list)
     eval_detail: Optional[EvalScore] = None
     revenue_rate: int = 5
     viral_reward_granted: bool = False
@@ -430,6 +431,27 @@ class ContentStructureExtractRequest(BaseModel):
     max_events: int = Field(default=9, ge=1, le=100)
     content_id: Optional[str] = None
     is_adult: bool = False
+
+
+class Episode(BaseModel):
+    episode_id: str
+    episode_number: int
+    text: str
+    event_id: str = ""
+    char_offset: int = 0
+    char_length: int = 0
+    created_at: Optional[datetime] = None
+
+
+class EpisodeGenerateRequest(BaseModel):
+    content_id: Optional[str] = None
+    title: Optional[str] = Field(default=None, max_length=45)
+    synopsis: str = Field(..., min_length=10, max_length=500)
+    era: str = Field(default="현대", max_length=100)
+    background_description: str = Field(default="", max_length=500)
+    episode_number: int = Field(default=1, ge=1)
+    user_direction: str = Field(default="", max_length=500)
+    source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
 
 
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────

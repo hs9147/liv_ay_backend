@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
-from app.models.content import ContentStructureExtractRequest
+from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
 from app.services.content_service import _get_tier_limits
 from app.services.content_service import ContentService
 
@@ -65,19 +65,19 @@ async def extract_structure_stream(
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
 
-    # 보석 1개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
+    # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.services.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
     try:
         credit.apply_gem(
             uid=current_user.uid,
-            amount=-1,
+            amount=-2,
             rate=0,
             tx_type=TransactionType.CONTENT_EXTRACT_STREAM,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="보석이 부족합니다. (1보석 필요)")
+        raise HTTPException(status_code=400, detail="보석이 부족합니다. (2보석 필요)")
 
     progress_queue: asyncio.Queue = asyncio.Queue()
 
@@ -126,11 +126,11 @@ async def extract_structure_stream(
 
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
-            # 추출 실패 시 선차감된 보석 1개 환불
+            # 추출 실패 시 선차감된 보석 2개 환불
             try:
                 credit.apply_gem(
                     uid=current_user.uid,
-                    amount=+1,
+                    amount=+2,
                     rate=0,
                     tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
                 )
@@ -140,6 +140,253 @@ async def extract_structure_stream(
         finally:
             monitor.log_request(current_user.uid, RequestType.CONTENT_EXTRACT, success=success)
             await progress_queue.put(None)  # sentinel
+
+    asyncio.create_task(_run())
+
+    async def event_generator():
+        while True:
+            item = await progress_queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/generate-episode-stream")
+async def generate_episode_stream(
+    body: EpisodeGenerateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    monitor = MonitorService(db)
+    try:
+        monitor.check_and_increment(current_user.uid, RequestType.EPISODE_GENERATE)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+
+    svc = ContentService(db)
+    content_id = body.content_id
+    context_url = ""
+
+    if content_id:
+        pub_doc = db.collection("contents_public").document(content_id).get()
+        if not pub_doc.exists:
+            raise HTTPException(status_code=404, detail="Content not found")
+        if (pub_doc.to_dict() or {}).get("author_uid") != current_user.uid:
+            raise HTTPException(status_code=403, detail="Not your content")
+    else:
+        try:
+            content_id, context_url = svc.prepare_extraction(
+                uid=current_user.uid,
+                title=body.title or "",
+                synopsis=body.synopsis or "",
+                context="",
+                content_id=None,
+                user_data=user_data,
+            )
+        except (ValueError, PermissionError, RuntimeError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    from app.services.credit_engine import CreditEngine
+    from app.models.transaction import TransactionType
+    credit = CreditEngine(db)
+    try:
+        credit.apply_gem(
+            uid=current_user.uid,
+            amount=-1,
+            rate=0,
+            tx_type=TransactionType.EPISODE_GENERATE,
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="보석이 부족합니다. (1보석 필요)")
+
+    progress_queue: asyncio.Queue = asyncio.Queue()
+
+    async def _run() -> None:
+        from app.services.episode_gen_service import EpisodeGenService
+        from datetime import datetime, timezone
+        ep_svc = EpisodeGenService()
+        success = False
+        try:
+            priv_doc = db.collection("contents_private").document(content_id).get()
+            priv_data = priv_doc.to_dict() or {}
+            existing_characters = priv_data.get("characters", [])
+            existing_events = priv_data.get("events", [])
+            existing_episodes = priv_data.get("episodes", [])
+            existing_context = priv_data.get("context", "")
+
+            char_names = [
+                (c.get("static") or {}).get("name", "") or c.get("name", "")
+                for c in existing_characters
+            ]
+            char_names = [n for n in char_names if n]
+
+            event_summaries = [
+                {"name": e.get("name", ""), "description": e.get("description", "")}
+                for e in existing_events
+            ]
+
+            await progress_queue.put({"type": "progress", "stage": "generating"})
+
+            episode_text = await ep_svc.generate_episode(
+                synopsis=body.synopsis,
+                era=body.era,
+                background_description=body.background_description,
+                episode_number=body.episode_number,
+                characters=existing_characters,
+                previous_events=event_summaries,
+                user_direction=body.user_direction,
+                source_language=body.source_language,
+            )
+
+            await progress_queue.put({"type": "progress", "stage": "extracting"})
+
+            event, new_chars = await ep_svc.extract_single_event(
+                episode_text=episode_text,
+                episode_number=body.episode_number,
+                existing_character_names=char_names,
+                source_language=body.source_language,
+            )
+
+            char_offset = len(existing_context)
+            if existing_context and not existing_context.endswith("\n"):
+                char_offset += 2  # "\n\n" separator
+            new_context = (existing_context + "\n\n" + episode_text).strip() if existing_context else episode_text
+
+            episode_id = f"ep_{body.episode_number:03d}"
+            episode_meta = {
+                "episode_id": episode_id,
+                "episode_number": body.episode_number,
+                "text": episode_text,
+                "event_id": event.get("event_id", ""),
+                "char_offset": char_offset,
+                "char_length": len(episode_text),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+            updated_episodes = existing_episodes + [episode_meta]
+            updated_events = existing_events
+            if event:
+                focc = event.get("first_occurrence_condition") or {}
+                socc = event.get("second_occurrence_condition") or {}
+                game_event = {
+                    "event_id": event["event_id"],
+                    "name": event["name"],
+                    "description": event.get("summary", ""),
+                    "priority": event.get("priority", 1),
+                    "allow_repeat": False,
+                    "scene_ids": event.get("scene_ids", []),
+                    "stage_range": event.get("stage_range", []),
+                    "scene_stages": event.get("scene_stages", {}),
+                    "first_occurrence_condition": focc or None,
+                    "triggers": {
+                        "current_time": focc.get("time") or None,
+                        "event_stages": socc.get("event_stages", []),
+                        "event_results": socc.get("event_results", []),
+                        "required_characters": event.get("required_characters", []),
+                        "forbidden_characters": event.get("forbidden_characters", []),
+                        "character_locations": event.get("character_locations", []),
+                        "character_states": event.get("character_states", []),
+                        "character_relations": event.get("character_relations", []),
+                    },
+                    "world_state": event.get("world_state") or {},
+                }
+                updated_events = existing_events + [game_event]
+
+            merged_characters = list(existing_characters)
+            existing_names = {(c.get("static") or {}).get("name", "") for c in existing_characters}
+            characters_added = []
+            for nc in new_chars:
+                nc_name = nc.get("name", "")
+                if nc_name and nc_name not in existing_names:
+                    from app.services.content_service import _new_char_id
+                    s = nc.get("static") or {}
+                    b = nc.get("behavioral") or {}
+                    char_dict = {
+                        "character_id": _new_char_id(),
+                        "static": {
+                            "name": nc_name,
+                            "titles": nc.get("titles", []),
+                            "gender": s.get("gender", "unknown"),
+                            "age": s.get("age"),
+                            "age_group": s.get("age_group"),
+                            "personality": s.get("personality", ""),
+                            "job": s.get("job", ""),
+                            "appearance": s.get("appearance", ""),
+                            "speech_style": s.get("speech_style", ""),
+                            "race": s.get("race", ""),
+                        },
+                        "behavioral": {
+                            "background": b.get("background", ""),
+                            "values": b.get("values", ""),
+                            "abilities": b.get("abilities", ""),
+                        },
+                        "is_protagonist": nc.get("is_protagonist", False),
+                    }
+                    merged_characters.append(char_dict)
+                    characters_added.append(nc_name)
+                    existing_names.add(nc_name)
+
+            nonlocal context_url
+            context_url = svc._upload_context_to_storage(
+                f"contents/{current_user.uid}/{content_id}/context.txt", new_context
+            )
+
+            now = datetime.now(timezone.utc)
+            batch = db.batch()
+            batch.update(db.collection("contents_private").document(content_id), {
+                "episodes": [ep if isinstance(ep, dict) else ep for ep in updated_episodes],
+                "events": updated_events,
+                "characters": merged_characters,
+                "context": new_context[:500],
+                "context_storage_url": context_url,
+                "updated_at": now,
+            })
+            batch.update(db.collection("contents_public").document(content_id), {
+                "updated_at": now,
+            })
+            batch.commit()
+
+            await progress_queue.put({
+                "type": "result",
+                "content_id": content_id,
+                "episode_number": body.episode_number,
+                "episode_id": episode_id,
+                "event": event,
+                "characters_added": characters_added,
+                "episode_text": episode_text,
+                "episode_text_length": len(episode_text),
+            })
+            success = True
+
+        except Exception as e:
+            logger.error(f"Episode generation failed: {e}")
+            try:
+                credit.apply_gem(
+                    uid=current_user.uid,
+                    amount=+1,
+                    rate=0,
+                    tx_type=TransactionType.EPISODE_GENERATE_REFUND,
+                )
+            except Exception as refund_err:
+                logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
+            await progress_queue.put({"type": "error", "detail": str(e)})
+        finally:
+            monitor.log_request(current_user.uid, RequestType.EPISODE_GENERATE, success=success)
+            await progress_queue.put(None)
 
     asyncio.create_task(_run())
 

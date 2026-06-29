@@ -35,8 +35,10 @@ class TransactionType(str, Enum):
     COVER_GEN_REFUND = "cover_gen_refund"         # 표지 이미지 생성 실패 환불
     CONTENT_REGISTER = "content_register"          # 5000자 이상 작품 등록 1보석
     CONTENT_REGISTER_REFUND = "content_register_refund"  # 작품 등록 실패 환불
-    CONTENT_EXTRACT_STREAM = "content_extract_stream"           # v2.5 씬 기반 구조 추출 1보석
+    CONTENT_EXTRACT_STREAM = "content_extract_stream"           # v2.5 씬 기반 구조 추출 2보석
     CONTENT_EXTRACT_STREAM_REFUND = "content_extract_stream_refund"  # 추출 실패 환불
+    EPISODE_GENERATE = "episode_generate"                           # 에피소드 생성 1보석
+    EPISODE_GENERATE_REFUND = "episode_generate_refund"             # 에피소드 생성 실패 환불
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)
     TTS = "tts"                                   # TTS 음성 합성 10자당 2코인 (캐시 히트 시 제외)
     TTS_REFUND = "tts_refund"                     # TTS 합성 실패 시 코인 환불
