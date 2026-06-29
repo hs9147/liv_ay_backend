@@ -111,27 +111,6 @@ async def apply_media(
         raise HTTPException(status_code=status, detail=str(e))
 
 
-# ── 캐릭터 이미지 URL 직접 설정 ─────────────────────────────────
-@router.post("/set-character-image")
-async def set_character_image(
-    body: dict,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """URL로 캐릭터 이미지를 직접 설정 (media_library 항목 없이)."""
-    content_id = (body.get("content_id") or "").strip()
-    character_id = (body.get("character_id") or "").strip()
-    url = (body.get("url") or "").strip()
-    if not content_id or not character_id or not url:
-        raise HTTPException(status_code=400, detail="content_id, character_id, url required")
-    from app.services.image_gen_service import ImageGenService
-    svc = ImageGenService(get_db())
-    try:
-        return svc.set_character_image_url(current_user.uid, content_id, character_id, url)
-    except ValueError as e:
-        status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
-
-
 # ── 커버/캐릭터 이미지 없음 처리 ─────────────────────────────────
 @router.post("/clear")
 async def clear_content_image(

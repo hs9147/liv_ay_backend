@@ -477,8 +477,6 @@ class ImageGenService:
         if not doc.exists:
             raise ValueError("미디어를 찾을 수 없습니다.")
         data = doc.to_dict() or {}
-        if data.get("uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
 
         url = data.get("url", "")
         src_type = data.get("type")
@@ -487,6 +485,12 @@ class ImageGenService:
         eff_char = (character_id or "") if eff_type == "character" else ""
         if not eff_content:
             raise ValueError("content_id가 없습니다.")
+
+        pub_doc = self.db.collection("contents_public").document(eff_content).get()
+        if not pub_doc.exists:
+            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+        if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+            raise ValueError("접근 권한이 없습니다.")
 
         if eff_type == "cover":
             self._expire_previous_in_use(uid, "cover", eff_content)
@@ -572,33 +576,6 @@ class ImageGenService:
             raise ValueError(f"알 수 없는 target입니다: {target}")
 
         return {"content_id": content_id, "target": target, "url": ""}
-
-    def set_character_image_url(
-        self, uid: str, content_id: str, character_id: str, url: str,
-    ) -> dict:
-        """캐릭터 base_image_url을 URL로 직접 설정 (media_library 항목 생성 없이)."""
-        pub_doc = self.db.collection("contents_public").document(content_id).get()
-        if not pub_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
-        if (pub_doc.to_dict() or {}).get("author_uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
-        if not character_id:
-            raise ValueError("character_id가 필요합니다.")
-
-        priv_doc = self.db.collection("contents_private").document(content_id).get()
-        if not priv_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
-        characters = (priv_doc.to_dict() or {}).get("characters", [])
-        updated = False
-        for char in characters:
-            if char.get("character_id") == character_id:
-                char.setdefault("static", {})["base_image_url"] = url
-                updated = True
-                break
-        if not updated:
-            raise ValueError("캐릭터를 찾을 수 없습니다.")
-        self.db.collection("contents_private").document(content_id).update({"characters": characters})
-        return {"content_id": content_id, "character_id": character_id, "url": url}
 
     # ── 프롬프트 빌드 (캐릭터/배경) ───────────────────────────
     async def _build_prompt(
