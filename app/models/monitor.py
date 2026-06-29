@@ -46,6 +46,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.IMAGE_GEN:        20,
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
+        RequestType.EPISODE_GENERATE: 20,
         RequestType.CHAT:            100,
         RequestType.TTS:             100,
     },
@@ -54,6 +55,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.IMAGE_GEN:        50,
         RequestType.CONTENT_EVAL:     50,
         RequestType.CONTENT_EXTRACT:  50,
+        RequestType.EPISODE_GENERATE: 50,
         RequestType.CHAT:            200,
         RequestType.TTS:             200,
     },
@@ -62,6 +64,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.IMAGE_GEN:       200,
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
+        RequestType.EPISODE_GENERATE: 20,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
     },
@@ -70,6 +73,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.IMAGE_GEN:       200,
         RequestType.CONTENT_EVAL:    200,
         RequestType.CONTENT_EXTRACT: 200,
+        RequestType.EPISODE_GENERATE: 200,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
     },
@@ -120,6 +124,7 @@ class DailyUsage(BaseModel):
     image_gen_count: int = 0
     content_eval_count: int = 0
     content_extract_count: int = 0
+    episode_generate_count: int = 0
     chat_count: int = 0
     tts_count: int = 0
 
