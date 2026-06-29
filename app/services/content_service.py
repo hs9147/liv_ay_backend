@@ -1121,10 +1121,19 @@ class ContentService:
             if context_text:
                 snapshot_url = self._upload_context_to_storage(snapshot_path, context_text)
 
+        scene_ids = set()
+        try:
+            scenes_col = self.db.collection("scene_chunks").document(content_id).collection("scenes")
+            for doc in scenes_col.select([]).stream():
+                scene_ids.add(doc.id)
+        except Exception:
+            pass
+
         snap_doc = {
             "pub_data": pub_data,
             "priv_data": priv_data,
             "context_snapshot_url": snapshot_url,
+            "scene_ids": list(scene_ids),
             "created_at": _now(),
         }
         self.db.collection("contents_private").document(content_id) \
@@ -1159,7 +1168,39 @@ class ContentService:
         batch.set(self._priv_ref(content_id), priv_restore)
         batch.delete(snap_ref)
         batch.commit()
+
+        original_scene_ids = set(snap_data.get("scene_ids", []))
+        self._cleanup_added_scenes(content_id, original_scene_ids)
         return True
+
+    def _cleanup_added_scenes(self, content_id: str, original_ids: set[str]) -> None:
+        try:
+            scenes_col = self.db.collection("scene_chunks").document(content_id).collection("scenes")
+            del_batch = self.db.batch()
+            count = 0
+            removed_ids = []
+            for doc in scenes_col.select([]).stream():
+                if doc.id not in original_ids:
+                    del_batch.delete(doc.reference)
+                    removed_ids.append(doc.id)
+                    count += 1
+                    if count % 500 == 0:
+                        del_batch.commit()
+                        del_batch = self.db.batch()
+            if count % 500 != 0:
+                del_batch.commit()
+            if removed_ids:
+                try:
+                    from app.core.supabase_client import get_supabase
+                    sb = get_supabase()
+                    if sb:
+                        sb.table("scene_embeddings").delete().eq(
+                            "content_id", content_id
+                        ).in_("scene_id", removed_ids).execute()
+                except Exception as e:
+                    logger.warning(f"Snapshot restore embedding cleanup failed: {e}")
+        except Exception as e:
+            logger.warning(f"Snapshot restore scene cleanup failed: {e}")
 
     def delete_entry_snapshot(self, author_uid: str, content_id: str) -> None:
         pub = self._pub_ref(content_id).get()
