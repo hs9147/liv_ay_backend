@@ -139,10 +139,66 @@ class ReportService:
         return result
 
     def _apply_permanent_ban(self, uid: str) -> None:
-        """계정 영구정지: Firebase 계정 비활성화 + 토큰 폐기로 로그인 차단."""
-        try:
-            from firebase_admin import auth
-            auth.update_user(uid, disabled=True)
-            auth.revoke_refresh_tokens(uid)
-        except Exception as e:
-            logger.error(f"Failed to disable account {uid}: {e}")
+        _do_permanent_ban(uid)
+
+
+def _do_permanent_ban(uid: str) -> None:
+    """계정 영구정지: Firebase 계정 비활성화 + 토큰 폐기로 로그인 차단."""
+    try:
+        from firebase_admin import auth
+        auth.update_user(uid, disabled=True)
+        auth.revoke_refresh_tokens(uid)
+    except Exception as e:
+        logger.error(f"Failed to disable account {uid}: {e}")
+
+
+# ── 안전 필터 위반 누적 (사용자 신고와 동일 제재) ────────────────────
+
+_SAFETY_BAN_WARNINGS = {
+    0: "⚠️ 부적절한 내용이 생성되어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요.",
+    1: "⚠️ 안전 정책 위반이 누적되어 1시간 동안 이용이 제한됩니다.",
+    2: "⚠️ 안전 정책 위반이 반복되어 24시간 동안 이용이 제한됩니다.",
+    3: "⚠️ 안전 정책 위반이 다수 누적되어 7일 동안 이용이 제한됩니다.",
+    4: "⚠️ 안전 정책 위반으로 계정이 영구 정지되었습니다.",
+}
+
+
+def record_safety_ban(db: Client, uid: str) -> dict:
+    """안전 필터 위반을 report_ban 누적에 추가 (사용자 신고와 동일 제재)."""
+    ref = db.collection(_USERS).document(uid)
+
+    @firestore.transactional
+    def _txn(transaction) -> dict:
+        snap = ref.get(transaction=transaction)
+        data = snap.to_dict() or {}
+        rb = data.get("report_ban") or {}
+        pending = set(rb.get("pending_reporters") or [])
+        pending.add(f"__safety__{uuid.uuid4().hex[:8]}")
+
+        if len(pending) < _REPORT_THRESHOLD:
+            transaction.update(ref, {"report_ban.pending_reporters": list(pending)})
+            return {"banned": False, "reports": len(pending),
+                    "warning": _SAFETY_BAN_WARNINGS[0]}
+
+        now = _now()
+        new_level = _next_level(rb.get("level", 0), rb.get("last_ban_at"), now)
+        update = {
+            "report_ban.pending_reporters": [],
+            "report_ban.level": new_level,
+            "report_ban.last_ban_at": now,
+        }
+        if new_level >= 4:
+            update["report_ban.permanent"] = True
+            update["report_ban.banned_until"] = None
+        else:
+            update["report_ban.banned_until"] = now + _BAN_DURATIONS[new_level]
+        transaction.update(ref, update)
+        return {"banned": True, "level": new_level,
+                "permanent": new_level >= 4,
+                "banned_until": update["report_ban.banned_until"],
+                "warning": _SAFETY_BAN_WARNINGS.get(new_level, _SAFETY_BAN_WARNINGS[0])}
+
+    result = _txn(db.transaction())
+    if result.get("permanent"):
+        _do_permanent_ban(uid)
+    return result

@@ -11,7 +11,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
-    VoteRespondRequest, VoteResponse, PartyRenameRequest,
+    VoteRespondRequest, VoteResponse, PartyRenameRequest, RoomRenameRequest,
 )
 from app.services.party_service import PartyService
 from app.services.chat_service import ChatService
@@ -55,6 +55,10 @@ def _strip_other_parties(data: dict, uid: str) -> dict:
         for pid, pdata in parties.items():
             if not isinstance(pdata, dict):
                 continue
+            # per-uid display_scenes → 본인 것만 display_scene으로 추출
+            display_scenes = pdata.pop("display_scenes", None)
+            if isinstance(display_scenes, dict):
+                pdata["display_scene"] = display_scenes.get(uid)
             if pid != my_pid:
                 for key in ("current_scene", "display_scene"):
                     scene = pdata.get(key)
@@ -258,6 +262,16 @@ async def create_party(
     return _handle(lambda: svc.create_party(current_user.uid, instance_id))
 
 
+@router.post("/{instance_id}/rename")
+async def rename_room(
+    instance_id: str,
+    req: RoomRenameRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    return _handle(lambda: svc.rename_room(current_user.uid, instance_id, req.name))
+
+
 @router.post("/{instance_id}/party/{party_id}/rename")
 async def rename_party(
     instance_id: str,
@@ -318,6 +332,19 @@ async def toggle_solo(
     svc: PartyService = Depends(get_party_service),
 ):
     return _handle(lambda: svc.toggle_solo(current_user.uid, instance_id, party_id))
+
+
+@router.get("/{instance_id}/solo-scene")
+async def get_solo_scene(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+    doc = db.collection("multiInstances").document(instance_id)\
+        .collection("solo_scenes").document(current_user.uid).get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Solo scene not found")
+    return doc.to_dict()
 
 
 @router.post("/{instance_id}/party/{party_id}/character")

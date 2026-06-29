@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 class ContentSafetyError(Exception):
     """AI가 안전 정책으로 응답을 거부했을 때 발생."""
+    def __init__(self, message: str, is_violation: bool = False):
+        super().__init__(message)
+        self.is_violation = is_violation
 
 _vertexai_initialized = False
 
@@ -191,11 +194,12 @@ class SceneResponseSchema(BaseModel):
 
 class VertexAIService:
 
-    async def generate_scene(self, system_prompt: str, user_message: str) -> tuple[dict, float]:
+    async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1) -> tuple[dict, float]:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
+        max_tokens = min(4096 + 512 * max(num_players, 1), 16384)
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
-            max_output_tokens=8192, response_schema=SceneResponseSchema,
+            max_output_tokens=max_tokens, response_schema=SceneResponseSchema,
         )
         return self._parse_scene(raw), cost
 
@@ -244,7 +248,7 @@ class VertexAIService:
         finish_reason = response.candidates[0].finish_reason
         if finish_reason == types.FinishReason.SAFETY:
             logger.warning("AI response blocked by safety filter")
-            raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.")
+            raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.", is_violation=True)
         if finish_reason == types.FinishReason.MAX_TOKENS:
             logger.warning("AI response truncated (MAX_TOKENS)")
             raise ContentSafetyError("AI 응답이 토큰 제한으로 잘렸습니다. 다시 시도해주세요.")

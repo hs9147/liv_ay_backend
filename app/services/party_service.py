@@ -26,11 +26,12 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.report_service import assert_not_banned
+from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    _merge_char_link_state,
 )
 
 _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
@@ -189,9 +190,13 @@ def _build_display_labels_mp(
             continue
         labels[cid] = _resolve(cid, char_on_scene.get("temp_role"))
 
-    # dialogue 발화자 중 characters_on_scene에 없는 항목 보완 (NPC 흡수 엔트리)
+    # dialogue/choices 발화자 중 characters_on_scene에 없는 항목 보완
     for e in scene_data.get("dialogue") or []:
         cid = e.get("character_id", "")
+        if cid and cid not in labels:
+            labels[cid] = _resolve(cid)
+    for c in scene_data.get("choices") or []:
+        cid = c.get("character_id", "")
         if cid and cid not in labels:
             labels[cid] = _resolve(cid)
 
@@ -279,6 +284,7 @@ def _apply_display_labels(
 
 def _build_display_scene(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
+    viewer_id: str | None = None,
 ) -> dict:
     """character_id를 표시 이름으로 치환한 씬 (current_scene과 별도 저장).
     - situation/outcome: 플레이어=닉네임, NPC=실명
@@ -288,8 +294,10 @@ def _build_display_scene(
     temp 캐릭터는 role_hint → canonical_id hint → 대명사."""
     labels_static = _build_display_labels_mp(scene_data, characters, char_states, id_to_nickname, game_language)
     char_map = {c.get("character_id"): c for c in characters}
-    viewer_id = next(iter(id_to_nickname), None)
+    if viewer_id is None:
+        viewer_id = next(iter(id_to_nickname), None)
     display = dict(scene_data)
+    display.pop("_pool_ctx", None)
     for field in ("situation", "outcome_description"):
         if display.get(field):
             display[field] = _apply_display_labels(display[field], labels_static, char_map, char_states, viewer_id, game_language)
@@ -624,7 +632,8 @@ class PartyService:
     def _commit_party_turn(
         self, instance_id: str, party_id: str, party: "Party",
         layer2_state: dict, scene: dict, choice_text: str | None, priv_data: dict,
-        display_scene: dict | None = None,
+        display_scenes: dict[str, dict] | None = None,
+        uid: str | None = None,
     ) -> dict:
         turn = layer2_state.get("turn_count", 0) + 1
         history = layer2_state.get("choices_history", [])
@@ -654,7 +663,8 @@ class PartyService:
             update_payload[f"parties.{party_id}.members.{member_uid}.action_submitted"] = False
             update_payload[f"parties.{party_id}.members.{member_uid}.submitted_action"] = None
         self._room_ref(instance_id).update(update_payload)
-        return {**scene, "display_scene": display_scene or scene, "turn_count": turn, "waiting": False}
+        my_display = (display_scenes or {}).get(uid) if uid else None
+        return {**scene, "display_scene": my_display or scene, "turn_count": turn, "waiting": False}
 
     def _room_ref(self, instance_id: str):
         return self.db.collection(_COLLECTION).document(instance_id)
@@ -723,6 +733,7 @@ class PartyService:
         room_data = {
             "instance_id": instance_id,
             "room_code": code,
+            "room_name": (req.room_name or "")[:30],
             "content_id": req.content_id,
             "host_uid": uid,
             "game_language": game_language,
@@ -891,6 +902,16 @@ class PartyService:
         })
         return {"party_id": party_id}
 
+    def rename_room(self, uid: str, instance_id: str, name: str) -> dict:
+        room = self._get_room(instance_id)
+        if room.host_uid != uid:
+            raise PermissionError("Only the host can rename the room")
+        self._room_ref(instance_id).update({
+            "room_name": name[:30],
+            "updated_at": _now(),
+        })
+        return {"ok": True}
+
     def rename_party(self, uid: str, instance_id: str, party_id: str, name: str) -> dict:
         room = self._get_room(instance_id)
         if uid not in room.room_players:
@@ -898,8 +919,8 @@ class PartyService:
         if party_id not in room.parties:
             raise ValueError("Party not found")
         party = room.parties[party_id]
-        if uid not in party.members:
-            raise PermissionError("Not in this party")
+        if _party_leader_uid(party) != uid:
+            raise PermissionError("Only the party leader can rename the party")
         self._room_ref(instance_id).update({
             f"parties.{party_id}.name": name,
             "updated_at": _now(),
@@ -1360,7 +1381,7 @@ class PartyService:
                     party.members[member_uid].character_name = char_name
 
         # 모든 파티 status=active, 인스턴스 status=active
-        for party_id in room.parties:
+        for party_id, party_obj in room.parties.items():
             party_updates[f"parties.{party_id}.status"] = "active"
             party_updates[f"parties.{party_id}.timer_state"] = {
                 "is_paused": False,
@@ -1371,9 +1392,10 @@ class PartyService:
             party_updates[f"parties.{party_id}.current_scene"] = {
                 "status": SceneStatus.PROCESSING.value
             }
-            party_updates[f"parties.{party_id}.display_scene"] = {
-                "status": SceneStatus.PROCESSING.value
-            }
+            for member_uid in party_obj.members:
+                party_updates[f"parties.{party_id}.display_scenes.{member_uid}"] = {
+                    "status": SceneStatus.PROCESSING.value
+                }
 
         self._room_ref(instance_id).update({
             "status": InstanceStatus.ACTIVE.value,
@@ -1405,10 +1427,14 @@ class PartyService:
                 return party_id, result
             except Exception as e:
                 logger.error(f"Failed to generate first scene for party {party_id}: {e}", exc_info=True)
-                self._room_ref(instance_id).update({
+                error_update: dict = {
                     f"parties.{party_id}.current_scene": {"status": SceneStatus.ERROR.value},
-                    f"parties.{party_id}.display_scene": {"status": SceneStatus.ERROR.value},
-                })
+                }
+                party_obj = room.parties.get(party_id)
+                if party_obj:
+                    for member_uid in party_obj.members:
+                        error_update[f"parties.{party_id}.display_scenes.{member_uid}"] = {"status": SceneStatus.ERROR.value}
+                self._room_ref(instance_id).update(error_update)
                 return party_id, None
 
         results = await asyncio.gather(*[gen_party_scene(pid) for pid in party_ids])
@@ -1524,10 +1550,20 @@ class PartyService:
         )
 
         try:
-            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
-        except ContentSafetyError:
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, num_players=len(player_character_ids))
+        except ContentSafetyError as e:
             logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id})")
             scene_data = _safety_fallback_scene()
+            if e.is_violation and members_actions:
+                _custom_uids = [
+                    ma["uid"] for ma in members_actions
+                    if (ma.get("choice_text") or "").strip() and not (ma.get("choice_text") or "").startswith("[")
+                ]
+                warning = None
+                for _vuid in (_custom_uids or [ma["uid"] for ma in members_actions]):
+                    warning = record_safety_ban(self.db, _vuid).get("warning")
+                if warning:
+                    scene_data["warning_message"] = warning
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
 
@@ -1536,6 +1572,22 @@ class PartyService:
             scene_data=scene_data,
             content_character_ids=content_char_ids,
         )
+
+        # temp→real 병합 (주소록에 있는 캐릭터는 대상 제외)
+        char_links = scene_data.pop("char_links", None) or []
+        _content_id_set = set(content_char_ids)
+        _known_ids = {kc.get("character_id", "") for kc in (party.known_characters or [])} | set(player_character_ids)
+        for link in char_links:
+            temp_id = link.get("temp_char_id", "")
+            real_id = link.get("real_char_id", "")
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id not in _known_ids):
+                if temp_id or real_id:
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid or known target")
+                continue
+            try:
+                _merge_char_link_state(layer2_state, scene_data, temp_id, real_id)
+            except Exception as e:
+                logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("referenced_scene_id", None)
@@ -1552,33 +1604,43 @@ class PartyService:
             pub_data=pub_data,
         )
 
-        # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 별도 저장
+        # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 멤버별로 생성
         id_to_nickname = self._id_to_nickname_map(room)
-        display_scene = _build_display_scene(
-            scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
-        )
+        chars = priv_data.get("characters", [])
+        char_states = layer2_state.get("char_states", {})
+        display_scenes: dict[str, dict] = {}
+        if party:
+            for member_uid, member in party.members.items():
+                if member.status not in (MemberStatus.ACTIVE, MemberStatus.SOLO):
+                    continue
+                display_scenes[member_uid] = _build_display_scene(
+                    scene_data, chars, char_states, id_to_nickname, room.game_language,
+                    viewer_id=member.character_id,
+                )
 
         known_characters = _merge_known_characters(
             party.known_characters if party else [],
             scene_data, priv_data.get("characters", []), set(player_character_ids),
         )
 
-        self._room_ref(instance_id).update({
+        update_payload: dict = {
             f"parties.{party_id}.current_scene": scene_data,
-            f"parties.{party_id}.display_scene": display_scene,
             f"parties.{party_id}.known_characters": known_characters,
             "updated_at": _now(),
-        })
+        }
+        for uid, ds in display_scenes.items():
+            update_payload[f"parties.{party_id}.display_scenes.{uid}"] = ds
+        self._room_ref(instance_id).update(update_payload)
 
-        return {"scene": scene_data, "display_scene": display_scene, "state_changes": state_changes}
+        return {"scene": scene_data, "display_scenes": display_scenes, "state_changes": state_changes}
 
     def _resolve_style(self, room: "MultiInstance") -> "ImageStyle":
-        """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_SCENE)."""
+        """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_CG)."""
         from app.models.image import ImageStyle
         try:
-            return ImageStyle(room.image_style) if room.image_style else ImageStyle.GAME_SCENE
+            return ImageStyle(room.image_style) if room.image_style else ImageStyle.GAME_CG
         except ValueError:
-            return ImageStyle.GAME_SCENE
+            return ImageStyle.GAME_CG
 
     _NIGHT_PERIODS = frozenset({"밤", "night", "저녁", "새벽", "dawn", "evening"})
 
@@ -1589,12 +1651,9 @@ class PartyService:
     ) -> None:
         """글로벌 배경 풀에서 (시대·장소·스타일·시간대) 배경을 조회해 scene_data에 부착한다.
 
-        - 장소 없음 → 커버 이미지(thumbnail_url) 폴백
-        - 시간대 → day/night 두 값으로 정규화 (미설정 시 day)
-        - 캐시 히트: 풀 URL을 즉시 사용
-        - 캐시 미스: 이전 씬 배경 → 커버 이미지 순으로 폴백, 백그라운드 생성
+        시간/장소에 변화가 없으면 이전 배경(사용자 생성 장면 이미지 포함)을 유지한다.
+        변화가 있을 때만 풀 조회·생성을 수행한다.
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
-        style: 방 설정의 배경 이미지 스타일 (파티·솔로 공통).
         """
         from app.services.image_gen_service import ImageGenService
 
@@ -1614,6 +1673,19 @@ class PartyService:
         raw_tp = ((ws.get("current_time") or {}).get("time_period") or "").strip().lower()
         time_period = "night" if raw_tp in self._NIGHT_PERIODS else "day"
 
+        # 이전 턴과 시간/장소 비교 — 변화 없으면 이전 배경 유지
+        prev_scene = (party.current_scene or {}) if party else {}
+        prev_bg = prev_scene.get("background_image_url")
+        if prev_bg:
+            prev_ws = (party.current_scene or {}).get("_pool_ctx") if party else None
+            if prev_ws and prev_ws.get("location") == location and prev_ws.get("time_period") == time_period:
+                scene_data["background_image_url"] = prev_bg
+                scene_data["_pool_ctx"] = prev_ws
+                return
+
+        # 풀 조회용 컨텍스트를 씬에 기록 (다음 턴 비교용)
+        scene_data["_pool_ctx"] = {"location": location, "time_period": time_period}
+
         # world_state 사본에 정규화된 time_period 주입 (프롬프트 생성용)
         ws = dict(ws)
         ct = ws.get("current_time") or {}
@@ -1626,7 +1698,6 @@ class PartyService:
             return
 
         # 캐시 미스: 이전 배경 → 커버 이미지 순으로 폴백
-        prev_bg = (party.current_scene or {}).get("background_image_url") if party else None
         if prev_bg:
             scene_data["background_image_url"] = prev_bg
         elif cover_url:
@@ -1739,7 +1810,7 @@ class PartyService:
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
         return _filter_choices_for_player(
-            await self._maybe_trigger_sync(instance_id, party_id),
+            await self._maybe_trigger_sync(instance_id, party_id, uid),
             my_cid,
         )
 
@@ -1769,13 +1840,15 @@ class PartyService:
 
         # 씬 처리 시작
         now = _now()
-        self._room_ref(instance_id).update({
+        processing_update: dict = {
             f"parties.{party_id}.current_scene": {"status": SceneStatus.PROCESSING.value},
-            f"parties.{party_id}.display_scene": {"status": SceneStatus.PROCESSING.value},
             f"parties.{party_id}.timer_state.is_paused": True,
             f"parties.{party_id}.timer_state.paused_at": now,
             "updated_at": now,
-        })
+        }
+        for member_uid in party.members:
+            processing_update[f"parties.{party_id}.display_scenes.{member_uid}"] = {"status": SceneStatus.PROCESSING.value}
+        self._room_ref(instance_id).update(processing_update)
 
         try:
             result = await self._generate_party_scene(
@@ -1795,14 +1868,17 @@ class PartyService:
                 exc_info=True,
             )
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
-            self._room_ref(instance_id).update({
+            error_restore: dict = {
                 f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
-                f"parties.{party_id}.display_scene": party.display_scene or {"status": SceneStatus.ERROR.value},
                 f"parties.{party_id}.timer_state.is_paused": False,
                 f"parties.{party_id}.timer_state.paused_at": None,
                 f"parties.{party_id}.members.{uid}.action_submitted": False,
                 f"parties.{party_id}.members.{uid}.submitted_action": None,
-            })
+            }
+            for member_uid in party.members:
+                old_ds = party.display_scenes.get(member_uid)
+                error_restore[f"parties.{party_id}.display_scenes.{member_uid}"] = old_ds or {"status": SceneStatus.ERROR.value}
+            self._room_ref(instance_id).update(error_restore)
             # 이전 씬 그대로 응답 (재시도 가능)
             return {"waiting": False, "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
 
@@ -1817,7 +1893,8 @@ class PartyService:
 
         commit_result = self._commit_party_turn(
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
-            display_scene=result.get("display_scene"),
+            display_scenes=result.get("display_scenes"),
+            uid=uid,
         )
 
         # 큐에 대기 중인 다음 행동 처리
@@ -1885,9 +1962,12 @@ class PartyService:
 
             try:
                 scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
-            except ContentSafetyError:
+            except ContentSafetyError as e:
                 logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
                 scene_data = _safety_fallback_scene()
+                if e.is_violation:
+                    viol = record_safety_ban(self.db, uid)
+                    scene_data["warning_message"] = viol["warning"]
         except Exception:
             # 실패 복구: 차감 코인 환불 + 이전 솔로 씬 그대로 응답 (재시도 가능)
             logger.error(
@@ -1897,7 +1977,7 @@ class PartyService:
             _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             prev = self.db.collection(_COLLECTION).document(instance_id)\
                 .collection("solo_scenes").document(uid).get()
-            prev_display = prev.to_dict().get("display_scene") if prev.exists else party.display_scene
+            prev_display = prev.to_dict().get("display_scene") if prev.exists else party.display_scenes.get(uid)
             return {
                 "display_scene": prev_display,
                 "is_solo": True,
@@ -1905,10 +1985,29 @@ class PartyService:
             }
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
+        content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
         scene_data = temp_char_svc.resolve_scene_characters(
             scene_data=scene_data,
-            content_character_ids=[c.get("character_id", "") for c in priv_data.get("characters", [])],
+            content_character_ids=content_char_ids,
         )
+
+        # temp→real 병합 (주소록에 있는 캐릭터는 대상 제외)
+        char_links = scene_data.pop("char_links", None) or []
+        _content_id_set = set(content_char_ids)
+        _known_ids = {kc.get("character_id", "") for kc in (party.known_characters or [])}
+        if member.character_id:
+            _known_ids.add(member.character_id)
+        for link in char_links:
+            temp_id = link.get("temp_char_id", "")
+            real_id = link.get("real_char_id", "")
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id not in _known_ids):
+                if temp_id or real_id:
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid or known target")
+                continue
+            try:
+                _merge_char_link_state(layer2_state, scene_data, temp_id, real_id)
+            except Exception as e:
+                logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
@@ -1941,6 +2040,7 @@ class PartyService:
         id_to_nickname = self._id_to_nickname_map(room)
         display_scene = _build_display_scene(
             scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
+            viewer_id=member.character_id,
         )
 
         # 솔로 중 마주친 NPC/단역도 파티 주소록에 누적
@@ -1964,7 +2064,7 @@ class PartyService:
 
         return {**scene_data, "display_scene": display_scene, "is_solo": True}
 
-    async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
+    async def _maybe_trigger_sync(self, instance_id: str, party_id: str, uid: str = "") -> dict:
         """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리"""
         room = self._get_room(instance_id)
 
@@ -2017,7 +2117,6 @@ class PartyService:
                 # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
                 fail_update: dict = {
                     f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
-                    f"parties.{pid}.display_scene": (party.display_scene if party else None) or {"status": SceneStatus.ERROR.value},
                     f"parties.{pid}.timer_state": {
                         "is_paused": False, "turn_started_at": _now(),
                         "elapsed_before_pause": 0.0, "paused_at": None,
@@ -2027,6 +2126,8 @@ class PartyService:
                     for member_uid in party.members:
                         fail_update[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
                         fail_update[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+                        old_ds = party.display_scenes.get(member_uid)
+                        fail_update[f"parties.{pid}.display_scenes.{member_uid}"] = old_ds or {"status": SceneStatus.ERROR.value}
                 self._room_ref(instance_id).update(fail_update)
                 continue
             sc = result.get("state_changes", {})
@@ -2095,9 +2196,10 @@ class PartyService:
         # 요청한 파티의 씬만 반환
         for pid, party, result, err in results:
             if pid == party_id and result:
+                display_scenes = result.get("display_scenes") or {}
                 return {
                     **result["scene"],
-                    "display_scene": result.get("display_scene"),
+                    "display_scene": display_scenes.get(uid) if uid else result["scene"],
                     "turn_count": turn,
                     "waiting": False,
                 }

@@ -86,7 +86,7 @@ class VideoGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state, session_data = self._fetch_multi_scene(instance_id, party_id)
+            scene_data, content_id, layer2_state, session_data = self._fetch_multi_scene(instance_id, party_id, uid=uid)
         else:
             scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
         if not scene_data:
@@ -638,7 +638,7 @@ class VideoGenService:
         content_id = data.get("content_id", "")
         return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {}), data
 
-    def _fetch_multi_scene(self, instance_id: str, party_id: str) -> tuple[dict, str, dict, dict]:
+    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, dict]:
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
             raise ValueError("Multi instance not found")
@@ -646,7 +646,8 @@ class VideoGenService:
         content_id = data.get("content_id", "")
         layer2_state = data.get("layer2_state") or {}
         party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = party.get("display_scene") or party.get("current_scene") or {}
+        display_scenes = party.get("display_scenes") or {}
+        scene_data = (display_scenes.get(uid) if uid else None) or party.get("current_scene") or {}
         return scene_data, content_id, layer2_state, data
 
     def _get_is_adult(self, content_id: str) -> bool:

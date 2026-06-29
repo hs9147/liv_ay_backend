@@ -33,7 +33,7 @@ _STYLE_NAMES = {
     ImageStyle.REALISTIC:      "realistic, professional photography.",
     ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography.",
     ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
-    ImageStyle.GAME_SCENE:     "AAA game cinematic, 3d modeling, CGI.",
+    ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
@@ -207,8 +207,13 @@ class PromptGenService:
 
         user_data: dict = {
             "situation": scene.get("situation", "")[-500:],
-            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
         }
+        outcome = (scene.get("outcome_description") or "")[-300:]
+        if outcome:
+            user_data["outcome"] = outcome
+        char_visuals = [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]]
+        if char_visuals:
+            user_data["characters"] = char_visuals
         if era:
             user_data["era"] = era
         if location_str:

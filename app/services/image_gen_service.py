@@ -254,7 +254,7 @@ class ImageGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id)
+            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id, uid=uid)
         else:
             scene_data, content_id, layer2_state = self._fetch_scene(session_id)
 
@@ -293,12 +293,16 @@ class ImageGenService:
                 content_id=content_id,
             )
 
-            try:
-                self.db.collection("gameSessions").document(session_id).update({
-                    "current_scene.background_image_url": gs_url,
-                })
-            except Exception as _se:
-                logger.warning(f"Failed to update session background_image_url: {_se}")
+            if instance_id and party_id:
+                self._update_multi_background(instance_id, party_id, gs_url, uid=uid)
+            else:
+                try:
+                    self.db.collection("gameSessions").document(session_id).update({
+                        "current_scene.background_image_url": gs_url,
+                        "display_scene.background_image_url": gs_url,
+                    })
+                except Exception as _se:
+                    logger.warning(f"Failed to update session background_image_url: {_se}")
 
             logger.info(f"Scene image generated: {gs_url}")
             return {
@@ -322,6 +326,16 @@ class ImageGenService:
             except Exception as re:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene image generation failed. Gem has been refunded.")
+
+    def _update_multi_background(self, instance_id: str, party_id: str, image_url: str, uid: str = "") -> None:
+        """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다."""
+        try:
+            update: dict = {}
+            if uid:
+                update[f"parties.{party_id}.display_scenes.{uid}.background_image_url"] = image_url
+            self.db.collection("multiInstances").document(instance_id).update(update)
+        except Exception as e:
+            logger.warning(f"Failed to update multi background_image_url: {e}")
 
     # ── 멀티 배경 이미지 생성 (백엔드 자체 동작, 0 보석) ──────
     async def generate_pool_background(
@@ -379,9 +393,10 @@ class ImageGenService:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {})
+        scene = data.get("display_scene") or data.get("current_scene") or {}
+        return scene, content_id, (data.get("layer2_state") or {})
 
-    def _fetch_multi_scene(self, instance_id: str, party_id: str) -> tuple[dict, str, dict]:
+    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict]:
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
             raise ValueError("Multi instance not found")
@@ -389,7 +404,8 @@ class ImageGenService:
         content_id = data.get("content_id", "")
         layer2_state = data.get("layer2_state") or {}
         party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = party.get("display_scene") or party.get("current_scene") or {}
+        display_scenes = party.get("display_scenes") or {}
+        scene_data = (display_scenes.get(uid) if uid else None) or party.get("current_scene") or {}
         return scene_data, content_id, layer2_state
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
@@ -461,8 +477,6 @@ class ImageGenService:
         if not doc.exists:
             raise ValueError("미디어를 찾을 수 없습니다.")
         data = doc.to_dict() or {}
-        if data.get("uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
 
         url = data.get("url", "")
         src_type = data.get("type")
@@ -471,6 +485,12 @@ class ImageGenService:
         eff_char = (character_id or "") if eff_type == "character" else ""
         if not eff_content:
             raise ValueError("content_id가 없습니다.")
+
+        pub_doc = self.db.collection("contents_public").document(eff_content).get()
+        if not pub_doc.exists:
+            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+        if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+            raise ValueError("접근 권한이 없습니다.")
 
         if eff_type == "cover":
             self._expire_previous_in_use(uid, "cover", eff_content)
@@ -610,7 +630,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
             ImageStyle.PIXEL_ART:      settings.image_model_pixel_art,
-            ImageStyle.GAME_SCENE:     settings.image_model_game_scene,
+            ImageStyle.GAME_CG:        settings.image_model_game_cg,
         }
         return mapping.get(style)
 
@@ -677,7 +697,7 @@ class ImageGenService:
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,
             ImageStyle.PIXEL_ART:      settings.sdwebui_model_pixel_art,
-            ImageStyle.GAME_SCENE:     settings.sdwebui_model_game_scene,
+            ImageStyle.GAME_CG:        settings.sdwebui_model_game_cg,
         }.get(style)
 
     async def _call_sd_webui_img2img(

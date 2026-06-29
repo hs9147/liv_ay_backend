@@ -12,7 +12,7 @@ class ImageStyle(str, Enum):
     COMICS = "comics"
     DIORAMA = "diorama"
     PIXEL_ART = "pixel_art"
-    GAME_SCENE = "game_scene"
+    GAME_CG = "game_cg"
 
 
 class ImageProvider(str, Enum):
@@ -85,5 +85,5 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
         StyleInfo(id=ImageStyle.DIORAMA,        label="디오라마", model=s.image_model_diorama),
         StyleInfo(id=ImageStyle.PIXEL_ART,      label="픽셀아트", model=s.image_model_pixel_art),
-        StyleInfo(id=ImageStyle.GAME_SCENE,     label="게임장면", model=s.image_model_game_scene),
+        StyleInfo(id=ImageStyle.GAME_CG,        label="게임CG", model=s.image_model_game_cg),
     ]

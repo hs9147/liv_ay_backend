@@ -80,6 +80,10 @@ class PartyRenameRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=20)
 
 
+class RoomRenameRequest(BaseModel):
+    name: str = Field(..., max_length=30)
+
+
 class Party(BaseModel):
     party_id: str
     name: Optional[str] = None
@@ -87,7 +91,7 @@ class Party(BaseModel):
     turn_count: int = 0
     consecutive_no_response: int = 0
     current_scene: Optional[dict] = None
-    display_scene: Optional[dict] = None
+    display_scenes: dict[str, dict] = Field(default_factory=dict)
     timer_state: TimerState = Field(default_factory=TimerState)
     members: dict[str, PartyMember] = Field(default_factory=dict)
     active_votes: dict[str, PartyVote] = Field(default_factory=dict)
@@ -137,6 +141,7 @@ class MultiInstance(BaseModel):
 
 class RoomCreateRequest(BaseModel):
     content_id: str
+    room_name: str = ""
     game_mode: str = "sync"
     is_public: bool = True
     image_style: str = "anime"

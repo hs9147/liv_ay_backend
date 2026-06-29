@@ -29,6 +29,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
+from app.services.report_service import record_safety_ban, assert_not_banned
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -67,6 +68,117 @@ _IMPAIRMENT_DEFAULTS: dict[str, int] = {"부상": 0, "스트레스": 0, "피로"
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _merge_char_link_state(
+    layer2: dict, scene_data: dict, char_a_id: str, char_b_id: str,
+) -> None:
+    """temp→real 병합: A(단역)의 상태를 B(실제 캐릭터)에 합치고 씬 데이터에서 A→B 교체."""
+    if char_a_id == char_b_id:
+        return
+
+    char_states: dict = layer2.setdefault("char_states", {})
+    state_a: dict = dict(char_states.get(char_a_id) or {})
+    state_b: dict = dict(char_states.get(char_b_id) or {})
+
+    for stat_key, defaults in [
+        ("emotion", _EMOTION_DEFAULTS),
+        ("energy", _ENERGY_DEFAULTS),
+        ("impairment", _IMPAIRMENT_DEFAULTS),
+    ]:
+        a_stat = state_a.get(stat_key) or {}
+        b_stat = dict(state_b.get(stat_key) or {})
+        for k, default_val in defaults.items():
+            a_val = a_stat.get(k, default_val)
+            if a_val != default_val:
+                b_stat[k] = a_val
+        state_b[stat_key] = b_stat
+
+    rels_a: dict = dict(state_a.get("relationships") or {})
+    rels_b: dict = dict(state_b.get("relationships") or {})
+    for other_id, rel_val in rels_a.items():
+        if other_id in (char_a_id, char_b_id):
+            continue
+        if other_id not in rels_b:
+            rels_b[other_id] = rel_val
+    rels_b.pop(char_a_id, None)
+    rels_b.pop(char_b_id, None)
+    state_b["relationships"] = rels_b
+
+    for cid, state in char_states.items():
+        if cid in (char_a_id, char_b_id):
+            continue
+        rels: dict = dict(state.get("relationships") or {})
+        if char_a_id in rels:
+            if char_b_id not in rels:
+                rels[char_b_id] = rels.pop(char_a_id)
+            else:
+                rels.pop(char_a_id)
+            state["relationships"] = rels
+
+    state_b["revealed_secrets"] = list(
+        set(state_a.get("revealed_secrets") or []) | set(state_b.get("revealed_secrets") or [])
+    )
+
+    char_states[char_b_id] = state_b
+    char_states.pop(char_a_id, None)
+
+    temp_title = ""
+    for ch in (scene_data.get("characters_on_scene") or []):
+        if ch.get("character_id") == char_a_id:
+            temp_title = ((ch.get("temp_role") or {}).get("title") or "").strip()
+            break
+    if temp_title:
+        for cid, state in char_states.items():
+            if not state.get("is_protagonist"):
+                continue
+            rels = state.setdefault("relationships", {})
+            b_rel = rels.get(char_b_id)
+            if b_rel is None:
+                rels[char_b_id] = {"호칭": temp_title}
+            elif not (b_rel.get("호칭") or "").strip() or b_rel.get("호칭") == "미설정":
+                b_rel["호칭"] = temp_title
+            break
+
+    chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
+    new_on_scene: list = []
+    for ch in chars_on_scene:
+        if ch.get("character_id") == char_a_id:
+            if not any(c.get("character_id") == char_b_id for c in new_on_scene):
+                merged_ch = {k: v for k, v in ch.items() if k != "temp_role"}
+                merged_ch["character_id"] = char_b_id
+                new_on_scene.append(merged_ch)
+        else:
+            new_on_scene.append(ch)
+    scene_data["characters_on_scene"] = new_on_scene
+
+    for entry in scene_data.get("dialogue") or []:
+        if entry.get("character_id") == char_a_id:
+            entry["character_id"] = char_b_id
+    for choice in scene_data.get("choices") or []:
+        if choice.get("character_id") == char_a_id:
+            choice["character_id"] = char_b_id
+    for field in ("situation", "outcome_description"):
+        val = scene_data.get(field)
+        if val and isinstance(val, str) and char_a_id in val:
+            scene_data[field] = val.replace(char_a_id, char_b_id)
+
+    # 대화이력에서 temp_id → real_id 치환
+    for entry in layer2.get("choices_history", []):
+        for dlg in entry.get("dialogue") or []:
+            if dlg.get("character_id") == char_a_id:
+                dlg["character_id"] = char_b_id
+            for tf in ("speech", "action"):
+                tv = dlg.get(tf)
+                if tv and isinstance(tv, str) and char_a_id in tv:
+                    dlg[tf] = tv.replace(char_a_id, char_b_id)
+        for npc_act in entry.get("npc_actions") or []:
+            if npc_act.get("character_id") == char_a_id:
+                npc_act["character_id"] = char_b_id
+        for tf in ("outcome_description", "user_action"):
+            tv = entry.get(tf)
+            if tv and isinstance(tv, str) and char_a_id in tv:
+                entry[tf] = tv.replace(char_a_id, char_b_id)
 
 
 def _rating_eligible(db, content_id: str, uid: str, pub_data: dict) -> bool:
@@ -183,6 +295,8 @@ def _weighted_npc_choice(choices: list) -> dict:
             return choice
     return choices[-1]
 
+
+_SENTINEL = object()
 
 _SAFETY_WARNING = "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요."
 
@@ -364,6 +478,7 @@ class GameService:
 
     # ── 게임 시작 ────────────────────────────────────────────
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
+        assert_not_banned(self.db, uid)
         content_id = req.content_id
         pub_data, priv_data = self._load_content(content_id)
 
@@ -438,6 +553,7 @@ class GameService:
             choice_text=None,
             game_language=game_language,
             player_nickname=player_nickname,
+            uid=uid,
         )
 
         # 최초 세션: 도입 사건 기준 전체 캐릭터 목표 초기 생성
@@ -476,10 +592,12 @@ class GameService:
             "layer2_state.char_states": layer2_init.get("char_states", {}),
             "layer2_state.world_state": layer2_init.get("world_state", {}),
             "layer2_state.history_reference_need": layer2_init.get("history_reference_need", 0.0),
+            "layer2_state.known_char_ids": layer2_init.get("known_char_ids", []),
         }
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
             session_update["current_scene.background_image_url"] = thumbnail_url
+            session_update["display_scene.background_image_url"] = thumbnail_url
             first_scene["background_image_url"] = thumbnail_url
         self._session_ref(session_id).update(session_update)
 
@@ -573,6 +691,7 @@ class GameService:
             layer2_state=layer2_state,
             choice_text=None,
             game_language=session_data.get("game_language") or "ko",
+            uid=uid,
         )
 
         # 도입 사건 기준 전체 캐릭터 목표 초기 생성
@@ -620,6 +739,7 @@ class GameService:
             "layer2_state.char_states": layer2_state.get("char_states", {}),
             "layer2_state.world_state": layer2_state.get("world_state", {}),
             "layer2_state.history_reference_need": layer2_state.get("history_reference_need", 0.0),
+            "layer2_state.known_char_ids": layer2_state.get("known_char_ids", []),
         })
 
         logger.info(f"Multi game started: session={req.session_id}, players={players}")
@@ -638,6 +758,7 @@ class GameService:
 
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        assert_not_banned(self.db, uid)
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
@@ -652,41 +773,10 @@ class GameService:
         if req.choice_id is None and not req.custom_text:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
+            display_scene = session_data.get("display_scene") or current_scene
             _, priv_data = self._load_content(content_id)
-            _chars = priv_data.get("characters", [])
-            _states = layer2.get("char_states", {})
-            _player_nickname = session_data.get("player_nickname", "")
-            _game_language = session_data.get("game_language") or "ko"
-            _protagonist_id = next((c.get("character_id") for c in _chars if c.get("is_protagonist")), None)
-            _labels = self._build_display_labels(current_scene, _chars, _states, _player_nickname, _game_language)
-            _dlg_entries = [
-                {
-                    **e,
-                    "speech": self._apply_character_labels(e.get("speech", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
-                    "action": self._apply_character_labels(e.get("action", ""), current_scene, _chars, _states, _player_nickname, _game_language, speaker_id=e.get("character_id")),
-                }
-                for e in (current_scene.get("dialogue") or [])
-            ]
             return {
-                **current_scene,
-                "situation": self._apply_character_labels(
-                    current_scene.get("situation") or "", current_scene, _chars, _states, _player_nickname, _game_language,
-                ),
-                "dialogue": _dlg_entries_to_str(_dlg_entries, _labels),
-                "choices": [
-                    {
-                        **c,
-                        "text": (
-                            f"{_labels.get(c['character_id'], c['character_id'])}: {self._apply_character_labels(c.get('text', ''), current_scene, _chars, _states, _player_nickname, _game_language)}"
-                            if c.get("character_id") and c.get("character_id") != _protagonist_id
-                            else self._apply_character_labels(c.get("text", ""), current_scene, _chars, _states, _player_nickname, _game_language)
-                        ),
-                    }
-                    for c in current_scene.get("choices", [])
-                ],
-                "outcome_description": self._apply_character_labels(
-                    current_scene.get("outcome_description") or "", current_scene, _chars, _states, _player_nickname, _game_language,
-                ) or None,
+                **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
                 "should_show_rating": False,
@@ -696,7 +786,7 @@ class GameService:
                 "sfx_hints": current_scene.get("sfx_hints", []),
                 "tts_configs": self._compute_tts_configs(
                     priv_data, layer2, current_scene, current_scene.get("dialogue", []),
-                    player_nickname=_player_nickname,
+                    player_nickname=session_data.get("player_nickname", ""),
                     game_language=session_data.get("game_language") or "ko",
                 ),
                 "debug": self._build_reload_debug(layer2, priv_data, current_scene),
@@ -787,6 +877,7 @@ class GameService:
                 is_multiplayer=session_data.get("max_players", 1) > 1,
                 prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
+                uid=uid,
             )
 
             if scene.get("warning_message") and coin_spent > 0:
@@ -860,12 +951,16 @@ class GameService:
                 "layer2_state.history_reference_need": layer2.get("history_reference_need", 0.0),
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
+                "layer2_state.known_char_ids": layer2.get("known_char_ids", []),
                 f"layer2_state.party_states.{uid}.consecutive": (
                     layer2.get("party_states", {}).get(uid, {}).get("consecutive", {})
                 ),
                 "current_scene.bgm_hint": bgm_hint,
                 "current_scene.sfx_hints": sfx_hints,
                 "current_scene.should_show_rating": should_show_rating,
+                "display_scene.bgm_hint": bgm_hint,
+                "display_scene.sfx_hints": sfx_hints,
+                "display_scene.should_show_rating": should_show_rating,
                 "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
             })
@@ -1007,115 +1102,8 @@ class GameService:
             "coin_balance": hint_coin_tx["balance_after"],
         }
 
-    # ── 내부: 임시 캐릭터 A → 등장인물 B 병합 ──────────────────────────
-    def _merge_char_state(
-        self,
-        layer2: dict,
-        scene_data: dict,
-        char_a_id: str,
-        char_b_id: str,
-    ) -> None:
-        """next_scene 내부에서 AI가 판단한 temp→real 병합 수행.
-
-        - stat 수치(emotion/energy/impairment): A의 기본값 대비 변화된 값만 B에 반영, 나머지 B 우선
-        - 관계·revealed_secrets: 합집합
-        - 나머지(location, appearance, goals 등): B 우선, 전이 없음
-        """
-        if char_a_id == char_b_id:
-            return
-
-        char_states: dict = layer2.setdefault("char_states", {})
-        state_a: dict = dict(char_states.get(char_a_id) or {})
-        state_b: dict = dict(char_states.get(char_b_id) or {})
-
-        # ── stat 수치: A의 변화된 값만 B에 적용 ──
-        for stat_key, defaults in [
-            ("emotion", _EMOTION_DEFAULTS),
-            ("energy", _ENERGY_DEFAULTS),
-            ("impairment", _IMPAIRMENT_DEFAULTS),
-        ]:
-            a_stat = state_a.get(stat_key) or {}
-            b_stat = dict(state_b.get(stat_key) or {})
-            for k, default_val in defaults.items():
-                a_val = a_stat.get(k, default_val)
-                if a_val != default_val:
-                    b_stat[k] = a_val
-            state_b[stat_key] = b_stat
-
-        # ── 관계: 합집합 (A 항목 추가, B 기존값 유지) ──
-        rels_a: dict = dict(state_a.get("relationships") or {})
-        rels_b: dict = dict(state_b.get("relationships") or {})
-        for other_id, rel_val in rels_a.items():
-            if other_id in (char_a_id, char_b_id):
-                continue
-            if other_id not in rels_b:
-                rels_b[other_id] = rel_val
-        rels_b.pop(char_a_id, None)
-        rels_b.pop(char_b_id, None)
-        state_b["relationships"] = rels_b
-
-        # 다른 char_states에서 A 관계 참조를 B로 교체 (B에 없으면 추가)
-        for cid, state in char_states.items():
-            if cid in (char_a_id, char_b_id):
-                continue
-            rels: dict = dict(state.get("relationships") or {})
-            if char_a_id in rels:
-                if char_b_id not in rels:
-                    rels[char_b_id] = rels.pop(char_a_id)
-                else:
-                    rels.pop(char_a_id)
-                state["relationships"] = rels
-
-        # ── revealed_secrets: 합집합 ──
-        state_b["revealed_secrets"] = list(
-            set(state_a.get("revealed_secrets") or []) | set(state_b.get("revealed_secrets") or [])
-        )
-
-        char_states[char_b_id] = state_b
-        char_states.pop(char_a_id, None)
-
-        # ── temp 호칭 → NPC 관계 호칭 이전 ──
-        temp_title = ""
-        for ch in (scene_data.get("characters_on_scene") or []):
-            if ch.get("character_id") == char_a_id:
-                temp_title = ((ch.get("temp_role") or {}).get("title") or "").strip()
-                break
-        if temp_title:
-            for cid, state in char_states.items():
-                if not state.get("is_protagonist"):
-                    continue
-                rels = state.setdefault("relationships", {})
-                b_rel = rels.get(char_b_id)
-                if b_rel is None:
-                    rels[char_b_id] = {"호칭": temp_title}
-                elif not (b_rel.get("호칭") or "").strip() or b_rel.get("호칭") == "미설정":
-                    b_rel["호칭"] = temp_title
-                break
-
-        # ── scene_data.characters_on_scene: A → B 교체 ──
-        chars_on_scene: list = list(scene_data.get("characters_on_scene") or [])
-        new_on_scene: list = []
-        for ch in chars_on_scene:
-            if ch.get("character_id") == char_a_id:
-                if not any(c.get("character_id") == char_b_id for c in new_on_scene):
-                    merged_ch = {k: v for k, v in ch.items() if k != "temp_role"}
-                    merged_ch["character_id"] = char_b_id
-                    new_on_scene.append(merged_ch)
-            else:
-                new_on_scene.append(ch)
-        scene_data["characters_on_scene"] = new_on_scene
-
-        # ── dialogue / choices / 텍스트: A → B 교체 ──
-        for entry in scene_data.get("dialogue") or []:
-            if entry.get("character_id") == char_a_id:
-                entry["character_id"] = char_b_id
-        for choice in scene_data.get("choices") or []:
-            if choice.get("character_id") == char_a_id:
-                choice["character_id"] = char_b_id
-        for field in ("situation", "outcome_description"):
-            val = scene_data.get(field)
-            if val and isinstance(val, str) and char_a_id in val:
-                scene_data[field] = val.replace(char_a_id, char_b_id)
+    def _merge_char_state(self, layer2, scene_data, char_a_id, char_b_id):
+        _merge_char_link_state(layer2, scene_data, char_a_id, char_b_id)
 
     # ── 게임 종료 ────────────────────────────────────────────
     async def end_game(self, uid: str, req: EndGameRequest) -> dict:
@@ -1546,19 +1534,66 @@ class GameService:
                 labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         return labels
 
+    def _build_display_scene_sp(
+        self, scene_data: dict, raw_dialogue: list[dict], characters: list[dict],
+        char_states: dict, protagonist_id: str | None,
+        player_nickname: str = "", game_language: str = "ko",
+    ) -> dict:
+        """싱글플레이 display_scene 생성: character_id를 표시 이름으로 치환."""
+        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
+        char_map = {c.get("character_id"): c for c in characters}
+        for entries in (raw_dialogue, scene_data.get("choices") or []):
+            for entry in entries:
+                cid = entry.get("character_id", "")
+                if cid and cid not in labels:
+                    char = char_map.get(cid)
+                    if char:
+                        labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
+                    elif cid.startswith("temp_"):
+                        labels[cid] = _label_from_temp_id(cid, game_language)
+
+        _acl = lambda txt, **kw: self._apply_character_labels(
+            txt, scene_data, characters, char_states, player_nickname, game_language,
+            labels=labels, char_map=char_map, protagonist_id=protagonist_id, **kw,
+        )
+        display = dict(scene_data)
+        display["situation"] = _acl(scene_data.get("situation", ""))
+        display["dialogue"] = _dlg_entries_to_str(
+            [{**e, "speech": _acl(e.get("speech", ""), speaker_id=e.get("character_id")),
+              "action": _acl(e.get("action", ""), speaker_id=e.get("character_id"))}
+             for e in raw_dialogue],
+            labels,
+        )
+        display["choices"] = [
+            {**c, "text": (
+                f"{labels.get(c['character_id'], c['character_id'])}: {_acl(c.get('text', ''))}"
+                if c.get("character_id") and c.get("character_id") != protagonist_id
+                else _acl(c.get("text", ""))
+            )}
+            for c in scene_data.get("choices", [])
+        ]
+        display["outcome_description"] = _acl(scene_data.get("outcome_description") or "") or None
+        return display
+
     def _apply_character_labels(
         self, text: str, scene_data: dict, characters: list[dict], char_states: dict,
         player_nickname: str = "", game_language: str = "ko", speaker_id: str | None = None,
+        *, labels: dict[str, str] | None = None, char_map: dict[str, dict] | None = None,
+        protagonist_id: str | None = _SENTINEL,
     ) -> str:
         """텍스트 내 character_id(char_*/temp_*)를 표시 이름으로 치환.
-        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용)."""
+        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용).
+        labels/char_map/protagonist_id를 전달하면 내부 재생성을 건너뛴다."""
         if not text:
             return text
-        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
-        char_map = {c.get("character_id"): c for c in characters}
-        protagonist_id = next(
-            (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
-        )
+        if labels is None:
+            labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
+        if char_map is None:
+            char_map = {c.get("character_id"): c for c in characters}
+        if protagonist_id is _SENTINEL:
+            protagonist_id = next(
+                (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
+            )
         default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
 
         def _replace(match: re.Match) -> str:
@@ -1675,6 +1710,7 @@ class GameService:
         is_multiplayer: bool = False,
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
+        uid: str = "",
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -1779,10 +1815,13 @@ class GameService:
 
         try:
             scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg)
-        except ContentSafetyError:
+        except ContentSafetyError as e:
             logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
             scene_data = _safety_fallback_scene()
             ai_cost_krw = 0.0
+            if e.is_violation and uid:
+                viol = record_safety_ban(self.db, uid)
+                scene_data["warning_message"] = viol["warning"]
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
@@ -1829,19 +1868,26 @@ class GameService:
             None,
         )
         _content_id_set = set(content_char_ids)
+        _known_char_ids = set(layer2_state.get("known_char_ids") or [])
         for link in char_links:
             temp_id = link.get("temp_char_id", "")
             real_id = link.get("real_char_id", "")
-            # 단역(temp_)만 실제 등장인물로 병합 허용. 주인공/비등장인물로의 병합은 거부한다.
-            # (AI가 단역을 주인공에 잘못 연결하면 단역 대사가 주인공 화자로 귀속되는 버그 방지)
-            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id != _protagonist_id):
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set
+                    and real_id != _protagonist_id and real_id not in _known_char_ids):
                 if temp_id or real_id:
-                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid temp→non-protagonist link")
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid or already-known target")
                 continue
             try:
                 self._merge_char_state(layer2_state, scene_data, temp_id, real_id)
             except Exception as e:
                 logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
+
+        # 이번 씬 등장 콘텐츠 캐릭터를 알려진 목록에 누적
+        _known_char_ids |= {
+            c.get("character_id", "") for c in scene_data.get("characters_on_scene", [])
+            if not c.get("character_id", "").startswith("temp_")
+        } - {_protagonist_id or ""}
+        layer2_state["known_char_ids"] = list(_known_char_ids)
 
         # 다음 장면 생성 시 과거 이력 참조 필요도 (0.0~1.0)
         history_reference_need = scene_data.pop("history_reference_need", 0.0)
@@ -1873,60 +1919,32 @@ class GameService:
         if "background_image_url" not in scene_data and prev_background_image_url:
             scene_data["background_image_url"] = prev_background_image_url
 
+        # choices_history 저장용 원문(character_id 기준) situation/dialogue
+        raw_situation = scene_data.get("situation", "")
+        raw_dialogue = scene_data.get("dialogue") or []
+
         self._session_ref(session_id).update({
             "current_scene": scene_data,
             "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
 
-        # choices_history 저장용 원문(character_id 기준) situation/dialogue
-        raw_situation = scene_data.get("situation", "")
-        raw_dialogue = scene_data.get("dialogue") or []
-
-        # 프론트 응답에서만 character_id를 표시 이름으로 치환 (Firestore에는 원문 그대로 저장됨)
+        # character_id를 표시 이름으로 치환한 display_scene 생성·저장
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
-        _labels = self._build_display_labels(scene_data, _chars, _states, player_nickname, game_language)
-        # dialogue 발화자 중 characters_on_scene에 없는 항목 라벨 보완 (NPC 흡수 엔트리)
-        _char_map_by_id = {c.get("character_id"): c for c in _chars}
-        for _entry in raw_dialogue:
-            _cid = _entry.get("character_id", "")
-            if _cid and _cid not in _labels:
-                _char = _char_map_by_id.get(_cid)
-                if _char:
-                    _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
-        scene_data["situation"] = self._apply_character_labels(
-            scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
+        display_scene = self._build_display_scene_sp(
+            scene_data, raw_dialogue, _chars, _states, _protagonist_id, player_nickname, game_language,
         )
-        _dlg_entries = [
-            {
-                **e,
-                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
-                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
-            }
-            for e in raw_dialogue
-        ]
-        scene_data["dialogue"] = _dlg_entries_to_str(_dlg_entries, _labels)
-        scene_data["choices"] = [
-            {
-                **c,
-                "text": (
-                    f"{_labels.get(c['character_id'], c['character_id'])}: {self._apply_character_labels(c.get('text', ''), scene_data, _chars, _states, player_nickname, game_language)}"
-                    if c.get("character_id") and c.get("character_id") != _protagonist_id
-                    else self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname, game_language)
-                ),
-            }
-            for c in scene_data.get("choices", [])
-        ]
-        scene_data["outcome_description"] = self._apply_character_labels(
-            scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname, game_language,
-        ) or None
 
-        scene_data["_debug_canonical_characters"] = sorted(set(_canonical_names))
-        scene_data["_debug_chars_to_show"] = [
+        self._session_ref(session_id).update({
+            "display_scene": display_scene,
+        })
+
+        display_scene["_debug_canonical_characters"] = sorted(set(_canonical_names))
+        display_scene["_debug_chars_to_show"] = [
             c.get("character_id", "") for c in _chars_to_show
         ]
-        return scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
+        return display_scene, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         try:
