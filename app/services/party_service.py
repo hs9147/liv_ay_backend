@@ -30,7 +30,7 @@ from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
-    _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
     _merge_char_link_state,
 )
 
@@ -503,14 +503,42 @@ def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
             chunk["text"] = context_text[off:off + sz]
 
 
+async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_text: str | None) -> list[dict]:
+    query_parts = []
+    history = layer2_state.get("choices_history", [])
+    if history:
+        prev = history[-1]
+        if prev.get("outcome_description"):
+            query_parts.append(prev["outcome_description"])
+        dlg = prev.get("dialogue") or []
+        if dlg:
+            query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
+    if choice_text:
+        query_parts.append(choice_text)
+    query = " ".join(query_parts)[:500]
+    if not query.strip():
+        return []
+    from app.services.embedding_service import search_similar_scenes
+    similar = await search_similar_scenes(content_id, query, top_k=3)
+    return [
+        {"scene_id": s.get("scene_id", ""), "event_id": s.get("event_id"), "text": s.get("text", ""), "role": "reference"}
+        for s in similar
+    ]
 
-def _charge_coin(db, uid: str, choice_text: str | None, content_id: str) -> tuple[int, bool]:
+
+
+def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_play: bool = False) -> tuple[int, bool]:
     """행동 코인 차감. (차감액, 커스텀여부) 반환 — 실패 시 환불에 사용."""
     from app.services.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
     is_custom = choice_text is not None and not choice_text.startswith("[")
-    coin_cost = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
+    if is_custom:
+        coin_cost = CUSTOM_TEXT_COIN_COST
+    elif free_play:
+        coin_cost = FREE_PLAY_COIN_COST
+    else:
+        coin_cost = TEXT_COIN_COST
     try:
         credit.apply_coin(
             uid=uid, amount=-coin_cost,
@@ -1501,9 +1529,6 @@ class PartyService:
         # individual_activity_allowed 환경에서는 파티별 actor_state 사용
         actor_layer2 = _build_actor_layer2(layer2_state, party_id)
 
-        scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
-        _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
-
         # 멤버 행동 텍스트 결합 (캐릭터 id: 행동 형태)
         choice_text: str | None = None
         if members_actions:
@@ -1518,6 +1543,13 @@ class PartyService:
                     action = ma.get("choice_text") or ""
                     parts.append(f"{cid}: {action}" if cid else action)
                 choice_text = "\n".join(parts)
+
+        # 씬 청크: 자유 플레이면 벡터 검색, 아니면 이벤트 기반 RAG
+        if layer2_state.get("free_play", False):
+            scene_chunks = await _fetch_free_play_chunks(content_id, layer2_state, choice_text)
+        else:
+            scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
+            _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
 
         stage_summary: str | None = None
         if not is_first:
@@ -1747,7 +1779,8 @@ class PartyService:
         # (async/solo는 씬 처리 시점에 차감. 잔액 부족 시 ValueError로 기록 전 중단)
         # 중복 제출 시 재차감하지 않도록 기존 제출 여부로 가드한다.
         if room.game_mode != "async" and not member.action_submitted:
-            _charge_coin(self.db, uid, choice_text, room.content_id)
+            _is_fp = (room.layer2_state or {}).get("free_play", False) if isinstance(room.layer2_state, dict) else False
+            _charge_coin(self.db, uid, choice_text, room.content_id, free_play=_is_fp)
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.action_submitted": True,
             f"parties.{party_id}.members.{uid}.submitted_action": {
@@ -1827,7 +1860,7 @@ class PartyService:
         member = party.members[uid]
 
         # 코인 차감 (실패 시 환불을 위해 차감 정보 보관)
-        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
+        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False))
 
         # 경과 시간 기반 변화 힌트
         elapsed_secs = party.timer_state.elapsed_seconds()
@@ -1891,6 +1924,19 @@ class PartyService:
                 player_character_ids=[member.character_id] if member.character_id else None,
             )
 
+        # 멀티 자유 플레이 전환/복귀
+        ws = layer2_state.get("world_state", {})
+        if layer2_state.get("free_play", False):
+            if ws.get("active_event_ids"):
+                layer2_state["free_play"] = False
+        else:
+            if (
+                not ws.get("active_event_ids")
+                and not ws.get("possible_event_ids")
+                and bool(ws.get("finished_event_ids"))
+            ):
+                layer2_state["free_play"] = True
+
         commit_result = self._commit_party_turn(
             instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
             display_scenes=result.get("display_scenes"),
@@ -1924,7 +1970,7 @@ class PartyService:
         # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
         choice_text = _resolve_ref_tokens(choice_text, room, party)
 
-        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id)
+        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False))
 
         member = party.members[uid]
         actor_layer2 = _build_actor_layer2(layer2_state, uid)
@@ -1941,8 +1987,11 @@ class PartyService:
 
         # 생성 단계 실패 시 차감 코인을 환불한다.
         try:
-            scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
-            _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
+            if layer2_state.get("free_play", False):
+                scene_chunks = await _fetch_free_play_chunks(room.content_id, layer2_state, choice_text)
+            else:
+                scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
+                _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
 
             system_prompt, user_msg = context_builder.build_game_prompt(
                 characters=priv_data.get("characters", []),
@@ -2143,6 +2192,19 @@ class PartyService:
                     characters=priv_data.get("characters", []),
                     player_character_ids=_p_char_ids or None,
                 )
+
+        # 멀티 자유 플레이 전환/복귀
+        ws = layer2_state.get("world_state", {})
+        if layer2_state.get("free_play", False):
+            if ws.get("active_event_ids"):
+                layer2_state["free_play"] = False
+        else:
+            if (
+                not ws.get("active_event_ids")
+                and not ws.get("possible_event_ids")
+                and bool(ws.get("finished_event_ids"))
+            ):
+                layer2_state["free_play"] = True
 
         # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화
         turn = layer2_state.get("turn_count", 0) + 1

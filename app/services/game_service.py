@@ -56,6 +56,7 @@ def _get_save_slot_limit(user_data: dict) -> int:
 
 TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
+FREE_PLAY_COIN_COST = 5
 HINT_COIN_COST = 2
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
@@ -843,7 +844,13 @@ class GameService:
             selected_choice_type = "custom"
         
         if is_custom or _resolved.choice_id is not None:
-            coin_amount = CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST
+            is_free_play = layer2.get("free_play", False)
+            if is_custom:
+                coin_amount = CUSTOM_TEXT_COIN_COST
+            elif is_free_play:
+                coin_amount = FREE_PLAY_COIN_COST
+            else:
+                coin_amount = TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
             try:
                 coin_tx = self.credit.apply_coin(
@@ -864,6 +871,7 @@ class GameService:
         except ValueError as e:
             raise ValueError(str(e))
 
+        is_free_play = layer2.get("free_play", False)
         try:
             scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(
                 session_id=req.session_id,
@@ -878,6 +886,7 @@ class GameService:
                 prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
                 prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
                 uid=uid,
+                free_play=is_free_play,
             )
 
             if scene.get("warning_message") and coin_spent > 0:
@@ -890,7 +899,7 @@ class GameService:
                 events=priv_data.get("events", []),
                 characters=priv_data.get("characters", []),
                 estimated_change=selected_estimated_change,
-                estimated_risk=selected_estimated_risk,
+                estimated_risk=0 if is_free_play else selected_estimated_risk,
                 actor_id=uid,
                 characters_on_scene=scene.get("characters_on_scene"),
             )
@@ -904,6 +913,31 @@ class GameService:
                     events_info={e.get("event_id", ""): e for e in priv_data.get("events", [])},
                     history_so_far=layer2.get("choices_history", []),
                 )
+
+            # 자유 플레이 → 일반 모드 복귀: primary event 감지
+            resumed_from_free_play = False
+            if is_free_play:
+                ws = layer2.get("world_state", {})
+                if ws.get("active_event_ids"):
+                    layer2["free_play"] = False
+                    is_free_play = False
+                    resumed_from_free_play = True
+
+            # 게임 클리어 감지
+            is_game_clear = False
+            ending_story = ""
+            if not is_free_play and not resumed_from_free_play:
+                ws = layer2.get("world_state", {})
+                is_game_clear = (
+                    not ws.get("active_event_ids")
+                    and not ws.get("possible_event_ids")
+                    and bool(ws.get("finished_event_ids"))
+                )
+                if is_game_clear:
+                    ending_story = await self._generate_ending_story(layer2, priv_data, pub_data)
+                    layer2["game_clear"] = True
+                    layer2["free_play"] = True
+                    layer2["ending_story"] = ending_story
 
             effective_type = "custom" if _resolved.custom_text else selected_choice_type
             self.story_manager.update_consecutive(layer2, uid, effective_type)
@@ -945,7 +979,7 @@ class GameService:
 
             should_show_rating = self._should_show_rating(req.session_id, uid, content_id, turn, pub_data, layer2)
 
-            session_ref.update({
+            firestore_update = {
                 "layer2_state.turn_count": turn,
                 "layer2_state.choices_history": history,
                 "layer2_state.history_reference_need": layer2.get("history_reference_need", 0.0),
@@ -963,7 +997,14 @@ class GameService:
                 "display_scene.should_show_rating": should_show_rating,
                 "scene_status": SceneStatus.READY.value,
                 "updated_at": _now(),
-            })
+            }
+            if is_game_clear:
+                firestore_update["layer2_state.game_clear"] = True
+                firestore_update["layer2_state.free_play"] = True
+                firestore_update["layer2_state.ending_story"] = ending_story
+            if resumed_from_free_play:
+                firestore_update["layer2_state.free_play"] = False
+            session_ref.update(firestore_update)
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
             self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
@@ -982,7 +1023,7 @@ class GameService:
             coin_balance = coin_tx["balance_after"]
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
-            return {
+            result = {
                 **scene,
                 "coin_balance": coin_balance,
                 "should_show_rating": should_show_rating,
@@ -991,6 +1032,8 @@ class GameService:
                 "bgm_hint": bgm_hint,
                 "sfx_hints": sfx_hints,
                 "tts_configs": tts_configs,
+                "game_clear": is_game_clear,
+                "free_play": layer2.get("free_play", False),
                 "debug": {
                     "world_state": debug_world,
                     "state_changes": state_changes,
@@ -1004,6 +1047,9 @@ class GameService:
                     "chars_to_show": scene.pop("_debug_chars_to_show", []),
                 },
             }
+            if is_game_clear:
+                result["ending_story"] = ending_story
+            return result
 
         except Exception as e:
             self.monitor.log_request(uid, req_type, success=False, content_id=content_id)
@@ -1131,6 +1177,41 @@ class GameService:
         result["should_show_rating"] = should_rate
 
         return result
+
+    # ── 게임 클리어 엔딩 생성 ──────────────────────────────────
+
+    async def _generate_ending_story(self, layer2: dict, priv_data: dict, pub_data: dict) -> str:
+        ws = layer2.get("world_state", {})
+        events_state = ws.get("events", {})
+        summaries = []
+        for eid in ws.get("finished_event_ids", []):
+            ev = events_state.get(eid, {})
+            s = ev.get("stage_summary")
+            if s:
+                summaries.append(s)
+
+        history = layer2.get("choices_history", [])[-15:]
+        history_text = "\n".join(
+            f"턴{h.get('turn', '?')}: {h.get('user_action', '')}" for h in history
+        )
+
+        title = pub_data.get("title", "")
+        synopsis = priv_data.get("background", {}).get("synopsis", "")
+
+        prompt = (
+            f"다음 인터랙티브 스토리 '{title}'의 엔딩을 300-500자로 작성해주세요.\n\n"
+            f"시놉시스: {synopsis[:300]}\n\n"
+            f"완료된 이벤트 요약:\n{chr(10).join(summaries[:5])}\n\n"
+            f"최근 플레이어 행동:\n{history_text}\n\n"
+            "모든 사건이 마무리된 상태입니다. 플레이어의 선택에 따른 결말을 감동적으로 마무리해주세요."
+        )
+
+        try:
+            text, _ = await self.ai_service.generate_summary(prompt, max_output_tokens=1024, max_chars=500)
+            return text
+        except Exception as e:
+            logger.warning(f"Ending story generation failed: {e}")
+            return "모든 이벤트가 완료되었습니다. 축하합니다!"
 
     # ── 내부 헬퍼 ────────────────────────────────────────────
     def _load_content(self, content_id: str) -> tuple[dict, dict]:
@@ -1711,6 +1792,7 @@ class GameService:
         prev_background_image_url: Optional[str] = None,
         prev_characters_on_scene: Optional[list[dict]] = None,
         uid: str = "",
+        free_play: bool = False,
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -1724,65 +1806,84 @@ class GameService:
 
         world_state_for_rag = layer2_state.setdefault("world_state", {})
         active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
-
-        # active 사건의 씬 청크 (현재 stage 근접 순)
         events_state = world_state_for_rag.setdefault("events", {})
-        current_stage = float(max(
-            (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
-            default=1,
-        ))
-        last_scene_ids = {
-            eid: events_state[eid]["last_scene_id"]
-            for eid in active_event_ids_rag
-            if events_state.get(eid, {}).get("last_scene_id") is not None
-        }
-        # 직전 턴에서 전개가 정체된 사건은 다음 단계 씬을 강제로 공급
-        force_advance_event_ids = {
-            eid for eid in active_event_ids_rag
-            if events_state.get(eid, {}).get("stuck_count", 0) >= 1
-        }
-        scene_chunks = await self.rag_service.fetch_scene_chunks(
-            content_id=content_id,
-            event_ids=active_event_ids_rag,
-            current_stage=current_stage,
-            last_scene_ids=last_scene_ids,
-            force_advance_event_ids=force_advance_event_ids,
-        )
-        # offset/size → 원본 context 텍스트 복원
-        context_text = priv_data.get("context", "")
-        if context_text and scene_chunks:
+
+        if free_play:
+            # 자유 플레이: 벡터 유사도 검색으로 씬 청크 대체
+            query_parts = []
+            prev_scene = layer2_state.get("choices_history", [{}])[-1] if layer2_state.get("choices_history") else {}
+            if prev_scene.get("outcome_description"):
+                query_parts.append(prev_scene["outcome_description"])
+            dlg = prev_scene.get("dialogue") or []
+            if dlg:
+                query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
+            if choice_text:
+                query_parts.append(choice_text)
+            query = " ".join(query_parts)[:500]
+            scene_chunks = []
+            if query.strip():
+                from app.services.embedding_service import search_similar_scenes
+                similar = await search_similar_scenes(content_id, query, top_k=3)
+                for s in similar:
+                    scene_chunks.append({
+                        "scene_id": s.get("scene_id", ""),
+                        "event_id": s.get("event_id"),
+                        "text": s.get("text", ""),
+                        "role": "reference",
+                    })
+        else:
+            # 이벤트 기반 RAG
+            current_stage = float(max(
+                (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
+                default=1,
+            ))
+            last_scene_ids = {
+                eid: events_state[eid]["last_scene_id"]
+                for eid in active_event_ids_rag
+                if events_state.get(eid, {}).get("last_scene_id") is not None
+            }
+            force_advance_event_ids = {
+                eid for eid in active_event_ids_rag
+                if events_state.get(eid, {}).get("stuck_count", 0) >= 1
+            }
+            scene_chunks = await self.rag_service.fetch_scene_chunks(
+                content_id=content_id,
+                event_ids=active_event_ids_rag,
+                current_stage=current_stage,
+                last_scene_ids=last_scene_ids,
+                force_advance_event_ids=force_advance_event_ids,
+            )
+            context_text = priv_data.get("context", "")
+            if context_text and scene_chunks:
+                for chunk in scene_chunks:
+                    off = chunk.get("offset", 0)
+                    sz = chunk.get("size", 0)
+                    if sz > 0:
+                        chunk["text"] = context_text[off:off + sz]
+
             for chunk in scene_chunks:
-                off = chunk.get("offset", 0)
-                sz = chunk.get("size", 0)
-                if sz > 0:
-                    chunk["text"] = context_text[off:off + sz]
+                eid = chunk.get("event_id")
+                if last_scene_ids.get(eid) == chunk.get("scene_id"):
+                    last_position = events_state.get(eid, {}).get("last_scene_position")
+                    if last_position is not None:
+                        chunk["last_position"] = last_position
 
-        # 직전에 참고한 씬 원문에 이전 진행 위치 표시
-        for chunk in scene_chunks:
-            eid = chunk.get("event_id")
-            if last_scene_ids.get(eid) == chunk.get("scene_id"):
-                last_position = events_state.get(eid, {}).get("last_scene_position")
-                if last_position is not None:
-                    chunk["last_position"] = last_position
-
-        # anchor+adjacent 합산이 budget을 초과하면 진행 위치 기준으로 트림
-        # (anchor: 진행 위치 이후만, adjacent: 0~진행 위치까지만)
-        chunks_by_event: dict[str, list[dict]] = {}
-        for chunk in scene_chunks:
-            chunks_by_event.setdefault(chunk.get("event_id"), []).append(chunk)
-        for eid, group in chunks_by_event.items():
-            anchor = next((c for c in group if c.get("role") == "anchor"), None)
-            adjacent = next((c for c in group if c.get("role") == "adjacent"), None)
-            if not anchor or not adjacent:
-                continue
-            anchor_text = anchor.get("text", "")
-            adjacent_text = adjacent.get("text", "")
-            if len(anchor_text) + len(adjacent_text) <= SCENE_CHUNK_BUDGET_CHARS:
-                continue
-            position = events_state.get(eid, {}).get("last_scene_position")
-            position = max(0.0, min(1.0, float(position))) if isinstance(position, (int, float)) else 0.0
-            anchor["text"] = anchor_text[int(len(anchor_text) * position):]
-            adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
+            chunks_by_event: dict[str, list[dict]] = {}
+            for chunk in scene_chunks:
+                chunks_by_event.setdefault(chunk.get("event_id"), []).append(chunk)
+            for eid, group in chunks_by_event.items():
+                anchor = next((c for c in group if c.get("role") == "anchor"), None)
+                adjacent = next((c for c in group if c.get("role") == "adjacent"), None)
+                if not anchor or not adjacent:
+                    continue
+                anchor_text = anchor.get("text", "")
+                adjacent_text = adjacent.get("text", "")
+                if len(anchor_text) + len(adjacent_text) <= SCENE_CHUNK_BUDGET_CHARS:
+                    continue
+                position = events_state.get(eid, {}).get("last_scene_position")
+                position = max(0.0, min(1.0, float(position))) if isinstance(position, (int, float)) else 0.0
+                anchor["text"] = anchor_text[int(len(anchor_text) * position):]
+                adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
 
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
