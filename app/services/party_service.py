@@ -1550,7 +1550,7 @@ class PartyService:
         )
 
         try:
-            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg)
+            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, num_players=len(player_character_ids))
         except ContentSafetyError:
             logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id})")
             scene_data = _safety_fallback_scene()

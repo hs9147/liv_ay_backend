@@ -191,11 +191,12 @@ class SceneResponseSchema(BaseModel):
 
 class VertexAIService:
 
-    async def generate_scene(self, system_prompt: str, user_message: str) -> tuple[dict, float]:
+    async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1) -> tuple[dict, float]:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
+        max_tokens = min(4096 + 512 * max(num_players, 1), 16384)
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
-            max_output_tokens=8192, response_schema=SceneResponseSchema,
+            max_output_tokens=max_tokens, response_schema=SceneResponseSchema,
         )
         return self._parse_scene(raw), cost
 
