@@ -295,6 +295,8 @@ def _weighted_npc_choice(choices: list) -> dict:
     return choices[-1]
 
 
+_SENTINEL = object()
+
 _SAFETY_WARNING = "⚠️ 이전 선택으로 인해 부적절한 내용이 생성될 수 있어 장면이 조정되었습니다. 다른 선택지를 선택해 주세요."
 
 
@@ -1526,19 +1528,66 @@ class GameService:
                 labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
         return labels
 
+    def _build_display_scene_sp(
+        self, scene_data: dict, raw_dialogue: list[dict], characters: list[dict],
+        char_states: dict, protagonist_id: str | None,
+        player_nickname: str = "", game_language: str = "ko",
+    ) -> dict:
+        """싱글플레이 display_scene 생성: character_id를 표시 이름으로 치환."""
+        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
+        char_map = {c.get("character_id"): c for c in characters}
+        for entries in (raw_dialogue, scene_data.get("choices") or []):
+            for entry in entries:
+                cid = entry.get("character_id", "")
+                if cid and cid not in labels:
+                    char = char_map.get(cid)
+                    if char:
+                        labels[cid] = self._npc_display_label(char, char_states, protagonist_id, game_language)
+                    elif cid.startswith("temp_"):
+                        labels[cid] = _label_from_temp_id(cid, game_language)
+
+        _acl = lambda txt, **kw: self._apply_character_labels(
+            txt, scene_data, characters, char_states, player_nickname, game_language,
+            labels=labels, char_map=char_map, protagonist_id=protagonist_id, **kw,
+        )
+        display = dict(scene_data)
+        display["situation"] = _acl(scene_data.get("situation", ""))
+        display["dialogue"] = _dlg_entries_to_str(
+            [{**e, "speech": _acl(e.get("speech", ""), speaker_id=e.get("character_id")),
+              "action": _acl(e.get("action", ""), speaker_id=e.get("character_id"))}
+             for e in raw_dialogue],
+            labels,
+        )
+        display["choices"] = [
+            {**c, "text": (
+                f"{labels.get(c['character_id'], c['character_id'])}: {_acl(c.get('text', ''))}"
+                if c.get("character_id") and c.get("character_id") != protagonist_id
+                else _acl(c.get("text", ""))
+            )}
+            for c in scene_data.get("choices", [])
+        ]
+        display["outcome_description"] = _acl(scene_data.get("outcome_description") or "") or None
+        return display
+
     def _apply_character_labels(
         self, text: str, scene_data: dict, characters: list[dict], char_states: dict,
         player_nickname: str = "", game_language: str = "ko", speaker_id: str | None = None,
+        *, labels: dict[str, str] | None = None, char_map: dict[str, dict] | None = None,
+        protagonist_id: str | None = _SENTINEL,
     ) -> str:
         """텍스트 내 character_id(char_*/temp_*)를 표시 이름으로 치환.
-        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용)."""
+        speaker_id가 주어지면 해당 화자 시점의 호칭을 사용한다 (dialogue용).
+        labels/char_map/protagonist_id를 전달하면 내부 재생성을 건너뛴다."""
         if not text:
             return text
-        labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
-        char_map = {c.get("character_id"): c for c in characters}
-        protagonist_id = next(
-            (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
-        )
+        if labels is None:
+            labels = self._build_display_labels(scene_data, characters, char_states, player_nickname, game_language)
+        if char_map is None:
+            char_map = {c.get("character_id"): c for c in characters}
+        if protagonist_id is _SENTINEL:
+            protagonist_id = next(
+                (c.get("character_id") for c in characters if c.get("is_protagonist")), None,
+            )
         default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
 
         def _replace(match: re.Match) -> str:
@@ -1873,52 +1922,9 @@ class GameService:
         # character_id를 표시 이름으로 치환한 display_scene 생성·저장
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
-        _labels = self._build_display_labels(scene_data, _chars, _states, player_nickname, game_language)
-        _char_map_by_id = {c.get("character_id"): c for c in _chars}
-        for _entry in raw_dialogue:
-            _cid = _entry.get("character_id", "")
-            if _cid and _cid not in _labels:
-                _char = _char_map_by_id.get(_cid)
-                if _char:
-                    _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
-                elif _cid.startswith("temp_"):
-                    _labels[_cid] = _label_from_temp_id(_cid, game_language)
-        for _choice in scene_data.get("choices", []):
-            _cid = _choice.get("character_id", "")
-            if _cid and _cid not in _labels:
-                _char = _char_map_by_id.get(_cid)
-                if _char:
-                    _labels[_cid] = self._npc_display_label(_char, _states, _protagonist_id, game_language)
-                elif _cid.startswith("temp_"):
-                    _labels[_cid] = _label_from_temp_id(_cid, game_language)
-
-        display_scene = dict(scene_data)
-        display_scene["situation"] = self._apply_character_labels(
-            scene_data.get("situation", ""), scene_data, _chars, _states, player_nickname, game_language,
+        display_scene = self._build_display_scene_sp(
+            scene_data, raw_dialogue, _chars, _states, _protagonist_id, player_nickname, game_language,
         )
-        _dlg_entries = [
-            {
-                **e,
-                "speech": self._apply_character_labels(e.get("speech", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
-                "action": self._apply_character_labels(e.get("action", ""), scene_data, _chars, _states, player_nickname, game_language, speaker_id=e.get("character_id")),
-            }
-            for e in raw_dialogue
-        ]
-        display_scene["dialogue"] = _dlg_entries_to_str(_dlg_entries, _labels)
-        display_scene["choices"] = [
-            {
-                **c,
-                "text": (
-                    f"{_labels.get(c['character_id'], c['character_id'])}: {self._apply_character_labels(c.get('text', ''), scene_data, _chars, _states, player_nickname, game_language)}"
-                    if c.get("character_id") and c.get("character_id") != _protagonist_id
-                    else self._apply_character_labels(c.get("text", ""), scene_data, _chars, _states, player_nickname, game_language)
-                ),
-            }
-            for c in scene_data.get("choices", [])
-        ]
-        display_scene["outcome_description"] = self._apply_character_labels(
-            scene_data.get("outcome_description") or "", scene_data, _chars, _states, player_nickname, game_language,
-        ) or None
 
         self._session_ref(session_id).update({
             "display_scene": display_scene,
