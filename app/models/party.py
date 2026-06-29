@@ -80,6 +80,10 @@ class PartyRenameRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=20)
 
 
+class RoomRenameRequest(BaseModel):
+    name: str = Field(..., max_length=30)
+
+
 class Party(BaseModel):
     party_id: str
     name: Optional[str] = None

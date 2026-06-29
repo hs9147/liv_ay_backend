@@ -897,6 +897,16 @@ class PartyService:
         })
         return {"party_id": party_id}
 
+    def rename_room(self, uid: str, instance_id: str, name: str) -> dict:
+        room = self._get_room(instance_id)
+        if room.host_uid != uid:
+            raise PermissionError("Only the host can rename the room")
+        self._room_ref(instance_id).update({
+            "room_name": name[:30],
+            "updated_at": _now(),
+        })
+        return {"ok": True}
+
     def rename_party(self, uid: str, instance_id: str, party_id: str, name: str) -> dict:
         room = self._get_room(instance_id)
         if uid not in room.room_players:
@@ -904,8 +914,8 @@ class PartyService:
         if party_id not in room.parties:
             raise ValueError("Party not found")
         party = room.parties[party_id]
-        if uid not in party.members:
-            raise PermissionError("Not in this party")
+        if _party_leader_uid(party) != uid:
+            raise PermissionError("Only the party leader can rename the party")
         self._room_ref(instance_id).update({
             f"parties.{party_id}.name": name,
             "updated_at": _now(),
