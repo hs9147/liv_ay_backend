@@ -385,6 +385,21 @@ async def generate_episode_stream(
             })
             batch.commit()
 
+            # 에피소드를 scene chunk로 RAG 인덱싱
+            try:
+                from app.services.rag_service import RagService
+                rag_svc = RagService(db)
+                await rag_svc.index_scene_chunks(content_id, [{
+                    "scene_id": ep_id,
+                    "event_id": event_id,
+                    "event_stage": 0.0,
+                    "offset": char_offset,
+                    "size": len(episode_text),
+                    "character_titles": {},
+                }])
+            except Exception as rag_err:
+                logger.warning(f"Episode RAG indexing failed (non-fatal): {rag_err}")
+
             added_char_dicts = [
                 c for c in merged_characters
                 if (c.get("static") or {}).get("name", "") in characters_added
