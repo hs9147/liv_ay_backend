@@ -241,6 +241,8 @@ async def generate_episode_stream(
 
             await progress_queue.put({"type": "progress", "stage": "generating"})
 
+            recent_context = existing_context[-2000:] if len(existing_context) > 2000 else existing_context
+
             episode_text = await ep_svc.generate_episode(
                 synopsis=body.synopsis,
                 era=body.era,
@@ -250,6 +252,7 @@ async def generate_episode_stream(
                 previous_events=event_summaries,
                 user_direction=body.user_direction,
                 source_language=body.source_language,
+                recent_context=recent_context,
             )
 
             await progress_queue.put({"type": "progress", "stage": "extracting"})

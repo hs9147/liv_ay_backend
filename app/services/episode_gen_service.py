@@ -44,6 +44,7 @@ class EpisodeGenService:
         previous_events: list[dict],
         user_direction: str,
         source_language: str,
+        recent_context: str = "",
     ) -> str:
         parts = [
             f"시놉시스: {synopsis}",
@@ -57,6 +58,9 @@ class EpisodeGenService:
             char_names = [n for n in char_names if n]
             if char_names:
                 parts.append(f"등장인물: {', '.join(char_names)}")
+
+        if recent_context:
+            parts.append(f"최근 스토리:\n{recent_context}")
 
         if previous_events:
             summaries = []
