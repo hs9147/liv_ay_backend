@@ -24,13 +24,11 @@ def _episode_model() -> str | None:
     s = get_settings()
     return s.ai_model_episode or s.vertex_ai_model
 
-_INFO_BUDGET = 4000
-
 EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가입니다.
 
 규칙:
 - 주어진 시놉시스와 배경 설정을 바탕으로 에피소드를 작성합니다.
-- 에피소드는 1000~2000자 분량의 서사적 장면으로, 캐릭터의 대사와 행동을 포함합니다.
+- 에피소드는 1500~3000자(한국어 기준) 분량의 서사적 장면으로, 캐릭터의 대사와 행동을 포함합니다.
 - 이전 에피소드의 인물과 사건을 자연스럽게 이어갑니다.
 - 사용자 방향이 주어지면 해당 방향으로 스토리를 전개합니다.
 - 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다.
@@ -41,33 +39,6 @@ JSON Schema:
 
 
 class EpisodeGenService:
-
-    @staticmethod
-    def _build_characters_text(characters: list[dict]) -> str:
-        lines = []
-        for c in characters:
-            s = c.get("static") or {}
-            b = c.get("behavioral") or {}
-            name = s.get("name") or c.get("name", "")
-            if not name:
-                continue
-            fields = {k: v for k, v in s.items() if v and k != "name"}
-            fields.update({k: v for k, v in b.items() if v})
-            if fields:
-                detail = ", ".join(f"{k}={v}" for k, v in fields.items())
-                lines.append(f"- {name}: {detail}")
-            else:
-                lines.append(f"- {name}")
-        return "\n".join(lines)
-
-    @staticmethod
-    def _build_events_text(events: list[dict]) -> str:
-        lines = []
-        for ev in events:
-            name = ev.get("name", "")
-            desc = ev.get("description", "")
-            lines.append(f"- {name}: {desc}" if desc else f"- {name}")
-        return "\n".join(lines)
 
     async def generate_episode(
         self,
@@ -88,33 +59,45 @@ class EpisodeGenService:
         if background_description:
             parts.append(f"배경 설명: {background_description}")
 
-        char_text = self._build_characters_text(characters)
-        event_text = self._build_events_text(previous_events)
-        info_used = len(char_text) + len(event_text)
-        if info_used > _INFO_BUDGET:
-            char_budget = min(len(char_text), _INFO_BUDGET * 3 // 4)
-            event_budget = _INFO_BUDGET - char_budget
-            if char_text:
-                char_text = char_text[:char_budget]
-            if event_text:
-                event_text = event_text[:event_budget]
+        if characters:
+            char_lines = []
+            for c in characters:
+                s = c.get("static") or {}
+                b = c.get("behavioral") or {}
+                name = s.get("name") or c.get("name", "")
+                if not name:
+                    continue
+                fields = {k: v for k, v in s.items() if v and k != "name"}
+                fields.update({k: v for k, v in b.items() if v})
+                if fields:
+                    detail = ", ".join(f"{k}={v}" for k, v in fields.items())
+                    char_lines.append(f"- {name}: {detail}")
+                else:
+                    char_lines.append(f"- {name}")
+            if char_lines:
+                parts.append("등장인물:\n" + "\n".join(char_lines))
 
-        if char_text:
-            parts.append(f"등장인물:\n{char_text}")
         if recent_context:
             parts.append(f"최근 스토리:\n{recent_context}")
-        if event_text:
-            parts.append(f"이전 사건:\n{event_text}")
+
+        if previous_events:
+            event_lines = []
+            for ev in previous_events:
+                name = ev.get("name", "")
+                desc = ev.get("description", "")
+                event_lines.append(f"- {name}: {desc}" if desc else f"- {name}")
+            parts.append("이전 사건:\n" + "\n".join(event_lines))
+
         if user_direction:
             parts.append(f"사용자 방향: {user_direction}")
 
-        parts.append(f"{episode_number}번째 에피소드를 1000~2000자 분량으로 작성하세요.")
+        parts.append(f"{episode_number}번째 에피소드를 1500~3000자 분량으로 작성하세요.")
         if source_language != "ko":
             lang_map = {"en": "영어", "ja": "일본어", "zh": "중국어"}
             parts.append(f"작성 언어: {lang_map.get(source_language, source_language)}")
 
         user_msg = "\n\n".join(parts)
-        raw = await _call_ai(EPISODE_GEN_SYSTEM, user_msg, max_tokens=4096, model=_episode_model())
+        raw = await _call_ai(EPISODE_GEN_SYSTEM, user_msg, max_tokens=8192, model=_episode_model())
         data = _parse_json(raw)
         text = data.get("episode_text", "")
         if not text:
