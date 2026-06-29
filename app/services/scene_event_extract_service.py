@@ -412,7 +412,7 @@ def _parse_json(raw: str) -> dict:
     return _repair_truncated_json(raw)
 
 
-async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None) -> str:
+async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None, response_schema=None) -> str:
         # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
         cache_key = hashlib.sha256(
             f"{system}\x00{user}\x00{max_tokens}".encode()
@@ -431,12 +431,12 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int 
             if client is None:
                 raise ImportError("google-genai client not available")
 
-            # 시스템 지침 및 제너레이션 설정을 하나로 결합
             config = types.GenerateContentConfig(
                 system_instruction=system,
                 temperature=0.0,
                 max_output_tokens=max_tokens,
                 response_mime_type="application/json",
+                response_schema=response_schema,
             )
         except ImportError:
             logger.warning("google-genai not available")

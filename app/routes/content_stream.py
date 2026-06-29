@@ -252,9 +252,9 @@ async def generate_episode_stream(
 
             await progress_queue.put({"type": "progress", "stage": "generating"})
 
-            recent_context = existing_context
+            recent_context = existing_context[-2000:] if len(existing_context) > 2000 else existing_context
 
-            episode_text = await ep_svc.generate_episode(
+            result = await ep_svc.generate_episode(
                 synopsis=body.synopsis,
                 era=body.era,
                 background_description=body.background_description,
@@ -264,61 +264,63 @@ async def generate_episode_stream(
                 user_direction=body.user_direction,
                 source_language=body.source_language,
                 recent_context=recent_context,
-            )
-
-            await progress_queue.put({"type": "progress", "stage": "extracting"})
-
-            event, new_chars = await ep_svc.extract_single_event(
-                episode_text=episode_text,
-                episode_number=body.episode_number,
                 existing_character_names=char_names,
-                source_language=body.source_language,
             )
+
+            episode_text = result.get("episode_text", "")
+            ai_event = result.get("event") or {}
+            new_chars = result.get("new_characters") or []
+            new_rels = result.get("relationships") or []
+
+            event_id = f"ev_ep{body.episode_number:03d}"
+            event = {
+                "event_id": event_id,
+                "name": ai_event.get("name", f"에피소드 {body.episode_number} 사건"),
+                "summary": ai_event.get("summary", ""),
+                "required_characters": ai_event.get("required_characters", []),
+                "stage_range": ai_event.get("stage_range", []),
+            }
 
             char_offset = len(existing_context)
             if existing_context and not existing_context.endswith("\n"):
-                char_offset += 2  # "\n\n" separator
+                char_offset += 2
             new_context = (existing_context + "\n\n" + episode_text).strip() if existing_context else episode_text
 
-            episode_id = f"ep_{body.episode_number:03d}"
+            ep_id = f"ep_{body.episode_number:03d}"
             episode_meta = {
-                "episode_id": episode_id,
+                "episode_id": ep_id,
                 "episode_number": body.episode_number,
                 "text": episode_text,
-                "event_id": event.get("event_id", ""),
+                "event_id": event_id,
                 "char_offset": char_offset,
                 "char_length": len(episode_text),
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
 
             updated_episodes = existing_episodes + [episode_meta]
-            updated_events = existing_events
-            if event:
-                focc = event.get("first_occurrence_condition") or {}
-                socc = event.get("second_occurrence_condition") or {}
-                game_event = {
-                    "event_id": event["event_id"],
-                    "name": event["name"],
-                    "description": event.get("summary", ""),
-                    "priority": event.get("priority", 1),
-                    "allow_repeat": False,
-                    "scene_ids": event.get("scene_ids", []),
-                    "stage_range": event.get("stage_range", []),
-                    "scene_stages": event.get("scene_stages", {}),
-                    "first_occurrence_condition": focc or None,
-                    "triggers": {
-                        "current_time": focc.get("time") or None,
-                        "event_stages": socc.get("event_stages", []),
-                        "event_results": socc.get("event_results", []),
-                        "required_characters": event.get("required_characters", []),
-                        "forbidden_characters": event.get("forbidden_characters", []),
-                        "character_locations": event.get("character_locations", []),
-                        "character_states": event.get("character_states", []),
-                        "character_relations": event.get("character_relations", []),
-                    },
-                    "world_state": event.get("world_state") or {},
-                }
-                updated_events = existing_events + [game_event]
+            game_event = {
+                "event_id": event_id,
+                "name": event["name"],
+                "description": event["summary"],
+                "priority": 1,
+                "allow_repeat": False,
+                "scene_ids": [],
+                "stage_range": event.get("stage_range", []),
+                "scene_stages": {},
+                "first_occurrence_condition": None,
+                "triggers": {
+                    "current_time": None,
+                    "event_stages": [],
+                    "event_results": [],
+                    "required_characters": event.get("required_characters", []),
+                    "forbidden_characters": [],
+                    "character_locations": [],
+                    "character_states": [],
+                    "character_relations": [],
+                },
+                "world_state": {},
+            }
+            updated_events = existing_events + [game_event]
 
             merged_characters = list(existing_characters)
             existing_names = {(c.get("static") or {}).get("name", "") for c in existing_characters}
@@ -333,15 +335,13 @@ async def generate_episode_stream(
                         "character_id": _new_char_id(),
                         "static": {
                             "name": nc_name,
-                            "titles": nc.get("titles", []),
+                            "titles": [],
                             "gender": s.get("gender", "unknown"),
                             "age": s.get("age"),
-                            "age_group": s.get("age_group"),
                             "personality": s.get("personality", ""),
                             "job": s.get("job", ""),
                             "appearance": s.get("appearance", ""),
                             "speech_style": s.get("speech_style", ""),
-                            "race": s.get("race", ""),
                         },
                         "behavioral": {
                             "background": b.get("background", ""),
@@ -354,6 +354,13 @@ async def generate_episode_stream(
                     characters_added.append(nc_name)
                     existing_names.add(nc_name)
 
+            existing_rels = priv_data.get("initial_relations", [])
+            from app.services.content_service import _filter_nonzero_relations
+            merged_rels = list(existing_rels) + [
+                r for r in new_rels
+                if any(r.get(k, 0) != 0 for k in ("affection", "hostility", "trust", "fear"))
+            ]
+
             nonlocal context_url
             context_url = svc._upload_context_to_storage(
                 f"contents/{current_user.uid}/{content_id}/context.txt", new_context
@@ -361,14 +368,17 @@ async def generate_episode_stream(
 
             now = datetime.now(timezone.utc)
             batch = db.batch()
-            batch.update(db.collection("contents_private").document(content_id), {
+            priv_update = {
                 "episodes": [ep if isinstance(ep, dict) else ep for ep in updated_episodes],
                 "events": updated_events,
                 "characters": merged_characters,
                 "context": new_context[:500],
                 "context_storage_url": context_url,
                 "updated_at": now,
-            })
+            }
+            if merged_rels:
+                priv_update["initial_relations"] = _filter_nonzero_relations(merged_rels)
+            batch.update(db.collection("contents_private").document(content_id), priv_update)
             batch.update(db.collection("contents_public").document(content_id), {
                 "updated_at": now,
             })
@@ -383,7 +393,7 @@ async def generate_episode_stream(
                 "type": "result",
                 "content_id": content_id,
                 "episode_number": body.episode_number,
-                "episode_id": episode_id,
+                "episode_id": ep_id,
                 "event": event,
                 "characters_added": characters_added,
                 "characters_added_data": added_char_dicts,
