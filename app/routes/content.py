@@ -417,6 +417,93 @@ async def delete_content(
         raise HTTPException(status_code=403, detail=str(e))
 
 
+# ── 편집 스냅샷 ────────────────────────────────
+
+@router.post("/{content_id}/snapshot")
+async def save_snapshot(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """편집 진입 시 현재 상태를 스냅샷으로 저장"""
+    svc = get_content_service()
+    try:
+        svc.save_entry_snapshot(current_user.uid, content_id)
+        return {"message": "Snapshot saved"}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@router.post("/{content_id}/restore-snapshot")
+async def restore_snapshot(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """스냅샷으로 복원 (편집 취소)"""
+    svc = get_content_service()
+    try:
+        restored = svc.restore_entry_snapshot(current_user.uid, content_id)
+        return {"restored": restored}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+# ── 에피소드 삭제 ──────────────────────────────
+
+@router.delete("/{content_id}/episodes/{episode_id}")
+async def delete_episode(
+    content_id: str,
+    episode_id: str,
+    background_tasks: BackgroundTasks,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """에피소드 삭제 + RAG 정리"""
+    svc = get_content_service()
+    try:
+        result = svc.delete_episode(current_user.uid, content_id, episode_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+    background_tasks.add_task(_cleanup_episode_rag, content_id, episode_id)
+    return result
+
+
+async def _cleanup_episode_rag(content_id: str, episode_id: str) -> None:
+    """에피소드의 RAG scene_chunks + embeddings 정리"""
+    try:
+        db = get_db()
+        scenes_col = db.collection("scene_chunks").document(content_id).collection("scenes")
+        docs = scenes_col.where("scene_id", ">=", f"{episode_id}_s").where(
+            "scene_id", "<=", f"{episode_id}_s￿"
+        ).stream()
+        batch = db.batch()
+        count = 0
+        for doc in docs:
+            batch.delete(doc.reference)
+            count += 1
+        if count:
+            batch.commit()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Episode RAG cleanup failed: {e}")
+
+    try:
+        from app.core.supabase_client import get_supabase
+        sb = get_supabase()
+        if sb:
+            sb.table("scene_embeddings").delete().eq(
+                "content_id", content_id
+            ).like("scene_id", f"{episode_id}_s%").execute()
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Episode embedding cleanup failed: {e}")
+
+
 # ── 평가 ────────────────────────────────────
 
 @router.post("/{content_id}/evaluate")
