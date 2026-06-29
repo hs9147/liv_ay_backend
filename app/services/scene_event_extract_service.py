@@ -107,12 +107,14 @@ SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)�
 6. 새로운 갈등, 새로운 위협, 새로운 문제 제기가 시작되면 새로운 사건 가능성이 높다.
 7. 큰 시간 점프는 새로운 사건 가능성을 높인다.
 8. 사건은 가능한 한 서사적으로 의미 있는 단위로 유지한다. 불필요하게 세분화하지 않는다.
+9. isEventRelevant: 새 Scene이 서사적으로 의미 있는 사건(갈등·행동·변화)을 포함하는지 판단한다.
+   배경 묘사, 세계관 설명, 장면 전환, 심리 독백만으로 구성된 씬은 false이다.
 
 sameEventScore는 0.0~1.0 사이의 값이다.
 
 출력은 반드시 JSON만 반환한다.
 JSON Schema:
-{"sameEventScore": number, "sameEvent": boolean}"""
+{"sameEventScore": number, "sameEvent": boolean, "isEventRelevant": boolean}"""
 
 EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보를 구조화하는 분석가입니다.
 
@@ -682,9 +684,12 @@ class SceneEventExtractService:
             else:
                 # 동일 사건 판단
                 prev_event_summary = finished_events[-1]["summary"] if finished_events else ""
-                is_same = await self._judge_same_event(accumulated_summary, summary, prev_event_summary)
+                is_same, is_relevant = await self._judge_same_event(accumulated_summary, summary, prev_event_summary)
 
-                if is_same:
+                if not is_relevant:
+                    # 사건과 무관한 씬 — event에 포함하지 않음 (embedding만 진행)
+                    pass
+                elif is_same:
                     accumulated_summary += "\n" + summary
                     accumulated_scene_ids.append(sid)
                     scene_event_map[sid] = current_event_id
@@ -751,10 +756,10 @@ class SceneEventExtractService:
 
         return finished_events, scene_event_map, char_identity_map
 
-    async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> bool:
-        """누적 요약과 새 씬 요약을 비교해 동일 사건 여부를 반환."""
+    async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> tuple[bool, bool]:
+        """누적 요약과 새 씬 요약을 비교해 (동일 사건 여부, 사건 관련성) 튜플 반환."""
         if not accumulated:
-            return False
+            return False, True
         prev_section = f"[직전 완성 사건 요약]\n{prev_event_summary}\n\n" if prev_event_summary else ""
         user = (
             f"{prev_section}"
@@ -766,10 +771,13 @@ class SceneEventExtractService:
             data = _parse_json(raw)
             score = float(data.get("sameEventScore", 0.0))
             same = bool(data.get("sameEvent", False))
-            return score >= SAME_EVENT_THRESHOLD and same
+            relevant = data.get("isEventRelevant", True)
+            if relevant is None:
+                relevant = True
+            return score >= SAME_EVENT_THRESHOLD and same, bool(relevant)
         except Exception as e:
             logger.warning(f"Same event judgment failed: {e}")
-            return True  # 오류 시 보수적으로 같은 사건으로 처리
+            return True, True
 
     async def _finalize_event(
         self,
