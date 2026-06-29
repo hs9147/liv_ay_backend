@@ -1924,9 +1924,12 @@ class PartyService:
                 player_character_ids=[member.character_id] if member.character_id else None,
             )
 
-        # 멀티 자유 플레이 전환
-        if not layer2_state.get("free_play", False):
-            ws = layer2_state.get("world_state", {})
+        # 멀티 자유 플레이 전환/복귀
+        ws = layer2_state.get("world_state", {})
+        if layer2_state.get("free_play", False):
+            if ws.get("active_event_ids"):
+                layer2_state["free_play"] = False
+        else:
             if (
                 not ws.get("active_event_ids")
                 and not ws.get("possible_event_ids")
@@ -2190,9 +2193,12 @@ class PartyService:
                     player_character_ids=_p_char_ids or None,
                 )
 
-        # 멀티 자유 플레이 전환: active+possible 모두 소진 시 자동
-        if not layer2_state.get("free_play", False):
-            ws = layer2_state.get("world_state", {})
+        # 멀티 자유 플레이 전환/복귀
+        ws = layer2_state.get("world_state", {})
+        if layer2_state.get("free_play", False):
+            if ws.get("active_event_ids"):
+                layer2_state["free_play"] = False
+        else:
             if (
                 not ws.get("active_event_ids")
                 and not ws.get("possible_event_ids")

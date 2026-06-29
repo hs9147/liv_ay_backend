@@ -896,15 +896,15 @@ class GameService:
 
             stage_advances = self.story_manager.apply_state_changes(
                 layer2, state_changes,
-                events=[] if is_free_play else priv_data.get("events", []),
+                events=priv_data.get("events", []),
                 characters=priv_data.get("characters", []),
                 estimated_change=selected_estimated_change,
-                estimated_risk=selected_estimated_risk,
+                estimated_risk=0 if is_free_play else selected_estimated_risk,
                 actor_id=uid,
                 characters_on_scene=scene.get("characters_on_scene"),
             )
 
-            if not is_free_play and (stage_advances or not layer2.get("world_state", {}).get("active_event_ids")):
+            if stage_advances or not layer2.get("world_state", {}).get("active_event_ids"):
                 await self._process_stage_advances(
                     layer2=layer2,
                     scene=scene,
@@ -914,10 +914,19 @@ class GameService:
                     history_so_far=layer2.get("choices_history", []),
                 )
 
+            # 자유 플레이 → 일반 모드 복귀: primary event 감지
+            resumed_from_free_play = False
+            if is_free_play:
+                ws = layer2.get("world_state", {})
+                if ws.get("active_event_ids"):
+                    layer2["free_play"] = False
+                    is_free_play = False
+                    resumed_from_free_play = True
+
             # 게임 클리어 감지
             is_game_clear = False
             ending_story = ""
-            if not is_free_play:
+            if not is_free_play and not resumed_from_free_play:
                 ws = layer2.get("world_state", {})
                 is_game_clear = (
                     not ws.get("active_event_ids")
@@ -993,6 +1002,8 @@ class GameService:
                 firestore_update["layer2_state.game_clear"] = True
                 firestore_update["layer2_state.free_play"] = True
                 firestore_update["layer2_state.ending_story"] = ending_story
+            if resumed_from_free_play:
+                firestore_update["layer2_state.free_play"] = False
             session_ref.update(firestore_update)
 
             self._increment_play_stats(uid, content_id, is_new_session=False)
