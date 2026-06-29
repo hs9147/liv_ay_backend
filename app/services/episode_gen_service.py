@@ -54,10 +54,22 @@ class EpisodeGenService:
             parts.append(f"배경 설명: {background_description}")
 
         if characters:
-            char_names = [c.get("name") or (c.get("static") or {}).get("name", "") for c in characters]
-            char_names = [n for n in char_names if n]
-            if char_names:
-                parts.append(f"등장인물: {', '.join(char_names)}")
+            char_lines = []
+            for c in characters:
+                s = c.get("static") or {}
+                b = c.get("behavioral") or {}
+                name = s.get("name") or c.get("name", "")
+                if not name:
+                    continue
+                fields = {k: v for k, v in s.items() if v and k != "name"}
+                fields.update({k: v for k, v in b.items() if v})
+                if fields:
+                    detail = ", ".join(f"{k}={v}" for k, v in fields.items())
+                    char_lines.append(f"- {name}: {detail}")
+                else:
+                    char_lines.append(f"- {name}")
+            if char_lines:
+                parts.append("등장인물:\n" + "\n".join(char_lines))
 
         if recent_context:
             parts.append(f"최근 스토리:\n{recent_context}")
