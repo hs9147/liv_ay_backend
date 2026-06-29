@@ -279,7 +279,9 @@ async def generate_episode_stream(
                 "name": ai_event.get("name", f"에피소드 {body.episode_number} 사건"),
                 "summary": ai_event.get("summary", ""),
                 "required_characters": ai_event.get("required_characters", []),
+                "forbidden_characters": ai_event.get("forbidden_characters", []),
                 "stage_range": ai_event.get("stage_range", []),
+                "world_state": ai_event.get("world_state") or {},
             }
 
             char_offset = len(existing_context)
@@ -314,12 +316,12 @@ async def generate_episode_stream(
                     "event_stages": [],
                     "event_results": [],
                     "required_characters": event.get("required_characters", []),
-                    "forbidden_characters": [],
+                    "forbidden_characters": event.get("forbidden_characters", []),
                     "character_locations": [],
                     "character_states": [],
                     "character_relations": [],
                 },
-                "world_state": {},
+                "world_state": event.get("world_state") or {},
             }
             updated_events = existing_events + [game_event]
 
@@ -332,22 +334,34 @@ async def generate_episode_stream(
                     from app.services.content_service import _new_char_id
                     s = nc.get("static") or {}
                     b = nc.get("behavioral") or {}
+                    voice_tone = s.get("voice_tone")
                     char_dict = {
                         "character_id": _new_char_id(),
                         "static": {
                             "name": nc_name,
+                            "intro": s.get("intro", ""),
                             "titles": [],
                             "gender": s.get("gender", "unknown"),
-                            "age": s.get("age"),
+                            "age_group": s.get("age_group"),
+                            "voice_profile": {"tone": voice_tone, "pitch": 0.0, "speed": 1.0} if voice_tone else None,
+                            "race": s.get("race", ""),
                             "personality": s.get("personality", ""),
                             "job": s.get("job", ""),
                             "appearance": s.get("appearance", ""),
+                            "atmosphere": s.get("atmosphere", ""),
                             "speech_style": s.get("speech_style", ""),
+                            "talent": s.get("talent", ""),
                         },
                         "behavioral": {
                             "background": b.get("background", ""),
                             "values": b.get("values", ""),
+                            "restrictions": b.get("restrictions", ""),
+                            "desires": b.get("desires", ""),
                             "abilities": b.get("abilities", ""),
+                            "trauma": b.get("trauma", ""),
+                            "secret": b.get("secret", ""),
+                            "hidden": b.get("hidden", ""),
+                            "forbidden": b.get("forbidden", ""),
                         },
                         "is_protagonist": nc.get("is_protagonist", False),
                     }

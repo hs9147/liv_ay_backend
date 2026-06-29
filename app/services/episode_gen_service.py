@@ -59,17 +59,28 @@ def _episode_model() -> str | None:
 # ── 구조화 출력 스키마 ──────────────────────────────────────────
 
 class _CharStatic(BaseModel):
+    intro: str = ""
     gender: str = ""
-    age: str = ""
+    age_group: str = ""
+    voice_tone: str = ""
+    race: str = ""
     personality: str = ""
     job: str = ""
     appearance: str = ""
+    atmosphere: str = ""
     speech_style: str = ""
+    talent: str = ""
 
 class _CharBehavioral(BaseModel):
     background: str = ""
     values: str = ""
+    restrictions: str = ""
+    desires: str = ""
     abilities: str = ""
+    trauma: str = ""
+    secret: str = ""
+    hidden: str = ""
+    forbidden: str = ""
 
 class _NewCharacter(BaseModel):
     name: str
@@ -81,7 +92,9 @@ class _Event(BaseModel):
     name: str = ""
     summary: str = ""
     required_characters: list[str] = []
+    forbidden_characters: list[str] = []
     stage_range: list[str] = []
+    world_state: Optional[dict] = None
 
 class _Relationship(BaseModel):
     char_a: str
@@ -106,9 +119,35 @@ EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가�
 - 이전 에피소드의 인물과 사건을 자연스럽게 이어갑니다.
 - 사용자 방향이 주어지면 해당 방향으로 스토리를 전개합니다.
 - 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다.
+
+사건 추출 규칙:
 - 에피소드에서 발생한 핵심 사건 1개를 추출합니다.
+- name: 사건명 20자 이내
+- summary: 사건 전체 요약 100자 이내
+- stage_range: 사건 진행단계 ["도입","전개","위기","절정","결말"] 중 해당하는 구간
+- required_characters: 사건 발생에 반드시 필요한 인물 이름 목록
+- forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
+- world_state: 사건 시점의 세계 상태 {era, period, region, place 등} (없으면 null)
+
+신규 인물 추출 규칙:
 - 기존 인물 목록에 없는 신규 인물이 등장하면 정보를 포함합니다 (기존 인물은 제외).
-- 신규 인물과 기존 인물 간 관계가 있으면 초기 관계값(-100~100)을 설정합니다 (0은 생략)."""
+- static: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
+  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약. 능력·비밀은 직접 드러내지 않는다.
+  - gender: "male" | "female" | "unknown"
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - race: 종족 (인간이 아닌 경우만 기재. 인간·미지정은 생략)
+  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
+- behavioral: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
+  - background: 과거 이력·사연
+  - values, restrictions, desires, abilities, trauma: 문자열
+  - secret: 게임 중 드러날 수 있는 비밀
+  - hidden: AI만 인지하는 내부 정보
+  - forbidden: 절대 금지 행동
+
+관계 추출 규칙:
+- 신규 인물과 기존 인물 간 관계가 있으면 초기 관계값을 설정합니다.
+- affection/hostility/trust/fear는 0~100 정수. 중립은 0. 0인 값은 생략."""
 
 
 class EpisodeGenService:
