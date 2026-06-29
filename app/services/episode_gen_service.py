@@ -92,10 +92,10 @@ class EpisodeGenService:
         recent_context: str = "",
         existing_character_names: list[str] | None = None,
     ) -> dict:
-        parts = [
-            f"시놉시스: {synopsis}",
-            f"시대/배경: {era}",
-        ]
+        parts = []
+        if not recent_context and synopsis:
+            parts.append(f"시놉시스: {synopsis}")
+        parts.append(f"시대/배경: {era}")
         if background_description:
             parts.append(f"배경 설명: {background_description}")
 
