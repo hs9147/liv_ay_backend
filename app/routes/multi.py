@@ -324,6 +324,19 @@ async def toggle_solo(
     return _handle(lambda: svc.toggle_solo(current_user.uid, instance_id, party_id))
 
 
+@router.get("/{instance_id}/solo-scene")
+async def get_solo_scene(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+    doc = db.collection("multiInstances").document(instance_id)\
+        .collection("solo_scenes").document(current_user.uid).get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Solo scene not found")
+    return doc.to_dict()
+
+
 @router.post("/{instance_id}/party/{party_id}/character")
 async def select_character(
     instance_id: str,
