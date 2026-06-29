@@ -254,7 +254,7 @@ class ImageGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id)
+            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id, uid=uid)
         else:
             scene_data, content_id, layer2_state = self._fetch_scene(session_id)
 
@@ -294,7 +294,7 @@ class ImageGenService:
             )
 
             if instance_id and party_id:
-                self._update_multi_background(instance_id, party_id, gs_url)
+                self._update_multi_background(instance_id, party_id, gs_url, uid=uid)
             else:
                 try:
                     self.db.collection("gameSessions").document(session_id).update({
@@ -327,13 +327,13 @@ class ImageGenService:
                 logger.error(f"Gem refund failed: {re}")
             raise ValueError("Scene image generation failed. Gem has been refunded.")
 
-    def _update_multi_background(self, instance_id: str, party_id: str, image_url: str) -> None:
-        """멀티 파티의 모든 멤버에게 배경 이미지를 반영한다."""
+    def _update_multi_background(self, instance_id: str, party_id: str, image_url: str, uid: str = "") -> None:
+        """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다."""
         try:
-            self.db.collection("multiInstances").document(instance_id).update({
-                f"parties.{party_id}.current_scene.background_image_url": image_url,
-                f"parties.{party_id}.display_scene.background_image_url": image_url,
-            })
+            update: dict = {}
+            if uid:
+                update[f"parties.{party_id}.display_scenes.{uid}.background_image_url"] = image_url
+            self.db.collection("multiInstances").document(instance_id).update(update)
         except Exception as e:
             logger.warning(f"Failed to update multi background_image_url: {e}")
 
@@ -396,7 +396,7 @@ class ImageGenService:
         scene = data.get("display_scene") or data.get("current_scene") or {}
         return scene, content_id, (data.get("layer2_state") or {})
 
-    def _fetch_multi_scene(self, instance_id: str, party_id: str) -> tuple[dict, str, dict]:
+    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict]:
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
             raise ValueError("Multi instance not found")
@@ -404,7 +404,8 @@ class ImageGenService:
         content_id = data.get("content_id", "")
         layer2_state = data.get("layer2_state") or {}
         party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = party.get("display_scene") or party.get("current_scene") or {}
+        display_scenes = party.get("display_scenes") or {}
+        scene_data = (display_scenes.get(uid) if uid else None) or party.get("current_scene") or {}
         return scene_data, content_id, layer2_state
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────

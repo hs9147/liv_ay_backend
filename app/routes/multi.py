@@ -55,6 +55,10 @@ def _strip_other_parties(data: dict, uid: str) -> dict:
         for pid, pdata in parties.items():
             if not isinstance(pdata, dict):
                 continue
+            # per-uid display_scenes → 본인 것만 display_scene으로 추출
+            display_scenes = pdata.pop("display_scenes", None)
+            if isinstance(display_scenes, dict):
+                pdata["display_scene"] = display_scenes.get(uid)
             if pid != my_pid:
                 for key in ("current_scene", "display_scene"):
                     scene = pdata.get(key)
