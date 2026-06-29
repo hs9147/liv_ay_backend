@@ -92,6 +92,11 @@ class Layer2State(BaseModel):
         "possible_event_ids": [],
     })
 
+    # 게임 클리어 / 자유 플레이
+    game_clear: bool = False
+    free_play: bool = False
+    ending_story: str = ""
+
     # 연속 선택 추적
     consecutive: dict = Field(default_factory=lambda: {
         "last_type": None,

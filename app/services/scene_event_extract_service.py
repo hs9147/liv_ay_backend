@@ -492,6 +492,7 @@ class SceneEventExtractService:
         max_events: int = 9,
         progress_queue: asyncio.Queue | None = None,
         source_language: str = "ko",
+        content_id: str = "",
     ) -> dict:
         total_chars = len(context)
 
@@ -550,6 +551,13 @@ class SceneEventExtractService:
 
         # 씬에 event_id / stage_labels / canonical_characters / character_titles 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map, scene_character_titles)
+
+        if content_id:
+            try:
+                from app.services.embedding_service import index_scene_embeddings
+                await index_scene_embeddings(content_id, final_scenes, context)
+            except Exception as e:
+                logger.warning(f"Embedding indexing failed (non-fatal): {e}")
 
         return {
             "scenes": [s.model_dump() for s in final_scenes],
