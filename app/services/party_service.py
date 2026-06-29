@@ -26,7 +26,7 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.models.game import SceneStatus
-from app.services.report_service import assert_not_banned, record_safety_violation, assert_no_safety_cooldown
+from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
@@ -1561,7 +1561,7 @@ class PartyService:
                 ]
                 warning = None
                 for _vuid in (_custom_uids or [ma["uid"] for ma in members_actions]):
-                    warning = record_safety_violation(self.db, _vuid).get("warning")
+                    warning = record_safety_ban(self.db, _vuid).get("warning")
                 if warning:
                     scene_data["warning_message"] = warning
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
@@ -1722,7 +1722,6 @@ class PartyService:
         self, uid: str, instance_id: str, party_id: str, req: ActionSubmitRequest
     ) -> dict:
         assert_not_banned(self.db, uid)
-        assert_no_safety_cooldown(self.db, uid)
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.ACTIVE:
             raise ValueError("Game is not active")
@@ -1967,7 +1966,7 @@ class PartyService:
                 logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
                 scene_data = _safety_fallback_scene()
                 if e.is_violation:
-                    viol = record_safety_violation(self.db, uid)
+                    viol = record_safety_ban(self.db, uid)
                     scene_data["warning_message"] = viol["warning"]
         except Exception:
             # 실패 복구: 차감 코인 환불 + 이전 솔로 씬 그대로 응답 (재시도 가능)

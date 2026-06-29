@@ -29,7 +29,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
-from app.services.report_service import record_safety_violation, assert_no_safety_cooldown
+from app.services.report_service import record_safety_ban, assert_not_banned
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -478,7 +478,7 @@ class GameService:
 
     # ── 게임 시작 ────────────────────────────────────────────
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
-        assert_no_safety_cooldown(self.db, uid)
+        assert_not_banned(self.db, uid)
         content_id = req.content_id
         pub_data, priv_data = self._load_content(content_id)
 
@@ -758,7 +758,7 @@ class GameService:
 
     # ── 다음 장면 ────────────────────────────────────────────
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
-        assert_no_safety_cooldown(self.db, uid)
+        assert_not_banned(self.db, uid)
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
@@ -1820,7 +1820,7 @@ class GameService:
             scene_data = _safety_fallback_scene()
             ai_cost_krw = 0.0
             if e.is_violation and uid:
-                viol = record_safety_violation(self.db, uid)
+                viol = record_safety_ban(self.db, uid)
                 scene_data["warning_message"] = viol["warning"]
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
