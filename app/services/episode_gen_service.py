@@ -75,12 +75,16 @@ class EpisodeGenService:
             parts.append(f"최근 스토리:\n{recent_context}")
 
         if previous_events:
-            summaries = []
+            event_lines = []
             for ev in previous_events:
                 name = ev.get("name", "")
-                desc = ev.get("description") or ev.get("summary", "")
-                summaries.append(f"- {name}: {desc}")
-            parts.append(f"이전 사건 요약:\n" + "\n".join(summaries))
+                fields = {k: v for k, v in ev.items() if v and k not in ("name", "event_id", "scene_ids")}
+                if fields:
+                    detail = ", ".join(f"{k}={v}" for k, v in fields.items())
+                    event_lines.append(f"- {name}: {detail}")
+                else:
+                    event_lines.append(f"- {name}")
+            parts.append("이전 사건:\n" + "\n".join(event_lines))
 
         if user_direction:
             parts.append(f"사용자 방향: {user_direction}")

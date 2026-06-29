@@ -234,10 +234,7 @@ async def generate_episode_stream(
             ]
             char_names = [n for n in char_names if n]
 
-            event_summaries = [
-                {"name": e.get("name", ""), "description": e.get("description", "")}
-                for e in existing_events
-            ]
+            event_summaries = existing_events
 
             await progress_queue.put({"type": "progress", "stage": "generating"})
 
