@@ -126,6 +126,26 @@ class ContentService:
     def _priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
+    def _expire_removed_character_media(
+        self, uid: str, content_id: str, removed_char_ids: set[str],
+    ) -> None:
+        """제거된 캐릭터의 사용 중(expires_at=None) media_library 항목에 24시간 만료 설정."""
+        if not removed_char_ids:
+            return
+        deadline = _now() + timedelta(hours=24)
+        for char_id in removed_char_ids:
+            docs = (
+                self.db.collection("media_library")
+                .where(filter=FieldFilter("uid", "==", uid))
+                .where(filter=FieldFilter("content_id", "==", content_id))
+                .where(filter=FieldFilter("character_id", "==", char_id))
+                .where(filter=FieldFilter("type", "==", "character"))
+                .where(filter=FieldFilter("expires_at", "==", None))
+                .stream()
+            )
+            for doc in docs:
+                doc.reference.update({"expires_at": deadline})
+
     def _enforce_content_slot_limit(self, author_uid: str, limit: int) -> None:
         existing_docs = (
             self.db.collection("contents_public")
@@ -409,6 +429,10 @@ class ContentService:
             raise PermissionError("Not your content")
         existing_chars_by_name: dict[str, dict] = {}
         priv = self.db.collection("contents_private").document(content_id).get()
+        old_char_ids = {
+            c.get("character_id") for c in (priv.to_dict() or {}).get("characters", [])
+            if c.get("character_id")
+        }
         for char in (priv.to_dict() or {}).get("characters", []):
             name = (char.get("static") or {}).get("name")
             if name:
@@ -652,6 +676,9 @@ class ContentService:
         )
         batch.commit()
 
+        new_char_ids = {c.get("character_id") for c in characters if c.get("character_id")}
+        self._expire_removed_character_media(uid, content_id, old_char_ids - new_char_ids)
+
         logger.info(f"Auto-saved extraction: {content_id} by {uid}")
         return content_id
 
@@ -772,6 +799,12 @@ class ContentService:
             private_payload["created_at"] = now
             batch.set(priv_ref, private_payload)
         batch.commit()
+
+        old_char_ids = {
+            c.get("character_id") for c in priv_data.get("characters", [])
+            if c.get("character_id")
+        }
+        self._expire_removed_character_media(author_uid, content_id, old_char_ids - set(char_ids))
 
         logger.info(f"Draft content saved: {content_id} by {author_uid}")
         return content_id, characters_with_ids, char_ids
@@ -993,14 +1026,20 @@ class ContentService:
                 f"contents/{pub_data['author_uid']}/{content_id}/context.txt", req.context
             )
             priv_updates["context_storage_url"] = url
+        removed_char_ids: set[str] = set()
         if req.characters is not None:
             priv_data = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
+            old_char_ids = {
+                c.get("character_id") for c in priv_data.get("characters", [])
+                if c.get("character_id")
+            }
             characters_with_ids, char_ids = self._build_characters_private(
                 req.characters,
                 existing_characters=priv_data.get("characters", []),
             )
             priv_updates["characters"] = characters_with_ids
             priv_updates["character_ids"] = char_ids
+            removed_char_ids = old_char_ids - set(char_ids)
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")
         if req.initial_relations is not None:
@@ -1061,6 +1100,7 @@ class ContentService:
             self._pub_ref(content_id).update(pub_updates)
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
+        self._expire_removed_character_media(author_uid, content_id, removed_char_ids)
 
     # ── 복제 ───────────────────────────────────────────
     def duplicate_content(self, author_uid: str, content_id: str) -> dict:
@@ -1295,6 +1335,7 @@ class ContentService:
             "initial_relations": updated_rels,
             "updated_at": _now(),
         })
+        self._expire_removed_character_media(author_uid, content_id, {char_a_id})
 
     def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
