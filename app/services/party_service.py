@@ -31,6 +31,7 @@ from app.services.story_manager import StoryManager
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST,
+    _merge_char_link_state,
 )
 
 _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
@@ -1558,6 +1559,22 @@ class PartyService:
             content_character_ids=content_char_ids,
         )
 
+        # temp→real 병합 (주소록에 있는 캐릭터는 대상 제외)
+        char_links = scene_data.pop("char_links", None) or []
+        _content_id_set = set(content_char_ids)
+        _known_ids = {kc.get("character_id", "") for kc in (party.known_characters or [])} | set(player_character_ids)
+        for link in char_links:
+            temp_id = link.get("temp_char_id", "")
+            real_id = link.get("real_char_id", "")
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id not in _known_ids):
+                if temp_id or real_id:
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid or known target")
+                continue
+            try:
+                _merge_char_link_state(layer2_state, scene_data, temp_id, real_id)
+            except Exception as e:
+                logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
+
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("referenced_scene_id", None)
         scene_data.pop("referenced_scene_position", None)
@@ -1951,10 +1968,29 @@ class PartyService:
             }
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
+        content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
         scene_data = temp_char_svc.resolve_scene_characters(
             scene_data=scene_data,
-            content_character_ids=[c.get("character_id", "") for c in priv_data.get("characters", [])],
+            content_character_ids=content_char_ids,
         )
+
+        # temp→real 병합 (주소록에 있는 캐릭터는 대상 제외)
+        char_links = scene_data.pop("char_links", None) or []
+        _content_id_set = set(content_char_ids)
+        _known_ids = {kc.get("character_id", "") for kc in (party.known_characters or [])}
+        if member.character_id:
+            _known_ids.add(member.character_id)
+        for link in char_links:
+            temp_id = link.get("temp_char_id", "")
+            real_id = link.get("real_char_id", "")
+            if not (temp_id.startswith("temp_") and real_id in _content_id_set and real_id not in _known_ids):
+                if temp_id or real_id:
+                    logger.warning(f"char_links rejected ({temp_id}→{real_id}): invalid or known target")
+                continue
+            try:
+                _merge_char_link_state(layer2_state, scene_data, temp_id, real_id)
+            except Exception as e:
+                logger.warning(f"char_links merge failed ({temp_id}→{real_id}): {e}")
 
         state_changes = scene_data.pop("state_changes", {})
         scene_data.pop("history_reference_need", None)
