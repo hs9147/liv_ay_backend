@@ -9,6 +9,7 @@ class RequestType(str, Enum):
     IMAGE_GEN    = "image_gen"     # 이미지 생성
     CONTENT_EVAL = "content_eval"  # 흥행 기대치 평가
     CONTENT_EXTRACT = "content_extract"  # 창작 구조 추출
+    EPISODE_GENERATE = "episode_generate"  # 에피소드 생성
     CHAT         = "chat"          # 1:1 캐릭터 채팅
     TTS          = "tts"           # TTS 합성
 
@@ -19,6 +20,7 @@ COST_KRW = {
     RequestType.IMAGE_GEN:    3.3,
     RequestType.CONTENT_EVAL: 5.0,
     RequestType.CONTENT_EXTRACT: 5.0,
+    RequestType.EPISODE_GENERATE: 5.0,
     RequestType.CHAT:         4.0,
     RequestType.TTS:         15.0,
 }
