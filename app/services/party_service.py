@@ -28,6 +28,7 @@ from app.models.party import (
 from app.models.game import SceneStatus
 from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager
+from app.services.vertex_ai_service import ContentSafetyError
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
