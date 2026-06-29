@@ -78,12 +78,8 @@ class EpisodeGenService:
             event_lines = []
             for ev in previous_events:
                 name = ev.get("name", "")
-                fields = {k: v for k, v in ev.items() if v and k not in ("name", "event_id", "scene_ids")}
-                if fields:
-                    detail = ", ".join(f"{k}={v}" for k, v in fields.items())
-                    event_lines.append(f"- {name}: {detail}")
-                else:
-                    event_lines.append(f"- {name}")
+                desc = ev.get("description", "")
+                event_lines.append(f"- {name}: {desc}" if desc else f"- {name}")
             parts.append("이전 사건:\n" + "\n".join(event_lines))
 
         if user_direction:
