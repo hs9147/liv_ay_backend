@@ -195,9 +195,12 @@ async def generate_episode_stream(
         pub_doc = db.collection("contents_public").document(content_id).get()
         if not pub_doc.exists:
             raise HTTPException(status_code=404, detail="Content not found")
-        if (pub_doc.to_dict() or {}).get("author_uid") != current_user.uid:
+        pub_doc_data = pub_doc.to_dict() or {}
+        if pub_doc_data.get("author_uid") != current_user.uid:
             raise HTTPException(status_code=403, detail="Not your content")
+        content_is_adult = pub_doc_data.get("is_adult", False)
     else:
+        content_is_adult = body.is_adult
         try:
             content_id, context_url = svc.prepare_extraction(
                 uid=current_user.uid,
@@ -266,7 +269,7 @@ async def generate_episode_stream(
                 source_language=body.source_language,
                 recent_context=recent_context,
                 existing_character_names=char_names,
-                is_adult=body.is_adult,
+                is_adult=content_is_adult,
             )
 
             episode_text = result.get("episode_text", "")
@@ -487,7 +490,18 @@ async def generate_episode_stream(
             success = True
 
         except Exception as e:
-            logger.error(f"Episode generation failed: {e}")
+            from app.services.vertex_ai_service import ContentSafetyError
+            from app.services.report_service import record_safety_ban
+            if isinstance(e, ContentSafetyError):
+                logger.warning(f"Episode generation blocked by safety filter ({current_user.uid})")
+                if e.is_violation:
+                    viol = record_safety_ban(db, current_user.uid)
+                    err_detail = viol.get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
+                else:
+                    err_detail = str(e)
+            else:
+                logger.error(f"Episode generation failed: {e}")
+                err_detail = str(e)
             try:
                 credit.apply_gem(
                     uid=current_user.uid,
@@ -497,7 +511,7 @@ async def generate_episode_stream(
                 )
             except Exception as refund_err:
                 logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
-            await progress_queue.put({"type": "error", "detail": str(e)})
+            await progress_queue.put({"type": "error", "detail": err_detail})
         finally:
             monitor.log_request(current_user.uid, RequestType.EPISODE_GENERATE, success=success)
             await progress_queue.put(None)

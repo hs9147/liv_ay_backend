@@ -197,12 +197,17 @@ class EpisodeGenService:
         existing_character_names: list[str] | None = None,
         is_adult: bool = False,
     ) -> dict:
+        adult_note = (
+            "\n\n[성인 콘텐츠 허용: 성인용 표현 가능]"
+            if is_adult
+            else "\n\n[15세 이하 콘텐츠 기준: 폭력·유혈·성적 묘사·욕설·약물 사용 등 부적절한 표현을 금지하고, 연령에 적합한 건전한 서사를 유지하세요]"
+        )
+        system_prompt = EPISODE_GEN_SYSTEM + adult_note
+
         parts = []
         if not recent_context and synopsis:
             parts.append(f"시놉시스: {synopsis}")
         parts.append(f"시대/배경: {era}")
-        if is_adult:
-            parts.append("등급: 성인물 (성인 대상 표현 허용)")
         if background_description:
             parts.append(f"배경 설명: {background_description}")
 
@@ -248,7 +253,7 @@ class EpisodeGenService:
 
         user_msg = "\n\n".join(parts)
         text_raw = await _call_ai(
-            EPISODE_GEN_SYSTEM, user_msg,
+            system_prompt, user_msg,
             max_tokens=8192,
             model=_episode_model(),
             response_schema=EpisodeTextSchema,
