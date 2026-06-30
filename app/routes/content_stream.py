@@ -490,7 +490,7 @@ async def generate_episode_stream(
             from app.services.vertex_ai_service import ContentSafetyError
             from app.services.report_service import record_safety_ban
             if isinstance(e, ContentSafetyError):
-                logger.warning(f"Episode generation blocked by safety filter ({current_user.uid})")
+                logger.warning(f"Episode generation blocked by safety filter (uid={current_user.uid}, is_adult={content_is_adult})")
                 if e.is_violation:
                     viol = record_safety_ban(db, current_user.uid)
                     err_detail = viol.get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
