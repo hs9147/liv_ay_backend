@@ -1284,19 +1284,23 @@ class GameService:
             threshold = min_p if min_p == 0 else min_p + 1
             return [c for c in candidates if c["priority"] <= threshold]
 
-        def _activate(activate_event_id: str, possible_events: list[dict]) -> bool:
-            if not activate_event_id or activate_event_id not in {e["event_id"] for e in possible_events}:
-                return False
-            new_ev_state = events_state.setdefault(activate_event_id, {})
-            new_ev_state["stage"] = 1.0
+        def _activate(activate_event_ids: list[str], possible_events: list[dict]) -> list[str]:
+            valid_ids = {e["event_id"] for e in possible_events}
             possible_ids = world_state.get("possible_event_ids", [])
-            if activate_event_id in possible_ids:
-                possible_ids.remove(activate_event_id)
             active_list = world_state.setdefault("active_event_ids", [])
-            if activate_event_id not in active_list:
-                active_list.append(activate_event_id)
-            logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", activate_event_id)
-            return True
+            activated: list[str] = []
+            for activate_event_id in activate_event_ids:
+                if not activate_event_id or activate_event_id not in valid_ids:
+                    continue
+                new_ev_state = events_state.setdefault(activate_event_id, {})
+                new_ev_state["stage"] = 1.0
+                if activate_event_id in possible_ids:
+                    possible_ids.remove(activate_event_id)
+                if activate_event_id not in active_list:
+                    active_list.append(activate_event_id)
+                activated.append(activate_event_id)
+                logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", activate_event_id)
+            return activated
 
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
             event_info = events_info.get(event_id, {})
@@ -1305,14 +1309,14 @@ class GameService:
 
             possible_events = _possible_events()
 
-            (summary, similarity, activate_event_id) = await self._generate_stage_summary(
+            (summary, similarity, activate_event_ids) = await self._generate_stage_summary(
                 event_name, prev_stage, curr_stage, history_so_far, possible_events=possible_events,
             )
             if summary:
                 ev_state["stage_summary"] = summary
                 ev_state["similarity"] = similarity
 
-            _activate(activate_event_id, possible_events)
+            _activate(activate_event_ids, possible_events)
 
             await self._update_char_goals(
                 char_states=layer2.get("char_states", {}),
@@ -1331,13 +1335,13 @@ class GameService:
         if not possible_events:
             return
 
-        activate_event_id = await self._check_event_activation(possible_events, history_so_far)
-        if _activate(activate_event_id, possible_events):
-            event_info = events_info.get(activate_event_id, {})
+        activate_event_ids = await self._check_event_activation(possible_events, history_so_far)
+        for activated_id in _activate(activate_event_ids, possible_events):
+            event_info = events_info.get(activated_id, {})
             await self._update_char_goals(
                 char_states=layer2.get("char_states", {}),
                 characters=priv_data.get("characters", []),
-                event_name=event_info.get("name", activate_event_id),
+                event_name=event_info.get("name", activated_id),
                 curr_stage=1,
                 target_ids=[i for i in scene_char_ids if i],
             )
@@ -1350,7 +1354,7 @@ class GameService:
         curr_stage: int,
         history: list[dict],
         possible_events: list[dict] | None = None,
-    ) -> tuple[str, int, str]:  # 반환 타입을 Tuple로 정의하여 언패킹 호환성 확보
+    ) -> tuple[str, int, list[str]]:  # 반환 타입을 Tuple로 정의하여 언패킹 호환성 확보
 
         import json
         import re
@@ -1377,9 +1381,9 @@ class GameService:
             possible_section = (
                 f"\n\n발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
                 f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
-                f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id를, 없으면 null을 activate_event_id로 반환하세요."
+                f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id들을 (동시에 여러 개도 가능), 없으면 빈 배열을 activate_event_ids로 반환하세요."
             )
-            activate_field = ', "activate_event_id": null'
+            activate_field = ', "activate_event_ids": []'
 
         prompt = (
             f"비주얼 노벨 게임의 장면 요약자입니다.\n"
@@ -1402,10 +1406,10 @@ class GameService:
 
                 summary = str(parsed_data.get("summary", ""))[:500]
                 similarity = max(0, min(100, parsed_data.get("similarity", 0)))
-                activate_event_id = str(parsed_data.get("activate_event_id") or "")
+                activate_event_ids = [str(eid) for eid in (parsed_data.get("activate_event_ids") or []) if eid]
 
                 # 호출부에서 바로 언패킹할 수 있도록 소괄호 튜플()로 반환합니다.
-                return (summary, similarity, activate_event_id)
+                return (summary, similarity, activate_event_ids)
 
         except json.JSONDecodeError as e:
             logger.warning(f"Stage summary JSON parse failed for {event_name}: {e}\nRaw: {raw}")
@@ -1413,13 +1417,13 @@ class GameService:
             logger.warning(f"Stage summary generation failed for {event_name}: {e}")
 
         # 실패 시 기본값 튜플 반환
-        return ("", 0.0, "")
+        return ("", 0.0, [])
 
     async def _check_event_activation(
         self,
         possible_events: list[dict],
         history: list[dict],
-    ) -> str:
+    ) -> list[str]:
         """진행 중인 사건이 없을 때, 가능한 사건 중 활성화할 사건을 AI에게 질의."""
         import json
         import re
@@ -1439,8 +1443,8 @@ class GameService:
             f"최근 진행:\n{history_text or '(없음)'}\n\n"
             f"발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
             f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
-            f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id를, 없으면 null을 activate_event_id로 반환하세요.\n"
-            f'반드시 JSON만 반환: {{"activate_event_id": null}}'
+            f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id들을 (동시에 여러 개도 가능), 없으면 빈 배열을 activate_event_ids로 반환하세요.\n"
+            f'반드시 JSON만 반환: {{"activate_event_ids": []}}'
         )
 
         try:
@@ -1448,11 +1452,11 @@ class GameService:
             match = re.search(r'\{.*?\}', raw, re.DOTALL)
             if match:
                 parsed_data = json.loads(match.group())
-                return str(parsed_data.get("activate_event_id") or "")
+                return [str(eid) for eid in (parsed_data.get("activate_event_ids") or []) if eid]
         except Exception as e:
             logger.warning(f"Event activation check failed: {e}")
 
-        return ""
+        return []
 
     async def _update_char_goals(
         self,
