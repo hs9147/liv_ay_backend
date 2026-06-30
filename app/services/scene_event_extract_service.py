@@ -412,12 +412,12 @@ def _parse_json(raw: str) -> dict:
     return _repair_truncated_json(raw)
 
 
-async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None, response_schema=None) -> str:
+async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None, response_schema=None, use_cache: bool = True) -> str:
         # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
         cache_key = hashlib.sha256(
             f"{system}\x00{user}\x00{max_tokens}".encode()
         ).hexdigest()
-        if cache_key in _AI_CACHE:
+        if use_cache and cache_key in _AI_CACHE:
             logger.debug(f"AI cache hit (key={cache_key[:8]})")
             return _AI_CACHE[cache_key]
 
@@ -463,9 +463,10 @@ async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int 
 
                 text = response.text
                 # 성공 시 캐시 저장 (FIFO, 최대 500개)
-                if len(_AI_CACHE) >= _AI_CACHE_MAX:
-                    _AI_CACHE.popitem(last=False)
-                _AI_CACHE[cache_key] = text
+                if use_cache:
+                    if len(_AI_CACHE) >= _AI_CACHE_MAX:
+                        _AI_CACHE.popitem(last=False)
+                    _AI_CACHE[cache_key] = text
                 return text
 
             except Exception as e:
