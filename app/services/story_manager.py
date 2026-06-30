@@ -296,22 +296,28 @@ class StoryManager:
         return char_states
 
     @staticmethod
-    def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
-        """character_names 중 하나라도 required_characters에 포함된(OR 조건) 가장 빠른 이벤트를 반환한다.
+    def find_intro_events(events: list[dict], character_names: list[str]) -> list[dict]:
+        """character_names 중 하나라도 required_characters에 포함되거나(OR 조건),
+        required_characters가 없는 이벤트를 리스트 순서대로 모두 반환한다.
 
         등장인물 판정은 이벤트의 triggers.required_characters를 OR로 비교한다
         (compute_possible_events의 required_characters 로직과 동일). 매칭 실패 시 events[0] 폴백.
         """
         if not events:
-            return None
+            return []
         names = {n.lower() for n in character_names if n}
-        if not names:
-            return events[0]
+        matched = []
         for ev in events:
             req = {str(c).lower() for c in ((ev.get("triggers") or {}).get("required_characters") or [])}
-            if names & req:
-                return ev
-        return events[0]
+            if not req or (names and names & req):
+                matched.append(ev)
+        return matched or [events[0]]
+
+    @staticmethod
+    def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
+        """find_intro_events()의 가장 빠른(앞에 있는) 결과를 반환한다."""
+        matched = StoryManager.find_intro_events(events, character_names)
+        return matched[0] if matched else None
 
     def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
         """사건 목록을 기반으로 월드 상태 초기화 (모든 사건 stage 0, 활성 없음).
@@ -415,6 +421,13 @@ class StoryManager:
             events, world_state, char_states, name_to_id=name_to_id,
             active_chars={protagonist_name} if protagonist_name else set(),
         )
+        # required_characters가 없거나 protagonist와 매칭되는 이벤트는 다른 트리거 조건과
+        # 무관하게 possible로 노출 (anchor는 이미 active이므로 제외).
+        if protagonist_name:
+            for ev in self.find_intro_events(events, [protagonist_name]):
+                eid = ev.get("event_id")
+                if eid and eid != intro_id and eid not in possible:
+                    possible.append(eid)
         if intro_id and intro_id not in possible:
             possible.insert(0, intro_id)
         world_state["possible_event_ids"] = possible
