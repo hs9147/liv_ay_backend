@@ -121,7 +121,7 @@ EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가�
 
 규칙:
 - 주어진 시놉시스와 배경 설정을 바탕으로 에피소드를 작성합니다.
-- 에피소드는 1500~3000자(한국어 기준) 분량의 서사적 장면으로, 캐릭터의 대사와 행동을 포함합니다.
+- 에피소드는 4000자 내외(한국어 기준) 분량의 서사적 장면으로, 캐릭터의 대사와 행동을 포함합니다.
 - 이전 에피소드의 인물과 사건을 자연스럽게 이어갑니다.
 - 사용자 방향이 주어지면 해당 방향으로 스토리를 전개합니다.
 - 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다.
@@ -227,7 +227,7 @@ class EpisodeGenService:
         if user_direction:
             parts.append(f"사용자 방향: {user_direction}")
 
-        parts.append(f"{episode_number}번째 에피소드를 1500~3000자 분량으로 작성하세요.")
+        parts.append(f"{episode_number}번째 에피소드를 4000자 내외 분량으로 작성하세요.")
         if source_language != "ko":
             lang_map = {"en": "영어", "ja": "일본어", "zh": "중국어"}
             parts.append(f"작성 언어: {lang_map.get(source_language, source_language)}")
@@ -235,7 +235,7 @@ class EpisodeGenService:
         user_msg = "\n\n".join(parts)
         raw = await _call_ai(
             EPISODE_GEN_SYSTEM, user_msg,
-            max_tokens=8192,
+            max_tokens=12288,
             model=_episode_model(),
             response_schema=EpisodeResponseSchema,
         )
