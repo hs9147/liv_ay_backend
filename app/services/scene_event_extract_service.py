@@ -446,30 +446,22 @@ async def _call_ai(
         safety_settings=safety_settings,
     )
 
-    async def _do_call() -> str:
-        response = await client.aio.models.generate_content(
-            model=model or settings.vertex_ai_model,
-            contents=user,
-            config=config,
-        )
-        if not response.candidates:
-            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
-        finish_reason = response.candidates[0].finish_reason
-        if finish_reason == types.FinishReason.SAFETY and not is_adult:
-            raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
-        if finish_reason == types.FinishReason.SAFETY and is_adult:
-            logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
-        if finish_reason == types.FinishReason.MAX_TOKENS:
-            logger.warning(f"AI output truncated (max_tokens={max_tokens})")
-        return response.text
-
-    try:
-        return await _do_call()
-    except ContentSafetyError:
-        raise
-    except Exception as e:
-        logger.warning(f"AI call failed ({e}), retrying once")
-        return await _do_call()
+    response = await client.aio.models.generate_content(
+        model=model or settings.vertex_ai_model,
+        contents=user,
+        config=config,
+    )
+    if not response.candidates:
+        logger.warning(f"AI response returned no candidates (is_adult={is_adult})")
+        raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+    finish_reason = response.candidates[0].finish_reason
+    if finish_reason == types.FinishReason.SAFETY and not is_adult:
+        raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
+    if finish_reason == types.FinishReason.SAFETY and is_adult:
+        logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
+    if finish_reason == types.FinishReason.MAX_TOKENS:
+        logger.warning(f"AI output truncated (max_tokens={max_tokens})")
+    return response.text
 
 # ── 서비스 ────────────────────────────────────────────────────
 
