@@ -543,8 +543,6 @@ class StoryManager:
         required/forbidden_characters 판정에 사용.
         """
 
-        logger.debug("  [INIT_CHECK] 파라미터 events 개수: %s", len(events) if events else 'None')
-
         if state_changes is None:
             state_changes = {}
 
@@ -656,16 +654,6 @@ class StoryManager:
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
-        # ── 함수 시작 시점 상태 로깅 ─────────────────
-        possible_with_priority = [
-            f"{eid}(p{(event_map.get(eid) or {}).get('priority', 1)})"
-            for eid in possible_event_ids
-        ]
-        logger.debug(
-            "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
-            actor_id, possible_with_priority, active_event_ids
-        )
-
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
         
@@ -680,32 +668,20 @@ class StoryManager:
         )[1]
 
         if primary_id is not None:
-            logger.debug("  selected_primary_id='%s'", primary_id)
-            
             ev = events_state.get(primary_id)
             if ev is not None:
                 primary_event = event_map.get(primary_id) or {}
                 finished_threshold = primary_event.get("max_stage", 5) + 1
                 current = ev.get("stage", 1.0)
-                
+
                 new = round(min(float(finished_threshold), current + stage_inc), 4)
                 prev_int, new_int = int(current), int(new)
-                
-                # 실제 반영되는 값 모니터링
-                logger.debug(
-                    "  stage_applied: primary_id='%s' | transition=%.4f -> %.4f", 
-                    primary_id, current, new
-                )
-                
+
                 ev["stage"] = new
 
                 if new_int > prev_int:
                     for crossed in range(prev_int + 1, new_int + 1):
                         stage_advances.append((primary_id, crossed - 1, crossed))
-                        logger.debug(
-                            "  🚀 stage_crossed: primary_id='%s' | %d -> %d", 
-                            primary_id, crossed - 1, crossed
-                        )
 
                     if new_int >= finished_threshold:
                         active_event_ids.remove(primary_id)
@@ -719,8 +695,6 @@ class StoryManager:
             else:
                 # [ERROR] active 목록에는 있지만 상태 구조체가 누락된 심각한 상황
                 logger.error("  missing_state: active primary_id='%s' is not in events_state", primary_id)
-        else:
-            logger.debug("  no_active_primary_event | active_event_ids is empty")
 
         # ── 시간/장소 ────────────────────────────────────────────
         # individual_activity_allowed 환경에서만 actor 전용 상태에 반영
