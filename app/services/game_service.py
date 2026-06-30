@@ -1280,7 +1280,10 @@ class GameService:
             ]
             if not candidates:
                 return candidates
-            min_p = min(c["priority"] for c in candidates)
+            if active_ids:
+                min_p = min((events_info.get(aid) or {}).get("priority", 1) for aid in active_ids)
+            else:
+                min_p = min(c["priority"] for c in candidates)
             threshold = min_p if min_p == 0 else min_p + 1
             return [c for c in candidates if c["priority"] <= threshold]
 
