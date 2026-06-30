@@ -1012,7 +1012,11 @@ class ContentService:
                 k: v for k, v in c.items()
                 if k not in {"initial_state", "relationships"}
             } | {"actions": actions})
-        return {**pub_data, **priv_data, "characters": characters, "status": status, "context": context}
+        episodes = []
+        for ep in priv_data.get("episodes") or []:
+            off, length = ep.get("char_offset", 0), ep.get("char_length", 0)
+            episodes.append({**ep, "text": context[off:off + length]})
+        return {**pub_data, **priv_data, "characters": characters, "episodes": episodes, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
@@ -1244,11 +1248,12 @@ class ContentService:
         if target is None:
             raise ValueError("Episode not found")
 
-        ep_text = target.get("text", "")
         ep_title = target.get("title", "")
         context_url = priv_data.get("context_storage_url", "")
+        full_context = _download_context_from_storage(context_url) if context_url else ""
+        off, length = target.get("char_offset", 0), target.get("char_length", 0)
+        ep_text = full_context[off:off + length] if full_context else ""
         if ep_text and context_url:
-            full_context = _download_context_from_storage(context_url)
             block = f"### {ep_title}\n\n{ep_text}" if ep_title else ep_text
             match = block if block in full_context else (ep_text if ep_text in full_context else None)
             if match:
@@ -1262,7 +1267,8 @@ class ContentService:
                 # 삭제로 context가 줄어들었으므로 이후 에피소드들의 char_offset 재계산
                 cursor = 0
                 for ep in remaining:
-                    t = ep.get("text", "")
+                    t_off, t_len = ep.get("char_offset", 0), ep.get("char_length", 0)
+                    t = full_context[t_off:t_off + t_len]
                     if not t:
                         continue
                     idx = new_context.find(t, cursor)
