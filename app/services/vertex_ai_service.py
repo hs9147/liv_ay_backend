@@ -194,12 +194,13 @@ class SceneResponseSchema(BaseModel):
 
 class VertexAIService:
 
-    async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1) -> tuple[dict, float]:
+    async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1, is_adult: bool = False) -> tuple[dict, float]:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
         max_tokens = min(4096 + 512 * max(num_players, 1), 16384)
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=max_tokens, response_schema=SceneResponseSchema,
+            is_adult=is_adult,
         )
         return self._parse_scene(raw), cost
 
@@ -219,6 +220,7 @@ class VertexAIService:
     async def _call_gemini(
         self, system_prompt: str, user_message: str,
         max_output_tokens: int = 2048, response_schema=None,
+        is_adult: bool = False,
     ) -> tuple[str, float]:
         from app.models.monitor import GEMINI_INPUT_KRW_PER_TOKEN, GEMINI_OUTPUT_KRW_PER_TOKEN
 
@@ -228,12 +230,29 @@ class VertexAIService:
 
         settings = get_settings()
 
+        _all_categories = [
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+        ]
+        if is_adult:
+            safety_settings = [
+                types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_NONE"),
+            ]
+        else:
+            safety_settings = [
+                types.SafetySetting(category=cat, threshold="BLOCK_LOW_AND_ABOVE")
+                for cat in _all_categories
+            ]
+
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
-            temperature=0.9,
+            temperature=0.0,
             max_output_tokens=max_output_tokens,
             response_mime_type="application/json",
             response_schema=response_schema,
+            safety_settings=safety_settings,
         )
 
         model = settings.ai_model_gameplay or settings.vertex_ai_model
