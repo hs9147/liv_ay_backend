@@ -8,9 +8,11 @@ v2.5 씬 기반 사건 추출 서비스
   4. 전체 사건 2차 분석 (사건 관계, 캐릭터 행동정보)
 """
 import asyncio
+import hashlib
 import json
 import logging
 import re
+from collections import OrderedDict
 from typing import Callable
 
 from google.genai import types
@@ -21,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 MIN_SCENE = 600
 MAX_SCENE = 1200
+
+_AI_CACHE: OrderedDict = OrderedDict()
+_AI_CACHE_MAX = 50
 
 _STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
 
@@ -445,23 +450,45 @@ async def _call_ai(
         safety_settings=safety_settings,
     )
 
-    response = await client.aio.models.generate_content(
-        model=model or settings.vertex_ai_model,
-        contents=user,
-        config=config,
-    )
+    async def _do_call() -> str:
+        response = await client.aio.models.generate_content(
+            model=model or settings.vertex_ai_model,
+            contents=user,
+            config=config,
+        )
+        if not response.candidates:
+            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+        finish_reason = response.candidates[0].finish_reason
+        if finish_reason == types.FinishReason.SAFETY and not is_adult:
+            raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
+        if finish_reason == types.FinishReason.SAFETY and is_adult:
+            logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
+        if finish_reason == types.FinishReason.MAX_TOKENS:
+            logger.warning(f"AI output truncated (max_tokens={max_tokens})")
+        return response.text
 
-    if not response.candidates:
-        raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
-    finish_reason = response.candidates[0].finish_reason
-    if finish_reason == types.FinishReason.SAFETY and not is_adult:
-        raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
-    if finish_reason == types.FinishReason.SAFETY and is_adult:
-        logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
-    if finish_reason == types.FinishReason.MAX_TOKENS:
-        logger.warning(f"AI output truncated (max_tokens={max_tokens})")
+    cache_key = hashlib.md5((system + user).encode()).hexdigest()
 
-    return response.text
+    def _store_cache(result: str) -> None:
+        _AI_CACHE[cache_key] = result
+        if len(_AI_CACHE) > _AI_CACHE_MAX:
+            _AI_CACHE.popitem(last=False)
+
+    try:
+        result = await _do_call()
+        _store_cache(result)
+        return result
+    except ContentSafetyError:
+        raise
+    except Exception as e:
+        cached = _AI_CACHE.get(cache_key)
+        if cached is not None:
+            logger.warning(f"AI call failed ({e}), returning cached result")
+            return cached
+        logger.warning(f"AI call failed ({e}), retrying once")
+        result = await _do_call()
+        _store_cache(result)
+        return result
 
 # ── 서비스 ────────────────────────────────────────────────────
 
