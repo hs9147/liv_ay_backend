@@ -1267,6 +1267,13 @@ class GameService:
         events_state = world_state.setdefault("events", {})
 
         def _possible_events() -> list[dict]:
+            logger.debug(
+                "  [POSSIBLE] %s",
+                [
+                    f"{pid}(p{(events_info.get(pid) or {}).get('priority', 1)})"
+                    for pid in world_state.get("possible_event_ids", [])
+                ],
+            )
             active_ids = set(world_state.get("active_event_ids", []))
             return [
                 {
@@ -1280,6 +1287,7 @@ class GameService:
             ]
 
         def _activate(activate_event_ids: list[str], possible_events: list[dict]) -> list[str]:
+            logger.debug("  [PRE_ACTIVATE] possible_events=%s", [e["event_id"] for e in possible_events])
             priority_of = {e["event_id"]: e.get("priority", 1) for e in possible_events}
             possible_ids = world_state.get("possible_event_ids", [])
             active_list = world_state.setdefault("active_event_ids", [])
@@ -1307,7 +1315,7 @@ class GameService:
                     possible_ids.remove(activate_event_id)
                 active_list.append(activate_event_id)
                 activated.append(activate_event_id)
-                logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", activate_event_id)
+            logger.debug("  [POST_ACTIVATE] active_event_ids=%s", active_list)
             return activated
 
         async def _advance_one(event_id: str, prev_stage: int, curr_stage: int) -> None:
