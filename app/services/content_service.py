@@ -1234,11 +1234,14 @@ class ContentService:
             raise ValueError("Episode not found")
 
         ep_text = target.get("text", "")
+        ep_title = target.get("title", "")
         context_url = priv_data.get("context_storage_url", "")
         if ep_text and context_url:
             full_context = _download_context_from_storage(context_url)
-            if ep_text in full_context:
-                new_context = full_context.replace(ep_text, "").strip()
+            block = f"### {ep_title}\n\n{ep_text}" if ep_title else ep_text
+            match = block if block in full_context else (ep_text if ep_text in full_context else None)
+            if match:
+                new_context = full_context.replace(match, "").strip()
                 new_context = "\n\n".join(p for p in new_context.split("\n\n") if p.strip())
                 new_url = self._upload_context_to_storage(
                     f"contents/{author_uid}/{content_id}/context.txt", new_context
