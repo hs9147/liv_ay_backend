@@ -91,8 +91,14 @@ class _NewCharacter(BaseModel):
 class _Event(BaseModel):
     name: str = ""
     summary: str = ""
+    priority: int = 1
     required_characters: list[str] = []
     forbidden_characters: list[str] = []
+    character_states: list[dict] = []
+    character_relations: list[dict] = []
+    character_locations: list[dict] = []
+    current_time: str = ""
+    event_results: list[dict] = []
     stage_range: list[str] = []
     world_state: Optional[dict] = None
 
@@ -124,9 +130,20 @@ EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가�
 - 에피소드에서 발생한 핵심 사건 1개를 추출합니다.
 - name: 사건명 20자 이내
 - summary: 사건 전체 요약 100자 이내
+- priority: 0(긴급)|1(메인)|2(서브)|3(일상) 정수. 최우선 발생 사건은 0, 스토리 핵심 사건은 1, 보조 사건은 2, 배경/일상 사건은 3.
 - stage_range: 사건 진행단계 ["도입","전개","위기","절정","결말"] 중 해당하는 구간
 - required_characters: 사건 발생에 반드시 필요한 인물 이름 목록
 - forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
+- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
+  stat 값: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
+    (감정: joy/anger/sadness/pleasure, 에너지: stamina/reason/will[0:고갈~100:충만], 장애: injury/stress/fatigue[0:없음~100:심각])
+  min_value/max_value: 0~100 사이의 정수
+- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}] (없으면 [])
+  relation 값: affection|hostility|trust|fear
+  min_value/max_value: 0~100 사이의 정수
+- character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
+- current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름. 없으면 빈 문자열)
+- event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}] (없으면 [])
 - world_state: 사건 시점의 세계 상태 {era, period, region, place 등} (없으면 null)
 
 신규 인물 추출 규칙:

@@ -19,6 +19,13 @@ router = APIRouter(prefix="/content", tags=["content-stream"])
 logger = logging.getLogger(__name__)
 
 
+def _clamp_int(value, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
 @router.post("/extract-structure-stream")
 async def extract_structure_stream(
     body: ContentStructureExtractRequest,
@@ -278,8 +285,34 @@ async def generate_episode_stream(
                 "event_id": event_id,
                 "name": ai_event.get("name", f"에피소드 {body.episode_number} 사건"),
                 "summary": ai_event.get("summary", ""),
+                "priority": _clamp_int(ai_event.get("priority"), 0, 3, 1),
                 "required_characters": ai_event.get("required_characters", []),
                 "forbidden_characters": ai_event.get("forbidden_characters", []),
+                "character_states": [
+                    {
+                        "character_name": s.get("character_name", ""),
+                        "stat": s.get("stat", ""),
+                        "min_value": _clamp_int(s.get("min_value"), 0, 100, 0),
+                        "max_value": _clamp_int(s.get("max_value"), 0, 100, 100),
+                    }
+                    for s in ai_event.get("character_states", []) if s.get("character_name")
+                ],
+                "character_relations": [
+                    {
+                        "char_a": r.get("char_a", ""),
+                        "char_b": r.get("char_b", ""),
+                        "relation": r.get("relation", ""),
+                        "min_value": _clamp_int(r.get("min_value"), 0, 100, 0),
+                        "max_value": _clamp_int(r.get("max_value"), 0, 100, 100),
+                    }
+                    for r in ai_event.get("character_relations", []) if r.get("char_a") and r.get("char_b")
+                ],
+                "character_locations": [
+                    {"character_name": loc.get("character_name", ""), "location_keyword": loc.get("location_keyword", "")}
+                    for loc in ai_event.get("character_locations", []) if loc.get("character_name")
+                ],
+                "current_time": ai_event.get("current_time", ""),
+                "event_results": ai_event.get("event_results", []),
                 "stage_range": ai_event.get("stage_range", []),
                 "world_state": ai_event.get("world_state") or {},
             }
@@ -305,21 +338,21 @@ async def generate_episode_stream(
                 "event_id": event_id,
                 "name": event["name"],
                 "description": event["summary"],
-                "priority": 1,
+                "priority": event["priority"],
                 "allow_repeat": False,
                 "scene_ids": [],
                 "stage_range": event.get("stage_range", []),
                 "scene_stages": {},
                 "first_occurrence_condition": None,
                 "triggers": {
-                    "current_time": None,
+                    "current_time": event.get("current_time", ""),
                     "event_stages": [],
-                    "event_results": [],
+                    "event_results": event.get("event_results", []),
                     "required_characters": event.get("required_characters", []),
                     "forbidden_characters": event.get("forbidden_characters", []),
-                    "character_locations": [],
-                    "character_states": [],
-                    "character_relations": [],
+                    "character_locations": event.get("character_locations", []),
+                    "character_states": event.get("character_states", []),
+                    "character_relations": event.get("character_relations", []),
                 },
                 "world_state": event.get("world_state") or {},
             }
