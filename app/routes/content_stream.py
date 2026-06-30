@@ -325,7 +325,6 @@ async def generate_episode_stream(
                 "episode_id": ep_id,
                 "episode_number": body.episode_number,
                 "title": episode_title,
-                "text": episode_text,
                 "event_id": event_id,
                 "char_offset": char_offset,
                 "char_length": len(episode_text),
