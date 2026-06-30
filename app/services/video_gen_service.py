@@ -166,16 +166,12 @@ class VideoGenService:
             }
 
         except Exception as e:
-            logger.error(f"Scene video generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid, amount=SCENE_VIDEO_GEM_COST, rate=0,
-                    tx_type=TransactionType.SCENE_VIDEO_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Scene video generation failed. Gem has been refunded.")
+            from app.services.image_gen_service import handle_generation_failure
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=SCENE_VIDEO_GEM_COST, refund_tx_type=TransactionType.SCENE_VIDEO_GEN_REFUND,
+                fail_label="Scene video generation",
+            )
 
     # ── 키프레임 이미지 생성 ──────────────────────────────────
 

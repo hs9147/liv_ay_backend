@@ -633,6 +633,7 @@ class EvalResponse(BaseModel):
     is_featured: bool
     next_evaluation_at: Optional[datetime]
     message: str
+    reason: str = ""
 
 
 class RatingRequest(BaseModel):

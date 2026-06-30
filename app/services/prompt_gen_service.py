@@ -2,7 +2,6 @@
 AI 기반 이미지/비디오 프롬프트 생성 서비스
 - Vertex AI Gemini 호출
 - 캐릭터/표지/장면 이미지, 장면 비디오 프롬프트 생성
-- AI 실패 시 template 폴백
 """
 import json
 import logging
@@ -167,22 +166,11 @@ class PromptGenService:
             user_data = _char_portrait_info(static)
             if era:
                 user_data["era"] = era
-            try:
-                system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
-                data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512)
-                ai_desc = data.get('positive', '').strip()
-                positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
-                return positive, ""
-            except Exception as e:
-                logger.warning(f"AI character prompt failed, using fallback: {e}")
-            detail_str = ", ".join(attr_parts)
-            positive = (
-                f"{style_name}, "
-                + f"A solo upper-body portrait (face and upper body) of a {age_gender_desc}"
-                + (f", {detail_str}" if detail_str else "")
-                + f", white background."
-            )
-            return positive, STYLE_NEGATIVE_MAP.get(style, "")
+            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
+            data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
+            ai_desc = data.get('positive', '').strip()
+            positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
+            return positive, ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
@@ -223,7 +211,7 @@ class PromptGenService:
 
         style_name = _STYLE_NAMES.get(style, "japanese animation")
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024)
+        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
 
         return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
@@ -242,7 +230,7 @@ class PromptGenService:
             "synopsis": synopsis[:400],
             "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
         }, ensure_ascii=False)
-        data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512)
+        data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
         return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
@@ -276,7 +264,7 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024)
+        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
@@ -286,27 +274,52 @@ class PromptGenService:
 
     # ── Vertex AI 호출 ────────────────────────────────────
 
-    async def _call(self, system: str, user: str, max_tokens: int = 512) -> dict:
+    async def _call(self, system: str, user: str, max_tokens: int = 512, is_adult: bool = False) -> dict:
         from google.genai import types
         from app.core.config import get_settings
-        from app.services.vertex_ai_service import _ensure_genai_init
+        from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError
 
         client = _ensure_genai_init()
         if client is None:
             raise ImportError("google-genai client not available")
 
         settings = get_settings()
+
+        _all_categories = [
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+        ]
+        safety_settings = [
+            types.SafetySetting(
+                category=cat,
+                threshold="BLOCK_NONE" if is_adult else "BLOCK_LOW_AND_ABOVE",
+            )
+            for cat in _all_categories
+        ]
+
         config = types.GenerateContentConfig(
             system_instruction=system,
             temperature=0.4,
             max_output_tokens=max_tokens,
             response_mime_type="application/json",
+            safety_settings=safety_settings,
         )
         response = await client.aio.models.generate_content(
             model=settings.vertex_ai_model,
             contents=user,
             config=config,
         )
+        if not response.candidates:
+            logger.warning(f"AI response returned no candidates (is_adult={is_adult})")
+            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+        finish_reason = response.candidates[0].finish_reason
+        if finish_reason == types.FinishReason.SAFETY and not is_adult:
+            raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
+        if finish_reason == types.FinishReason.SAFETY and is_adult:
+            logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
+
         text = response.text.strip()
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if not match:
@@ -315,11 +328,3 @@ class PromptGenService:
             return json.loads(match.group())
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON in AI response: {e}") from e
-
-
-def _simple_scene_prompt(scene: dict, style: ImageStyle) -> tuple[str, str]:
-    style_tag = STYLE_PROMPT_MAP.get(style, "")
-    location = scene.get("location", "")
-    # location may be Korean — omit raw text; use generic fallback
-    base = f"{style_tag}, illustration, indoor scene" if not location else f"{style_tag}, illustration scene"
-    return base, STYLE_NEGATIVE_MAP.get(style, "")
