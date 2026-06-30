@@ -395,12 +395,13 @@ class StoryManager:
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
         characters: list[dict], intro_event_id: str | None = None,
-        protagonist_name: str = "",
+        active_char_names: list[str] | None = None,
     ) -> str | None:
         """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
 
         intro_event_id: 활성화할 도입 사건 ID (find_intro_event 결과). 미지정 시 events[0] 사용.
-        protagonist_name: possible_event_ids 계산 시 active_chars로 사용 (게임 시작 시점엔 protagonist만 등장).
+        active_char_names: possible_event_ids 계산 시 active_chars로 사용
+            (게임 시작 시점엔 플레이어 캐릭터만 등장. 싱글은 protagonist 1명, 멀티는 참여 캐릭터 전원).
         도입 사건의 트리거는 게임 시작 시 클리어 (자동 활성화이므로 트리거 불필요).
         반환: 활성화된 event_id (없으면 None).
         """
@@ -417,14 +418,15 @@ class StoryManager:
             events_state[intro_id]["stage"] = 1.0
             world_state["active_event_ids"] = [intro_id]
         name_to_id = build_name_to_id(characters)
+        active_char_names = [n for n in (active_char_names or []) if n]
         possible = self.compute_possible_events(
             events, world_state, char_states, name_to_id=name_to_id,
-            active_chars={protagonist_name} if protagonist_name else set(),
+            active_chars=set(active_char_names),
         )
-        # required_characters가 없거나 protagonist와 매칭되는 이벤트는 다른 트리거 조건과
+        # required_characters가 없거나 플레이어 캐릭터와 매칭되는 이벤트는 다른 트리거 조건과
         # 무관하게 possible로 노출 (anchor는 이미 active이므로 제외).
-        if protagonist_name:
-            for ev in self.find_intro_events(events, [protagonist_name]):
+        if active_char_names:
+            for ev in self.find_intro_events(events, active_char_names):
                 eid = ev.get("event_id")
                 if eid and eid != intro_id and eid not in possible:
                     possible.append(eid)
