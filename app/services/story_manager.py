@@ -657,9 +657,13 @@ class StoryManager:
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
         # ── 함수 시작 시점 상태 로깅 ─────────────────
+        possible_with_priority = [
+            f"{eid}(p{(event_map.get(eid) or {}).get('priority', 1)})"
+            for eid in possible_event_ids
+        ]
         logger.debug(
             "  [START_CHECK] actor_id='%s' | possible_event_ids=%s | active_event_ids=%s",
-            actor_id, possible_event_ids, active_event_ids
+            actor_id, possible_with_priority, active_event_ids
         )
 
         # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
