@@ -274,6 +274,7 @@ class EpisodeGenService:
             max_tokens=6144,
             model=_episode_model(),
             response_schema=EpisodeExtractSchema,
+            is_adult=is_adult,
         )
         extract_data = _parse_json(extract_raw)
 
