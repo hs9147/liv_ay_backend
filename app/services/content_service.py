@@ -1245,6 +1245,17 @@ class ContentService:
                 )
                 context_url = new_url
 
+                # 삭제로 context가 줄어들었으므로 이후 에피소드들의 char_offset 재계산
+                cursor = 0
+                for ep in remaining:
+                    t = ep.get("text", "")
+                    if not t:
+                        continue
+                    idx = new_context.find(t, cursor)
+                    if idx != -1:
+                        ep["char_offset"] = idx
+                        cursor = idx + len(t)
+
         for i, ep in enumerate(remaining):
             ep["episode_number"] = i + 1
 
