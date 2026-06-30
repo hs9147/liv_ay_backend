@@ -454,7 +454,7 @@ async def _call_ai(
     if not response.candidates:
         raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
     finish_reason = response.candidates[0].finish_reason
-    if finish_reason == types.FinishReason.SAFETY:
+    if finish_reason == types.FinishReason.SAFETY and not is_adult:
         raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.", is_violation=True)
     if finish_reason == types.FinishReason.MAX_TOKENS:
         logger.warning(f"AI output truncated (max_tokens={max_tokens})")
