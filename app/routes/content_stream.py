@@ -316,10 +316,7 @@ async def generate_episode_stream(
             }
 
             header = f"### {episode_title}\n\n" if episode_title else ""
-            char_offset = len(existing_context)
-            if existing_context and not existing_context.endswith("\n"):
-                char_offset += 2
-            char_offset += len(header)
+            char_offset = (len(existing_context) + 2 if existing_context else 0) + len(header)
             block = header + episode_text
             new_context = (existing_context + "\n\n" + block).strip() if existing_context else block
 
@@ -341,9 +338,7 @@ async def generate_episode_stream(
                 "description": event["summary"],
                 "priority": event["priority"],
                 "allow_repeat": False,
-                "scene_ids": [],
                 "stage_range": event.get("stage_range", []),
-                "scene_stages": {},
                 "first_occurrence_condition": None,
                 "triggers": {
                     "current_time": event.get("current_time", ""),
@@ -439,18 +434,20 @@ async def generate_episode_stream(
             batch.update(db.collection("contents_private").document(content_id), priv_update)
             batch.update(db.collection("contents_public").document(content_id), {
                 "updated_at": now,
-                "is_adult": body.is_adult,
+                "is_adult": content_is_adult,
             })
             batch.commit()
 
             # 에피소드를 5개 scene chunk로 분할하여 RAG 인덱싱
             from app.services.episode_gen_service import split_episode_into_chunks
+            from app.services.scene_event_extract_service import _calc_event_stage
             ep_chunks = split_episode_into_chunks(episode_text, n=5)
+            ep_stage_range = event.get("stage_range") or []
             ep_scenes = [
                 {
                     "scene_id": f"{ep_id}_s{idx + 1}",
                     "event_id": event_id,
-                    "event_stage": 0.0,
+                    "event_stage": _calc_event_stage(idx, len(ep_chunks), ep_stage_range),
                     "offset": char_offset + chunk_offset,
                     "size": len(chunk_text),
                     "character_titles": {},
