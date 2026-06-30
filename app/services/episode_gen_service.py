@@ -1,7 +1,9 @@
 """
 에피소드 생성 서비스
 
-AI 1회 호출로 에피소드 텍스트 + 사건 + 신규 인물 + 관계를 동시 생성.
+1차 호출로 에피소드 텍스트를 생성하고, 2차 호출로 생성된 텍스트에서
+사건 + 신규 인물 + 관계를 추출한다. 텍스트(긴 분량)와 추출 결과를 분리해
+토큰 한도로 인한 신규 인물 누락을 방지한다.
 """
 import logging
 import re
@@ -110,12 +112,14 @@ class _Relationship(BaseModel):
     trust: int = 0
     fear: int = 0
 
-class EpisodeResponseSchema(BaseModel):
+class EpisodeTextSchema(BaseModel):
     episode_title: str = ""
     episode_text: str
-    event: Optional[_Event] = None
+
+class EpisodeExtractSchema(BaseModel):
     new_characters: list[_NewCharacter] = []
     relationships: list[_Relationship] = []
+    event: Optional[_Event] = None
 
 
 EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가입니다.
@@ -131,7 +135,30 @@ EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가�
 - 최근 스토리에 "### 소제목" 형식으로 표시된 구분선이 있다면 각각 하나의 이전 에피소드 경계이니, 이를 참고해 새 에피소드를 자연스럽게 이어갑니다.
 - 이전 에피소드의 인물과 사건을 자연스럽게 이어갑니다.
 - 사용자 방향이 주어지면 해당 방향으로 스토리를 전개합니다.
-- 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다.
+- 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다."""
+
+
+EPISODE_EXTRACT_SYSTEM = """당신은 소설 에피소드 텍스트를 분석하여 사건·신규 인물·관계 정보를 구조화된 JSON으로 추출하는 분석가입니다.
+
+신규 인물 추출 규칙:
+- 주어진 에피소드 텍스트에 등장한 인물 중 [기존 인물 목록]에 없는 인물을 모두 빠짐없이 추출합니다 (기존 인물은 제외).
+- static: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
+  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약. 능력·비밀은 직접 드러내지 않는다.
+  - gender: "male" | "female" | "unknown"
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
+  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
+  - race: 종족 (인간이 아닌 경우만 기재. 인간·미지정은 생략)
+  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
+- behavioral: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
+  - background: 과거 이력·사연
+  - values, restrictions, desires, abilities, trauma: 문자열
+  - secret: 게임 중 드러날 수 있는 비밀
+  - hidden: AI만 인지하는 내부 정보
+  - forbidden: 절대 금지 행동
+
+관계 추출 규칙:
+- 신규 인물과 기존 인물 간 관계가 있으면 초기 관계값을 설정합니다.
+- affection/hostility/trust/fear는 0~100 정수. 중립은 0. 0인 값은 생략.
 
 사건 추출 규칙:
 - 에피소드에서 발생한 핵심 사건 1개를 추출합니다.
@@ -151,27 +178,7 @@ EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가�
 - character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
 - current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름. 없으면 빈 문자열)
 - event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}] (없으면 [])
-- world_state: 사건 시점의 세계 상태 {era, period, region, place 등} (없으면 null)
-
-신규 인물 추출 규칙:
-- 기존 인물 목록에 없는 신규 인물이 등장하면 정보를 포함합니다 (기존 인물은 제외).
-- static: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
-  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약. 능력·비밀은 직접 드러내지 않는다.
-  - gender: "male" | "female" | "unknown"
-  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
-  - race: 종족 (인간이 아닌 경우만 기재. 인간·미지정은 생략)
-  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
-- behavioral: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
-  - background: 과거 이력·사연
-  - values, restrictions, desires, abilities, trauma: 문자열
-  - secret: 게임 중 드러날 수 있는 비밀
-  - hidden: AI만 인지하는 내부 정보
-  - forbidden: 절대 금지 행동
-
-관계 추출 규칙:
-- 신규 인물과 기존 인물 간 관계가 있으면 초기 관계값을 설정합니다.
-- affection/hostility/trust/fear는 0~100 정수. 중립은 0. 0인 값은 생략."""
+- world_state: 사건 시점의 세계 상태 {era, period, region, place 등} (없으면 null)"""
 
 
 class EpisodeGenService:
@@ -199,8 +206,8 @@ class EpisodeGenService:
         if background_description:
             parts.append(f"배경 설명: {background_description}")
 
+        char_lines = []
         if characters:
-            char_lines = []
             for c in characters:
                 s = c.get("static") or {}
                 b = c.get("behavioral") or {}
@@ -240,13 +247,34 @@ class EpisodeGenService:
             parts.append(f"작성 언어: {lang_map.get(source_language, source_language)}")
 
         user_msg = "\n\n".join(parts)
-        raw = await _call_ai(
+        text_raw = await _call_ai(
             EPISODE_GEN_SYSTEM, user_msg,
-            max_tokens=12288,
+            max_tokens=8192,
             model=_episode_model(),
-            response_schema=EpisodeResponseSchema,
+            response_schema=EpisodeTextSchema,
         )
-        data = _parse_json(raw)
-        if not data.get("episode_text"):
-            data["episode_text"] = raw.strip()
-        return data
+        text_data = _parse_json(text_raw)
+        episode_text = text_data.get("episode_text") or text_raw.strip()
+        episode_title = (text_data.get("episode_title") or "").strip()
+
+        extract_parts = [f"에피소드 텍스트:\n{episode_text}"]
+        if char_lines:
+            extract_parts.append("등장인물:\n" + "\n".join(char_lines))
+        if existing_character_names:
+            extract_parts.append(f"[기존 인물 목록]: {', '.join(existing_character_names)}")
+        extract_msg = "\n\n".join(extract_parts)
+        extract_raw = await _call_ai(
+            EPISODE_EXTRACT_SYSTEM, extract_msg,
+            max_tokens=6144,
+            model=_episode_model(),
+            response_schema=EpisodeExtractSchema,
+        )
+        extract_data = _parse_json(extract_raw)
+
+        return {
+            "episode_title": episode_title,
+            "episode_text": episode_text,
+            "event": extract_data.get("event"),
+            "new_characters": extract_data.get("new_characters", []),
+            "relationships": extract_data.get("relationships", []),
+        }
