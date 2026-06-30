@@ -66,6 +66,31 @@ def _dominant_mood(emotion: dict) -> str:
         return ""
 
 
+def handle_generation_failure(
+    db: Client, credit: CreditEngine, uid: str, content_id: str, e: Exception,
+    refund_amount: int, refund_tx_type, fail_label: str,
+) -> None:
+    """이미지/동영상 생성 실패 처리: safety 위반 시 계정 정지 기록, 보석 환불 후 raise."""
+    from app.services.vertex_ai_service import ContentSafetyError
+    from app.services.report_service import record_safety_ban
+
+    if isinstance(e, ContentSafetyError):
+        logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id})")
+        detail = (
+            record_safety_ban(db, uid).get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
+            if e.is_violation else str(e)
+        )
+    else:
+        logger.error(f"{fail_label} failed: {e}")
+        detail = str(e)
+
+    try:
+        credit.apply_gem(uid=uid, amount=refund_amount, rate=0, tx_type=refund_tx_type, content_id=content_id)
+    except Exception as re:
+        logger.error(f"Gem refund failed: {re}")
+    raise ValueError(f"{detail} Gem has been refunded.")
+
+
 class ImageGenService:
     def __init__(self, db: Client):
         self.db = db
@@ -146,19 +171,12 @@ class ImageGenService:
             }
 
         except Exception as e:
-            logger.error(f"Character image generation failed: {e}")
             self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=IMAGE_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.IMAGE_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError(f"Image generation failed ({e}). Gem has been refunded.")
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=IMAGE_GEM_COST, refund_tx_type=TransactionType.IMAGE_GEN_REFUND,
+                fail_label="Character image generation",
+            )
 
     # ── 표지 이미지 생성 (content creation, 1보석) ────────────
     async def generate_cover(
@@ -230,18 +248,11 @@ class ImageGenService:
             return {"thumbnail_url": gs_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
 
         except Exception as e:
-            logger.error(f"Cover image generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=IMAGE_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.COVER_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Cover image generation failed. Gem has been refunded.")
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=IMAGE_GEM_COST, refund_tx_type=TransactionType.COVER_GEN_REFUND,
+                fail_label="Cover image generation",
+            )
 
     # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
     async def _generate_image(
@@ -314,18 +325,11 @@ class ImageGenService:
             }
 
         except Exception as e:
-            logger.error(f"Scene image generation failed: {e}")
-            try:
-                self.credit.apply_gem(
-                    uid=uid,
-                    amount=SCENE_IMAGE_GEM_COST,
-                    rate=0,
-                    tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
-                    content_id=content_id,
-                )
-            except Exception as re:
-                logger.error(f"Gem refund failed: {re}")
-            raise ValueError("Scene image generation failed. Gem has been refunded.")
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=SCENE_IMAGE_GEM_COST, refund_tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
+                fail_label="Scene image generation",
+            )
 
     def _update_multi_background(self, instance_id: str, party_id: str, image_url: str, uid: str = "") -> None:
         """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다."""

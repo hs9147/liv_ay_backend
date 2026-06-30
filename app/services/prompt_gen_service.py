@@ -2,7 +2,6 @@
 AI 기반 이미지/비디오 프롬프트 생성 서비스
 - Vertex AI Gemini 호출
 - 캐릭터/표지/장면 이미지, 장면 비디오 프롬프트 생성
-- AI 실패 시 template 폴백
 """
 import json
 import logging
@@ -167,22 +166,11 @@ class PromptGenService:
             user_data = _char_portrait_info(static)
             if era:
                 user_data["era"] = era
-            try:
-                system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
-                data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
-                ai_desc = data.get('positive', '').strip()
-                positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
-                return positive, ""
-            except Exception as e:
-                logger.warning(f"AI character prompt failed, using fallback: {e}")
-            detail_str = ", ".join(attr_parts)
-            positive = (
-                f"{style_name}, "
-                + f"A solo upper-body portrait (face and upper body) of a {age_gender_desc}"
-                + (f", {detail_str}" if detail_str else "")
-                + f", white background."
-            )
-            return positive, STYLE_NEGATIVE_MAP.get(style, "")
+            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
+            data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
+            ai_desc = data.get('positive', '').strip()
+            positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
+            return positive, ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
@@ -340,11 +328,3 @@ class PromptGenService:
             return json.loads(match.group())
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON in AI response: {e}") from e
-
-
-def _simple_scene_prompt(scene: dict, style: ImageStyle) -> tuple[str, str]:
-    style_tag = STYLE_PROMPT_MAP.get(style, "")
-    location = scene.get("location", "")
-    # location may be Korean — omit raw text; use generic fallback
-    base = f"{style_tag}, illustration, indoor scene" if not location else f"{style_tag}, illustration scene"
-    return base, STYLE_NEGATIVE_MAP.get(style, "")
