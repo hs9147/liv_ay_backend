@@ -1268,7 +1268,7 @@ class GameService:
 
         def _possible_events() -> list[dict]:
             active_ids = set(world_state.get("active_event_ids", []))
-            candidates = [
+            return [
                 {
                     "event_id": pid,
                     "name": (events_info.get(pid) or {}).get("name", pid),
@@ -1278,14 +1278,6 @@ class GameService:
                 for pid in world_state.get("possible_event_ids", [])
                 if pid not in active_ids
             ]
-            if not candidates:
-                return candidates
-            if active_ids:
-                min_p = min((events_info.get(aid) or {}).get("priority", 1) for aid in active_ids)
-            else:
-                min_p = min(c["priority"] for c in candidates)
-            threshold = min_p if min_p == 0 else min_p + 1
-            return [c for c in candidates if c["priority"] <= threshold]
 
         def _activate(activate_event_ids: list[str], possible_events: list[dict]) -> list[str]:
             priority_of = {e["event_id"]: e.get("priority", 1) for e in possible_events}
