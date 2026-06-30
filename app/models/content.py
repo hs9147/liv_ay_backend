@@ -430,6 +430,8 @@ class ContentStructureExtractRequest(BaseModel):
     max_characters: int = Field(default=3, ge=1, le=30)
     max_events: int = Field(default=9, ge=1, le=100)
     content_id: Optional[str] = None
+    era: str = Field(default="현대", max_length=100)
+    background_description: str = Field(default="", max_length=500)
     is_adult: bool = False
 
 

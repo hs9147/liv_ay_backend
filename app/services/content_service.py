@@ -410,6 +410,9 @@ class ContentService:
         extraction_result: dict,
         content_id: str,
         context_url: Optional[str] = None,
+        era: Optional[str] = None,
+        background_description: Optional[str] = None,
+        is_adult: Optional[bool] = None,
     ) -> str:
         """
         v2.5 씬 추출 완료 후 자동 저장.
@@ -573,6 +576,8 @@ class ContentService:
             "created_at": existing_pub_data.get("created_at", now),
             "updated_at": now,
         }
+        if is_adult is not None:
+            pub_data["is_adult"] = is_adult
         # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
         # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
         # _resolve()로 정규화된 실명으로 통일한다. (active_chars 등 이름 기반
@@ -661,6 +666,12 @@ class ContentService:
             "episodes": [],
             "updated_at": now,
         }
+        if era is not None or background_description is not None:
+            priv_data["background"] = {
+                **((priv.to_dict() or {}).get("background") or {}),
+                **({"era": era} if era is not None else {}),
+                **({"description": background_description} if background_description is not None else {}),
+            }
 
         batch = self.db.batch()
         batch.set(self._pub_ref(content_id), pub_data, merge=True)
