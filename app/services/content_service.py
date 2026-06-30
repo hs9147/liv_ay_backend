@@ -1746,6 +1746,7 @@ class ContentService:
             is_featured=is_featured,
             next_evaluation_at=next_eval,
             message=msg,
+            reason=scores.get("reason", ""),
         )
 
     # ── 별점 평가 ───────────────────────────────────────────────
