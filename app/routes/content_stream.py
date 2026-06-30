@@ -316,10 +316,7 @@ async def generate_episode_stream(
             }
 
             header = f"### {episode_title}\n\n" if episode_title else ""
-            char_offset = len(existing_context)
-            if existing_context and not existing_context.endswith("\n"):
-                char_offset += 2
-            char_offset += len(header)
+            char_offset = (len(existing_context) + 2 if existing_context else 0) + len(header)
             block = header + episode_text
             new_context = (existing_context + "\n\n" + block).strip() if existing_context else block
 
@@ -439,7 +436,7 @@ async def generate_episode_stream(
             batch.update(db.collection("contents_private").document(content_id), priv_update)
             batch.update(db.collection("contents_public").document(content_id), {
                 "updated_at": now,
-                "is_adult": body.is_adult,
+                "is_adult": content_is_adult,
             })
             batch.commit()
 
