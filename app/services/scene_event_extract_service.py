@@ -8,11 +8,9 @@ v2.5 씬 기반 사건 추출 서비스
   4. 전체 사건 2차 분석 (사건 관계, 캐릭터 행동정보)
 """
 import asyncio
-import hashlib
 import json
 import logging
 import re
-from collections import OrderedDict
 from typing import Callable
 
 from google.genai import types
@@ -20,10 +18,6 @@ from app.core.config import get_settings
 
 
 logger = logging.getLogger(__name__)
-
-# 동일 (system, user, max_tokens) 입력에 대한 AI 응답 캐시 (프로세스 수명 동안 유지)
-_AI_CACHE: OrderedDict[str, str] = OrderedDict()
-_AI_CACHE_MAX = 500
 
 MIN_SCENE = 600
 MAX_SCENE = 1200
@@ -412,75 +406,51 @@ def _parse_json(raw: str) -> dict:
     return _repair_truncated_json(raw)
 
 
-async def _call_ai(system: str, user: str, max_tokens: int = 1024, retries: int = 2, model: str | None = None, response_schema=None, use_cache: bool = True) -> str:
-        # 동일 입력은 캐시에서 반환 (재시도/재추출 시 AI 호출 절감)
-        cache_key = hashlib.sha256(
-            f"{system}\x00{user}\x00{max_tokens}".encode()
-        ).hexdigest()
-        if use_cache and cache_key in _AI_CACHE:
-            logger.debug(f"AI cache hit (key={cache_key[:8]})")
-            return _AI_CACHE[cache_key]
+async def _call_ai(
+    system: str,
+    user: str,
+    max_tokens: int = 1024,
+    model: str | None = None,
+    response_schema=None,
+    is_adult: bool = False,
+) -> str:
+    from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError
 
-        try:
-            from app.services.vertex_ai_service import _ensure_genai_init
+    client = _ensure_genai_init()
+    if client is None:
+        raise ImportError("google-genai client not available")
 
-            settings = get_settings()
+    settings = get_settings()
 
-            # Vertex AI 모드 공유 클라이언트 (루프 외부에서 1회만 확보)
-            client = _ensure_genai_init()
-            if client is None:
-                raise ImportError("google-genai client not available")
+    safety_settings = (
+        [types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_NONE")]
+        if is_adult else None
+    )
 
-            config = types.GenerateContentConfig(
-                system_instruction=system,
-                temperature=0.0,
-                max_output_tokens=max_tokens,
-                response_mime_type="application/json",
-                response_schema=response_schema,
-            )
-        except ImportError:
-            logger.warning("google-genai not available")
-            return "{}"
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        temperature=0.0,
+        max_output_tokens=max_tokens,
+        response_mime_type="application/json",
+        response_schema=response_schema,
+        safety_settings=safety_settings,
+    )
 
-        last_exc: Exception = RuntimeError("AI call did not execute")
-        for attempt in range(retries + 1):
-            try:
-                # 4. 네이티브 비동기(.aio) 호출로 블로킹 제거
-                response = await client.aio.models.generate_content(
-                    model=model or settings.vertex_ai_model,
-                    contents=user,
-                    config=config
-                )
-                
-                # 토큰 초과로 응답이 잘렸는지 감지
-                if response.candidates:
-                    finish_reason = response.candidates[0].finish_reason
-                    if finish_reason == types.FinishReason.MAX_TOKENS:
-                        logger.warning(
-                            f"AI output truncated (max_tokens={max_tokens}, "
-                            f"response_len={len(response.text)}): {response.text[:80]}..."
-                        )
+    response = await client.aio.models.generate_content(
+        model=model or settings.vertex_ai_model,
+        contents=user,
+        config=config,
+    )
 
-                text = response.text
-                # 성공 시 캐시 저장 (FIFO, 최대 500개)
-                if use_cache:
-                    if len(_AI_CACHE) >= _AI_CACHE_MAX:
-                        _AI_CACHE.popitem(last=False)
-                    _AI_CACHE[cache_key] = text
-                return text
+    if not response.candidates:
+        raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+    finish_reason = response.candidates[0].finish_reason
+    if finish_reason == types.FinishReason.SAFETY:
+        raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.", is_violation=True)
+    if finish_reason == types.FinishReason.MAX_TOKENS:
+        logger.warning(f"AI output truncated (max_tokens={max_tokens})")
 
-            except Exception as e:
-                last_exc = e
-                if attempt < retries:
-                    wait = 2 ** attempt  # 1s, 2s, 4s...
-                    logger.warning(
-                        f"AI call failed (attempt {attempt + 1}/{retries + 1}), "
-                        f"retry in {wait}s: {e}"
-                    )
-                    await asyncio.sleep(wait)
-
-        logger.error(f"AI call failed after {retries + 1} attempts: {last_exc}")
-        raise last_exc
+    return response.text
 
 # ── 서비스 ────────────────────────────────────────────────────
 

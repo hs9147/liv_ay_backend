@@ -257,7 +257,7 @@ class EpisodeGenService:
             max_tokens=8192,
             model=_episode_model(),
             response_schema=EpisodeTextSchema,
-            use_cache=False,
+            is_adult=is_adult,
         )
         text_data = _parse_json(text_raw)
         episode_text = text_data.get("episode_text") or text_raw.strip()
@@ -274,7 +274,6 @@ class EpisodeGenService:
             max_tokens=6144,
             model=_episode_model(),
             response_schema=EpisodeExtractSchema,
-            use_cache=False,
         )
         extract_data = _parse_json(extract_raw)
 
