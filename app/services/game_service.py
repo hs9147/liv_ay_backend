@@ -1268,15 +1268,21 @@ class GameService:
 
         def _possible_events() -> list[dict]:
             active_ids = set(world_state.get("active_event_ids", []))
-            return [
+            candidates = [
                 {
                     "event_id": pid,
                     "name": (events_info.get(pid) or {}).get("name", pid),
                     "description": (events_info.get(pid) or {}).get("description", ""),
+                    "priority": (events_info.get(pid) or {}).get("priority", 1),
                 }
                 for pid in world_state.get("possible_event_ids", [])
                 if pid not in active_ids
             ]
+            if not candidates:
+                return candidates
+            min_p = min(c["priority"] for c in candidates)
+            threshold = min_p if min_p == 0 else min_p + 1
+            return [c for c in candidates if c["priority"] <= threshold]
 
         def _activate(activate_event_id: str, possible_events: list[dict]) -> bool:
             if not activate_event_id or activate_event_id not in {e["event_id"] for e in possible_events}:
@@ -1363,12 +1369,14 @@ class GameService:
         possible_section = ""
         activate_field = ""
         if possible_events:
+            _PLABEL = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}
             ev_lines = "\n".join(
-                f"- {e['event_id']}: {e['name']} — {e.get('description', '')}"
+                f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), '메인')}]: {e['name']} — {e.get('description', '')}"
                 for e in possible_events
             )
             possible_section = (
                 f"\n\n발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
+                f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
                 f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id를, 없으면 null을 activate_event_id로 반환하세요."
             )
             activate_field = ', "activate_event_id": null'
@@ -1420,8 +1428,9 @@ class GameService:
             f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
+        _PLABEL = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}
         ev_lines = "\n".join(
-            f"- {e['event_id']}: {e['name']} — {e.get('description', '')}"
+            f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), '메인')}]: {e['name']} — {e.get('description', '')}"
             for e in possible_events
         )
 
@@ -1429,6 +1438,7 @@ class GameService:
             f"비주얼 노벨 게임의 사건 진행 관리자입니다.\n"
             f"최근 진행:\n{history_text or '(없음)'}\n\n"
             f"발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
+            f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
             f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id를, 없으면 null을 activate_event_id로 반환하세요.\n"
             f'반드시 JSON만 반환: {{"activate_event_id": null}}'
         )
