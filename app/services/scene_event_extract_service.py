@@ -422,10 +422,19 @@ async def _call_ai(
 
     settings = get_settings()
 
-    safety_settings = (
-        [types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="BLOCK_NONE")]
-        if is_adult else None
-    )
+    _all_categories = [
+        "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+        "HARM_CATEGORY_DANGEROUS_CONTENT",
+        "HARM_CATEGORY_HARASSMENT",
+        "HARM_CATEGORY_HATE_SPEECH",
+    ]
+    safety_settings = [
+        types.SafetySetting(
+            category=cat,
+            threshold="BLOCK_NONE" if is_adult else "BLOCK_LOW_AND_ABOVE",
+        )
+        for cat in _all_categories
+    ]
 
     config = types.GenerateContentConfig(
         system_instruction=system,
