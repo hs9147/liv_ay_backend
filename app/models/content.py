@@ -436,6 +436,7 @@ class ContentStructureExtractRequest(BaseModel):
 class Episode(BaseModel):
     episode_id: str
     episode_number: int
+    title: str = ""
     text: str
     event_id: str = ""
     char_offset: int = 0

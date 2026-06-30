@@ -276,6 +276,7 @@ async def generate_episode_stream(
             )
 
             episode_text = result.get("episode_text", "")
+            episode_title = (result.get("episode_title") or "").strip()
             ai_event = result.get("event") or {}
             new_chars = result.get("new_characters") or []
             new_rels = result.get("relationships") or []
@@ -317,15 +318,19 @@ async def generate_episode_stream(
                 "world_state": ai_event.get("world_state") or {},
             }
 
+            header = f"### {episode_title}\n\n" if episode_title else ""
             char_offset = len(existing_context)
             if existing_context and not existing_context.endswith("\n"):
                 char_offset += 2
-            new_context = (existing_context + "\n\n" + episode_text).strip() if existing_context else episode_text
+            char_offset += len(header)
+            block = header + episode_text
+            new_context = (existing_context + "\n\n" + block).strip() if existing_context else block
 
             ep_id = f"ep_{body.episode_number:03d}"
             episode_meta = {
                 "episode_id": ep_id,
                 "episode_number": body.episode_number,
+                "title": episode_title,
                 "text": episode_text,
                 "event_id": event_id,
                 "char_offset": char_offset,
@@ -423,6 +428,11 @@ async def generate_episode_stream(
                 "context": new_context[:500],
                 "context_storage_url": context_url,
                 "updated_at": now,
+                "background": {
+                    **(priv_data.get("background") or {}),
+                    "era": body.era,
+                    "description": body.background_description,
+                },
             }
             if merged_rels:
                 priv_update["initial_relations"] = _filter_nonzero_relations(merged_rels)
@@ -469,6 +479,7 @@ async def generate_episode_stream(
                 "content_id": content_id,
                 "episode_number": body.episode_number,
                 "episode_id": ep_id,
+                "episode_title": episode_title,
                 "event": event,
                 "characters_added": characters_added,
                 "characters_added_data": added_char_dicts,
