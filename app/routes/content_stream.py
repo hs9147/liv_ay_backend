@@ -428,6 +428,11 @@ async def generate_episode_stream(
                 "context": new_context[:500],
                 "context_storage_url": context_url,
                 "updated_at": now,
+                "background": {
+                    **(priv_data.get("background") or {}),
+                    "era": body.era,
+                    "description": body.background_description,
+                },
             }
             if merged_rels:
                 priv_update["initial_relations"] = _filter_nonzero_relations(merged_rels)
