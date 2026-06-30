@@ -113,6 +113,9 @@ async def extract_structure_stream(
                 extraction_result=result,
                 content_id=content_id,
                 context_url=context_url,
+                era=body.era,
+                background_description=body.background_description,
+                is_adult=body.is_adult,
             )
 
             # 씬 청크 Supabase 인덱싱 (실패해도 결과는 반환)

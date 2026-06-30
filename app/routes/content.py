@@ -81,6 +81,9 @@ async def extract_content_structure(
             extraction_result=result,
             content_id=content_id,
             context_url=context_url,
+            era=body.era,
+            background_description=body.background_description,
+            is_adult=body.is_adult,
         )
 
         return {"content_id": content_id}
