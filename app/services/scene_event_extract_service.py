@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 MIN_SCENE = 600
 MAX_SCENE = 1200
 
+
 _STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
 
 # 캐릭터 추출 결과에서 제외할 일반 명사
@@ -445,21 +446,30 @@ async def _call_ai(
         safety_settings=safety_settings,
     )
 
-    response = await client.aio.models.generate_content(
-        model=model or settings.vertex_ai_model,
-        contents=user,
-        config=config,
-    )
+    async def _do_call() -> str:
+        response = await client.aio.models.generate_content(
+            model=model or settings.vertex_ai_model,
+            contents=user,
+            config=config,
+        )
+        if not response.candidates:
+            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+        finish_reason = response.candidates[0].finish_reason
+        if finish_reason == types.FinishReason.SAFETY and not is_adult:
+            raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
+        if finish_reason == types.FinishReason.SAFETY and is_adult:
+            logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
+        if finish_reason == types.FinishReason.MAX_TOKENS:
+            logger.warning(f"AI output truncated (max_tokens={max_tokens})")
+        return response.text
 
-    if not response.candidates:
-        raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
-    finish_reason = response.candidates[0].finish_reason
-    if finish_reason == types.FinishReason.SAFETY and not is_adult:
-        raise ContentSafetyError("AI 응답이 안전 정책에 의해 거부되었습니다.", is_violation=True)
-    if finish_reason == types.FinishReason.MAX_TOKENS:
-        logger.warning(f"AI output truncated (max_tokens={max_tokens})")
-
-    return response.text
+    try:
+        return await _do_call()
+    except ContentSafetyError:
+        raise
+    except Exception as e:
+        logger.warning(f"AI call failed ({e}), retrying once")
+        return await _do_call()
 
 # ── 서비스 ────────────────────────────────────────────────────
 
