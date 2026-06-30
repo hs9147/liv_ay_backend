@@ -236,15 +236,6 @@ async def generate_episode_stream(
 
             from app.services.content_service import _download_context_from_storage
             existing_context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
-            firestore_context = priv_data.get("context", "")
-
-            if not existing_context and firestore_context:
-                if body.force_new:
-                    existing_context = ""
-                else:
-                    await progress_queue.put({"type": "confirm_delete"})
-                    await progress_queue.put(None)
-                    return
 
             char_names = [
                 (c.get("static") or {}).get("name", "") or c.get("name", "")
@@ -425,7 +416,6 @@ async def generate_episode_stream(
                 "episodes": [ep if isinstance(ep, dict) else ep for ep in updated_episodes],
                 "events": updated_events,
                 "characters": merged_characters,
-                "context": new_context[:500],
                 "context_storage_url": context_url,
                 "updated_at": now,
                 "background": {
