@@ -338,9 +338,7 @@ async def generate_episode_stream(
                 "description": event["summary"],
                 "priority": event["priority"],
                 "allow_repeat": False,
-                "scene_ids": [],
                 "stage_range": event.get("stage_range", []),
-                "scene_stages": {},
                 "first_occurrence_condition": None,
                 "triggers": {
                     "current_time": event.get("current_time", ""),
