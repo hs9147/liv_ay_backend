@@ -1268,7 +1268,7 @@ class GameService:
 
         def _possible_events() -> list[dict]:
             active_ids = set(world_state.get("active_event_ids", []))
-            candidates = [
+            return [
                 {
                     "event_id": pid,
                     "name": (events_info.get(pid) or {}).get("name", pid),
@@ -1278,26 +1278,34 @@ class GameService:
                 for pid in world_state.get("possible_event_ids", [])
                 if pid not in active_ids
             ]
-            if not candidates:
-                return candidates
-            min_p = min(c["priority"] for c in candidates)
-            threshold = min_p if min_p == 0 else min_p + 1
-            return [c for c in candidates if c["priority"] <= threshold]
 
         def _activate(activate_event_ids: list[str], possible_events: list[dict]) -> list[str]:
-            valid_ids = {e["event_id"] for e in possible_events}
+            priority_of = {e["event_id"]: e.get("priority", 1) for e in possible_events}
             possible_ids = world_state.get("possible_event_ids", [])
             active_list = world_state.setdefault("active_event_ids", [])
+
+            # 신규 active 판단: 유효하고 아직 active가 아닌 후보만 남긴다.
+            new_candidates = [
+                eid for eid in activate_event_ids
+                if eid and eid in priority_of and eid not in active_list
+            ]
+            if new_candidates:
+                # 전체 active(기존 active + 신규 후보)를 기준으로 최저 priority 그룹만 통과.
+                existing_priorities = [
+                    (events_info.get(aid) or {}).get("priority", 1) for aid in active_list
+                ]
+                combined_priorities = existing_priorities + [priority_of[eid] for eid in new_candidates]
+                min_p = min(combined_priorities)
+                threshold = min_p if min_p == 0 else min_p + 1
+                new_candidates = [eid for eid in new_candidates if priority_of[eid] <= threshold]
+
             activated: list[str] = []
-            for activate_event_id in activate_event_ids:
-                if not activate_event_id or activate_event_id not in valid_ids:
-                    continue
+            for activate_event_id in new_candidates:
                 new_ev_state = events_state.setdefault(activate_event_id, {})
                 new_ev_state["stage"] = 1.0
                 if activate_event_id in possible_ids:
                     possible_ids.remove(activate_event_id)
-                if activate_event_id not in active_list:
-                    active_list.append(activate_event_id)
+                active_list.append(activate_event_id)
                 activated.append(activate_event_id)
                 logger.debug("  🚀 [ACTIVATE_SUCCESS] event_id='%s' is now ACTIVE", activate_event_id)
             return activated
