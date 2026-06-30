@@ -264,7 +264,8 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
+        # 비디오 프롬프트는 BLOCK_NONE + SAFETY 무시 고정 (영상 생성 자체가 차단되지 않도록)
+        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024, is_adult=True)
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
