@@ -445,12 +445,14 @@ async def generate_episode_stream(
 
             # 에피소드를 5개 scene chunk로 분할하여 RAG 인덱싱
             from app.services.episode_gen_service import split_episode_into_chunks
+            from app.services.scene_event_extract_service import _calc_event_stage
             ep_chunks = split_episode_into_chunks(episode_text, n=5)
+            ep_stage_range = event.get("stage_range") or []
             ep_scenes = [
                 {
                     "scene_id": f"{ep_id}_s{idx + 1}",
                     "event_id": event_id,
-                    "event_stage": 0.0,
+                    "event_stage": _calc_event_stage(idx, len(ep_chunks), ep_stage_range),
                     "offset": char_offset + chunk_offset,
                     "size": len(chunk_text),
                     "character_titles": {},
