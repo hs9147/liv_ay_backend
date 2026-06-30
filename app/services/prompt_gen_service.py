@@ -31,7 +31,7 @@ _STYLE_NAMES = {
     ImageStyle.COMICS:         "american comic book style, comic shading.",
     ImageStyle.SEMI_REALISTIC: "semi realistic digital art.",
     ImageStyle.REALISTIC:      "realistic, professional photography.",
-    ImageStyle.DIORAMA:        "miniature diorama, collectible figure, toy photography.",
+    ImageStyle.DIORAMA:        "watercolor illustration, painterly style, soft brush strokes.",
     ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
     ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }

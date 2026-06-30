@@ -402,10 +402,15 @@ async def generate_episode_stream(
 
             existing_rels = priv_data.get("initial_relations", [])
             from app.services.content_service import _filter_nonzero_relations
-            merged_rels = list(existing_rels) + [
+            nonzero_new_rels = [
                 r for r in new_rels
                 if any(r.get(k, 0) != 0 for k in ("affection", "hostility", "trust", "fear"))
             ]
+            new_pairs = {(r.get("char_a"), r.get("char_b")) for r in nonzero_new_rels}
+            merged_rels = [
+                r for r in existing_rels
+                if (r.get("char_a"), r.get("char_b")) not in new_pairs
+            ] + nonzero_new_rels
 
             nonlocal context_url
             context_url = svc._upload_context_to_storage(
