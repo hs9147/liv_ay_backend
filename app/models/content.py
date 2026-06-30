@@ -454,7 +454,6 @@ class EpisodeGenerateRequest(BaseModel):
     user_direction: str = Field(default="", max_length=500)
     source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
     is_adult: bool = False
-    force_new: bool = False
 
 
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
