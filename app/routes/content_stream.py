@@ -429,6 +429,7 @@ async def generate_episode_stream(
             batch.update(db.collection("contents_private").document(content_id), priv_update)
             batch.update(db.collection("contents_public").document(content_id), {
                 "updated_at": now,
+                "is_adult": body.is_adult,
             })
             batch.commit()
 
