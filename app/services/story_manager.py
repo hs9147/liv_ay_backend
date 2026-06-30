@@ -389,10 +389,12 @@ class StoryManager:
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
         characters: list[dict], intro_event_id: str | None = None,
+        protagonist_name: str = "",
     ) -> str | None:
         """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
 
         intro_event_id: 활성화할 도입 사건 ID (find_intro_event 결과). 미지정 시 events[0] 사용.
+        protagonist_name: possible_event_ids 계산 시 active_chars로 사용 (게임 시작 시점엔 protagonist만 등장).
         도입 사건의 트리거는 게임 시작 시 클리어 (자동 활성화이므로 트리거 불필요).
         반환: 활성화된 event_id (없으면 None).
         """
@@ -411,6 +413,7 @@ class StoryManager:
         name_to_id = build_name_to_id(characters)
         possible = self.compute_possible_events(
             events, world_state, char_states, name_to_id=name_to_id,
+            active_chars={protagonist_name} if protagonist_name else set(),
         )
         if intro_id and intro_id not in possible:
             possible.insert(0, intro_id)

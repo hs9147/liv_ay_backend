@@ -506,6 +506,7 @@ class GameService:
         self.story_manager.activate_intro_event(
             events, world_state, char_states, characters,
             intro_event_id=intro_event.get("event_id") if intro_event else None,
+            protagonist_name=protagonist_name,
         )
 
         player_nickname = user_data.get("nickname", "")
