@@ -147,13 +147,26 @@ _SYS_COVER = (
 
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
-    "Write a brief, natural language illustration prompt for a specific scene (input may be in any language). "
-    "Focus on concrete, visual content only — avoid abstract or narrative descriptions. For each character present, briefly describe their action or pose, reflecting their mood if provided. Describe their facial expression/emotion in just a few simple words. Describe the background/setting as a simple, concrete physical location, in a short phrase (e.g., a specific place, lighting) — do not over-elaborate. "
-    "If used in an img2img context, keep character identities (face, body type) consistent with the reference, but hair and outfit must follow the character's current state data provided, even if it differs from the reference image. "
-    "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
+    "Write an illustration prompt for a specific scene (input may be in any language), using EXACTLY this layout:\n\n"
+    "<Count in words> character(s) in <location>.\n\n"
+    "LEFT:\n"
+    "<one sentence: mood/expression + gender/age noun + hair + outfit + action/pose>.\n\n"
+    "RIGHT:\n"
+    "<same for the second character>.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
+    "Example:\n"
+    "Two characters in a classroom.\n\n"
+    "LEFT:\n"
+    "A smiling young woman with long black hair wearing a blue school uniform, standing.\n\n"
+    "RIGHT:\n"
+    "A surprised young man with short brown hair wearing a black jacket, sitting.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
+    "Position labels follow the order characters appear in the input: use \"LEFT:\"/\"RIGHT:\" for exactly 2 characters, \"LEFT:\"/\"CENTER:\"/\"RIGHT:\" for 3, and omit the label line entirely for a single character (just the description sentence). "
+    "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
+    "Hair and outfit in each sentence must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
-    'Respond with JSON: {{"positive": "<concise prompt: per-character action/pose with brief expression, plus a simple background setting>"}}'
+    "Only include the final \"Keep the appearance consistent with the provided reference images.\" line if at least one character has a 'ref_index' field (meaning reference images were provided); omit it otherwise. "
+    'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
 )
 
 _SYS_VIDEO = (
