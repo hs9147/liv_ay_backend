@@ -291,6 +291,8 @@ class ImageGenService:
         try:
             is_single_play = not (instance_id and party_id)
             char_states = layer2_state.get("char_states", {})
+            # _get_scene_chars_info가 주인공을 이미 제외하므로, 이 MAX_CHAR_REFS 제한은
+            # "주인공 제외 최대 3명"을 의미한다.
             chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
             if is_single_play:
