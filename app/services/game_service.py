@@ -1049,7 +1049,10 @@ class GameService:
                 },
             }
             if is_game_clear:
-                result["ending_story"] = ending_story
+                result["ending_story"] = self._apply_character_labels(
+                    ending_story, scene, priv_data.get("characters", []), layer2.get("char_states", {}),
+                    session_data.get("player_nickname", ""), session_data.get("game_language") or "ko",
+                )
             return result
 
         except Exception as e:
