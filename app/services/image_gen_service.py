@@ -824,7 +824,7 @@ class ImageGenService:
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, w, h, ref_urls, is_adult=is_adult)
+                return await self._call_fal_img2img(positive, w, h, ref_urls)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
@@ -937,26 +937,26 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str], is_adult: bool = False
+        self, positive: str, w: int, h: int, ref_urls: list[str]
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         if len(ref_urls) > 1:
             model = settings.fal_img2img_model_multi or settings.fal_img2img_model
-            image_field = {"image_urls": ref_urls}
+            payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6}
         else:
             model = settings.fal_img2img_model_single
-            image_field = {"image_url": ref_urls[0]}
+            payload = {
+                "prompt": positive,
+                "image_url": ref_urls[0],
+                "num_inference_steps": 28,
+                "enable_safety_checker": False,
+            }
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
                 f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
-                json={
-                    "prompt": positive,
-                    **image_field,
-                    "num_inference_steps": 28,
-                    "enable_safety_checker": not is_adult,
-                },
+                json=payload,
             )
             resp.raise_for_status()
             return resp.json()["images"][0]["url"]
