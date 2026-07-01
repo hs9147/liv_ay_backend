@@ -913,15 +913,17 @@ class ImageGenService:
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model = settings.replicate_img2img_model
+        if len(ref_urls) > 1:
+            model = settings.replicate_img2img_model
+            input_data = {"prompt": positive, "input_images": ref_urls}
+        else:
+            model = settings.replicate_img2img_model_single
+            input_data = {"prompt": positive, "input_image": ref_urls[0], "num_inference_steps": 28}
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
                 model,
-                input={
-                    "prompt": positive,
-                    "input_images": ref_urls,
-                },
+                input=input_data,
             )
             result = str(output[0]) if isinstance(output, list) else str(output)
             if not result.startswith("http"):
@@ -936,13 +938,19 @@ class ImageGenService:
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
+        if len(ref_urls) > 1:
+            model = settings.fal_img2img_model
+            image_field = {"image_urls": ref_urls}
+        else:
+            model = settings.fal_img2img_model_single
+            image_field = {"image_url": ref_urls[0]}
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
-                f"https://fal.run/{settings.fal_img2img_model}",
+                f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": positive,
-                    "image_urls": ref_urls,
+                    **image_field,
                     "num_inference_steps": 28,
                     "enable_safety_checker": not is_adult,
                 },
