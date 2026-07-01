@@ -196,7 +196,7 @@ class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1, is_adult: bool = False) -> tuple[dict, float]:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
-        max_tokens = min(8192 + 512 * max(num_players, 1), 16384)
+        max_tokens = min(8192 + 512 * max(num_players - 1, 0), 16384)
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=max_tokens, response_schema=SceneResponseSchema,
