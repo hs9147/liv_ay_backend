@@ -272,9 +272,9 @@ class ImageGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id, uid=uid)
+            scene_data, content_id, layer2_state, game_language = self._fetch_multi_scene(instance_id, party_id, uid=uid)
         else:
-            scene_data, content_id, layer2_state = self._fetch_scene(session_id)
+            scene_data, content_id, layer2_state, game_language = self._fetch_scene(session_id)
 
         try:
             tx = self.credit.apply_gem(
@@ -297,6 +297,7 @@ class ImageGenService:
                 is_adult=self._get_is_adult(content_id),
                 era=self._get_era(content_id),
                 world_state=layer2_state.get("world_state", {}),
+                nationality=_UI_LANGUAGE_NATIONALITY.get(game_language, "Korean"),
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=self._get_is_adult(content_id))
@@ -398,16 +399,16 @@ class ImageGenService:
             return None
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, str]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         scene = data.get("display_scene") or data.get("current_scene") or {}
-        return scene, content_id, (data.get("layer2_state") or {})
+        return scene, content_id, (data.get("layer2_state") or {}), data.get("game_language") or "ko"
 
-    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict]:
+    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, str]:
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
             raise ValueError("Multi instance not found")
@@ -417,7 +418,7 @@ class ImageGenService:
         party = (data.get("parties") or {}).get(party_id) or {}
         display_scenes = party.get("display_scenes") or {}
         scene_data = (display_scenes.get(uid) if uid else None) or party.get("current_scene") or {}
-        return scene_data, content_id, layer2_state
+        return scene_data, content_id, layer2_state, data.get("game_language") or "ko"
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
@@ -699,7 +700,7 @@ class ImageGenService:
         elif provider == "fal":
             return await self._call_fal(positive, w, h, style, is_adult=is_adult)
         elif provider == "vertex":
-            return await self._call_vertex_imagen(positive, w, h, is_adult=is_adult)
+            return await self._call_vertex_imagen(positive, w, h)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -1062,7 +1063,7 @@ class ImageGenService:
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
-    async def _call_vertex_imagen(self, positive: str, w: int, h: int, is_adult: bool = False) -> str:
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
         from app.services.vertex_ai_service import _ensure_genai_init
 
@@ -1084,8 +1085,8 @@ class ImageGenService:
                 number_of_images=1,
                 aspect_ratio="9:16",
                 # block_none은 구글 allowlist 승인이 필요한 제한 기능이라 사용 불가.
-                # 일반적으로 사용 가능한 가장 낮은 제한 등급인 block_only_high를 사용한다.
-                safety_filter_level="block_only_high" if is_adult else "block_low_and_above",
+                # 일반적으로 사용 가능한 가장 낮은 제한 등급인 block_only_high를 항상 사용한다.
+                safety_filter_level="block_only_high",
                 person_generation="allow_adult",
             ),
         )
