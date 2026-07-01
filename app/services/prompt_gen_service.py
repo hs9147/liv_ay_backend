@@ -174,6 +174,7 @@ class PromptGenService:
         era: str = "",
         use_natural_language: bool = False,
         is_adult: bool = False,
+        nationality: str = "",
     ) -> tuple[str, str]:
         gender_word = _gender_word(static)
         style_tags = STYLE_PROMPT_MAP.get(style, "")
@@ -181,6 +182,8 @@ class PromptGenService:
         attr_parts: list[str] = []
         for field in ("age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere"):
             val = static.get(field, "")
+            if field == "race" and not val:
+                val = nationality
             if not val:
                 continue
             if field == "age_group":
@@ -194,6 +197,8 @@ class PromptGenService:
             style_name = _STYLE_NAMES.get(style, "japanese animation")
             age_gender_desc = _age_gender_noun(static)
             user_data = _char_portrait_info(static)
+            if not user_data.get("race") and nationality:
+                user_data["race"] = nationality
             if era:
                 user_data["era"] = era
             system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
