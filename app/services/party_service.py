@@ -1586,7 +1586,7 @@ class PartyService:
         try:
             scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, num_players=len(player_character_ids), is_adult=pub_data.get("is_adult", False))
         except ContentSafetyError as e:
-            logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id})")
+            logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id}, is_adult={pub_data.get('is_adult', False)})")
             scene_data = _safety_fallback_scene()
             if e.is_violation and members_actions:
                 _custom_uids = [
@@ -2015,7 +2015,7 @@ class PartyService:
             try:
                 scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
             except ContentSafetyError as e:
-                logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id})")
+                logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id}, is_adult={pub_data.get('is_adult', False)})")
                 scene_data = _safety_fallback_scene()
                 if e.is_violation:
                     # viol = record_safety_ban(self.db, uid)

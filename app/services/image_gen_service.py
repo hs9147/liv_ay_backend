@@ -75,7 +75,9 @@ def handle_generation_failure(
     # from app.services.report_service import record_safety_ban
 
     if isinstance(e, ContentSafetyError):
-        logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id})")
+        pub_doc = db.collection("contents_public").document(content_id).get()
+        is_adult = bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
+        logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id}, is_adult={is_adult})")
         detail = (
             # record_safety_ban(db, uid).get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
             "콘텐츠 안전 정책에 의해 거부되었습니다."

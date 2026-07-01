@@ -1948,7 +1948,7 @@ class GameService:
         try:
             scene_data, ai_cost_krw = await self.ai_service.generate_scene(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
         except ContentSafetyError as e:
-            logger.warning(f"Scene generation blocked by safety filter (session={session_id})")
+            logger.warning(f"Scene generation blocked by safety filter (session={session_id}, is_adult={pub_data.get('is_adult', False)})")
             scene_data = _safety_fallback_scene()
             ai_cost_krw = 0.0
             if e.is_violation and uid:
