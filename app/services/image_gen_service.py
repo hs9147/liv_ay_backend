@@ -891,11 +891,6 @@ class ImageGenService:
             if mood:
                 info["mood"] = mood
 
-            # position: 씬에서 지정된 캐릭터의 실제 위치 (예: center, left, background)
-            position = scene_cs.get("position")
-            if position:
-                info["position"] = position
-
             result.append(info)
         return result
 
