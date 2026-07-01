@@ -376,8 +376,8 @@ async def update_content(
     """콘텐츠 수정. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
     svc = get_content_service()
     try:
-        svc.update_content(current_user.uid, content_id, body)
-        return {"message": "수정되었습니다."}
+        char_ids = svc.update_content(current_user.uid, content_id, body)
+        return {"message": "수정되었습니다.", "character_ids": char_ids}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except PermissionError as e:
