@@ -38,6 +38,16 @@ def _char_visuals_indexed(chars: list[dict]) -> list[dict]:
 def _char_portrait_info(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
+
+# 캐릭터에 인종이 명시되지 않았거나 인종을 특정하지 않는 값인 경우 대체할 국적 판단 기준
+_GENERIC_RACE_VALUES = {"인류", "인간", "human"}
+
+
+def _resolve_race(race: str, nationality: str) -> str:
+    if not race or race.strip().lower() in _GENERIC_RACE_VALUES:
+        return nationality
+    return race
+
 _STYLE_NAMES = {
     ImageStyle.ANIME:          "high qualty japanese animation.",
     ImageStyle.WEBTOON:        "korean webtoon style, manhwa, clean lineart.",
@@ -212,6 +222,7 @@ class PromptGenService:
         is_adult: bool = False,
         era: str = "",
         world_state: dict | None = None,
+        nationality: str = "",
     ) -> tuple[str, str]:
         ws = world_state or {}
         current_site = ws.get("current_site") or {}
@@ -227,7 +238,12 @@ class PromptGenService:
         outcome = (scene.get("outcome_description") or "")[-300:]
         if outcome:
             user_data["outcome"] = outcome
-        char_visuals = _char_visuals_indexed(chars_info[:MAX_CHAR_REFS])
+        chars_info = chars_info[:MAX_CHAR_REFS]
+        char_visuals = _char_visuals_indexed(chars_info)
+        for visual, char in zip(char_visuals, chars_info):
+            race = _resolve_race(char.get("race", ""), nationality)
+            if race:
+                visual["race"] = race
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:

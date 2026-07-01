@@ -272,9 +272,9 @@ class ImageGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state = self._fetch_multi_scene(instance_id, party_id, uid=uid)
+            scene_data, content_id, layer2_state, game_language = self._fetch_multi_scene(instance_id, party_id, uid=uid)
         else:
-            scene_data, content_id, layer2_state = self._fetch_scene(session_id)
+            scene_data, content_id, layer2_state, game_language = self._fetch_scene(session_id)
 
         try:
             tx = self.credit.apply_gem(
@@ -297,6 +297,7 @@ class ImageGenService:
                 is_adult=self._get_is_adult(content_id),
                 era=self._get_era(content_id),
                 world_state=layer2_state.get("world_state", {}),
+                nationality=_UI_LANGUAGE_NATIONALITY.get(game_language, "Korean"),
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=self._get_is_adult(content_id))
@@ -398,16 +399,16 @@ class ImageGenService:
             return None
 
     # ── 장면 컨텍스트 조회 ────────────────────────────────
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict]:
+    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, str]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
             raise ValueError("Game session not found")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         scene = data.get("display_scene") or data.get("current_scene") or {}
-        return scene, content_id, (data.get("layer2_state") or {})
+        return scene, content_id, (data.get("layer2_state") or {}), data.get("game_language") or "ko"
 
-    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict]:
+    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, str]:
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
             raise ValueError("Multi instance not found")
@@ -417,7 +418,7 @@ class ImageGenService:
         party = (data.get("parties") or {}).get(party_id) or {}
         display_scenes = party.get("display_scenes") or {}
         scene_data = (display_scenes.get(uid) if uid else None) or party.get("current_scene") or {}
-        return scene_data, content_id, layer2_state
+        return scene_data, content_id, layer2_state, data.get("game_language") or "ko"
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
