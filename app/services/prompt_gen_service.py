@@ -134,7 +134,7 @@ _SYS_COVER = (
     "If used in an img2img context, focus on maintaining the core character identities and artistic style from the reference while updating the thematic mood and title elements. "
     "Convey the genre through fluent, descriptive English sentences. Do not use comma-separated keyword tags. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
+    "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
     'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>"}}'
 )
 
@@ -148,7 +148,7 @@ _SYS_SCENE = (
     "- Meticulously orchestrate the physical arrangement of multiple characters using spatial anchors (e.g., 'On the left...', 'In the foreground...') to prevent visual trait bleeding or layout confusion during the image-to-image transition.\n"
     "Avoid comma-separated keyword lists. Write a rich, cohesive narrative description in English. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
+    "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
     'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>"}}'
 )
 
@@ -158,7 +158,7 @@ _SYS_VIDEO = (
     "1. image_prompt: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
     "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
+    "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
