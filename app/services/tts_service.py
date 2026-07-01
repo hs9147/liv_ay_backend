@@ -140,6 +140,8 @@ def _pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
 
 def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
     samples = np.asarray(samples, dtype=np.float32)
+    if samples.size == 0:
+        raise ValueError("TTS 합성 결과가 비어 있습니다 (오디오 샘플 없음)")
     if abs(pitch) >= 0.05:
         samples = _pitch_shift(samples, pitch)
     buf = io.BytesIO()
