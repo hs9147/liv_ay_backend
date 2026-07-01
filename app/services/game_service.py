@@ -1964,7 +1964,12 @@ class GameService:
         # 참고한 씬 원문과 진행 위치를 사건 상태에 기록 → 다음 턴 씬 청크 선택/위치 안내에 반영
         referenced_scene_id = scene_data.pop("referenced_scene_id", None)
         referenced_scene_position = scene_data.pop("referenced_scene_position", None)
-        if referenced_scene_id:
+        if free_play:
+            # 자유 플레이는 사건 진행 개념이 없으므로, AI 자체 보고 대신
+            # RAG 벡터 검색이 선택한 최상위 씬을 그대로 디버그 참조 씬으로 사용
+            referenced_scene_id = scene_chunks[0]["scene_id"] if scene_chunks else None
+            referenced_scene_position = None
+        elif referenced_scene_id:
             referenced_chunk = next(
                 (c for c in scene_chunks if c.get("scene_id") == referenced_scene_id), None,
             )
