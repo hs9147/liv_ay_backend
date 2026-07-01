@@ -189,7 +189,7 @@ class VideoGenService:
 
         img_svc = ImageGenService(self.db)
         raw_url = await img_svc._call_provider(
-            prompt, ImageTarget.SCENE, style, ref_urls=ref_urls or None, is_adult=self._get_is_adult(content_id)
+            prompt, "", ImageTarget.SCENE, style, ref_urls=ref_urls or None, is_adult=self._get_is_adult(content_id)
         )
         https_url = raw_url
 
