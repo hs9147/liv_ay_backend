@@ -410,13 +410,12 @@ class ContextBuilder:
         if scene_chunks:
             lines = ["\n[씬 원문]"]
             for c in scene_chunks:
-                eid = c.get("event_id", "")
                 estage = c.get("event_stage", 0.0)
                 text = (c.get("text") or "")[:1200]
                 text = self._map_names_to_ids(text, chars_to_show)
                 last_position = c.get("last_position")
                 pos_str = f" 이전 진행 위치:{last_position:.2f}" if last_position is not None else ""
-                lines.append(f"[{c.get('scene_id', '')}] 사건:{eid} 단계:{estage}{pos_str}\n{text}")
+                lines.append(f"[{c.get('scene_id', '')}] 단계:{estage}{pos_str}\n{text}")
             scene_section = "\n".join(lines)
 
         lang_instruction = _LANG_INSTRUCTION.get(game_language, "")
