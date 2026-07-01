@@ -49,15 +49,6 @@ _STYLE_NAMES = {
     ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }
 
-_ADULT_CHARACTERS_NOTE = (
-    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real."
-)
-_MINIMAL_EXPOSURE_NOTE = " Depict the situation, but keep exposure minimal."
-
-
-def _character_note(is_adult: bool) -> str:
-    return _ADULT_CHARACTERS_NOTE if is_adult else _ADULT_CHARACTERS_NOTE + _MINIMAL_EXPOSURE_NOTE
-
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
 _AGE_GROUP_EN = {
@@ -99,10 +90,13 @@ def _age_gender_noun(static: dict) -> str:
 def _adult_clause(is_adult: bool) -> str:
     return (
         " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
-        "are allowed when they fit the context."
+        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
+        "terminology rather than vulgar or explicit language. Explicitly state in the prompt that all "
+        "characters depicted are adults (18+ years old) and that this is a fictional character and scenario, not real."
         if is_adult else
         " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
-        "or graphic violence."
+        "or graphic violence. Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
+        "and that this is a fictional character and scenario, not real, and keep exposure minimal."
     )
 
 
@@ -201,11 +195,14 @@ class PromptGenService:
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
             positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
-            return positive + _character_note(is_adult), ""
+            return positive, ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
+        parts.append("adult (18+), fictional character, not real")
+        if not is_adult:
+            parts.append("minimal exposure")
         positive = ", ".join(p for p in parts if p)
-        return positive + _character_note(is_adult), STYLE_NEGATIVE_MAP.get(style, "")
+        return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
@@ -245,7 +242,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
-        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -268,7 +265,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
-        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -304,7 +301,7 @@ class PromptGenService:
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
-            style_name + " " + data.get("image_prompt", "") + _character_note(is_adult),
+            style_name + " " + data.get("image_prompt", ""),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
