@@ -29,7 +29,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
-from app.services.report_service import record_safety_ban, assert_not_banned
+from app.services.report_service import assert_not_banned
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -1952,8 +1952,9 @@ class GameService:
             scene_data = _safety_fallback_scene()
             ai_cost_krw = 0.0
             if e.is_violation and uid:
-                viol = record_safety_ban(self.db, uid)
-                scene_data["warning_message"] = viol["warning"]
+                # viol = record_safety_ban(self.db, uid)
+                # scene_data["warning_message"] = viol["warning"]
+                scene_data["warning_message"] = "콘텐츠 안전 정책에 의해 거부되었습니다."
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
