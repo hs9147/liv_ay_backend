@@ -209,7 +209,7 @@ class VertexAIService:
         raw, cost = await self._call_gemini(system_prompt, user_message)
         return self._parse_hint(raw), cost
 
-    async def generate_summary(self, prompt: str, max_output_tokens: int = 8192, max_chars: int = 600) -> tuple[str, float]:
+    async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> tuple[str, float]:
         """단계 요약 등 자유형식 텍스트 생성 — 반환: (원문, cost_krw)"""
         raw, cost = await self._call_gemini("", prompt, max_output_tokens=max_output_tokens)
         text = raw.strip()[:max_chars] if max_chars else raw.strip()
@@ -219,7 +219,7 @@ class VertexAIService:
 
     async def _call_gemini(
         self, system_prompt: str, user_message: str,
-        max_output_tokens: int = 8192, response_schema=None,
+        max_output_tokens: int = 2048, response_schema=None,
         is_adult: bool = False,
     ) -> tuple[str, float]:
         from app.models.monitor import GEMINI_INPUT_KRW_PER_TOKEN, GEMINI_OUTPUT_KRW_PER_TOKEN
