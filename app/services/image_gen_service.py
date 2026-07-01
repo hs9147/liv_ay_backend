@@ -863,24 +863,26 @@ class ImageGenService:
         self, positive: str, negative: str, w: int, h: int, ref_urls: list[str],
         style: ImageStyle = ImageStyle.ANIME,
     ) -> str:
-        ref_b64 = await self._url_to_base64(ref_urls[0])
+        ref_b64_list = [await self._url_to_base64(url) for url in ref_urls]
         cn_args = []
         if settings.sdwebui_openpose_model:
             cn_args.append({
-                "enabled": True, "image": ref_b64,
+                "enabled": True, "image": ref_b64_list[0],
                 "model": settings.sdwebui_openpose_model,
                 "module": "openpose_full", "weight": 0.8,
                 "resize_mode": "Just Resize",
             })
         if settings.sdwebui_ip_adapter_model:
-            cn_args.append({
-                "enabled": True, "image": ref_b64,
-                "model": settings.sdwebui_ip_adapter_model,
-                "module": "ip-adapter", "weight": 0.7,
-                "resize_mode": "Just Resize",
-            })
+            # 캐릭터 수만큼 IP-Adapter 유닛을 추가해 각 참조 이미지를 반영한다.
+            for ref_b64 in ref_b64_list:
+                cn_args.append({
+                    "enabled": True, "image": ref_b64,
+                    "model": settings.sdwebui_ip_adapter_model,
+                    "module": "ip-adapter", "weight": 0.7,
+                    "resize_mode": "Just Resize",
+                })
         payload: dict = {
-            "init_images": [ref_b64],
+            "init_images": [ref_b64_list[0]],
             "denoising_strength": 0.75,
             "prompt": positive,
             "negative_prompt": negative,
@@ -918,8 +920,7 @@ class ImageGenService:
                 model,
                 input={
                     "prompt": positive,
-                    "input_image": ref_urls[0],
-                    "num_inference_steps": 28,
+                    "input_images": ref_urls,
                 },
             )
             result = str(output[0]) if isinstance(output, list) else str(output)
@@ -941,7 +942,7 @@ class ImageGenService:
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": positive,
-                    "image_url": ref_urls[0],
+                    "image_urls": ref_urls,
                     "num_inference_steps": 28,
                     "enable_safety_checker": not is_adult,
                 },
