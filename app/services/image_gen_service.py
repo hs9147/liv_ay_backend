@@ -133,7 +133,7 @@ class ImageGenService:
                 content_id, ImageTarget.CHARACTER, character_id, style
             )
             logger.debug("[prompt] character image: %s", positive)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style, is_adult=self._get_is_adult(content_id))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
 
@@ -228,7 +228,7 @@ class ImageGenService:
                 title, synopsis, chars_static, style, is_adult=pub_data.get("is_adult", False)
             )
 
-            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=pub_data.get("is_adult", False))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER)
            
@@ -295,7 +295,7 @@ class ImageGenService:
                 world_state=layer2_state.get("world_state", {}),
             )
 
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls)
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=self._get_is_adult(content_id))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
 
@@ -380,7 +380,7 @@ class ImageGenService:
                 era=era,
                 world_state=world_state,
             )
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[])
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[], is_adult=self._get_is_adult(content_id))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
 
@@ -658,6 +658,7 @@ class ImageGenService:
         target: ImageTarget,
         style: ImageStyle = ImageStyle.ANIME,
         ref_urls: list[str] | None = None,
+        is_adult: bool = False,
     ) -> str:
         provider = self._resolve_provider(target)
         w = ANIMAGINE_WIDTH
@@ -669,7 +670,7 @@ class ImageGenService:
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, w, h, ref_urls)
+                return await self._call_fal_img2img(positive, w, h, ref_urls, is_adult=is_adult)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
@@ -681,7 +682,7 @@ class ImageGenService:
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h, style)
         elif provider == "fal":
-            return await self._call_fal(positive, w, h, style)
+            return await self._call_fal(positive, w, h, style, is_adult=is_adult)
         elif provider == "vertex":
             return await self._call_vertex_imagen(positive, w, h)
         else:
@@ -779,7 +780,7 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str]
+        self, positive: str, w: int, h: int, ref_urls: list[str], is_adult: bool = False
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
@@ -791,6 +792,7 @@ class ImageGenService:
                     "prompt": positive,
                     "image_url": ref_urls[0],
                     "num_inference_steps": 28,
+                    "enable_safety_checker": not is_adult,
                 },
             )
             resp.raise_for_status()
@@ -1009,7 +1011,7 @@ class ImageGenService:
             logger.exception("Replicate generation failed")
             raise ValueError(f"Replicate error: {str(e)}")
 
-    async def _call_fal(self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
+    async def _call_fal(self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME, is_adult: bool = False) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         async with httpx.AsyncClient(timeout=60) as client:
@@ -1020,6 +1022,7 @@ class ImageGenService:
                     "prompt": prompt,
                     "image_size": {"width": w, "height": h},
                     "num_inference_steps": 28,
+                    "enable_safety_checker": not is_adult,
                 },
             )
             resp.raise_for_status()
