@@ -196,7 +196,7 @@ class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1, is_adult: bool = False) -> tuple[dict, float]:
         """게임 장면 생성 — 반환: (GameScene dict, cost_krw)"""
-        max_tokens = min(4096 + 512 * max(num_players, 1), 16384)
+        max_tokens = min(8192 + 512 * max(num_players - 1, 0), 16384)
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=max_tokens, response_schema=SceneResponseSchema,
@@ -272,8 +272,7 @@ class VertexAIService:
         if finish_reason == types.FinishReason.SAFETY and is_adult:
             logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
         if finish_reason == types.FinishReason.MAX_TOKENS:
-            logger.warning("AI response truncated (MAX_TOKENS)")
-            raise ContentSafetyError("AI 응답이 토큰 제한으로 잘렸습니다. 다시 시도해주세요.")
+            logger.warning(f"AI response truncated (MAX_TOKENS, max_output_tokens={max_output_tokens})")
 
         cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)
