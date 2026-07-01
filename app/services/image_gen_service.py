@@ -914,7 +914,7 @@ class ImageGenService:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
         if len(ref_urls) > 1:
-            model = settings.replicate_img2img_model
+            model = settings.replicate_img2img_model_multi or settings.replicate_img2img_model
             input_data = {"prompt": positive, "input_images": ref_urls}
         else:
             model = settings.replicate_img2img_model_single
@@ -939,7 +939,7 @@ class ImageGenService:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         if len(ref_urls) > 1:
-            model = settings.fal_img2img_model
+            model = settings.fal_img2img_model_multi or settings.fal_img2img_model
             image_field = {"image_urls": ref_urls}
         else:
             model = settings.fal_img2img_model_single
