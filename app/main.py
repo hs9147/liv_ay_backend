@@ -1,10 +1,14 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
+import json
 import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from app.core.config import get_settings
-from app.core.firebase import init_firebase
+from app.core.firebase import init_firebase, get_db
+from app.core.idempotency import get_cached_response, save_cached_response
 from app.routes import auth, content, game, image, credit, admin, media, multi
 from app.routes import audio as audio_router, shop as shop_router
 from app.routes import content_stream, support
@@ -46,6 +50,59 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# AI 호출 등 처리 시간이 길어 백그라운드 전환 중 타임아웃/네트워크 오류가 나기 쉬운
+# 엔드포인트만 Idempotency-Key 캐싱 대상으로 삼는다.
+_IDEMPOTENT_PATHS = {
+    "/api/v1/game/next",
+    "/api/v1/game/hint",
+    "/api/v1/game/generate/image",
+    "/api/v1/game/generate/video",
+    "/api/v1/image/generate/character",
+}
+
+
+def _is_idempotent_path(path: str) -> bool:
+    if path in _IDEMPOTENT_PATHS:
+        return True
+    return path.startswith("/api/v1/multi/") and (path.endswith("/next") or path.endswith("/solo"))
+
+
+@app.middleware("http")
+async def idempotency_middleware(request: Request, call_next):
+    """Idempotency-Key 헤더로 동일 요청 재시도 시 캐시된 응답을 그대로 반환.
+    클라이언트가 백그라운드 전환 등으로 타임아웃/네트워크 오류를 겪고 같은 키로
+    재요청할 때, AI 재호출이나 크레딧 이중 차감 없이 직전 결과를 돌려준다."""
+    key = request.headers.get("Idempotency-Key")
+    if not key or request.method != "POST" or not _is_idempotent_path(request.url.path):
+        return await call_next(request)
+
+    db = get_db()
+    cached = get_cached_response(db, key)
+    if cached is not None:
+        return Response(
+            content=json.dumps(cached["body"]),
+            status_code=cached["status_code"],
+            media_type="application/json",
+        )
+
+    response = await call_next(request)
+    if response.status_code < 400:
+        body = b""
+        async for chunk in response.body_iterator:
+            body += chunk
+        try:
+            save_cached_response(db, key, response.status_code, json.loads(body))
+        except Exception:
+            pass
+        return Response(
+            content=body,
+            status_code=response.status_code,
+            headers=dict(response.headers),
+            media_type=response.media_type,
+        )
+    return response
+
 
 # 라우터 등록
 app.include_router(auth.router,    prefix="/api/v1")

@@ -416,12 +416,31 @@ async def generate_episode_stream(
                 f"contents/{current_user.uid}/{content_id}/context.txt", new_context
             )
 
+            # 에피소드를 5개 scene chunk로 분할 (RAG 인덱싱 + priv_data.scenes 등록에 사용)
+            from app.services.episode_gen_service import split_episode_into_chunks
+            from app.services.scene_event_extract_service import _calc_event_stage
+            ep_chunks = split_episode_into_chunks(episode_text, n=5)
+            ep_stage_range = event.get("stage_range") or []
+            ep_scenes = [
+                {
+                    "scene_id": f"{ep_id}_s{idx + 1}",
+                    "event_id": event_id,
+                    "event_stage": _calc_event_stage(idx, len(ep_chunks), ep_stage_range),
+                    "offset": char_offset + chunk_offset,
+                    "size": len(chunk_text),
+                    "character_titles": {},
+                    "text": chunk_text,
+                }
+                for idx, (chunk_offset, chunk_text) in enumerate(ep_chunks)
+            ]
+
             now = datetime.now(timezone.utc)
             batch = db.batch()
             priv_update = {
                 "episodes": [ep if isinstance(ep, dict) else ep for ep in updated_episodes],
                 "events": updated_events,
                 "characters": merged_characters,
+                "scenes": priv_data.get("scenes", []) + ep_scenes,
                 "context_storage_url": context_url,
                 "updated_at": now,
                 "background": {
@@ -439,23 +458,6 @@ async def generate_episode_stream(
             })
             batch.commit()
 
-            # 에피소드를 5개 scene chunk로 분할하여 RAG 인덱싱
-            from app.services.episode_gen_service import split_episode_into_chunks
-            from app.services.scene_event_extract_service import _calc_event_stage
-            ep_chunks = split_episode_into_chunks(episode_text, n=5)
-            ep_stage_range = event.get("stage_range") or []
-            ep_scenes = [
-                {
-                    "scene_id": f"{ep_id}_s{idx + 1}",
-                    "event_id": event_id,
-                    "event_stage": _calc_event_stage(idx, len(ep_chunks), ep_stage_range),
-                    "offset": char_offset + chunk_offset,
-                    "size": len(chunk_text),
-                    "character_titles": {},
-                    "text": chunk_text,
-                }
-                for idx, (chunk_offset, chunk_text) in enumerate(ep_chunks)
-            ]
             try:
                 from app.services.rag_service import RagService
                 rag_svc = RagService(db)

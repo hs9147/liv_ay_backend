@@ -1019,7 +1019,7 @@ class ContentService:
         return {**pub_data, **priv_data, "characters": characters, "episodes": episodes, "status": status, "context": context}
 
     # ── 수정 ───────────────────────────────────────────
-    def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> None:
+    def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> list[str]:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
@@ -1043,6 +1043,7 @@ class ContentService:
             )
             priv_updates["context_storage_url"] = url
         removed_char_ids: set[str] = set()
+        char_ids: list[str] = []
         if req.characters is not None:
             priv_data = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
             old_char_ids = {
@@ -1117,6 +1118,7 @@ class ContentService:
         if len(priv_updates) > 1:
             self._priv_ref(content_id).update(priv_updates)
         self._expire_removed_character_media(author_uid, content_id, removed_char_ids)
+        return char_ids
 
     # ── 편집 진입 스냅샷 ───────────────────────────────
     def save_entry_snapshot(self, author_uid: str, content_id: str) -> None:
