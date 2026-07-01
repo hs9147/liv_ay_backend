@@ -1101,7 +1101,7 @@ class GameService:
         except ValueError:
             raise ValueError("Insufficient coin balance")
 
-        _, priv_data = self._load_content(content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -1127,7 +1127,7 @@ class GameService:
                 active_events=active_events,
                 game_language=session_data.get("game_language") or "ko",
             )
-            hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
+            hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
         except ContentSafetyError:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,

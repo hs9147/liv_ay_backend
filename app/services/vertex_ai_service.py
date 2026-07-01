@@ -204,9 +204,9 @@ class VertexAIService:
         )
         return self._parse_scene(raw), cost
 
-    async def generate_hint(self, system_prompt: str, user_message: str) -> tuple[dict, float]:
+    async def generate_hint(self, system_prompt: str, user_message: str, is_adult: bool = False) -> tuple[dict, float]:
         """선택지 힌트 생성 — 반환: ({hint: str}, cost_krw)"""
-        raw, cost = await self._call_gemini(system_prompt, user_message)
+        raw, cost = await self._call_gemini(system_prompt, user_message, is_adult=is_adult)
         return self._parse_hint(raw), cost
 
     async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> tuple[str, float]:
