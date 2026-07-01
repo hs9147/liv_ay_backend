@@ -135,16 +135,13 @@ _SYS_COVER = (
 
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
-    "Write a detailed, natural language illustration prompt for a specific scene, heavily optimized for visual continuity and img2img workflows (input may be in any language). "
-    "Given the location, situation, and the characters present, you must clearly separate the 'constants' (elements to preserve) from the 'variables' (elements to change) based on the reference context:\n"
-    "[img2img & Continuity Rules]:\n"
-    "- Maintain strict continuity for character identities (hair, face, key clothing traits) and the overall camera perspective from the source context.\n"
-    "- Clearly describe the precise changes in action, lighting, or background without contradicting the source image's underlying layout.\n"
-    "- Meticulously orchestrate the physical arrangement of multiple characters using spatial anchors (e.g., 'On the left...', 'In the foreground...') to prevent visual trait bleeding or layout confusion during the image-to-image transition.\n"
-    "Avoid comma-separated keyword lists. Write a rich, cohesive narrative description in English. "
+    "Write a brief, natural language illustration prompt for a specific scene (input may be in any language). "
+    "For each character present, briefly describe their pose and facial expression. Describe the background/setting simply, in a short phrase (e.g., location, lighting, mood) — do not over-elaborate. "
+    "If used in an img2img context, keep character identities (hair, face, key clothing traits) consistent with the reference. "
+    "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
-    'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>"}}'
+    'Respond with JSON: {{"positive": "<concise prompt: per-character pose and expression, plus a simple background setting>"}}'
 )
 
 _SYS_VIDEO = (
