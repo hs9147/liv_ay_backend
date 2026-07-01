@@ -1083,7 +1083,9 @@ class ImageGenService:
             config=types.GenerateImagesConfig(
                 number_of_images=1,
                 aspect_ratio="9:16",
-                safety_filter_level="block_none" if is_adult else "block_low_and_above",
+                # block_none은 구글 allowlist 승인이 필요한 제한 기능이라 사용 불가.
+                # 일반적으로 사용 가능한 가장 낮은 제한 등급인 block_only_high를 사용한다.
+                safety_filter_level="block_only_high" if is_adult else "block_low_and_above",
                 person_generation="allow_adult",
             ),
         )
