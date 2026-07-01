@@ -50,9 +50,13 @@ _STYLE_NAMES = {
 }
 
 _ADULT_CHARACTERS_NOTE = (
-    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real. "
-    "Depict the situation, but keep exposure minimal."
+    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real."
 )
+_MINIMAL_EXPOSURE_NOTE = " Depict the situation, but keep exposure minimal."
+
+
+def _character_note(is_adult: bool) -> str:
+    return _ADULT_CHARACTERS_NOTE if is_adult else _ADULT_CHARACTERS_NOTE + _MINIMAL_EXPOSURE_NOTE
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
@@ -136,12 +140,12 @@ _SYS_COVER = (
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
     "Write a brief, natural language illustration prompt for a specific scene (input may be in any language). "
-    "For each character present, briefly describe their pose and facial expression. Describe the background/setting simply, in a short phrase (e.g., location, lighting, mood) — do not over-elaborate. "
+    "Focus on concrete, visual content only — avoid abstract or narrative descriptions. For each character present, briefly describe their action or pose, reflecting their mood if provided. Describe their facial expression/emotion in just a few simple words. Describe the background/setting as a simple, concrete physical location, in a short phrase (e.g., a specific place, lighting) — do not over-elaborate. "
     "If used in an img2img context, keep character identities (face, body type) consistent with the reference, but hair and outfit must follow the character's current state data provided, even if it differs from the reference image. "
     "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
-    'Respond with JSON: {{"positive": "<concise prompt: per-character pose and expression, plus a simple background setting>"}}'
+    'Respond with JSON: {{"positive": "<concise prompt: per-character action/pose with brief expression, plus a simple background setting>"}}'
 )
 
 _SYS_VIDEO = (
@@ -197,11 +201,11 @@ class PromptGenService:
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
             positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
-            return positive + _ADULT_CHARACTERS_NOTE, ""
+            return positive + _character_note(is_adult), ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
-        return positive + _ADULT_CHARACTERS_NOTE, STYLE_NEGATIVE_MAP.get(style, "")
+        return positive + _character_note(is_adult), STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
@@ -241,7 +245,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
-        return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -264,7 +268,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
-        return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -300,7 +304,7 @@ class PromptGenService:
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
-            style_name + " " + data.get("image_prompt", "") + _ADULT_CHARACTERS_NOTE,
+            style_name + " " + data.get("image_prompt", "") + _character_note(is_adult),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
