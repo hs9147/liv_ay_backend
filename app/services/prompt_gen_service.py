@@ -11,7 +11,7 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 
 logger = logging.getLogger(__name__)
 
-_CHAR_VISUAL_FIELDS = ("gender", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
+_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
 
 # 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
 _CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
@@ -38,6 +38,11 @@ _STYLE_NAMES = {
 _ADULT_CHARACTERS_NOTE = (
     " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real. "
     "Depict the situation, but keep exposure minimal."
+)
+
+_FIRST_PERSON_NOTE = (
+    " This scene is depicted from the protagonist's first-person point of view; "
+    "the protagonist must not be visually shown in the image."
 )
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
@@ -114,6 +119,7 @@ _SYS_COVER = (
     "Crucially, ensure the composition leaves clean, negative space suitable for book typography (title and author name). "
     "If used in an img2img context, focus on maintaining the core character identities and artistic style from the reference while updating the thematic mood and title elements. "
     "Convey the genre through fluent, descriptive English sentences. Do not use comma-separated keyword tags. "
+    "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>"}}'
 )
 
@@ -126,6 +132,7 @@ _SYS_SCENE = (
     "- Clearly describe the precise changes in action, lighting, or background without contradicting the source image's underlying layout.\n"
     "- Meticulously orchestrate the physical arrangement of multiple characters using spatial anchors (e.g., 'On the left...', 'In the foreground...') to prevent visual trait bleeding or layout confusion during the image-to-image transition.\n"
     "Avoid comma-separated keyword lists. Write a rich, cohesive narrative description in English. "
+    "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>"}}'
 )
 
@@ -134,6 +141,7 @@ _SYS_VIDEO = (
     "Given a scene description and multiple characters in motion (input may be in any language), write a structured prompt that bridges a static keyframe to dynamic video:\n"
     "1. image_prompt: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
     "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
+    "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
@@ -189,6 +197,7 @@ class PromptGenService:
         is_adult: bool = False,
         era: str = "",
         world_state: dict | None = None,
+        first_person: bool = False,
     ) -> tuple[str, str]:
         ws = world_state or {}
         current_site = ws.get("current_site") or {}
@@ -215,8 +224,11 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         style_name = _STYLE_NAMES.get(style, "japanese animation")
+        system = _SYS_SCENE + _adult_clause(is_adult)
+        if first_person:
+            system += _FIRST_PERSON_NOTE
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
+        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
         return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 

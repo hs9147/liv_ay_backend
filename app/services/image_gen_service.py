@@ -285,14 +285,20 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
+            is_single_play = not (instance_id and party_id)
             char_states = layer2_state.get("char_states", {})
             chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
             ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+            if is_single_play:
+                protagonist_url = self._get_scene_protagonist_solo_image(content_id, scene_data)
+                if protagonist_url:
+                    ref_urls = [protagonist_url]
             positive, negative = await self.prompt_gen.scene_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
                 era=self._get_era(content_id),
                 world_state=layer2_state.get("world_state", {}),
+                first_person=is_single_play,
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=self._get_is_adult(content_id))
@@ -879,6 +885,39 @@ class ImageGenService:
 
             result.append(info)
         return result
+
+    def _get_scene_protagonist_solo_image(self, content_id: str, scene_data: dict) -> str | None:
+        """장면에 주인공만 등장(다른 캐릭터 없음)할 때 주인공 base_image_url 반환, 아니면 None."""
+        chars_on_scene = (
+            scene_data.get("charactersOnScene")
+            or scene_data.get("characters_on_scene")
+            or []
+        )
+        non_protagonist_ids = [
+            c.get("characterId") or c.get("character_id", "")
+            for c in chars_on_scene if isinstance(c, dict)
+            if not c.get("is_protagonist", False)
+        ]
+        if any(cid for cid in non_protagonist_ids):
+            return None
+
+        protagonist_ids = [
+            c.get("characterId") or c.get("character_id", "")
+            for c in chars_on_scene if isinstance(c, dict)
+            if c.get("is_protagonist", False)
+        ]
+        protagonist_ids = [cid for cid in protagonist_ids if cid]
+        if not protagonist_ids:
+            return None
+
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            return None
+        char_map = {
+            c.get("character_id"): c.get("static", {})
+            for c in (priv_doc.to_dict() or {}).get("characters", [])
+        }
+        return (char_map.get(protagonist_ids[0]) or {}).get("base_image_url") or None
 
     # ── txt2img 제공자 ────────────────────────────────────
 
