@@ -301,7 +301,7 @@ class PromptGenService:
 
         config = types.GenerateContentConfig(
             system_instruction=system,
-            temperature=0.4,
+            temperature=0.0,
             max_output_tokens=max_tokens,
             response_mime_type="application/json",
             safety_settings=safety_settings,
