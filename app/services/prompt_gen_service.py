@@ -137,7 +137,7 @@ _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
     "Write a brief, natural language illustration prompt for a specific scene (input may be in any language). "
     "For each character present, briefly describe their pose and facial expression. Describe the background/setting simply, in a short phrase (e.g., location, lighting, mood) — do not over-elaborate. "
-    "If used in an img2img context, keep character identities (hair, face, key clothing traits) consistent with the reference. "
+    "If used in an img2img context, keep character identities (face, body type) consistent with the reference, but hair and outfit must follow the character's current state data provided, even if it differs from the reference image. "
     "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
