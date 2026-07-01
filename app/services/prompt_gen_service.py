@@ -90,8 +90,9 @@ def _age_gender_noun(static: dict) -> str:
 def _adult_clause(is_adult: bool) -> str:
     return (
         " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
-        "are allowed when they fit the context. Explicitly state in the prompt that all characters depicted "
-        "are adults (18+ years old) and that this is a fictional character and scenario, not real."
+        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
+        "terminology rather than vulgar or explicit language. Explicitly state in the prompt that all "
+        "characters depicted are adults (18+ years old) and that this is a fictional character and scenario, not real."
         if is_adult else
         " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
         "or graphic violence. Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
