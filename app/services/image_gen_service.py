@@ -44,8 +44,9 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 IMAGE_GEM_COST = 1
-CHARACTER_CLOSEUP_GEM_COST = 1
-SCENE_IMAGE_GEM_COST = 2
+CHARACTER_CLOSEUP_GEM_COST = 2
+SCENE_IMAGE_GEM_COST = 3
+COVER_IMAGE_GEM_COST_MAX = 3
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
 
@@ -283,7 +284,7 @@ class ImageGenService:
                 fail_label="Character closeup image generation",
             )
 
-    # ── 표지 이미지 생성 (content creation, 1보석) ────────────
+    # ── 표지 이미지 생성 (content creation, 1~3보석: 캐릭터 참조 0명 1보석/1명 2보석/2명 이상 3보석) ──
     async def generate_cover(
         self,
         uid: str,
@@ -296,10 +297,24 @@ class ImageGenService:
         character_ids 있으면 캐릭터 외형 설명 반영, 없으면 배경/분위기 위주 프롬프트.
         생성 후 contents_public.thumbnail_url 갱신.
         """
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            raise ValueError("Content not found")
+        priv_data = priv_doc.to_dict() or {}
+
+        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+        selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
+        chars_static = [c.get("static", {}) for c in selected]
+        ref_urls: list[str] = [
+            s.get("base_image_url") for s in chars_static if s.get("base_image_url")
+        ][:MAX_CHAR_REFS]
+
+        gem_cost = min(len(ref_urls) + 1, COVER_IMAGE_GEM_COST_MAX)
+
         try:
             tx = self.credit.apply_gem(
                 uid=uid,
-                amount=-IMAGE_GEM_COST,
+                amount=-gem_cost,
                 rate=0,
                 tx_type=TransactionType.COVER_GEN,
                 content_id=content_id,
@@ -309,22 +324,10 @@ class ImageGenService:
             raise ValueError("Insufficient gem balance")
 
         try:
-            priv_doc = self.db.collection("contents_private").document(content_id).get()
-            if not priv_doc.exists:
-                raise ValueError("Content not found")
-            priv_data = priv_doc.to_dict() or {}
-
             pub_doc = self.db.collection("contents_public").document(content_id).get()
             pub_data = pub_doc.to_dict() if pub_doc.exists else {}
             title = pub_data.get("title", "")
             synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
-
-            char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-            selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
-            chars_static = [c.get("static", {}) for c in selected]
-            ref_urls: list[str] = [
-                s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-            ][:MAX_CHAR_REFS]
 
             positive, negative = await self.prompt_gen.cover_prompt(
                 title, synopsis, chars_static, style,
@@ -335,7 +338,7 @@ class ImageGenService:
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=pub_data.get("is_adult", False))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER)
-           
+
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
 
             try:
@@ -352,12 +355,12 @@ class ImageGenService:
                 logger.warning(f"Failed to save cover image to media library: {_me}")
 
             logger.info(f"Cover image generated: {gs_url}")
-            return {"thumbnail_url": gs_url, "gem_spent": IMAGE_GEM_COST, "gem_balance": gem_balance}
+            return {"thumbnail_url": gs_url, "gem_spent": gem_cost, "gem_balance": gem_balance}
 
         except Exception as e:
             handle_generation_failure(
                 self.db, self.credit, uid, content_id, e,
-                refund_amount=IMAGE_GEM_COST, refund_tx_type=TransactionType.COVER_GEN_REFUND,
+                refund_amount=gem_cost, refund_tx_type=TransactionType.COVER_GEN_REFUND,
                 fail_label="Cover image generation",
             )
 
