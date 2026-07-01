@@ -1874,7 +1874,7 @@ class GameService:
                     text = context_text[off:off + sz] if sz > 0 else ""
                     scene_chunks.append({
                         "scene_id": sid,
-                        "event_id": s.get("event_id"),
+                        "event_id": scene_meta.get("event_id"),
                         "text": text,
                         "role": "reference",
                     })

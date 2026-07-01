@@ -70,8 +70,6 @@ async def index_scene_embeddings(
         rows.append({
             "content_id": content_id,
             "scene_id": meta.get("scene_id", ""),
-            "event_id": meta.get("event_id") or None,
-            "event_stage": meta.get("event_stage") or 0.0,
             "embedding": emb,
         })
 

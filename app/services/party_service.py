@@ -532,7 +532,7 @@ async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_te
             continue
         off, sz = scene_meta.get("offset", 0), scene_meta.get("size", 0)
         text = context_text[off:off + sz] if sz > 0 else ""
-        result.append({"scene_id": sid, "event_id": s.get("event_id"), "text": text, "role": "reference"})
+        result.append({"scene_id": sid, "event_id": scene_meta.get("event_id"), "text": text, "role": "reference"})
     return result
 
 
