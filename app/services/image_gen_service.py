@@ -914,10 +914,10 @@ class ImageGenService:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
         if len(ref_urls) > 1:
-            model = settings.replicate_img2img_model_multi
+            model = settings.replicate_img2img_model
             input_data = {"prompt": positive, "input_images": ref_urls}
         else:
-            model = settings.replicate_img2img_model
+            model = settings.replicate_img2img_model_single
             input_data = {"prompt": positive, "input_image": ref_urls[0], "num_inference_steps": 28}
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
@@ -939,10 +939,10 @@ class ImageGenService:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         if len(ref_urls) > 1:
-            model = settings.fal_img2img_model_multi
+            model = settings.fal_img2img_model
             image_field = {"image_urls": ref_urls}
         else:
-            model = settings.fal_img2img_model
+            model = settings.fal_img2img_model_single
             image_field = {"image_url": ref_urls[0]}
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
