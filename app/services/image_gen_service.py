@@ -48,6 +48,8 @@ SCENE_IMAGE_GEM_COST = 2
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
 
+_UI_LANGUAGE_NATIONALITY = {"ko": "Korean", "en": "American", "ja": "Japanese", "zh": "Chinese"}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -130,7 +132,7 @@ class ImageGenService:
 
         try:
             positive, negative = await self._build_prompt(
-                content_id, ImageTarget.CHARACTER, character_id, style
+                content_id, ImageTarget.CHARACTER, character_id, style, uid=uid,
             )
             logger.debug("[prompt] character image: %s", positive)
             raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style, is_adult=self._get_is_adult(content_id))
@@ -225,7 +227,9 @@ class ImageGenService:
             ][:MAX_CHAR_REFS]
 
             positive, negative = await self.prompt_gen.cover_prompt(
-                title, synopsis, chars_static, style, is_adult=pub_data.get("is_adult", False)
+                title, synopsis, chars_static, style,
+                is_adult=pub_data.get("is_adult", False),
+                era=self._get_era(content_id),
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=pub_data.get("is_adult", False))
@@ -287,8 +291,8 @@ class ImageGenService:
         try:
             is_single_play = not (instance_id and party_id)
             char_states = layer2_state.get("char_states", {})
-            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
             if is_single_play:
                 protagonist_url = self._get_scene_protagonist_solo_image(content_id, scene_data)
                 if protagonist_url:
@@ -597,6 +601,7 @@ class ImageGenService:
         target: ImageTarget,
         character_id: Optional[str],
         style: ImageStyle,
+        uid: str = "",
     ) -> tuple[str, str]:
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
@@ -620,6 +625,7 @@ class ImageGenService:
         )
         return await self.prompt_gen.character_prompt(
             ch, style, era=era, use_natural_language=use_natural_language, is_adult=self._get_is_adult(content_id),
+            nationality=self._get_nationality(uid) if uid else "",
         )
 
     def _get_is_adult(self, content_id: str) -> bool:
@@ -632,6 +638,15 @@ class ImageGenService:
             return (doc.to_dict() or {}).get("background", {}).get("era", "") if doc.exists else ""
         except Exception:
             return ""
+
+    def _get_nationality(self, uid: str) -> str:
+        """캐릭터에 인종/국적(race)이 명시되지 않았을 때 기본값으로 쓸 UI 언어 기반 국적."""
+        try:
+            user_doc = self.db.collection("users").document(uid).get()
+            ui_language = (user_doc.to_dict() or {}).get("ui_language", "ko") if user_doc.exists else "ko"
+        except Exception:
+            ui_language = "ko"
+        return _UI_LANGUAGE_NATIONALITY.get(ui_language, "Korean")
 
     # ── 스타일별 모델 선택 ───────────────────────────────
     def _get_model_for_style(self, style: ImageStyle) -> str:

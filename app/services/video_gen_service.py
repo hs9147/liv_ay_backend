@@ -117,7 +117,7 @@ class VideoGenService:
             from app.services.image_gen_service import ImageGenService
             img_svc = ImageGenService(self.db)
             char_states = layer2_state.get("char_states", {})
-            chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
+            chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
             image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
@@ -126,7 +126,7 @@ class VideoGenService:
             )
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
             keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_prompt, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
