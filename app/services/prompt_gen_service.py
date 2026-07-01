@@ -127,10 +127,19 @@ _SYS_CHARACTER = (
 _SYS_CHARACTER_NATURAL = (
     "You are an expert prompt engineer for modern text-to-image models like Imagen. "
     "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
-    "natural-language English description of the character for a solo upper-body portrait (head and torso, centered on the face) on a plain background. "
-    "Describe the face, hair, eyes, skin tone, expression, and upper-body outfit, and reflect the era in clothing/styling where relevant. "
+    "natural-language English description of the character for a solo full-body portrait (head to toe, standing) on a plain background. "
+    "Describe the face, hair, eyes, skin tone, expression, body type, and full outfit, and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive solo portrait prompt>"}}'
+)
+
+_SYS_CHARACTER_CLOSEUP = (
+    "You are an expert prompt engineer for modern img2img models. "
+    "Given character static info as JSON (input may be in any language), write a single, fluent "
+    "natural-language English description of the character for a close-up bust shot (head, shoulders, and upper chest, tightly framed, centered on the face) on a plain background. "
+    "Describe the face, hair, eyes, skin tone, and expression in detail. Keep the character's identity, hair, and outfit consistent with the reference image. "
+    "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
+    'Respond with JSON: {{"positive": "<descriptive close-up bust shot prompt>"}}'
 )
 
 _SYS_COVER = (
@@ -224,14 +233,29 @@ class PromptGenService:
             system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult) + _style_clause(style)
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
-            positive = f"A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
+            positive = f"A solo full-body portrait (head to toe, standing) of a {age_gender_desc}, {ai_desc}".strip(", ")
             return positive, ""
 
-        parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
+        parts = [style_tags, f"1{gender_word}", "solo", "full body", "standing", "portrait", "white background"] + attr_parts
         parts.append("adult (18+), fictional character, not real")
         if not is_adult:
             parts.append("minimal exposure")
         positive = ", ".join(p for p in parts if p)
+        return positive, STYLE_NEGATIVE_MAP.get(style, "")
+
+    async def character_closeup_prompt(
+        self,
+        static: dict,
+        style: ImageStyle,
+        is_adult: bool = False,
+    ) -> tuple[str, str]:
+        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성."""
+        age_gender_desc = _age_gender_noun(static)
+        user_data = _char_portrait_info(static)
+        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
+        ai_desc = (data.get('positive') or '').strip()
+        positive = f"A close-up bust shot (head, shoulders, and upper chest) of a {age_gender_desc}, {ai_desc}".strip(", ")
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(

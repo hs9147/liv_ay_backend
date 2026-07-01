@@ -43,3 +43,27 @@ async def generate_character(
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
+
+
+@router.post("/generate/character/closeup", response_model=ImageGenerateResponse)
+async def generate_character_closeup(
+    body: ImageGenerateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    캐릭터 클로즈업(버스트샷) 이미지 생성
+    - 전신 이미지를 img2img 참조로 사용 (전신 이미지가 있어야 생성 가능)
+    - 1보석 차감 (실패 시 100% 자동 환불)
+    """
+    svc = get_image_service()
+    try:
+        result = await svc.generate_character_closeup(
+            uid=current_user.uid,
+            content_id=body.content_id,
+            style=body.style,
+            character_id=body.character_id,
+        )
+        return result
+    except ValueError as e:
+        status = 402 if "Insufficient" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))

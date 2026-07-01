@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 IMAGE_GEM_COST = 1
+CHARACTER_CLOSEUP_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 2
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
@@ -160,7 +161,11 @@ class ImageGenService:
                         characters = (priv_doc.to_dict() or {}).get("characters", [])
                         for char in characters:
                             if char.get("character_id") == character_id:
-                                char.setdefault("static", {})["base_image_url"] = gs_url
+                                static = char.setdefault("static", {})
+                                static["base_image_url"] = gs_url
+                                # 전신 이미지가 바뀌면 그걸 참조로 생성됐던 클로즈업은 더 이상
+                                # 일치하지 않으므로 함께 무효화한다 (전신·클로즈업은 세트로 움직임).
+                                static["closeup_image_url"] = ""
                                 break
                         self.db.collection("contents_private").document(content_id).update({"characters": characters})
                 except Exception as _ue:
@@ -181,6 +186,101 @@ class ImageGenService:
                 self.db, self.credit, uid, content_id, e,
                 refund_amount=IMAGE_GEM_COST, refund_tx_type=TransactionType.IMAGE_GEN_REFUND,
                 fail_label="Character image generation",
+            )
+
+    # ── 캐릭터 클로즈업(버스트샷) 이미지 생성 (전신 이미지 img2img 참조, 1보석) ──
+    async def generate_character_closeup(
+        self,
+        uid: str,
+        content_id: str,
+        style: ImageStyle,
+        character_id: str,
+    ) -> dict:
+        priv_doc = self.db.collection("contents_private").document(content_id).get()
+        if not priv_doc.exists:
+            raise ValueError("Content not found")
+        priv_data = priv_doc.to_dict() or {}
+        char = next(
+            (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
+            None,
+        )
+        if not char:
+            raise ValueError("Character not found")
+        static = char.get("static") or {}
+        base_image_url = static.get("base_image_url")
+        if not base_image_url:
+            raise ValueError("전신 이미지가 있어야 클로즈업 이미지를 생성할 수 있습니다.")
+
+        try:
+            self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
+        except ValueError as e:
+            raise ValueError(str(e))
+
+        try:
+            tx = self.credit.apply_gem(
+                uid=uid,
+                amount=-CHARACTER_CLOSEUP_GEM_COST,
+                rate=0,
+                tx_type=TransactionType.CHARACTER_CLOSEUP_GEN,
+                content_id=content_id,
+            )
+            gem_balance = tx["balance_after"]
+        except ValueError:
+            raise ValueError("Insufficient gem balance")
+
+        try:
+            positive, negative = await self.prompt_gen.character_closeup_prompt(
+                static, style, is_adult=self._get_is_adult(content_id),
+            )
+            logger.debug("[prompt] character closeup image: %s", positive)
+            raw_url = await self._call_provider(
+                positive, negative, ImageTarget.CHARACTER, style,
+                ref_urls=[base_image_url], is_adult=self._get_is_adult(content_id),
+            )
+            webp_bytes = await self._load_from_url(raw_url)
+            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
+
+            try:
+                paired_media_id = self._find_in_use_media_id(uid, "character", content_id, character_id)
+                self._expire_previous_in_use(uid, "character_closeup", content_id, character_id or "")
+                await self._save_media_metadata(
+                    uid=uid,
+                    media_type="character_closeup",
+                    url=gs_url,
+                    scene_id="",
+                    content_id=content_id,
+                    character_id=character_id or "",
+                    in_use=True,
+                    paired_media_id=paired_media_id or "",
+                )
+            except Exception as _me:
+                logger.warning(f"Failed to save character closeup image to media library: {_me}")
+
+            try:
+                characters = priv_data.get("characters", [])
+                for c in characters:
+                    if c.get("character_id") == character_id:
+                        c.setdefault("static", {})["closeup_image_url"] = gs_url
+                        break
+                self.db.collection("contents_private").document(content_id).update({"characters": characters})
+            except Exception as _ue:
+                logger.warning(f"Failed to update character closeup_image_url: {_ue}")
+
+            logger.info(f"Character closeup image generated: {gs_url}")
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
+            return {
+                "image_url": gs_url,
+                "gem_spent": CHARACTER_CLOSEUP_GEM_COST,
+                "gem_balance": gem_balance,
+                "style": style,
+            }
+
+        except Exception as e:
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=CHARACTER_CLOSEUP_GEM_COST, refund_tx_type=TransactionType.CHARACTER_CLOSEUP_GEN_REFUND,
+                fail_label="Character closeup image generation",
             )
 
     # ── 표지 이미지 생성 (content creation, 1보석) ────────────
@@ -432,11 +532,13 @@ class ImageGenService:
         expires_hours: int = 24,
         character_id: str = "",
         in_use: bool = False,
+        paired_media_id: str = "",
     ) -> str:
-        """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료."""
+        """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료.
+        paired_media_id: 클로즈업 등 다른 미디어를 img2img 참조로 생성한 원본 미디어의 id (있으면 짝지어 표시)."""
         media_id = uuid.uuid4().hex
         now = _now()
-        self.db.collection("media_library").document(media_id).set({
+        doc: dict = {
             "uid": uid,
             "type": media_type,
             "url": url,
@@ -445,7 +547,10 @@ class ImageGenService:
             "character_id": character_id,
             "created_at": now,
             "expires_at": None if in_use else now + timedelta(hours=expires_hours),
-        })
+        }
+        if paired_media_id:
+            doc["paired_media_id"] = paired_media_id
+        self.db.collection("media_library").document(media_id).set(doc)
         return media_id
 
     def _expire_previous_in_use(
@@ -468,6 +573,22 @@ class ImageGenService:
         deadline = _now() + timedelta(hours=24)
         for doc in query.stream():
             doc.reference.update({"expires_at": deadline})
+
+    def _find_in_use_media_id(
+        self, uid: str, media_type: str, content_id: str, character_id: str = "",
+    ) -> str | None:
+        """현재 사용 중(expires_at=None)인 미디어의 id를 반환 (짝짓기용)."""
+        query = (
+            self.db.collection("media_library")
+            .where(filter=FieldFilter("uid", "==", uid))
+            .where(filter=FieldFilter("type", "==", media_type))
+            .where(filter=FieldFilter("content_id", "==", content_id))
+            .where(filter=FieldFilter("expires_at", "==", None))
+        )
+        if character_id:
+            query = query.where(filter=FieldFilter("character_id", "==", character_id))
+        docs = list(query.limit(1).stream())
+        return docs[0].id if docs else None
 
     # ── 이전 이미지 적용 ──────────────────────────────────
     def apply_media(
@@ -519,7 +640,9 @@ class ImageGenService:
             updated = False
             for char in characters:
                 if char.get("character_id") == eff_char:
-                    char.setdefault("static", {})["base_image_url"] = url
+                    static = char.setdefault("static", {})
+                    static["base_image_url"] = url
+                    static["closeup_image_url"] = ""  # 전신 이미지가 바뀌면 클로즈업도 함께 무효화
                     updated = True
                     break
             if not updated:
@@ -577,7 +700,9 @@ class ImageGenService:
             updated = False
             for char in characters:
                 if char.get("character_id") == character_id:
-                    char.setdefault("static", {})["base_image_url"] = ""
+                    static = char.setdefault("static", {})
+                    static["base_image_url"] = ""
+                    static["closeup_image_url"] = ""  # 전신 이미지가 없어지면 클로즈업도 함께 무효화
                     updated = True
                     break
             if not updated:

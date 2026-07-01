@@ -197,6 +197,7 @@ class CharacterStatic(BaseModel):
     gender: Gender
     age: Optional[int] = None
     base_image_url: Optional[str] = None
+    closeup_image_url: Optional[str] = None
     race: str = ""
     personality: str = ""
     job: str = ""           # 직업/역할
