@@ -1866,7 +1866,9 @@ class GameService:
                 context_text = priv_data.get("context", "")
                 for s in similar:
                     sid = s.get("scene_id", "")
-                    scene_meta = scenes_by_id.get(sid) or {}
+                    scene_meta = scenes_by_id.get(sid)
+                    if not scene_meta:
+                        continue
                     off = scene_meta.get("offset", 0)
                     sz = scene_meta.get("size", 0)
                     text = context_text[off:off + sz] if sz > 0 else ""
