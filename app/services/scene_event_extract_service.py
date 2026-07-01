@@ -477,7 +477,9 @@ class SceneEventExtractService:
         progress_queue: asyncio.Queue | None = None,
         source_language: str = "ko",
         content_id: str = "",
+        is_adult: bool = False,
     ) -> dict:
+        self.is_adult = is_adult
         total_chars = len(context)
 
         async def _push(data: dict) -> None:
@@ -577,6 +579,7 @@ class SceneEventExtractService:
                     SCENE_SUMMARY_SYSTEM,
                     _truncate_at_sentence(scene["text"], 3000),
                     max_tokens=1024,
+                    is_adult=self.is_adult,
                 )
                 data = _parse_json(raw)
             except Exception as e:
@@ -762,7 +765,7 @@ class SceneEventExtractService:
             f"[새 Scene 요약]\n{new_summary}"
         )
         try:
-            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512)
+            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512, is_adult=self.is_adult)
             data = _parse_json(raw)
             score = float(data.get("sameEventScore", 0.0))
             same = bool(data.get("sameEvent", False))
@@ -778,7 +781,7 @@ class SceneEventExtractService:
         """단일 씬의 사건 관련성을 판단 (누적 요약이 없을 때 사용)."""
         user = f"[현재 누적 사건 요약]\n\n[새 Scene 요약]\n{summary}"
         try:
-            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512)
+            raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512, is_adult=self.is_adult)
             data = _parse_json(raw)
             relevant = data.get("isEventRelevant", True)
             return bool(relevant) if relevant is not None else True
@@ -811,7 +814,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=2048)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=2048, is_adult=self.is_adult)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -886,7 +889,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=2048)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=2048, is_adult=self.is_adult)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")
@@ -1129,7 +1132,7 @@ class SceneEventExtractService:
         # 관계 호출 실패가 static/behavioral 결과를 무효화하지 않도록 독립 코루틴으로 병렬 실행한다.
         relations_input = f"{char_block}\n\n{event_block}" if char_block else event_block
         rel_task = asyncio.create_task(
-            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=30000)
+            _call_ai(RELATIONS_SYSTEM, relations_input, max_tokens=30000, is_adult=self.is_adult)
         )
 
         second_pass_ok = True
@@ -1139,8 +1142,8 @@ class SceneEventExtractService:
                 logger.debug("[DEBUG] dual second pass system")
                 char_input = (char_block or event_block) + translate_block
                 char_raw, event_raw = await asyncio.gather(
-                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=30000),
-                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=30000),
+                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=30000, is_adult=self.is_adult),
+                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=30000, is_adult=self.is_adult),
                 )
                 char_data = _parse_json(char_raw)
                 event_data = _parse_json(event_raw)
@@ -1153,7 +1156,7 @@ class SceneEventExtractService:
                 }
             else:
                 logger.debug("[DEBUG] single second pass system")
-                raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192)
+                raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192, is_adult=self.is_adult)
                 data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Second pass analysis failed: {e}")
