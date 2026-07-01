@@ -225,7 +225,9 @@ class ImageGenService:
             ][:MAX_CHAR_REFS]
 
             positive, negative = await self.prompt_gen.cover_prompt(
-                title, synopsis, chars_static, style, is_adult=pub_data.get("is_adult", False)
+                title, synopsis, chars_static, style,
+                is_adult=pub_data.get("is_adult", False),
+                era=self._get_era(content_id),
             )
 
             raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=pub_data.get("is_adult", False))

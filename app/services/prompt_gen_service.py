@@ -256,14 +256,18 @@ class PromptGenService:
         chars_static: list[dict],
         style: ImageStyle,
         is_adult: bool = False,
+        era: str = "",
     ) -> tuple[str, str]:
-        
+
         style_name = _STYLE_NAMES.get(style, "japanese animation")
-        user = json.dumps({
+        user_data = {
             "title": title,
             "synopsis": synopsis[:400],
             "characters": _char_visuals_indexed(chars_static[:MAX_CHAR_REFS]),
-        }, ensure_ascii=False)
+        }
+        if era:
+            user_data["era"] = era
+        user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
         return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
