@@ -699,7 +699,7 @@ class ImageGenService:
         elif provider == "fal":
             return await self._call_fal(positive, w, h, style, is_adult=is_adult)
         elif provider == "vertex":
-            return await self._call_vertex_imagen(positive, w, h, is_adult=is_adult)
+            return await self._call_vertex_imagen(positive, w, h)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -1062,7 +1062,7 @@ class ImageGenService:
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
-    async def _call_vertex_imagen(self, positive: str, w: int, h: int, is_adult: bool = False) -> str:
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
         from app.services.vertex_ai_service import _ensure_genai_init
 
@@ -1084,8 +1084,8 @@ class ImageGenService:
                 number_of_images=1,
                 aspect_ratio="9:16",
                 # block_none은 구글 allowlist 승인이 필요한 제한 기능이라 사용 불가.
-                # 일반적으로 사용 가능한 가장 낮은 제한 등급인 block_only_high를 사용한다.
-                safety_filter_level="block_only_high" if is_adult else "block_low_and_above",
+                # 일반적으로 사용 가능한 가장 낮은 제한 등급인 block_only_high를 항상 사용한다.
+                safety_filter_level="block_only_high",
                 person_generation="allow_adult",
             ),
         )
