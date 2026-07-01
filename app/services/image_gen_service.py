@@ -891,6 +891,11 @@ class ImageGenService:
             if mood:
                 info["mood"] = mood
 
+            # position_index: 서버가 배열 순서로 자동 부여한 위치 (0=leftmost)
+            position_index = scene_cs.get("position_index")
+            if position_index is not None:
+                info["position_index"] = position_index
+
             result.append(info)
         return result
 

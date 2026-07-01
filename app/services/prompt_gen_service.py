@@ -11,7 +11,7 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 
 logger = logging.getLogger(__name__)
 
-_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
+_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood", "position_index")
 
 # 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
 _CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
@@ -141,6 +141,7 @@ _SYS_SCENE = (
     "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
+    "If a character object has a 'position_index' field, use it to place that character concretely in the composition, ordered left to right (0 = leftmost). "
     'Respond with JSON: {{"positive": "<concise prompt: per-character pose and expression, plus a simple background setting>"}}'
 )
 
