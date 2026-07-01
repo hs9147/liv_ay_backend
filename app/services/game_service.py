@@ -1858,11 +1858,22 @@ class GameService:
             if query.strip():
                 from app.services.embedding_service import search_similar_scenes
                 similar = await search_similar_scenes(content_id, query, top_k=3)
+                # 임베딩은 scene_id만 찾는 데 사용하고, 본문은 항상 최신 전체 컨텍스트를
+                # scene의 offset/size로 슬라이스해 가져온다 (Supabase에 저장된 text는 사용 안 함).
+                scenes_by_id = {
+                    s.get("scene_id"): s for s in priv_data.get("scenes", [])
+                }
+                context_text = priv_data.get("context", "")
                 for s in similar:
+                    sid = s.get("scene_id", "")
+                    scene_meta = scenes_by_id.get(sid) or {}
+                    off = scene_meta.get("offset", 0)
+                    sz = scene_meta.get("size", 0)
+                    text = context_text[off:off + sz] if sz > 0 else ""
                     scene_chunks.append({
-                        "scene_id": s.get("scene_id", ""),
+                        "scene_id": sid,
                         "event_id": s.get("event_id"),
-                        "text": s.get("text", ""),
+                        "text": text,
                         "role": "reference",
                     })
         else:
