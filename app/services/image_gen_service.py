@@ -287,8 +287,8 @@ class ImageGenService:
         try:
             is_single_play = not (instance_id and party_id)
             char_states = layer2_state.get("char_states", {})
-            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")][:MAX_CHAR_REFS]
+            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
+            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
             if is_single_play:
                 protagonist_url = self._get_scene_protagonist_solo_image(content_id, scene_data)
                 if protagonist_url:

@@ -21,6 +21,20 @@ def _char_visual(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_VISUAL_FIELDS}
 
 
+def _char_visuals_indexed(chars: list[dict]) -> list[dict]:
+    """base_image_url이 있는 캐릭터에 한해, img2img 참조 이미지 순서와 동일하게 1부터 ref_index를 부여.
+    호출자는 이 리스트와 동일한 순서·범위로 ref_urls를 구성해야 인덱스가 참조 이미지와 일치한다."""
+    result = []
+    idx = 0
+    for c in chars:
+        visual = _char_visual(c)
+        if c.get("base_image_url"):
+            idx += 1
+            visual["ref_index"] = idx
+        result.append(visual)
+    return result
+
+
 def _char_portrait_info(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
@@ -120,6 +134,7 @@ _SYS_COVER = (
     "If used in an img2img context, focus on maintaining the core character identities and artistic style from the reference while updating the thematic mood and title elements. "
     "Convey the genre through fluent, descriptive English sentences. Do not use comma-separated keyword tags. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
+    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
     'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>"}}'
 )
 
@@ -133,6 +148,7 @@ _SYS_SCENE = (
     "- Meticulously orchestrate the physical arrangement of multiple characters using spatial anchors (e.g., 'On the left...', 'In the foreground...') to prevent visual trait bleeding or layout confusion during the image-to-image transition.\n"
     "Avoid comma-separated keyword lists. Write a rich, cohesive narrative description in English. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
+    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
     'Respond with JSON: {{"positive": "<detailed descriptive prompt specifying continuity and layout-compliant changes>"}}'
 )
 
@@ -142,6 +158,7 @@ _SYS_VIDEO = (
     "1. image_prompt: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
     "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
+    "If a character object has a 'ref_index' field, that number identifies its corresponding reference image (Character 1, Character 2, ...) — always refer to that character as 'Character N' using its ref_index to keep the reference-image mapping unambiguous. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
@@ -213,7 +230,7 @@ class PromptGenService:
         outcome = (scene.get("outcome_description") or "")[-300:]
         if outcome:
             user_data["outcome"] = outcome
-        char_visuals = [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]]
+        char_visuals = _char_visuals_indexed(chars_info[:MAX_CHAR_REFS])
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:
@@ -245,7 +262,7 @@ class PromptGenService:
         user = json.dumps({
             "title": title,
             "synopsis": synopsis[:400],
-            "characters": [_char_visual(c) for c in chars_static[:MAX_CHAR_REFS]],
+            "characters": _char_visuals_indexed(chars_static[:MAX_CHAR_REFS]),
         }, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
@@ -271,7 +288,7 @@ class PromptGenService:
 
         user_data: dict = {
             "situation": scene.get("situation", "")[-500:],
-            "characters": [_char_visual(c) for c in chars_info[:MAX_CHAR_REFS]],
+            "characters": _char_visuals_indexed(chars_info[:MAX_CHAR_REFS]),
         }
         if era:
             user_data["era"] = era
