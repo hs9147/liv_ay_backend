@@ -110,6 +110,10 @@ def _adult_clause(is_adult: bool) -> str:
     )
 
 
+def _style_clause(style: ImageStyle) -> str:
+    return f" The artwork style must be: {_STYLE_NAMES.get(style, 'japanese animation')}"
+
+
 _SYS_CHARACTER = (
     "You are a Stable Diffusion prompt engineer for {style} illustrations. "
     "Given character static info and the story's era as JSON (input may be in any language), write concise comma-separated English tag prompts. "
@@ -194,17 +198,16 @@ class PromptGenService:
             attr_parts.append(era)
 
         if use_natural_language:
-            style_name = _STYLE_NAMES.get(style, "japanese animation")
             age_gender_desc = _age_gender_noun(static)
             user_data = _char_portrait_info(static)
             if not user_data.get("race") and nationality:
                 user_data["race"] = nationality
             if era:
                 user_data["era"] = era
-            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
+            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult) + _style_clause(style)
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
-            positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
+            positive = f"A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
             return positive, ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
@@ -253,12 +256,11 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
-        system = _SYS_SCENE + _adult_clause(is_adult)
+        system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
-        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -270,7 +272,6 @@ class PromptGenService:
         era: str = "",
     ) -> tuple[str, str]:
 
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
         user_data = {
             "title": title,
             "synopsis": synopsis[:400],
@@ -279,9 +280,10 @@ class PromptGenService:
         if era:
             user_data["era"] = era
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
-        
-        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        system = _SYS_COVER + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, user, max_tokens=512, is_adult=is_adult)
+
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -313,11 +315,11 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
+        system = _SYS_VIDEO + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
         return (
-            style_name + " " + data.get("image_prompt", ""),
+            data.get("image_prompt", ""),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
