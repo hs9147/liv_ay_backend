@@ -40,6 +40,11 @@ _ADULT_CHARACTERS_NOTE = (
     "Depict the situation, but keep exposure minimal."
 )
 
+_FIRST_PERSON_NOTE = (
+    " This scene is depicted from the protagonist's first-person point of view; "
+    "the protagonist must not be visually shown in the image."
+)
+
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
 _AGE_GROUP_EN = {
@@ -192,6 +197,7 @@ class PromptGenService:
         is_adult: bool = False,
         era: str = "",
         world_state: dict | None = None,
+        first_person: bool = False,
     ) -> tuple[str, str]:
         ws = world_state or {}
         current_site = ws.get("current_site") or {}
@@ -218,8 +224,11 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         style_name = _STYLE_NAMES.get(style, "japanese animation")
+        system = _SYS_SCENE + _adult_clause(is_adult)
+        if first_person:
+            system += _FIRST_PERSON_NOTE
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_SCENE + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
+        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
         return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
