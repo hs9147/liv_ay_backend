@@ -67,6 +67,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
 - 장애: 부상/스트레스/피로 각 0-100 범위 (impairment_delta) — 0:없음, 100:심각
 - 위치: region(지역)/place(장소) 텍스트, 변화 시만 포함 (location)
 - 외형: characters_on_scene[].current_state에 outfit(의상)과 appearance(헤어·표정·상처 등 장면별 외형 묘사)를 함께 반환 (변화 없으면 이전 상태 유지)
+- 장면 내 배치: characters_on_scene[].current_state.position에 반환. situation의 대사·행동의 중심이 되는 주요인물은 "left front"|"left rear"|"center front"|"center rear"|"right front"|"right rear" 중 서로 겹치지 않는 값을 하나씩 배정하고(같은 조합을 두 인물에게 주지 말 것), 주요인물이 아닌 배경 인물은 "background"로 반환합니다. 첫 장면을 포함해 등장하는 모든 인물에 대해 매 턴 반드시 반환할 것.
 - 관계: 호의 0-100, 악의 0-100, 신뢰 0-100, 두려움 0-100 (각 독립, 기본값 모두 0)
 - 호칭: [등장인물 현재 상태]의 관계에 표시된 현재 호칭(미설정 시 그/그녀로 표시됨)은 서버가 character_id를 화면 표시 이름으로 치환할 때 사용합니다(텍스트에는 character_id만 쓸 것). 이번 dialogue와 outcome_description에서 이름이 밝혀지거나 관계가 발전해 호칭이 바뀌는 경우 캐릭터 카드의 [호칭 목록]을 참고해 반드시 {player_ref}의 char_states에서 해당 인물의 relationship_delta에 새 호칭을 반환할 것 (변경 없으면 생략)
 - reveal_secret: 이번 전개에서 해당 인물의 비밀이 밝혀지거나 새로 생성된 인물 관련 정보(고향·가족 등, 호칭 제외)가 있다면 그 내용을 문자열로 해당 char_states 항목의 reveal_secret에 반환 (없으면 null)
@@ -93,7 +94,7 @@ SYSTEM_PROMPT = """당신은 인터렉티브 게임의 스토리텔러입니다.
   "characters_on_scene": [
     {
       "character_id": "char_a1b2c3d4",  # 반드시 캐릭터 카드의 ID 그대로
-      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "center"},  # index·position_index는 서버가 배열 순서로 자동 부여하므로 반환 불필요
+      "current_state": {"mood": "suspicious", "outfit": "검은 코트", "appearance": "헝클어진 머리, 지친 표정", "position": "left front"},  # position은 주요인물: left/center/right + front/rear 조합(서로 겹치지 않게), 배경 인물: "background". index·position_index는 서버가 배열 순서로 자동 부여하므로 반환 불필요
       "temp_role": {"gender": "female", "role_hint": "행인", "suffix": "A", "age_group": "중년", "name": "이수민", "title": "아주머니"},  # temp_role은 임시 캐릭터에만 포함. name(실명)/title(호칭)은 알 수 있으면 포함
     }
   ],
