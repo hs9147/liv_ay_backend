@@ -1101,7 +1101,7 @@ class GameService:
         except ValueError:
             raise ValueError("Insufficient coin balance")
 
-        _, priv_data = self._load_content(content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -1127,7 +1127,7 @@ class GameService:
                 active_events=active_events,
                 game_language=session_data.get("game_language") or "ko",
             )
-            hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg)
+            hint_data, _ = await self.ai_service.generate_hint(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
         except ContentSafetyError:
             self.credit.apply_coin(
                 uid=uid, amount=HINT_COIN_COST,
@@ -1969,6 +1969,7 @@ class GameService:
             # RAG 벡터 검색이 선택한 최상위 씬을 그대로 디버그 참조 씬으로 사용
             referenced_scene_id = scene_chunks[0]["scene_id"] if scene_chunks else None
             referenced_scene_position = None
+            logger.info(f"Free play RAG scene selected (session={session_id}, scene_id={referenced_scene_id})")
         elif referenced_scene_id:
             referenced_chunk = next(
                 (c for c in scene_chunks if c.get("scene_id") == referenced_scene_id), None,
