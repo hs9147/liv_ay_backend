@@ -203,7 +203,7 @@ class PromptGenService:
                 user_data["era"] = era
             system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
-            ai_desc = data.get('positive', '').strip()
+            ai_desc = (data.get('positive') or '').strip()
             positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
             return positive + _ADULT_CHARACTERS_NOTE, ""
 
