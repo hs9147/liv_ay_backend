@@ -103,6 +103,7 @@ async def extract_structure_stream(
                 progress_queue=progress_queue,
                 source_language=body.source_language,
                 content_id=content_id,
+                is_adult=body.is_adult,
             )
 
             svc.auto_save_extraction(
