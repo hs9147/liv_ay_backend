@@ -699,7 +699,7 @@ class ImageGenService:
         elif provider == "fal":
             return await self._call_fal(positive, w, h, style, is_adult=is_adult)
         elif provider == "vertex":
-            return await self._call_vertex_imagen(positive, w, h)
+            return await self._call_vertex_imagen(positive, w, h, is_adult=is_adult)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -1062,7 +1062,7 @@ class ImageGenService:
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
-    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int, is_adult: bool = False) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
         from app.services.vertex_ai_service import _ensure_genai_init
 
@@ -1074,6 +1074,8 @@ class ImageGenService:
             raise ImportError("google-genai client not available")
 
         # 2. 이미지 생성 비동기 호출
+        # Imagen은 Gemini 텍스트 생성과 달리 카테고리별 SafetySetting이 아니라
+        # 단일 safety_filter_level(+person_generation)만 지원한다.
         # SDK가 자체적으로 비동기(.aio)를 지원하므로 run_in_executor가 필요 없습니다.
         response = await client.aio.models.generate_images(
             model=model_name,
@@ -1081,8 +1083,8 @@ class ImageGenService:
             config=types.GenerateImagesConfig(
                 number_of_images=1,
                 aspect_ratio="9:16",
-                # 성인 이미지 생성 제한 해제 등이 필요하다면 아래 옵션 추가 가능
-                # person_generation="ALLOW_ADULT" 
+                safety_filter_level="block_none" if is_adult else "block_low_and_above",
+                person_generation="allow_adult",
             ),
         )
 
