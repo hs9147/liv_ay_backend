@@ -50,9 +50,13 @@ _STYLE_NAMES = {
 }
 
 _ADULT_CHARACTERS_NOTE = (
-    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real. "
-    "Depict the situation, but keep exposure minimal."
+    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real."
 )
+_MINIMAL_EXPOSURE_NOTE = " Depict the situation, but keep exposure minimal."
+
+
+def _character_note(is_adult: bool) -> str:
+    return _ADULT_CHARACTERS_NOTE if is_adult else _ADULT_CHARACTERS_NOTE + _MINIMAL_EXPOSURE_NOTE
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
@@ -197,11 +201,11 @@ class PromptGenService:
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
             positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
-            return positive + _ADULT_CHARACTERS_NOTE, ""
+            return positive + _character_note(is_adult), ""
 
         parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
         positive = ", ".join(p for p in parts if p)
-        return positive + _ADULT_CHARACTERS_NOTE, STYLE_NEGATIVE_MAP.get(style, "")
+        return positive + _character_note(is_adult), STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
         self,
@@ -241,7 +245,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
-        return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -264,7 +268,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
         
-        return style_name + " " + data.get("positive", "") + _ADULT_CHARACTERS_NOTE, data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return style_name + " " + data.get("positive", "") + _character_note(is_adult), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -300,7 +304,7 @@ class PromptGenService:
         style_name = _STYLE_NAMES.get(style, "japanese animation")
 
         return (
-            style_name + " " + data.get("image_prompt", "") + _ADULT_CHARACTERS_NOTE,
+            style_name + " " + data.get("image_prompt", "") + _character_note(is_adult),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
