@@ -72,7 +72,6 @@ async def index_scene_embeddings(
             "scene_id": meta.get("scene_id", ""),
             "event_id": meta.get("event_id") or None,
             "event_stage": meta.get("event_stage") or 0.0,
-            "text": texts[scene_metas.index(meta)][:5000],
             "embedding": emb,
         })
 

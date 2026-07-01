@@ -504,7 +504,7 @@ def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
             chunk["text"] = context_text[off:off + sz]
 
 
-async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_text: str | None) -> list[dict]:
+async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_text: str | None, priv_data: dict) -> list[dict]:
     query_parts = []
     history = layer2_state.get("choices_history", [])
     if history:
@@ -521,10 +521,19 @@ async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_te
         return []
     from app.services.embedding_service import search_similar_scenes
     similar = await search_similar_scenes(content_id, query, top_k=3)
-    return [
-        {"scene_id": s.get("scene_id", ""), "event_id": s.get("event_id"), "text": s.get("text", ""), "role": "reference"}
-        for s in similar
-    ]
+    # 임베딩은 scene_id만 찾는 데 사용하고, 본문은 최신 전체 컨텍스트를 scene의 offset/size로 슬라이스해 가져온다.
+    scenes_by_id = {s.get("scene_id"): s for s in priv_data.get("scenes", [])}
+    context_text = priv_data.get("context", "")
+    result = []
+    for s in similar:
+        sid = s.get("scene_id", "")
+        scene_meta = scenes_by_id.get(sid)
+        if not scene_meta:
+            continue
+        off, sz = scene_meta.get("offset", 0), scene_meta.get("size", 0)
+        text = context_text[off:off + sz] if sz > 0 else ""
+        result.append({"scene_id": sid, "event_id": s.get("event_id"), "text": text, "role": "reference"})
+    return result
 
 
 
@@ -1548,7 +1557,7 @@ class PartyService:
 
         # 씬 청크: 자유 플레이면 벡터 검색, 아니면 이벤트 기반 RAG
         if layer2_state.get("free_play", False):
-            scene_chunks = await _fetch_free_play_chunks(content_id, layer2_state, choice_text)
+            scene_chunks = await _fetch_free_play_chunks(content_id, layer2_state, choice_text, priv_data)
         else:
             scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
             _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
@@ -1991,7 +2000,7 @@ class PartyService:
         # 생성 단계 실패 시 차감 코인을 환불한다.
         try:
             if layer2_state.get("free_play", False):
-                scene_chunks = await _fetch_free_play_chunks(room.content_id, layer2_state, choice_text)
+                scene_chunks = await _fetch_free_play_chunks(room.content_id, layer2_state, choice_text, priv_data)
             else:
                 scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
                 _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
