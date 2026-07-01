@@ -272,8 +272,7 @@ class VertexAIService:
         if finish_reason == types.FinishReason.SAFETY and is_adult:
             logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
         if finish_reason == types.FinishReason.MAX_TOKENS:
-            logger.warning("AI response truncated (MAX_TOKENS)")
-            raise ContentSafetyError("AI 응답이 토큰 제한으로 잘렸습니다. 다시 시도해주세요.")
+            logger.warning(f"AI response truncated (MAX_TOKENS, max_output_tokens={max_output_tokens})")
 
         cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)
