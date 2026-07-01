@@ -1089,10 +1089,16 @@ class ImageGenService:
         if not response or not response.generated_images:
             raise ValueError("Vertex Imagen returned no images")
 
-        # 3. 결과 데이터 추출 
+        # 3. 결과 데이터 추출
         # 차세대 SDK에서는 구조화된 퍼블릭 속성(.image.image_bytes)으로 제공됩니다.
         generated_image = response.generated_images[0]
-        img_bytes = generated_image.image.image_bytes
+        img_bytes = generated_image.image.image_bytes if generated_image.image else None
+        if not img_bytes:
+            from app.services.vertex_ai_service import ContentSafetyError
+            raise ContentSafetyError(
+                f"Vertex Imagen 응답에 이미지 데이터가 없습니다. "
+                f"(rai_filtered_reason={getattr(generated_image, 'rai_filtered_reason', None)})"
+            )
 
         file_name = f"{uuid.uuid4()}.png"
         file_path = f"static/generated/{file_name}"
