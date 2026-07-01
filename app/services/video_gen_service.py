@@ -117,8 +117,6 @@ class VideoGenService:
             from app.services.image_gen_service import ImageGenService
             img_svc = ImageGenService(self.db)
             char_states = layer2_state.get("char_states", {})
-            # _get_scene_chars_info가 주인공을 이미 제외하므로, 이 MAX_CHAR_REFS 제한은
-            # "주인공 제외 최대 3명"을 의미한다.
             chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
             image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
                 scene_data, chars_info, style,
