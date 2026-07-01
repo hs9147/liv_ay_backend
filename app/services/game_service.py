@@ -1969,6 +1969,7 @@ class GameService:
             # RAG 벡터 검색이 선택한 최상위 씬을 그대로 디버그 참조 씬으로 사용
             referenced_scene_id = scene_chunks[0]["scene_id"] if scene_chunks else None
             referenced_scene_position = None
+            logger.info(f"Free play RAG scene selected (session={session_id}, scene_id={referenced_scene_id})")
         elif referenced_scene_id:
             referenced_chunk = next(
                 (c for c in scene_chunks if c.get("scene_id") == referenced_scene_id), None,
