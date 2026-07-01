@@ -301,7 +301,7 @@ class PromptGenService:
 
         config = types.GenerateContentConfig(
             system_instruction=system,
-            temperature=0.4,
+            temperature=0.0,
             max_output_tokens=max_tokens,
             response_mime_type="application/json",
             safety_settings=safety_settings,
@@ -312,7 +312,10 @@ class PromptGenService:
             config=config,
         )
         if not response.candidates:
-            logger.warning(f"AI response returned no candidates (is_adult={is_adult})")
+            logger.warning(
+                f"AI response returned no candidates (is_adult={is_adult}, "
+                f"prompt_feedback={response.prompt_feedback})"
+            )
             raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
         finish_reason = response.candidates[0].finish_reason
         if finish_reason == types.FinishReason.SAFETY and not is_adult:
