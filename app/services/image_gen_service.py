@@ -72,12 +72,13 @@ def handle_generation_failure(
 ) -> None:
     """이미지/동영상 생성 실패 처리: safety 위반 시 계정 정지 기록, 보석 환불 후 raise."""
     from app.services.vertex_ai_service import ContentSafetyError
-    from app.services.report_service import record_safety_ban
+    # from app.services.report_service import record_safety_ban
 
     if isinstance(e, ContentSafetyError):
         logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id})")
         detail = (
-            record_safety_ban(db, uid).get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
+            # record_safety_ban(db, uid).get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
+            "콘텐츠 안전 정책에 의해 거부되었습니다."
             if e.is_violation else str(e)
         )
     else:
