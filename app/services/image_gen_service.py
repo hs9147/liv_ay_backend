@@ -390,8 +390,18 @@ class ImageGenService:
 
         try:
             char_states = layer2_state.get("char_states", {})
-            chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            all_chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
+            # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 3명만 사용
+            chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
+            # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
+            ref_urls = []
+            for c in chars_info:
+                if "front" in (c.get("position") or "").lower():
+                    url = c.get("closeup_image_url") or c.get("base_image_url")
+                else:
+                    url = c.get("base_image_url")
+                if url:
+                    ref_urls.append(url)
             positive, negative = await self.prompt_gen.scene_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
@@ -1016,6 +1026,11 @@ class ImageGenService:
             mood = scene_cs.get("mood") or _dominant_mood(dyn.get("emotion") or {})
             if mood:
                 info["mood"] = mood
+
+            # position: scene current_state (left/center/right + front/rear, 또는 background)
+            position = scene_cs.get("position", "")
+            if position:
+                info["position"] = position
 
             result.append(info)
         return result
