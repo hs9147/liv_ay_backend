@@ -35,7 +35,10 @@ _STYLE_NAMES = {
     ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }
 
-_ADULT_CHARACTERS_NOTE = " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real."
+_ADULT_CHARACTERS_NOTE = (
+    " All characters depicted are adults (18+ years old). This is a fictional character and scenario, not real. "
+    "Depict the situation, but keep exposure minimal."
+)
 
 _GENDER_WORDS = {"female": "girl", "male": "boy"}
 
