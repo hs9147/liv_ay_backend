@@ -128,7 +128,12 @@ def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
         " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
         "or graphic violence."
     )
-    return base + (disclaimer if explicit_disclaimer else "")
+    image_note = (
+        " Regardless of how violent or intense the situation is, tone down the visual depiction — favor "
+        "dramatic tension, posture, and mood over graphic gore, blood, wounds, or brutal violence, since "
+        "image generation models may reject or degrade on explicit violent imagery."
+    )
+    return base + image_note + (disclaimer if explicit_disclaimer else "")
 
 
 def _style_clause(style: ImageStyle) -> str:
@@ -192,7 +197,6 @@ _SYS_SCENE = (
     "Use that character's 'action' field, if provided, only as supplementary detail to refine or confirm the posture/expression — not as the primary source. "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "Regardless of how violent or intense the situation is, tone down the visual depiction — favor dramatic tension, posture, and mood over graphic gore, blood, wounds, or brutal violence, since image generation models may reject or degrade on explicit violent imagery. "
     "Do not mention the character's position/placement in the sentence — position labels and reference-image instructions are added automatically from the data.\n"
     'Respond with JSON: {{"opening": "<opening scene sentence>", "characters": ["<sentence per character>", ...]}}'
 )
