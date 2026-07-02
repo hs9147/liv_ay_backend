@@ -27,6 +27,7 @@ class ImageTarget(str, Enum):
     CHARACTER = "character"
     COVER = "cover"
     SCENE = "scene"
+    CLOSEUP = "closeup"
 
 
 MAX_CHAR_REFS = 4   # img2img 및 AI 프롬프트에 전달하는 최대 캐릭터 수

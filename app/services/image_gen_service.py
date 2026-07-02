@@ -235,7 +235,7 @@ class ImageGenService:
             )
             logger.debug("[prompt] character closeup image: %s", positive)
             raw_url = await self._call_provider(
-                positive, negative, ImageTarget.CHARACTER, style,
+                positive, negative, ImageTarget.CLOSEUP, style,
                 ref_urls=[base_image_url], is_adult=self._get_is_adult(content_id),
             )
             webp_bytes = await self._load_from_url(raw_url)
@@ -802,6 +802,7 @@ class ImageGenService:
             ImageTarget.CHARACTER: settings.image_provider_character,
             ImageTarget.COVER:     settings.image_provider_cover,
             ImageTarget.SCENE:     settings.image_provider_scene,
+            ImageTarget.CLOSEUP:   settings.image_provider_closeup,
         }.get(target)
         return specific or settings.image_provider or ""
 
