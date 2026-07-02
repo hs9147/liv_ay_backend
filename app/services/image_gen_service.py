@@ -498,7 +498,7 @@ class ImageGenService:
                 era=era,
                 world_state=world_state,
             )
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=[], is_adult=self._get_is_adult(content_id))
+            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style, ref_urls=[], is_adult=self._get_is_adult(content_id))
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
 
@@ -799,10 +799,11 @@ class ImageGenService:
     def _resolve_provider(self, target: ImageTarget) -> str:
         """타입별 환경변수 우선, 없으면 공통 IMAGE_PROVIDER 사용."""
         specific = {
-            ImageTarget.CHARACTER: settings.image_provider_character,
-            ImageTarget.COVER:     settings.image_provider_cover,
-            ImageTarget.SCENE:     settings.image_provider_scene,
-            ImageTarget.CLOSEUP:   settings.image_provider_closeup,
+            ImageTarget.CHARACTER:  settings.image_provider_character,
+            ImageTarget.COVER:      settings.image_provider_cover,
+            ImageTarget.SCENE:      settings.image_provider_scene,
+            ImageTarget.CLOSEUP:    settings.image_provider_closeup,
+            ImageTarget.BACKGROUND: settings.image_provider_background,
         }.get(target)
         return specific or settings.image_provider or ""
 

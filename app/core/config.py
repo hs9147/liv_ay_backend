@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     image_provider_cover: str | None = Field(default=None, env="IMAGE_PROVIDER_COVER")
     image_provider_scene: str | None = Field(default=None, env="IMAGE_PROVIDER_SCENE")
     image_provider_closeup: str | None = Field(default=None, env="IMAGE_PROVIDER_CLOSEUP")
+    image_provider_background: str | None = Field(default=None, env="IMAGE_PROVIDER_BACKGROUND")
 
     # Vertex AI Image Generation (Imagen)
     vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
