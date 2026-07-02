@@ -167,8 +167,11 @@ _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
     "Given a scene and its characters as JSON (input may be in any language), return the building blocks of an "
     "illustration prompt as structured JSON — the final prompt is assembled by code, so fill each field exactly as specified:\n"
-    "- \"location\": a concise English location/setting phrase, lowercase, no trailing period "
-    "(e.g. \"a classroom\", \"a rain-soaked alley at night\"). Use an empty string if no location is given.\n"
+    "- \"opening\": one concise English sentence that opens the scene, establishing the location and the characters' "
+    "overall action/posture together. Derive this from the input's 'situation' and 'outcome' fields — extract what the "
+    "characters are doing and how they are positioned, and where it is happening "
+    "(e.g. \"Two students confront each other tensely in a sunlit classroom.\"). Do not describe individual character "
+    "appearance (hair, outfit, etc.) here — that goes in the per-character sentences below. Use an empty string if no scene context is given.\n"
     "- \"characters\": one English sentence per input character, in EXACTLY the same order as the input characters array — "
     "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + gender/age noun + hair + outfit + posture/action "
     "(e.g. \"A smiling young woman with long black hair wearing a blue school uniform, standing by the window.\"). "
@@ -177,17 +180,16 @@ _SYS_SCENE = (
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "Do not mention the character's position/placement in the sentence — position labels are added automatically from the data. "
     "Do not include fictional-scenario disclaimers, adulthood/age-rating statements, or reference-image instructions in any field — they are added automatically.\n"
-    'Respond with JSON: {{"location": "<location phrase>", "characters": ["<sentence per character>", ...]}}'
+    'Respond with JSON: {{"opening": "<opening scene sentence>", "characters": ["<sentence per character>", ...]}}'
 )
 
 # 장면 프롬프트 최종 조합은 AI가 아닌 코드가 담당한다 (레이아웃/라벨/순서 보장).
-_COUNT_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four"}
 
 
 def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool) -> str:
-    """AI의 구조적 응답(location + 캐릭터별 문장)을 확정 포맷으로 조합.
+    """AI의 구조적 응답(opening + 캐릭터별 문장)을 확정 포맷으로 조합.
 
-    Two characters in a classroom.
+    Two students confront each other tensely in a sunlit classroom.
 
     LEFT FRONT (Reference Image #1):
     A smiling young woman ...
@@ -199,18 +201,16 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
     descs = data.get("characters") or []
     if not isinstance(descs, list):
         descs = [str(descs)]
-    location = (data.get("location") or "").strip().rstrip(".")
+    opening = (data.get("opening") or "").strip()
     n = len(char_visuals)
     if len(descs) != n:
         logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
 
     parts: list[str] = []
-    if location:
-        if n:
-            noun = "character" if n == 1 else "characters"
-            parts.append(f"{_COUNT_WORDS.get(n, str(n))} {noun} in {location}.")
-        else:
-            parts.append(f"{location[0].upper()}{location[1:]}.")
+    if opening:
+        if not opening.endswith("."):
+            opening += "."
+        parts.append(opening)
     for visual, desc in zip(char_visuals, descs):
         desc = str(desc).strip()
         if not desc:
