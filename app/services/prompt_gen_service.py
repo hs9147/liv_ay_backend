@@ -192,8 +192,7 @@ _SYS_SCENE = (
     "Use that character's 'action' field, if provided, only as supplementary detail to refine or confirm the posture/expression — not as the primary source. "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "Do not mention the character's position/placement in the sentence — position labels and reference-image instructions are added automatically from the data. "
-    "Do not include fictional-scenario disclaimers or adulthood/age-rating statements in any field.\n"
+    "Do not mention the character's position/placement in the sentence — position labels and reference-image instructions are added automatically from the data.\n"
     'Respond with JSON: {{"opening": "<opening scene sentence>", "characters": ["<sentence per character>", ...]}}'
 )
 
@@ -260,7 +259,6 @@ _SYS_VIDEO = (
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
     "If a character object has a 'position' field (a combination of left/center/right and front/rear), place them at exactly that spot in the keyframe composition (e.g., at the left front of the frame) — use it as the spatial anchor for that character and do not invent or change placements. "
-    "Do not include fictional-scenario disclaimers or adulthood/age-rating statements in either field. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
