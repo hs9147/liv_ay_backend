@@ -97,17 +97,25 @@ def _age_gender_noun(static: dict) -> str:
     return _GENDER_WORDS.get(static.get("gender", ""), "person")
 
 
-def _adult_clause(is_adult: bool) -> str:
-    return (
-        " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
-        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
-        "terminology rather than vulgar or explicit language. Explicitly state in the prompt that all "
-        "characters depicted are adults (18+ years old) and that this is a fictional character and scenario, not real."
+def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
+    """explicit_disclaimer=False: 연령/허구 고지 문구를 AI에게 쓰라고 지시하지 않음
+    (코드가 JSON 재조합 시 고정 문구로 직접 추가하는 경우, 예: scene_prompt)."""
+    disclaimer = (
+        " Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
+        "and that this is a fictional character and scenario, not real."
         if is_adult else
-        " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
-        "or graphic violence. Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
+        " Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
         "and that this is a fictional character and scenario, not real, and keep exposure minimal."
     )
+    base = (
+        " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
+        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
+        "terminology rather than vulgar or explicit language."
+        if is_adult else
+        " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
+        "or graphic violence."
+    )
+    return base + (disclaimer if explicit_disclaimer else "")
 
 
 def _style_clause(style: ImageStyle) -> str:
@@ -156,67 +164,77 @@ _SYS_COVER = (
 )
 
 _SYS_SCENE = (
-    "You are an expert image prompt engineer for modern text-to-image and img2img models. "
+    "You are an expert image prompt engineer for instruction-based image editing models like FLUX Kontext (multi-image img2img). "
     "Given a scene and its characters as JSON (input may be in any language), return the building blocks of an "
     "illustration prompt as structured JSON — the final prompt is assembled by code, so fill each field exactly as specified:\n"
-    "- \"location\": a concise English location/setting phrase, lowercase, no trailing period "
-    "(e.g. \"a classroom\", \"a rain-soaked alley at night\"). Use an empty string if no location is given.\n"
+    "- \"opening\": one concise English sentence that opens the scene, establishing the location and the characters' "
+    "overall action/posture together. Derive this from the input's 'situation' and 'outcome' fields — extract what the "
+    "characters are doing and how they are positioned, and where it is happening "
+    "(e.g. \"Two students confront each other tensely in a sunlit classroom.\"). Do not describe individual character "
+    "appearance (hair, outfit, etc.) here — that goes in the per-character sentences below. Use an empty string if no scene context is given.\n"
     "- \"characters\": one English sentence per input character, in EXACTLY the same order as the input characters array — "
-    "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + gender/age noun + hair + outfit + action/pose "
-    "(e.g. \"A smiling young woman with long black hair wearing a blue school uniform, standing.\"). "
+    "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + gender/age noun + hair + outfit + posture/action "
+    "(e.g. \"A smiling young woman with long black hair wearing a blue school uniform, standing by the window.\"). "
+    "Each character's posture and current action must be depicted concretely, derived primarily from the scene's 'situation' and 'outcome'. "
+    "Use that character's 'action' field, if provided, only as supplementary detail to refine or confirm the posture/expression — not as the primary source. "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "Do not mention the character's position/placement in the sentence — position labels are added automatically from the data. "
-    "Do not include adult/fictional disclaimers or reference-image instructions in any field — they are added automatically.\n"
-    'Respond with JSON: {{"location": "<location phrase>", "characters": ["<sentence per character>", ...]}}'
+    "Do not include fictional-scenario disclaimers, adulthood/age-rating statements, or reference-image instructions in any field — they are added automatically.\n"
+    'Respond with JSON: {{"opening": "<opening scene sentence>", "characters": ["<sentence per character>", ...]}}'
 )
 
 # 장면 프롬프트 최종 조합은 AI가 아닌 코드가 담당한다 (레이아웃/라벨/순서 보장).
-_COUNT_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four"}
+# FLUX Kontext 컨벤션: 참조 이미지는 서수("the first image")로 지칭하고,
+# 배치는 라벨 블록 대신 지시형 문장("Place ... at the left front of the scene")으로 표현한다.
+_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 
 
 def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool) -> str:
-    """AI의 구조적 응답(location + 캐릭터별 문장)을 확정 포맷으로 조합.
+    """AI의 구조적 응답(opening + 캐릭터별 문장)을 FLUX Kontext(multi img2img)용 지시형 프롬프트로 조합.
 
-    Two characters in a classroom.
+    Two students confront each other tensely in a sunlit classroom.
 
-    LEFT FRONT:
-    A smiling young woman ...
+    Place the character from the first image at the left front of the scene: A smiling young woman ...
 
-    Keep the appearance consistent with the provided reference images.
+    All characters depicted are adults (18+) years old. Fictional characters and scenario, not real.
     """
     if not isinstance(data, dict):
         data = {}
     descs = data.get("characters") or []
     if not isinstance(descs, list):
         descs = [str(descs)]
-    location = (data.get("location") or "").strip().rstrip(".")
+    opening = (data.get("opening") or "").strip()
     n = len(char_visuals)
     if len(descs) != n:
         logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
 
     parts: list[str] = []
-    if location:
-        if n:
-            noun = "character" if n == 1 else "characters"
-            parts.append(f"{_COUNT_WORDS.get(n, str(n))} {noun} in {location}.")
-        else:
-            parts.append(f"{location[0].upper()}{location[1:]}.")
+    if opening:
+        if not opening.endswith("."):
+            opening += "."
+        parts.append(opening)
     for visual, desc in zip(char_visuals, descs):
         desc = str(desc).strip()
         if not desc:
             continue
         if not desc.endswith("."):
             desc += "."
-        position = (visual.get("position") or "").strip()
-        if position:
-            parts.append(f"{position.upper()}:\n{desc}")
+        position = (visual.get("position") or "").strip().lower()
+        ref_index = visual.get("ref_index")
+        if ref_index:
+            ordinal = _ORDINALS.get(ref_index, f"#{ref_index}")
+            lead = f"Place the character from the {ordinal} image"
+            if position:
+                lead += f" at the {position} of the scene"
+            parts.append(f"{lead}: {desc}")
+        elif position:
+            parts.append(f"Add a new character at the {position} of the scene: {desc}")
         else:
             parts.append(desc)
-    if any(v.get("ref_index") for v in char_visuals):
-        parts.append("Keep the appearance consistent with the provided reference images.")
+    # 수위(연령/노출) 관련 문구는 캐릭터별로 반복하지 않고 여기서 마지막에 한 번만 추가한다.
     parts.append(
-        "All characters depicted are adults (18+ years old), fictional characters and scenario, not real."
+        "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."
         + ("" if is_adult else " Keep exposure minimal.")
     )
     return "\n\n".join(parts)
@@ -325,11 +343,23 @@ class PromptGenService:
         chars_info = chars_info[:MAX_CHAR_REFS]
         # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
         chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
+        # 장면 dialogue의 캐릭터별 행동(action) 수집 → 자세/행동 표현의 근거 데이터로 전달
+        action_map: dict[str, list[str]] = {}
+        for entry in scene.get("dialogue") or []:
+            if not isinstance(entry, dict):
+                continue
+            cid = entry.get("character_id") or ""
+            act = (entry.get("action") or "").strip()
+            if cid and act:
+                action_map.setdefault(cid, []).append(act)
         char_visuals = _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
             if race:
                 visual["race"] = race
+            actions = action_map.get(char.get("character_id") or "")
+            if actions:
+                visual["action"] = "; ".join(actions)[:200]
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:
@@ -339,7 +369,7 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_SCENE + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 

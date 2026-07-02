@@ -130,6 +130,11 @@ async def _call_gpt_oss(
         (usage.get("prompt_tokens", 0) or 0) * GPT_OSS_INPUT_KRW_PER_TOKEN
         + (usage.get("completion_tokens", 0) or 0) * GPT_OSS_OUTPUT_KRW_PER_TOKEN
     )
+    logger.info(
+        f"gpt-oss tokens: max_output_tokens={max_output_tokens}, "
+        f"input_tokens={usage.get('prompt_tokens', 0) or 0}, "
+        f"output_tokens={usage.get('completion_tokens', 0) or 0}"
+    )
     return text, cost_krw
 
 
@@ -342,6 +347,10 @@ class VertexAIService:
             cost_krw = (
                 input_tokens * GEMINI_INPUT_KRW_PER_TOKEN
                 + output_tokens * GEMINI_OUTPUT_KRW_PER_TOKEN
+            )
+            logger.info(
+                f"Gemini tokens: max_output_tokens={max_output_tokens}, "
+                f"input_tokens={input_tokens}, output_tokens={output_tokens}"
             )
 
         return response.text, cost_krw

@@ -224,7 +224,7 @@ async def my_contents(
     content_docs = (
         db.collection("contents_public")
         .where(filter=FieldFilter("author_uid", "==", current_user.uid))
-        .where(filter=FieldFilter("is_hidden", "==", False))
+        .where(filter=FieldFilter("is_deleted", "==", False))
         .order_by("updated_at", direction="DESCENDING")
         .get()
     )
@@ -312,17 +312,16 @@ async def get_my_content(
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
     content_id: str,
-    share_token: str | None = Query(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 상세 조회 (게임 시작용). share_token으로 비공개 콘텐츠 접근 가능."""
+    """콘텐츠 상세 조회 (게임 시작용)."""
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     is_adult_verified = user_data.get("is_adult_verified", False)
 
     try:
-        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
+        return svc.get_content_detail(content_id, is_adult_verified)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:

@@ -32,7 +32,7 @@ from app.services.vertex_ai_service import ContentSafetyError
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
-    _merge_char_link_state,
+    _merge_char_link_state, _update_char_goals_impl,
 )
 
 _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
@@ -718,7 +718,7 @@ class PartyService:
         if not pub.exists:
             raise ValueError("Content not found")
         pub_data = pub.to_dict()
-        if pub_data.get("is_hidden"):
+        if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
         priv = self.db.collection("contents_private").document(content_id).get()
         if not priv.exists:
@@ -1478,6 +1478,19 @@ class PartyService:
 
         results = await asyncio.gather(*[gen_party_scene(pid) for pid in party_ids])
 
+        # 최초 시작: 도입 사건 기준 전체 캐릭터 목표 초기 생성 (싱글 시작과 동일)
+        goals_updated = False
+        if intro_event:
+            from app.services.vertex_ai_service import VertexAIService
+            await _update_char_goals_impl(
+                VertexAIService(),
+                char_states=layer2_state.get("char_states", {}),
+                characters=characters,
+                event_name=intro_event.get("name", ""),
+                curr_stage=1,
+            )
+            goals_updated = True
+
         # 첫 장면 state_changes를 공유 layer2_state에 반영 후 1회 저장.
         # 병렬 생성 중 동시 변경을 피하기 위해 gather 완료 후 순차 적용한다.
         applied = False
@@ -1500,7 +1513,7 @@ class PartyService:
                 player_character_ids=player_character_ids or None,
             )
             applied = True
-        if applied:
+        if applied or goals_updated:
             self._room_ref(instance_id).update({
                 "layer2_state": layer2_state,
                 "updated_at": _now(),

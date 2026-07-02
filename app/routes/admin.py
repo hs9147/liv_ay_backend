@@ -72,7 +72,7 @@ async def hide_content(
     try:
         db.collection("contents_public").document(content_id).update({
             "status": "registered",
-            "is_hidden": True,
+            "is_deleted": True,
             "is_published": False,
             "is_featured": False,
             "is_trending": False,

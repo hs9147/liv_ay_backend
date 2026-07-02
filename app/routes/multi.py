@@ -111,6 +111,37 @@ async def get_room(
     return _handle(lambda: _strip_other_parties(svc.get_room(instance_id), current_user.uid))
 
 
+@router.get("/room/{instance_id}/content")
+async def get_room_content(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """방 참가자용 콘텐츠 상세 (로비 캐릭터 목록/설정 로딩용).
+
+    - 방 참가자(room_players) 검증
+    - 성인 콘텐츠는 성인인증이 없으면 403 (경고 후 접근불가 처리용)
+    """
+    db = get_db()
+    doc = db.collection("multiInstances").document(instance_id).get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Room not found")
+    room_data = doc.to_dict() or {}
+    if current_user.uid not in room_data.get("room_players", {}):
+        raise HTTPException(status_code=403, detail="Not in this room")
+    content_id = room_data.get("content_id", "")
+
+    from app.services.content_service import ContentService
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    is_adult_verified = user_data.get("is_adult_verified", False)
+    svc = ContentService(db)
+    try:
+        return svc.get_content_detail(content_id, is_adult_verified)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @router.post("/room/join/code/{room_code}")
 async def join_room_by_code(
     room_code: str,

@@ -318,6 +318,64 @@ def _safety_fallback_scene() -> dict:
     }
 
 
+async def _update_char_goals_impl(
+    ai_service,
+    char_states: dict,
+    characters: list[dict],
+    event_name: str,
+    curr_stage: int,
+    target_ids: list[str] | None = None,
+) -> None:
+    """전체 캐릭터의 goals/plans를 단일 AI 호출로 생성. (싱글/멀티 공용)"""
+    import json
+    from app.services.story_manager import STAGE_NAMES
+
+    stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
+    char_map_by_id = {c.get("character_id", ""): c for c in characters}
+    target_cids = [cid for cid in (target_ids if target_ids else list(char_states.keys())) if cid]
+    if not target_cids:
+        return
+
+    chars_info = []
+    for cid in target_cids:
+        char = char_map_by_id.get(cid)
+        if not char:
+            continue
+        b = char.get("behavioral") or {}
+        chars_info.append({
+            "character_id": cid,
+            "background": b.get("background", ""),
+            "values": b.get("values", ""),
+            "desires": b.get("desires", ""),
+            "restrictions": b.get("restrictions", ""),
+        })
+    if not chars_info:
+        return
+
+    char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
+    prompt = (
+        f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
+        "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
+        f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
+        f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
+    )
+    try:
+        # 캐릭터당 goals/plans 각 50자 이내 + JSON 오버헤드 → 캐릭터 수 기준 산정
+        max_tokens = min(1024 + 256 * len(chars_info), 8192)
+        raw, _ = await ai_service.generate_summary(prompt, max_output_tokens=max_tokens, max_chars=0)
+        data = _parse_json(raw)
+        if not data:
+            return
+        for cid, goals_data in data.items():
+            if not isinstance(goals_data, dict) or cid not in char_states:
+                continue
+            state = char_states[cid]
+            state["goals"] = str(goals_data.get("goals", ""))[:100]
+            state["plans"] = str(goals_data.get("plans", ""))[:100]
+    except Exception as e:
+        logger.warning(f"char goals update failed: {e}")
+
+
 class GameService:
     def __init__(self, db: Client):
         self.db = db
@@ -1223,7 +1281,7 @@ class GameService:
         if not pub.exists:
             raise ValueError("Content not found")
         pub_data = pub.to_dict()
-        if pub_data.get("is_hidden"):
+        if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
         priv = self._content_priv_ref(content_id).get()
         if not priv.exists:
@@ -1487,51 +1545,14 @@ class GameService:
         target_ids: list[str] | None = None,
     ) -> None:
         """전체 캐릭터의 goals/plans를 단일 AI 호출로 생성."""
-        import json, re
-        from app.services.story_manager import STAGE_NAMES
-
-        stage_label = STAGE_NAMES[curr_stage] if 0 <= curr_stage < len(STAGE_NAMES) else str(curr_stage)
-        char_map_by_id = {c.get("character_id", ""): c for c in characters}
-        target_cids = [cid for cid in (target_ids if target_ids else list(char_states.keys())) if cid]
-        if not target_cids:
-            return
-
-        chars_info = []
-        for cid in target_cids:
-            char = char_map_by_id.get(cid)
-            if not char:
-                continue
-            b = char.get("behavioral") or {}
-            chars_info.append({
-                "character_id": cid,
-                "background": b.get("background", ""),
-                "values": b.get("values", ""),
-                "desires": b.get("desires", ""),
-                "restrictions": b.get("restrictions", ""),
-            })
-        if not chars_info:
-            return
-
-        char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
-        prompt = (
-            f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
-            "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
-            f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
-            f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
+        await _update_char_goals_impl(
+            self.ai_service,
+            char_states=char_states,
+            characters=characters,
+            event_name=event_name,
+            curr_stage=curr_stage,
+            target_ids=target_ids,
         )
-        try:
-            raw, _ = await self.ai_service.generate_summary(prompt, max_output_tokens=4096, max_chars=0)
-            data = _parse_json(raw)
-            if not data:
-                return
-            for cid, goals_data in data.items():
-                if not isinstance(goals_data, dict) or cid not in char_states:
-                    continue
-                state = char_states[cid]
-                state["goals"] = str(goals_data.get("goals", ""))[:100]
-                state["plans"] = str(goals_data.get("plans", ""))[:100]
-        except Exception as e:
-            logger.warning(f"char goals update failed: {e}")
 
     def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
         if not audio_settings:
