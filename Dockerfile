@@ -20,7 +20,7 @@ WORKDIR /app
 # Pillow + soundfile(libsndfile) 의존성
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
-    libglib2.0-0 \
+    libglib2.0-0t64 \
     libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
