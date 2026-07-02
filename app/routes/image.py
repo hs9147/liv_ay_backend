@@ -53,6 +53,7 @@ async def generate_character_closeup(
     """
     캐릭터 클로즈업(버스트샷) 이미지 생성
     - 전신 이미지를 img2img 참조로 사용 (전신 이미지가 있어야 생성 가능)
+    - 스타일 입력 없이 원본 이미지 스타일 유지에 집중
     - 1보석 차감 (실패 시 100% 자동 환불)
     """
     svc = get_image_service()
@@ -60,7 +61,6 @@ async def generate_character_closeup(
         result = await svc.generate_character_closeup(
             uid=current_user.uid,
             content_id=body.content_id,
-            style=body.style,
             character_id=body.character_id,
         )
         return result

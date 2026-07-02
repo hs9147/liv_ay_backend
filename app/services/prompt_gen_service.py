@@ -137,7 +137,8 @@ _SYS_CHARACTER_CLOSEUP = (
     "You are an expert prompt engineer for modern img2img models. "
     "Given character static info as JSON (input may be in any language), write a single, fluent "
     "natural-language English description of the character for a close-up bust shot (head, shoulders, and upper chest, tightly framed, centered on the face) on a plain background. "
-    "Describe the face, hair, eyes, skin tone, and expression in detail. Keep the character's identity, hair, and outfit consistent with the reference image. "
+    "Describe the face, hair, eyes, skin tone, and expression in detail. "
+    "This is a crop-in edit of an existing reference image, not a new illustration — keep the character's identity, hair, outfit, and art style/rendering IDENTICAL to the reference image; do not restyle, redesign, or reinterpret anything. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive close-up bust shot prompt>"}}'
 )
@@ -156,31 +157,69 @@ _SYS_COVER = (
 
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
-    "Write an illustration prompt for a specific scene (input may be in any language), using EXACTLY this layout:\n\n"
-    "<Count in words> character(s) in <location>.\n\n"
-    "<POSITION LABEL>:\n"
-    "<one sentence: mood/expression + gender/age noun + hair + outfit + action/pose>.\n\n"
-    "<POSITION LABEL>:\n"
-    "<same for the next character>.\n\n"
-    "Keep the appearance consistent with the provided reference images.\n\n"
-    "Example:\n"
-    "Two characters in a classroom.\n\n"
-    "LEFT:\n"
-    "A smiling young woman with long black hair wearing a blue school uniform, standing.\n\n"
-    "RIGHT:\n"
-    "A surprised young man with short brown hair wearing a black jacket, sitting.\n\n"
-    "Keep the appearance consistent with the provided reference images.\n\n"
-    "Each character's position label is that character's 'position' field value, uppercased "
-    "(e.g. position 'left front' → \"LEFT FRONT:\", 'center rear' → \"CENTER REAR:\") — use the provided value as-is; "
-    "do not invent or change positions. If a character has no 'position' field, omit the label line for that character. "
-    "Describe the characters in EXACTLY the same order they appear in the input — do not reorder them for narrative reasons. "
-    "Characters with a 'ref_index' field come first in the input, in the same order as the provided reference images. "
-    "Hair and outfit in each sentence must follow the character's current state data provided, even if it differs from a reference image. "
+    "Given a scene and its characters as JSON (input may be in any language), return the building blocks of an "
+    "illustration prompt as structured JSON — the final prompt is assembled by code, so fill each field exactly as specified:\n"
+    "- \"location\": a concise English location/setting phrase, lowercase, no trailing period "
+    "(e.g. \"a classroom\", \"a rain-soaked alley at night\"). Use an empty string if no location is given.\n"
+    "- \"characters\": one English sentence per input character, in EXACTLY the same order as the input characters array — "
+    "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + gender/age noun + hair + outfit + action/pose "
+    "(e.g. \"A smiling young woman with long black hair wearing a blue school uniform, standing.\"). "
+    "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
-    "Only include the final \"Keep the appearance consistent with the provided reference images.\" line if at least one character has a 'ref_index' field (meaning reference images were provided); omit it otherwise. "
-    'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
+    "Do not mention the character's position/placement in the sentence — position labels are added automatically from the data. "
+    "Do not include adult/fictional disclaimers or reference-image instructions in any field — they are added automatically.\n"
+    'Respond with JSON: {{"location": "<location phrase>", "characters": ["<sentence per character>", ...]}}'
 )
+
+# 장면 프롬프트 최종 조합은 AI가 아닌 코드가 담당한다 (레이아웃/라벨/순서 보장).
+_COUNT_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four"}
+
+
+def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool) -> str:
+    """AI의 구조적 응답(location + 캐릭터별 문장)을 확정 포맷으로 조합.
+
+    Two characters in a classroom.
+
+    LEFT FRONT:
+    A smiling young woman ...
+
+    Keep the appearance consistent with the provided reference images.
+    """
+    if not isinstance(data, dict):
+        data = {}
+    descs = data.get("characters") or []
+    if not isinstance(descs, list):
+        descs = [str(descs)]
+    location = (data.get("location") or "").strip().rstrip(".")
+    n = len(char_visuals)
+    if len(descs) != n:
+        logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
+
+    parts: list[str] = []
+    if location:
+        if n:
+            noun = "character" if n == 1 else "characters"
+            parts.append(f"{_COUNT_WORDS.get(n, str(n))} {noun} in {location}.")
+        else:
+            parts.append(f"{location[0].upper()}{location[1:]}.")
+    for visual, desc in zip(char_visuals, descs):
+        desc = str(desc).strip()
+        if not desc:
+            continue
+        if not desc.endswith("."):
+            desc += "."
+        position = (visual.get("position") or "").strip()
+        if position:
+            parts.append(f"{position.upper()}:\n{desc}")
+        else:
+            parts.append(desc)
+    if any(v.get("ref_index") for v in char_visuals):
+        parts.append("Keep the appearance consistent with the provided reference images.")
+    parts.append(
+        "All characters depicted are adults (18+ years old), fictional characters and scenario, not real."
+        + ("" if is_adult else " Keep exposure minimal.")
+    )
+    return "\n\n".join(parts)
 
 _SYS_VIDEO = (
     "You are an expert AI image and video generation prompt engineer, specialized in image-to-video (I2V) and img2img animation workflows. "
@@ -247,17 +286,17 @@ class PromptGenService:
     async def character_closeup_prompt(
         self,
         static: dict,
-        style: ImageStyle,
         is_adult: bool = False,
     ) -> tuple[str, str]:
-        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성."""
+        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성.
+        스타일 입력 없이 원본 이미지의 아트 스타일을 그대로 유지하는 데 집중한다."""
         age_gender_desc = _age_gender_noun(static)
         user_data = _char_portrait_info(static)
-        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult)
         data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
         ai_desc = (data.get('positive') or '').strip()
         positive = f"A close-up bust shot (head, shoulders, and upper chest) of a {age_gender_desc}, {ai_desc}".strip(", ")
-        return positive, STYLE_NEGATIVE_MAP.get(style, "")
+        return positive, "lowres, worst quality, blurry, text, watermark, signature"
 
     async def scene_prompt(
         self,
@@ -302,9 +341,10 @@ class PromptGenService:
 
         system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
+        data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
-        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        positive = _assemble_scene_prompt(data, char_visuals, is_adult)
+        return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def cover_prompt(
         self,
@@ -420,6 +460,9 @@ class PromptGenService:
             if not response.text:
                 raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 비어있습니다. (is_adult={is_adult})")
 
+        if finish_reason == types.FinishReason.MAX_TOKENS:
+            logger.warning(f"AI output truncated (max_tokens={max_tokens}), JSON may be incomplete")
+
         text = response.text.strip()
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if not match:
@@ -427,4 +470,5 @@ class PromptGenService:
         try:
             return json.loads(match.group())
         except json.JSONDecodeError as e:
+            logger.warning(f"Invalid JSON in AI response (max_tokens={max_tokens}): {match.group()[:500]}")
             raise ValueError(f"Invalid JSON in AI response: {e}") from e

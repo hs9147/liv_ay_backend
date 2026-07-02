@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 IMAGE_GEM_COST = 1
-CHARACTER_CLOSEUP_GEM_COST = 2
+CHARACTER_CLOSEUP_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 3
 COVER_IMAGE_GEM_COST_MAX = 3
 ANIMAGINE_WIDTH = 832
@@ -189,14 +189,14 @@ class ImageGenService:
                 fail_label="Character image generation",
             )
 
-    # ── 캐릭터 클로즈업(버스트샷) 이미지 생성 (전신 이미지 img2img 참조, 1보석) ──
+    # ── 캐릭터 클로즈업(버스트샷) 이미지 생성 (전신 이미지 img2img 참조, 스타일 입력 없이 원본 유지, 1보석) ──
     async def generate_character_closeup(
         self,
         uid: str,
         content_id: str,
-        style: ImageStyle,
         character_id: str,
     ) -> dict:
+        style = ImageStyle.ANIME  # 스타일 입력을 받지 않음: 원본 이미지 스타일 유지가 목적이라 값 자체는 라우팅용으로만 사용
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
             raise ValueError("Content not found")
@@ -231,7 +231,7 @@ class ImageGenService:
 
         try:
             positive, negative = await self.prompt_gen.character_closeup_prompt(
-                static, style, is_adult=self._get_is_adult(content_id),
+                static, is_adult=self._get_is_adult(content_id),
             )
             logger.debug("[prompt] character closeup image: %s", positive)
             raw_url = await self._call_provider(

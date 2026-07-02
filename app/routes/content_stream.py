@@ -234,6 +234,7 @@ async def generate_episode_stream(
         from datetime import datetime, timezone
         ep_svc = EpisodeGenService()
         success = False
+        ep_embedding_task = None
         try:
             priv_doc = db.collection("contents_private").document(content_id).get()
             priv_data = priv_doc.to_dict() or {}
@@ -434,6 +435,16 @@ async def generate_episode_stream(
                 for idx, (chunk_offset, chunk_text) in enumerate(ep_chunks)
             ]
 
+            # 임베딩 인덱싱은 ep_scenes만 있으면 되므로, 이후의 Firestore 저장/RAG 인덱싱과
+            # 병렬로 실행되도록 백그라운드로 시작한다 (완료 대기는 finally에서).
+            async def _index_ep_embeddings() -> None:
+                try:
+                    from app.services.embedding_service import index_scene_embeddings
+                    await index_scene_embeddings(content_id, ep_scenes)
+                except Exception as e:
+                    logger.warning(f"Episode embedding failed (non-fatal): {e}")
+            ep_embedding_task = asyncio.create_task(_index_ep_embeddings())
+
             now = datetime.now(timezone.utc)
             batch = db.batch()
             priv_update = {
@@ -464,11 +475,6 @@ async def generate_episode_stream(
                 await rag_svc.index_scene_chunks(content_id, ep_scenes)
             except Exception as rag_err:
                 logger.warning(f"Episode RAG indexing failed (non-fatal): {rag_err}")
-            try:
-                from app.services.embedding_service import index_scene_embeddings
-                await index_scene_embeddings(content_id, ep_scenes)
-            except Exception as emb_err:
-                logger.warning(f"Episode embedding failed (non-fatal): {emb_err}")
 
             added_char_dicts = [
                 c for c in merged_characters
@@ -514,6 +520,8 @@ async def generate_episode_stream(
                 logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
             await progress_queue.put({"type": "error", "detail": err_detail})
         finally:
+            if ep_embedding_task:
+                await ep_embedding_task
             monitor.log_request(current_user.uid, RequestType.EPISODE_GENERATE, success=success)
             await progress_queue.put(None)
 
