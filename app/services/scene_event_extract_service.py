@@ -503,6 +503,18 @@ class SceneEventExtractService:
         total_scenes = len(scenes)
         logger.info(f"Split context ({total_chars}chars) into {total_scenes} scenes")
 
+        # 임베딩 인덱싱은 scene_id/text/offset/size(Phase 1 결과)만 있으면 되므로
+        # Phase 2~4의 AI 호출을 기다리지 않고 여기서 백그라운드로 시작한다 (완료 대기는 마지막에).
+        embedding_task = None
+        if content_id:
+            async def _index_embeddings() -> None:
+                try:
+                    from app.services.embedding_service import index_scene_embeddings
+                    await index_scene_embeddings(content_id, scenes, context)
+                except Exception as e:
+                    logger.warning(f"Embedding indexing failed (non-fatal): {e}")
+            embedding_task = asyncio.create_task(_index_embeddings())
+
         # Phase 2: 병렬 씬 요약
         await _push({
             "type": "progress",
@@ -546,12 +558,8 @@ class SceneEventExtractService:
         # 씬에 event_id / stage_labels / canonical_characters / character_titles 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map, scene_character_titles)
 
-        if content_id:
-            try:
-                from app.services.embedding_service import index_scene_embeddings
-                await index_scene_embeddings(content_id, final_scenes, context)
-            except Exception as e:
-                logger.warning(f"Embedding indexing failed (non-fatal): {e}")
+        if embedding_task:
+            await embedding_task
 
         return {
             "scenes": [s.model_dump() for s in final_scenes],
