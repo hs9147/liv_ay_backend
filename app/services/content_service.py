@@ -1123,7 +1123,12 @@ class ContentService:
             pub_updates["is_published"] = False
             pub_updates["unpublished_at"] = now
         if has_changes:
-            priv_updates["eval_detail"] = None
+            # 평가 결과는 초기화하되, 재평가 쿨다운(next_eval_allowed_at)은 유지한다.
+            existing_eval = self._priv_ref(content_id).get(field_paths=["eval_detail"]).to_dict() or {}
+            next_eval_allowed_at = (existing_eval.get("eval_detail") or {}).get("next_eval_allowed_at")
+            priv_updates["eval_detail"] = (
+                {"next_eval_allowed_at": next_eval_allowed_at} if next_eval_allowed_at else None
+            )
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)
