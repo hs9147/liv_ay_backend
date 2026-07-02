@@ -27,9 +27,8 @@ GCP_PROJECT_ID=liv-ay-project-id:latest,\
 GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
 REPLICATE_API_TOKEN=replicate-api-token:latest,\
 FAL_API_KEY=fal-api-key:latest,\
-SMTP_HOST=smtp-host:latest,\
-SMTP_USER=smtp-user:latest,\
-SMTP_PASSWORD=smtp-password:latest,\
+MAIL_API_KEY=mail-api-key:latest,\
+MAIL_TEMPLATE_ID_VERIFY=mail-template-id-verify:latest,\
 SUPABASE_URL=supabase-url:latest,\
 SUPABASE_KEY=supabase-key:latest,\
 ANDROID_PACKAGE_NAME=android-package-name:latest,\
@@ -64,9 +63,8 @@ SECRET_SEEDS=(
   "liv-ay-gcs-bucket|${BUCKET_NAME}"
   "replicate-api-token|REPLACE_ME"
   "fal-api-key|REPLACE_ME"
-  "smtp-host|REPLACE_ME"
-  "smtp-user|REPLACE_ME"
-  "smtp-password|REPLACE_ME"
+  "mail-api-key|REPLACE_ME"
+  "mail-template-id-verify|REPLACE_ME"
   # RAG (Supabase 벡터 스토어)
   "supabase-url|REPLACE_ME"
   "supabase-key|REPLACE_ME"
@@ -182,11 +180,10 @@ echo "Health:      $SERVICE_URL/health"
 echo "==============================="
 echo ""
 echo "다음 단계:"
-echo "1. Secret Manager에서 API 키 및 SMTP 설정"
+echo "1. Secret Manager에서 API 키 및 메일 설정"
 echo "   gcloud secrets versions add replicate-api-token --data-file=- <<< 'YOUR_TOKEN'"
-echo "   gcloud secrets versions add smtp-host --data-file=- <<< 'smtp.gmail.com'"
-echo "   gcloud secrets versions add smtp-user --data-file=- <<< 'noreply@liv-ay.com'"
-echo "   gcloud secrets versions add smtp-password --data-file=- <<< 'YOUR_APP_PASSWORD'"
+echo "   gcloud secrets versions add mail-api-key --data-file=- <<< 'YOUR_CHOFAM_MAIL_API_KEY'"
+echo "   gcloud secrets versions add mail-template-id-verify --data-file=- <<< 'd-xxxxxxxx'"
 echo "2. Firestore Rules 배포"
 echo "   firebase deploy --only firestore:rules"
 echo "3. Firestore Indexes 배포"

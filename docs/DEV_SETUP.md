@@ -113,11 +113,10 @@ APP_ENV=development
 DEBUG=true
 
 # 이메일 인증 (선택 — 미설정 시 이메일 미발송, Firestore에 코드만 저장)
-# SMTP_HOST=smtp.gmail.com
-# SMTP_PORT=587
-# SMTP_USER=noreply@liv-ay.com
-# SMTP_PASSWORD=your-app-password
-# SMTP_FROM=noreply@liv-ay.com
+# chofam 메일 발송 API 키 발급: chofam 저장소 functions/API_KEYS.md 참고 (source: liv-ay)
+# MAIL_API_URL=https://chofam-home.web.app/api/mail/send
+# MAIL_API_KEY=your-chofam-mail-api-key
+# MAIL_TEMPLATE_ID_VERIFY=d-xxxxxxxx
 ```
 
 > **Firebase / ADC**: `app/core/firebase.py`는 환경에 관계없이 항상 ADC(Application Default
@@ -209,7 +208,7 @@ curl -X POST http://localhost:8000/api/v1/auth/email-verify/confirm \
 # → {"verified": true}
 ```
 
-> **SMTP 미설정 시**: 코드는 Firestore에 정상 저장되지만 이메일은 발송되지 않습니다.
+> **MAIL_API_KEY 미설정 시**: 코드는 Firestore에 정상 저장되지만 이메일은 발송되지 않습니다.
 > 개발 환경에서는 Firestore `email_verifications` 컬렉션에서 직접 해시 값을 확인하거나,
 > 서버 로그에 출력된 코드를 사용하세요.
 
@@ -356,6 +355,6 @@ gcloud firestore indexes composite list
 | Replicate (이미지) | `REPLICATE_API_TOKEN` 미설정 | 오류 반환 (보석 환불 처리, Placeholder 없음) |
 | App Store 영수증 | `APP_ENV=development` | 항상 통과 |
 | Google Play 영수증 | `APP_ENV=development` | 항상 통과 |
-| 이메일 인증 | `SMTP_HOST` 미설정 | 코드 생성/저장은 정상, 이메일 미발송 |
+| 이메일 인증 | `MAIL_API_KEY` 미설정 | 코드 생성/저장은 정상, 이메일 미발송 |
 
 > Vertex AI 실제 호출 테스트: `gcloud auth application-default login` 필요 (`vertexai`는 기본 설치됨)
