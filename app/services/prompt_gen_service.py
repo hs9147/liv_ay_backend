@@ -157,26 +157,28 @@ _SYS_COVER = (
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
     "Write an illustration prompt for a specific scene (input may be in any language), using EXACTLY this layout:\n\n"
-    "<one simple sentence describing the location/setting>.\n\n"
-    "<one sentence per character, separated by blank lines>.\n\n"
+    "<Count in words> character(s) in <location>.\n\n"
+    "<POSITION LABEL>:\n"
+    "<one sentence: mood/expression + gender/age noun + hair + outfit + action/pose>.\n\n"
+    "<POSITION LABEL>:\n"
+    "<same for the next character>.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
     "Example:\n"
-    "A classroom scene.\n\n"
-    "Alice (use the first reference image) is standing near the window, at the left front.\n\n"
-    "Bob (use the second reference image) is sitting at a desk, at the right front.\n\n"
-    "Carol is a female student with short brown hair, at the center rear.\n\n"
-    "David is a male student with glasses, at the right rear.\n\n"
+    "Two characters in a classroom.\n\n"
+    "LEFT:\n"
+    "A smiling young woman with long black hair wearing a blue school uniform, standing.\n\n"
+    "RIGHT:\n"
+    "A surprised young man with short brown hair wearing a black jacket, sitting.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
+    "Each character's position label is that character's 'position' field value, uppercased "
+    "(e.g. position 'left front' → \"LEFT FRONT:\", 'center rear' → \"CENTER REAR:\") — use the provided value as-is; "
+    "do not invent or change positions. If a character has no 'position' field, omit the label line for that character. "
     "Describe the characters in EXACTLY the same order they appear in the input — do not reorder them for narrative reasons. "
     "Characters with a 'ref_index' field come first in the input, in the same order as the provided reference images. "
-    "If a character has a 'ref_index' field, that number identifies which reference image depicts them: refer to them as "
-    "'<name> (use the <first/second/third/fourth> reference image)' and do NOT describe their physical appearance "
-    "(it comes from the reference image) — describe only their action/pose/placement in the scene. "
-    "If a character has NO 'ref_index' field, there is no reference image for them: describe their appearance concisely "
-    "(gender/age noun, hair, outfit) from their data, plus their action/pose. "
-    "Each character's sentence must end with their placement in the frame taken from that character's 'position' field "
-    "(a combination of left/center/right and front/rear, e.g. 'at the left front', 'at the center rear'). "
-    "Use the provided 'position' value as-is — do not invent or change placements; omit the placement phrase only if a character has no 'position' field. "
-    "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
+    "Hair and outfit in each sentence must follow the character's current state data provided, even if it differs from a reference image. "
+    "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
+    "Only include the final \"Keep the appearance consistent with the provided reference images.\" line if at least one character has a 'ref_index' field (meaning reference images were provided); omit it otherwise. "
     'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
 )
 
@@ -289,9 +291,6 @@ class PromptGenService:
             race = _resolve_race(char.get("race", ""), nationality)
             if race:
                 visual["race"] = race
-            name = char.get("name", "")
-            if name:
-                visual["name"] = name
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:
