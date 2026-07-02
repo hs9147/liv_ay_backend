@@ -823,9 +823,9 @@ class ImageGenService:
             if provider == "sdwebui":
                 return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "replicate":
-                return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style, target=target)
+                return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, w, h, ref_urls, target=target)
+                return await self._call_fal_img2img(positive, w, h, ref_urls)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
@@ -913,8 +913,7 @@ class ImageGenService:
             return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
-        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME,
-        target: ImageTarget = ImageTarget.SCENE,
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
@@ -922,11 +921,7 @@ class ImageGenService:
             model = settings.replicate_img2img_model_multi or settings.replicate_img2img_model
             input_data = {"prompt": positive, "input_images": ref_urls}
         else:
-            model = (
-                settings.replicate_img2img_model_closeup
-                if target == ImageTarget.CLOSEUP and settings.replicate_img2img_model_closeup
-                else settings.replicate_img2img_model_single
-            )
+            model = settings.replicate_img2img_model_single
             input_data = {"prompt": positive, "input_image": ref_urls[0], "num_inference_steps": 28}
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
@@ -943,7 +938,7 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str], target: ImageTarget = ImageTarget.SCENE
+        self, positive: str, w: int, h: int, ref_urls: list[str]
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
@@ -951,11 +946,7 @@ class ImageGenService:
             model = settings.fal_img2img_model_multi or settings.fal_img2img_model
             payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6}
         else:
-            model = (
-                settings.fal_img2img_model_closeup
-                if target == ImageTarget.CLOSEUP and settings.fal_img2img_model_closeup
-                else settings.fal_img2img_model_single
-            )
+            model = settings.fal_img2img_model_single
             payload = {
                 "prompt": positive,
                 "image_url": ref_urls[0],
