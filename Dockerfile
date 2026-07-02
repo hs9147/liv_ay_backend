@@ -39,13 +39,14 @@ ENV PORT=8080
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# 헬스체크
+# 헬스체크 (curl 미설치 이미지이므로 이미 존재하는 python3로 대체, $PORT 동적 사용)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/health', timeout=5)" || exit 1
 
-CMD ["uvicorn", "app.main:app", \
-     "--host", "0.0.0.0", \
-     "--port", "8080", \
-     "--workers", "1", \
-     "--loop", "uvloop", \
-     "--no-access-log"]
+# exec로 셸을 대체해 uvicorn이 PID 1로 SIGTERM을 직접 받도록 하면서 $PORT를 동적으로 사용
+CMD exec uvicorn app.main:app \
+    --host 0.0.0.0 \
+    --port ${PORT} \
+    --workers 1 \
+    --loop uvloop \
+    --no-access-log
