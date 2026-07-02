@@ -2,12 +2,65 @@
 # Liv-ay 백엔드 최초 배포 스크립트
 # 실행 전: gcloud auth login && gcloud config set project YOUR_PROJECT_ID
 
-set -e  # 오류 시 즉시 중단
+set -euo pipefail
 
-PROJECT_ID=$(gcloud config get-value project)
+# ── 설정 ──────────────────────────────────────────────────
+PROJECT_ID="$(gcloud config get-value project)"
 REGION="asia-northeast3"
 SERVICE_NAME="liv-ay-backend"
 REPO_NAME="liv-ay"
+SA_NAME="liv-ay-backend"
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+BUCKET_NAME="liv-ay-assets-${PROJECT_ID}"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/backend:latest"
+
+# Cloud Run 런타임 설정 — cloudbuild.yaml(CI 배포)과 반드시 동일하게 유지할 것
+MIN_INSTANCES=1
+MAX_INSTANCES=10
+MEMORY=512Mi
+CPU=1
+TIMEOUT=100s
+CONCURRENCY=80
+ENV_VARS="APP_ENV=production,GCP_REGION=${REGION}"
+SECRETS="\
+GCP_PROJECT_ID=liv-ay-project-id:latest,\
+GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
+REPLICATE_API_TOKEN=replicate-api-token:latest,\
+FAL_API_KEY=fal-api-key:latest,\
+SMTP_HOST=smtp-host:latest,\
+SMTP_USER=smtp-user:latest,\
+SMTP_PASSWORD=smtp-password:latest"
+
+ENABLE_APIS=(
+  run.googleapis.com
+  cloudbuild.googleapis.com
+  artifactregistry.googleapis.com
+  firestore.googleapis.com
+  secretmanager.googleapis.com
+  storage.googleapis.com
+  aiplatform.googleapis.com
+)
+
+IAM_ROLES=(
+  roles/datastore.user
+  roles/storage.objectAdmin
+  roles/secretmanager.secretAccessor
+  roles/aiplatform.user
+  roles/logging.logWriter
+)
+
+# name value 쌍 — REPLACE_ME는 배포 후 실제 값으로 교체
+SECRET_SEEDS=(
+  "liv-ay-project-id|${PROJECT_ID}"
+  "liv-ay-gcs-bucket|${BUCKET_NAME}"
+  "replicate-api-token|REPLACE_ME"
+  "fal-api-key|REPLACE_ME"
+  "smtp-host|REPLACE_ME"
+  "smtp-user|REPLACE_ME"
+  "smtp-password|REPLACE_ME"
+)
+
+step() { echo; echo "[$1] $2"; }
 
 echo "==============================="
 echo "Liv-ay 백엔드 배포 시작"
@@ -16,42 +69,25 @@ echo "Region:  $REGION"
 echo "==============================="
 
 # ── 1. API 활성화 ──────────────────────────────────────────
-echo "[1/8] API 활성화..."
-gcloud services enable \
-  run.googleapis.com \
-  cloudbuild.googleapis.com \
-  artifactregistry.googleapis.com \
-  firestore.googleapis.com \
-  secretmanager.googleapis.com \
-  storage.googleapis.com \
-  aiplatform.googleapis.com \
-  --quiet
+step "1/8" "API 활성화..."
+gcloud services enable "${ENABLE_APIS[@]}" --quiet
 
 # ── 2. Artifact Registry 저장소 생성 ──────────────────────
-echo "[2/8] Artifact Registry 생성..."
-gcloud artifacts repositories create $REPO_NAME \
+step "2/8" "Artifact Registry 생성..."
+gcloud artifacts repositories create "$REPO_NAME" \
   --repository-format=docker \
-  --location=$REGION \
+  --location="$REGION" \
   --description="Liv-ay Docker images" \
   --quiet 2>/dev/null || echo "  (이미 존재)"
 
-# ── 3. 서비스 계정 생성 ────────────────────────────────────
-echo "[3/8] 서비스 계정 생성..."
-SA_NAME="liv-ay-backend"
-SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
-
-gcloud iam service-accounts create $SA_NAME \
+# ── 3. 서비스 계정 생성 + 권한 부여 ───────────────────────
+step "3/8" "서비스 계정 생성..."
+gcloud iam service-accounts create "$SA_NAME" \
   --display-name="Liv-ay Backend Service Account" \
   --quiet 2>/dev/null || echo "  (이미 존재)"
 
-# 필요한 IAM 권한 부여
-for ROLE in \
-  "roles/datastore.user" \
-  "roles/storage.objectAdmin" \
-  "roles/secretmanager.secretAccessor" \
-  "roles/aiplatform.user" \
-  "roles/logging.logWriter"; do
-  gcloud projects add-iam-policy-binding $PROJECT_ID \
+for ROLE in "${IAM_ROLES[@]}"; do
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:$SA_EMAIL" \
     --role="$ROLE" \
     --quiet
@@ -59,76 +95,64 @@ done
 echo "  서비스 계정 권한 설정 완료"
 
 # ── 4. Secret Manager 시크릿 생성 ─────────────────────────
-echo "[4/8] Secret Manager 시크릿 초기화..."
-
+step "4/8" "Secret Manager 시크릿 초기화..."
 create_secret_if_not_exists() {
-  local SECRET_NAME=$1
-  local SECRET_VALUE=$2
-  if ! gcloud secrets describe $SECRET_NAME --quiet 2>/dev/null; then
-    echo -n "$SECRET_VALUE" | gcloud secrets create $SECRET_NAME \
-      --data-file=- \
-      --quiet
-    echo "  Created: $SECRET_NAME"
+  local name=$1 value=$2
+  if ! gcloud secrets describe "$name" --quiet 2>/dev/null; then
+    echo -n "$value" | gcloud secrets create "$name" --data-file=- --quiet
+    echo "  Created: $name"
   else
-    echo "  Exists: $SECRET_NAME (skip)"
+    echo "  Exists: $name (skip)"
   fi
 }
 
-create_secret_if_not_exists "liv-ay-project-id"        "$PROJECT_ID"
-create_secret_if_not_exists "liv-ay-gcs-bucket"        "liv-ay-assets-${PROJECT_ID}"
-create_secret_if_not_exists "replicate-api-token"      "REPLACE_ME"
-create_secret_if_not_exists "fal-api-key"              "REPLACE_ME"
-create_secret_if_not_exists "smtp-host"                "REPLACE_ME"
-create_secret_if_not_exists "smtp-user"                "REPLACE_ME"
-create_secret_if_not_exists "smtp-password"            "REPLACE_ME"
-
+for SEED in "${SECRET_SEEDS[@]}"; do
+  create_secret_if_not_exists "${SEED%%|*}" "${SEED#*|}"
+done
 echo "  ⚠️  Secret Manager에서 REPLACE_ME 값을 실제 API 키로 교체하세요"
 
 # ── 5. Cloud Storage 버킷 생성 ────────────────────────────
-echo "[5/8] Cloud Storage 버킷 생성..."
-BUCKET_NAME="liv-ay-assets-${PROJECT_ID}"
-gsutil mb -p $PROJECT_ID -c STANDARD -l $REGION gs://$BUCKET_NAME 2>/dev/null || echo "  (이미 존재)"
-gsutil iam ch allUsers:objectViewer gs://$BUCKET_NAME
+step "5/8" "Cloud Storage 버킷 생성..."
+gsutil mb -p "$PROJECT_ID" -c STANDARD -l "$REGION" "gs://$BUCKET_NAME" 2>/dev/null \
+  || echo "  (이미 존재)"
+gsutil iam ch allUsers:objectViewer "gs://$BUCKET_NAME"
 echo "  Bucket: gs://$BUCKET_NAME"
 
 # ── 6. Firestore 인덱스 배포 ──────────────────────────────
-echo "[6/8] Firestore 인덱스 배포..."
+step "6/8" "Firestore 인덱스 배포..."
 if [ -f "firestore.indexes.json" ]; then
-  # JSON 주석 제거 후 배포 (주석 포함 JSON은 firebase CLI 필요)
   echo "  firebase deploy --only firestore:indexes 로 배포하세요"
 else
   echo "  firestore.indexes.json 없음 — skip"
 fi
 
 # ── 7. Docker 이미지 빌드 & 푸시 ──────────────────────────
-echo "[7/8] Docker 이미지 빌드..."
-IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPO_NAME/backend:latest"
-
-gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
-docker build -t $IMAGE .
-docker push $IMAGE
+step "7/8" "Docker 이미지 빌드..."
+gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+docker build -t "$IMAGE" .
+docker push "$IMAGE"
 echo "  Image: $IMAGE"
 
 # ── 8. Cloud Run 배포 ─────────────────────────────────────
-echo "[8/8] Cloud Run 배포..."
-gcloud run deploy $SERVICE_NAME \
-  --image=$IMAGE \
-  --region=$REGION \
+step "8/8" "Cloud Run 배포..."
+gcloud run deploy "$SERVICE_NAME" \
+  --image="$IMAGE" \
+  --region="$REGION" \
   --platform=managed \
   --allow-unauthenticated \
-  --min-instances=1 \
-  --max-instances=10 \
-  --memory=512Mi \
-  --cpu=1 \
-  --timeout=60s \
-  --concurrency=80 \
-  --set-env-vars="APP_ENV=production,GCP_REGION=$REGION" \
-  --set-secrets="GCP_PROJECT_ID=liv-ay-project-id:latest,GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,REPLICATE_API_TOKEN=replicate-api-token:latest,FAL_API_KEY=fal-api-key:latest,SMTP_HOST=smtp-host:latest,SMTP_USER=smtp-user:latest,SMTP_PASSWORD=smtp-password:latest" \
-  --service-account=$SA_EMAIL \
+  --min-instances="$MIN_INSTANCES" \
+  --max-instances="$MAX_INSTANCES" \
+  --memory="$MEMORY" \
+  --cpu="$CPU" \
+  --timeout="$TIMEOUT" \
+  --concurrency="$CONCURRENCY" \
+  --set-env-vars="$ENV_VARS" \
+  --set-secrets="$SECRETS" \
+  --service-account="$SA_EMAIL" \
   --quiet
 
-SERVICE_URL=$(gcloud run services describe $SERVICE_NAME \
-  --region=$REGION --format='value(status.url)')
+SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" \
+  --region="$REGION" --format='value(status.url)')
 
 echo ""
 echo "==============================="
