@@ -117,7 +117,9 @@ class VideoGenService:
             from app.services.image_gen_service import ImageGenService
             img_svc = ImageGenService(self.db)
             char_states = layer2_state.get("char_states", {})
-            chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)[:MAX_CHAR_REFS]
+            all_chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
+            # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
+            chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
             image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
                 scene_data, chars_info, style,
                 is_adult=self._get_is_adult(content_id),
@@ -126,7 +128,15 @@ class VideoGenService:
             )
 
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
-            ref_urls = [c.get("base_image_url") for c in chars_info if c.get("base_image_url")]
+            # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
+            ref_urls = []
+            for c in chars_info:
+                if "front" in (c.get("position") or "").lower():
+                    url = c.get("closeup_image_url") or c.get("base_image_url")
+                else:
+                    url = c.get("base_image_url")
+                if url:
+                    ref_urls.append(url)
             keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_prompt, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장

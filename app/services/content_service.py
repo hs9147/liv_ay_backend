@@ -181,6 +181,8 @@ class ContentService:
             existing_static = (existing or {}).get("static") or {}
             if not static_data.get("base_image_url") and existing_static.get("base_image_url"):
                 static_data["base_image_url"] = existing_static["base_image_url"]
+            if not static_data.get("closeup_image_url") and existing_static.get("closeup_image_url"):
+                static_data["closeup_image_url"] = existing_static["closeup_image_url"]
 
             char_ids.append(char_id)
             characters_with_ids.append({
@@ -221,6 +223,13 @@ class ContentService:
                 and ((existing or {}).get("static") or {}).get("base_image_url")
             ):
                 static = {**static, "base_image_url": existing["static"]["base_image_url"]}
+                char = {**char, "static": static}
+            if (
+                isinstance(static, dict)
+                and not static.get("closeup_image_url")
+                and ((existing or {}).get("static") or {}).get("closeup_image_url")
+            ):
+                static = {**static, "closeup_image_url": existing["static"]["closeup_image_url"]}
                 char = {**char, "static": static}
 
             characters_with_ids.append({**char, "character_id": char_id})
@@ -518,6 +527,7 @@ class ContentService:
                     "forbidden": s.get("forbidden", ""),
                     "race": s.get("race", ""),
                     "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
+                    "closeup_image_url": s.get("closeup_image_url") or existing_static.get("closeup_image_url"),
                     "required_appearance": False,
                     "is_playable": True,
                 },
@@ -1415,6 +1425,7 @@ class ContentService:
 
         if not static_b.get("base_image_url") and static_a.get("base_image_url"):
             static_b["base_image_url"] = static_a["base_image_url"]
+            static_b["closeup_image_url"] = static_a.get("closeup_image_url") or ""
         if static_b.get("gender") in (None, "", "unknown") and static_a.get("gender") not in (None, "", "unknown"):
             static_b["gender"] = static_a["gender"]
         if not static_b.get("age") and static_a.get("age"):

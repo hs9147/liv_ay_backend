@@ -17,6 +17,7 @@ def _format_item(doc_id: str, data: dict) -> dict:
         "scene_id": data.get("scene_id"),
         "content_id": data.get("content_id"),
         "character_id": data.get("character_id"),
+        "paired_media_id": data.get("paired_media_id"),
         "created_at": str(data.get("created_at", "")),
         "expires_at": str(data["expires_at"]) if data.get("expires_at") else None,
     }

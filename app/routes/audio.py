@@ -56,7 +56,7 @@ async def synthesize_tts(
             credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
             coin_spent = coin_cost
         except ValueError:
-            raise HTTPException(status_code=400, detail="코인이 부족합니다.")
+            raise HTTPException(status_code=402, detail="코인이 부족합니다.")
 
     try:
         wav = await tts.synthesize(

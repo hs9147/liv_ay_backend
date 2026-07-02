@@ -11,7 +11,7 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 
 logger = logging.getLogger(__name__)
 
-_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
+_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood", "position")
 
 # 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
 _CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
@@ -110,6 +110,10 @@ def _adult_clause(is_adult: bool) -> str:
     )
 
 
+def _style_clause(style: ImageStyle) -> str:
+    return f" The artwork style must be: {_STYLE_NAMES.get(style, 'japanese animation')}"
+
+
 _SYS_CHARACTER = (
     "You are a Stable Diffusion prompt engineer for {style} illustrations. "
     "Given character static info and the story's era as JSON (input may be in any language), write concise comma-separated English tag prompts. "
@@ -123,10 +127,19 @@ _SYS_CHARACTER = (
 _SYS_CHARACTER_NATURAL = (
     "You are an expert prompt engineer for modern text-to-image models like Imagen. "
     "Given character static info and the story's era as JSON (input may be in any language), write a single, fluent "
-    "natural-language English description of the character for a solo upper-body portrait (head and torso, centered on the face) on a plain background. "
-    "Describe the face, hair, eyes, skin tone, expression, and upper-body outfit, and reflect the era in clothing/styling where relevant. "
+    "natural-language English description of the character for a solo full-body portrait (head to toe, standing) on a plain background. "
+    "Describe the face, hair, eyes, skin tone, expression, body type, and full outfit, and reflect the era in clothing/styling where relevant. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive solo portrait prompt>"}}'
+)
+
+_SYS_CHARACTER_CLOSEUP = (
+    "You are an expert prompt engineer for modern img2img models. "
+    "Given character static info as JSON (input may be in any language), write a single, fluent "
+    "natural-language English description of the character for a close-up bust shot (head, shoulders, and upper chest, tightly framed, centered on the face) on a plain background. "
+    "Describe the face, hair, eyes, skin tone, and expression in detail. Keep the character's identity, hair, and outfit consistent with the reference image. "
+    "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
+    'Respond with JSON: {{"positive": "<descriptive close-up bust shot prompt>"}}'
 )
 
 _SYS_COVER = (
@@ -143,13 +156,30 @@ _SYS_COVER = (
 
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
-    "Write a brief, natural language illustration prompt for a specific scene (input may be in any language). "
-    "Focus on concrete, visual content only — avoid abstract or narrative descriptions. For each character present, briefly describe their action or pose, reflecting their mood if provided. Describe their facial expression/emotion in just a few simple words. Describe the background/setting as a simple, concrete physical location, in a short phrase (e.g., a specific place, lighting) — do not over-elaborate. "
-    "If used in an img2img context, keep character identities (face, body type) consistent with the reference, but hair and outfit must follow the character's current state data provided, even if it differs from the reference image. "
-    "Avoid comma-separated keyword lists. Write in concise, fluent English sentences. "
+    "Write an illustration prompt for a specific scene (input may be in any language), using EXACTLY this layout:\n\n"
+    "<Count in words> character(s) in <location>.\n\n"
+    "<POSITION LABEL>:\n"
+    "<one sentence: mood/expression + gender/age noun + hair + outfit + action/pose>.\n\n"
+    "<POSITION LABEL>:\n"
+    "<same for the next character>.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
+    "Example:\n"
+    "Two characters in a classroom.\n\n"
+    "LEFT:\n"
+    "A smiling young woman with long black hair wearing a blue school uniform, standing.\n\n"
+    "RIGHT:\n"
+    "A surprised young man with short brown hair wearing a black jacket, sitting.\n\n"
+    "Keep the appearance consistent with the provided reference images.\n\n"
+    "Each character's position label is that character's 'position' field value, uppercased "
+    "(e.g. position 'left front' → \"LEFT FRONT:\", 'center rear' → \"CENTER REAR:\") — use the provided value as-is; "
+    "do not invent or change positions. If a character has no 'position' field, omit the label line for that character. "
+    "Describe the characters in EXACTLY the same order they appear in the input — do not reorder them for narrative reasons. "
+    "Characters with a 'ref_index' field come first in the input, in the same order as the provided reference images. "
+    "Hair and outfit in each sentence must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
-    'Respond with JSON: {{"positive": "<concise prompt: per-character action/pose with brief expression, plus a simple background setting>"}}'
+    "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
+    "Only include the final \"Keep the appearance consistent with the provided reference images.\" line if at least one character has a 'ref_index' field (meaning reference images were provided); omit it otherwise. "
+    'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
 )
 
 _SYS_VIDEO = (
@@ -159,6 +189,7 @@ _SYS_VIDEO = (
     "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
+    "If a character object has a 'position' field (a combination of left/center/right and front/rear), place them at exactly that spot in the keyframe composition (e.g., at the left front of the frame) — use it as the spatial anchor for that character and do not invent or change placements. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
@@ -194,24 +225,38 @@ class PromptGenService:
             attr_parts.append(era)
 
         if use_natural_language:
-            style_name = _STYLE_NAMES.get(style, "japanese animation")
             age_gender_desc = _age_gender_noun(static)
             user_data = _char_portrait_info(static)
             if not user_data.get("race") and nationality:
                 user_data["race"] = nationality
             if era:
                 user_data["era"] = era
-            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult)
+            system = _SYS_CHARACTER_NATURAL + _adult_clause(is_adult) + _style_clause(style)
             data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
             ai_desc = (data.get('positive') or '').strip()
-            positive = f"{style_name}, A solo upper-body portrait (face and upper body) of a {age_gender_desc}, {ai_desc}".strip(", ")
+            positive = f"A solo full-body portrait (head to toe, standing) of a {age_gender_desc}, {ai_desc}".strip(", ")
             return positive, ""
 
-        parts = [style_tags, f"1{gender_word}", "solo", "upper body", "portrait", "white background"] + attr_parts
+        parts = [style_tags, f"1{gender_word}", "solo", "full body", "standing", "portrait", "white background"] + attr_parts
         parts.append("adult (18+), fictional character, not real")
         if not is_adult:
             parts.append("minimal exposure")
         positive = ", ".join(p for p in parts if p)
+        return positive, STYLE_NEGATIVE_MAP.get(style, "")
+
+    async def character_closeup_prompt(
+        self,
+        static: dict,
+        style: ImageStyle,
+        is_adult: bool = False,
+    ) -> tuple[str, str]:
+        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성."""
+        age_gender_desc = _age_gender_noun(static)
+        user_data = _char_portrait_info(static)
+        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
+        ai_desc = (data.get('positive') or '').strip()
+        positive = f"A close-up bust shot (head, shoulders, and upper chest) of a {age_gender_desc}, {ai_desc}".strip(", ")
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_prompt(
@@ -239,6 +284,8 @@ class PromptGenService:
         if outcome:
             user_data["outcome"] = outcome
         chars_info = chars_info[:MAX_CHAR_REFS]
+        # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
+        chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
         char_visuals = _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
@@ -253,12 +300,11 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
-        system = _SYS_SCENE + _adult_clause(is_adult)
+        system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
-        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def cover_prompt(
         self,
@@ -270,7 +316,6 @@ class PromptGenService:
         era: str = "",
     ) -> tuple[str, str]:
 
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
         user_data = {
             "title": title,
             "synopsis": synopsis[:400],
@@ -279,9 +324,10 @@ class PromptGenService:
         if era:
             user_data["era"] = era
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_COVER + _adult_clause(is_adult), user, max_tokens=512, is_adult=is_adult)
-        
-        return style_name + " " + data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+        system = _SYS_COVER + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, user, max_tokens=512, is_adult=is_adult)
+
+        return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
 
     async def scene_video_prompt(
         self,
@@ -313,11 +359,11 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(_SYS_VIDEO + _adult_clause(is_adult), user, max_tokens=1024, is_adult=is_adult)
-        style_name = _STYLE_NAMES.get(style, "japanese animation")
+        system = _SYS_VIDEO + _adult_clause(is_adult) + _style_clause(style)
+        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
         return (
-            style_name + " " + data.get("image_prompt", ""),
+            data.get("image_prompt", ""),
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
