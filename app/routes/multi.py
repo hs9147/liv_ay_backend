@@ -135,7 +135,7 @@ async def get_room_content(
     is_adult_verified = user_data.get("is_adult_verified", False)
     try:
         return ContentService(db).get_content_detail(
-            content_id, is_adult_verified, allow_unpublished=True, requester_uid=current_user.uid,
+            content_id, is_adult_verified, allow_unpublished=True,
         )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))

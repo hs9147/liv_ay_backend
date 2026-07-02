@@ -322,7 +322,7 @@ async def get_content(
     is_adult_verified = user_data.get("is_adult_verified", False)
 
     try:
-        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token, requester_uid=current_user.uid)
+        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:

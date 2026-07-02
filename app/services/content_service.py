@@ -932,7 +932,7 @@ class ContentService:
 
     def get_content_detail(
         self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None,
-        allow_unpublished: bool = False, requester_uid: str | None = None,
+        allow_unpublished: bool = False,
     ) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
@@ -943,16 +943,13 @@ class ContentService:
         if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
 
-        is_author = requester_uid is not None and requester_uid == pub_data.get("author_uid")
-        if not pub_data.get("is_published") and not is_author:
+        if not pub_data.get("is_published"):
             # 미공개(registered): 공유 토큰이 있거나 allow_unpublished(멀티플레이 방 참가자 등
-            # 이미 접근이 허가된 경로)일 때만 우회. draft/saved는 작성자만 조회 가능.
-            if pub_data.get("status") == ContentStatus.REGISTERED.value:
-                token_valid = share_token and share_token == pub_data.get("share_token")
-                if not token_valid and not allow_unpublished:
-                    raise ValueError("Content is not published")
-            else:
-                raise PermissionError("Not your content")
+            # 이미 접근이 허가된 경로)일 때만 우회. registered가 아니면(draft/saved) 항상 차단.
+            is_registered = pub_data.get("status") == ContentStatus.REGISTERED.value
+            token_valid = share_token and share_token == pub_data.get("share_token")
+            if not (is_registered and (token_valid or allow_unpublished)):
+                raise ValueError("Content is not published")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
 
