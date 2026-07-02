@@ -930,14 +930,15 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None) -> dict:
+    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None, allow_hidden: bool = False) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
 
         pub_data = pub.to_dict()
         token_valid = share_token and share_token == pub_data.get("share_token")
-        if pub_data.get("is_hidden") and not token_valid:
+        # allow_hidden: 멀티플레이 방 참가자 등 이미 접근이 허가된 경로에서 비공개 여부만 우회
+        if pub_data.get("is_hidden") and not token_valid and not allow_hidden:
             raise ValueError("Content is hidden")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
