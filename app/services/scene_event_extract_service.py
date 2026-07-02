@@ -503,26 +503,14 @@ class SceneEventExtractService:
         total_scenes = len(scenes)
         logger.info(f"Split context ({total_chars}chars) into {total_scenes} scenes")
 
-        # 임베딩 인덱싱은 scene_id/text/offset/size(Phase 1 결과)만 있으면 되므로
-        # Phase 2~4의 AI 호출을 기다리지 않고 여기서 백그라운드로 시작한다 (완료 대기는 마지막에).
-        embedding_task = None
-        if content_id:
-            async def _index_embeddings() -> None:
-                try:
-                    from app.services.embedding_service import index_scene_embeddings
-                    await index_scene_embeddings(content_id, scenes, context)
-                except Exception as e:
-                    logger.warning(f"Embedding indexing failed (non-fatal): {e}")
-            embedding_task = asyncio.create_task(_index_embeddings())
-
-        # Phase 2: 병렬 씬 요약
+        # Phase 2: 씬 요약 (씬 1개씩 요약 AI 호출과 임베딩 생성/저장을 동시 수행)
         await _push({
             "type": "progress",
             "stage": "scene_extraction",
             "accumulated_chars": 0,
             "total_chars": total_chars,
         })
-        summarized = await self._extract_all_summaries(scenes, total_chars, _push)
+        summarized = await self._extract_all_summaries(scenes, total_chars, _push, content_id=content_id)
 
         # Phase 3: 순차 사건 결정 + 동일인 병합
         events_raw, scene_event_map, char_identity_map = await self._determine_events(
@@ -558,9 +546,6 @@ class SceneEventExtractService:
         # 씬에 event_id / stage_labels / canonical_characters / character_titles 부여
         final_scenes = self._build_final_scenes(summarized, scene_event_map, events, scene_canonical_map, scene_character_titles)
 
-        if embedding_task:
-            await embedding_task
-
         return {
             "scenes": [s.model_dump() for s in final_scenes],
             "events": [e.model_dump() for e in events],
@@ -581,15 +566,14 @@ class SceneEventExtractService:
         scenes: list[dict],
         total_chars: int,
         push: Callable,
+        content_id: str = "",
     ) -> list[dict]:
         # # 병렬 처리 (동시 MAX_PARALLEL=3개)
         # semaphore = asyncio.Semaphore(MAX_PARALLEL)
         # async def _one(scene): ...
         # results = await asyncio.gather(*[_one(s) for s in scenes])
 
-        accumulated_chars = 0
-        results = []
-        for scene in scenes:
+        async def _summarize(scene: dict) -> dict:
             try:
                 raw = await _call_ai(
                     SCENE_SUMMARY_SYSTEM,
@@ -597,10 +581,23 @@ class SceneEventExtractService:
                     max_tokens=1024,
                     is_adult=self.is_adult,
                 )
-                data = _parse_json(raw)
+                return _parse_json(raw)
             except Exception as e:
                 logger.warning(f"Scene summary failed for {scene['scene_id']}: {e}")
-                data = {}
+                return {}
+
+        async def _embed_scene(scene: dict) -> None:
+            if not content_id:
+                return
+            from app.services.embedding_service import generate_embedding, index_one_scene_embedding
+            embedding = await generate_embedding(scene["text"][:2000])
+            await index_one_scene_embedding(content_id, scene["scene_id"], embedding)
+
+        accumulated_chars = 0
+        results = []
+        for scene in scenes:
+            # 씬 요약 AI 호출과 임베딩 생성/Supabase 저장을 씬 1개 단위로 동시 수행
+            data, _ = await asyncio.gather(_summarize(scene), _embed_scene(scene))
 
             accumulated_chars += len(scene["text"])
             await push({

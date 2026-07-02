@@ -33,6 +33,38 @@ async def generate_embeddings(texts: list[str]) -> list[list[float]]:
     return results
 
 
+async def generate_embedding(text: str) -> list[float]:
+    """단일 텍스트 임베딩 생성 (씬 분석 AI 호출과 동시 수행용). 결과를 디버그 로그로 남긴다."""
+    results = await generate_embeddings([text])
+    embedding = results[0] if results else []
+    if not embedding or not any(embedding):
+        logger.warning(f"[embedding] generate_embedding returned empty/zero vector (len={len(embedding)})")
+    else:
+        logger.info(f"[embedding] generate_embedding ok (dim={len(embedding)})")
+    return embedding
+
+
+async def index_one_scene_embedding(content_id: str, scene_id: str, embedding: list[float]) -> None:
+    """씬 1개의 임베딩을 Supabase scene_embeddings에 upsert. 결과를 디버그 로그로 남긴다."""
+    from app.core.supabase_client import get_supabase
+    sb = get_supabase()
+    if not sb:
+        logger.warning(f"[embedding] Supabase not configured — skip upsert (content_id={content_id}, scene_id={scene_id})")
+        return
+    if not embedding or not any(embedding):
+        logger.warning(f"[embedding] Empty/zero embedding — skip upsert (content_id={content_id}, scene_id={scene_id})")
+        return
+    try:
+        resp = (
+            sb.table("scene_embeddings")
+            .upsert({"content_id": content_id, "scene_id": scene_id, "embedding": embedding}, on_conflict="content_id,scene_id")
+            .execute()
+        )
+        logger.info(f"[embedding] Supabase upsert ok (content_id={content_id}, scene_id={scene_id}, rows={len(resp.data or [])})")
+    except Exception as e:
+        logger.warning(f"[embedding] Supabase upsert failed (content_id={content_id}, scene_id={scene_id}): {e}")
+
+
 async def index_scene_embeddings(
     content_id: str,
     scenes: list,
