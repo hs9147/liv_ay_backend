@@ -77,6 +77,62 @@ def _ensure_genai_init() -> Optional["genai.Client"]:
         return None
 
 
+async def _call_gpt_oss(
+    system_prompt: str, user_message: str,
+    max_output_tokens: int = 2048, is_adult: bool = False,
+) -> tuple[str, float]:
+    """Vertex AI Model Garden의 gpt-oss(MaaS, OpenAI 호환 Chat Completions 엔드포인트) 호출.
+
+    Gemini 경로(_call_gemini/_call_ai)와 달리 카테고리별 SafetySetting이나 엄격한
+    response_schema 강제가 없다 — JSON object 모드 + 프롬프트 자체의 형식 지시에만 의존한다
+    (is_adult은 인터페이스 호환을 위해 받되 실제로 사용하지 않음).
+    """
+    import httpx
+    import google.auth
+    import google.auth.transport.requests
+    from app.models.monitor import GPT_OSS_INPUT_KRW_PER_TOKEN, GPT_OSS_OUTPUT_KRW_PER_TOKEN
+
+    settings = get_settings()
+    creds, _ = google.auth.default()
+    creds.refresh(google.auth.transport.requests.Request())
+
+    url = (
+        f"https://{settings.gcp_region}-aiplatform.googleapis.com/v1/projects/"
+        f"{settings.gcp_project_id}/locations/{settings.gcp_region}/endpoints/openapi/chat/completions"
+    )
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": user_message})
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {creds.token}", "Content-Type": "application/json"},
+            json={
+                "model": settings.gpt_oss_model,
+                "messages": messages,
+                "max_tokens": max_output_tokens,
+                "temperature": 0.0,
+                "response_format": {"type": "json_object"},
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    choice = (data.get("choices") or [{}])[0]
+    text = ((choice.get("message") or {}).get("content") or "").strip()
+    if not text:
+        raise ContentSafetyError("AI 응답이 비어있습니다.")
+
+    usage = data.get("usage") or {}
+    cost_krw = (
+        (usage.get("prompt_tokens", 0) or 0) * GPT_OSS_INPUT_KRW_PER_TOKEN
+        + (usage.get("completion_tokens", 0) or 0) * GPT_OSS_OUTPUT_KRW_PER_TOKEN
+    )
+    return text, cost_krw
+
+
 # ── 구조화 출력(response_schema) 스키마 ─────────────────────────────
 # Gemini structured output용. 동적 키를 피하기 위해 char_states/relationship_delta는 배열.
 class _EmotionDelta(BaseModel):
@@ -224,11 +280,13 @@ class VertexAIService:
     ) -> tuple[str, float]:
         from app.models.monitor import GEMINI_INPUT_KRW_PER_TOKEN, GEMINI_OUTPUT_KRW_PER_TOKEN
 
+        settings = get_settings()
+        if settings.ai_provider_gameplay == "gpt_oss":
+            return await _call_gpt_oss(system_prompt, user_message, max_output_tokens=max_output_tokens, is_adult=is_adult)
+
         client = _ensure_genai_init()
         if client is None:
             raise ImportError("google-genai client not available")
-
-        settings = get_settings()
 
         _all_categories = [
             "HARM_CATEGORY_SEXUALLY_EXPLICIT",

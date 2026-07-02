@@ -417,8 +417,13 @@ async def _call_ai(
     model: str | None = None,
     response_schema=None,
     is_adult: bool = False,
+    provider: str = "vertex",
 ) -> str:
-    from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError
+    from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError, _call_gpt_oss
+
+    if provider == "gpt_oss":
+        text, _ = await _call_gpt_oss(system, user, max_output_tokens=max_tokens, is_adult=is_adult)
+        return text
 
     client = _ensure_genai_init()
     if client is None:

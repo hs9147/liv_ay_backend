@@ -30,6 +30,10 @@ COST_KRW = {
 GEMINI_INPUT_KRW_PER_TOKEN  = 0.15 / 1_000_000 * 1500   # ≈ 0.000225
 GEMINI_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1500   # ≈ 0.0009
 
+# ── gpt-oss (Vertex AI MaaS) 토큰 단가 — gpt-oss-120b-maas 기준, 공급자별 표기 편차 있어 참고용 ──
+GPT_OSS_INPUT_KRW_PER_TOKEN  = 0.15 / 1_000_000 * 1500   # ≈ 0.000225
+GPT_OSS_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1500   # ≈ 0.0009
+
 # ── TTS 단가 ────────────────────────────────────────────────
 # $0.1 / 1000자, 환율 1500원
 TTS_KRW_PER_CHAR = 0.1 / 1000 * 1500   # ≈ 0.15

@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     ai_provider_episode: str = Field(default="vertex", env="AI_PROVIDER_EPISODE")
     ai_model_episode: str | None = Field(default=None, env="AI_MODEL_EPISODE")
 
+    # AI — gpt-oss (Vertex AI Model Garden MaaS, OpenAI 호환 엔드포인트).
+    # ai_provider_gameplay/ai_provider_episode를 "gpt_oss"로 설정하면 사용된다.
+    gpt_oss_model: str = Field(default="openai/gpt-oss-120b-maas", env="GPT_OSS_MODEL")
+
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
     supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")
