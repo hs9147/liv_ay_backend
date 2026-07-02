@@ -21,7 +21,7 @@ MEMORY=512Mi
 CPU=1
 TIMEOUT=100s
 CONCURRENCY=80
-ENV_VARS="APP_ENV=production,GCP_REGION=${REGION}"
+ENV_VARS_FILE="env.production.yaml"   # 비밀 아닌 프로덕션 env (provider/model 등)
 SECRETS="\
 GCP_PROJECT_ID=liv-ay-project-id:latest,\
 GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
@@ -146,7 +146,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --cpu="$CPU" \
   --timeout="$TIMEOUT" \
   --concurrency="$CONCURRENCY" \
-  --set-env-vars="$ENV_VARS" \
+  --env-vars-file="$ENV_VARS_FILE" \
   --set-secrets="$SECRETS" \
   --service-account="$SA_EMAIL" \
   --quiet

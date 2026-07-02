@@ -36,7 +36,8 @@ steps:
       - --cpu=1
       - --timeout=100s               # 요청 최대 처리 시간
       - --concurrency=80             # 인스턴스당 동시 요청
-      - --set-env-vars=APP_ENV=production,GCP_REGION=asia-northeast3
+      # 비밀 아닌 env(provider/model 등)는 env.production.yaml 로 관리 (deploy.sh와 동일 소스)
+      - --env-vars-file=env.production.yaml
       # deploy.sh(최초 배포)의 SECRETS와 동일하게 유지 — 누락 시 재배포에서 해당 env가 제거됨
       - --set-secrets=GCP_PROJECT_ID=liv-ay-project-id:latest
       - --set-secrets=GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest
