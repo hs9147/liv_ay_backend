@@ -79,8 +79,9 @@ def _get_tier_limits(user_data: dict) -> dict:
 
 
 class CooldownError(Exception):
-    def __init__(self, next_allowed_at: datetime):
+    def __init__(self, next_allowed_at: datetime, eval_detail: dict | None = None):
         self.next_allowed_at = next_allowed_at
+        self.eval_detail = eval_detail or {}
         super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
 
 
@@ -1122,13 +1123,6 @@ class ContentService:
         if pub_data.get("is_published") and has_changes:
             pub_updates["is_published"] = False
             pub_updates["unpublished_at"] = now
-        if has_changes:
-            # 평가 결과는 초기화하되, 재평가 쿨다운(next_eval_allowed_at)은 유지한다.
-            existing_eval = self._priv_ref(content_id).get(field_paths=["eval_detail"]).to_dict() or {}
-            next_eval_allowed_at = (existing_eval.get("eval_detail") or {}).get("next_eval_allowed_at")
-            priv_updates["eval_detail"] = (
-                {"next_eval_allowed_at": next_eval_allowed_at} if next_eval_allowed_at else None
-            )
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)
@@ -1663,7 +1657,7 @@ class ContentService:
         next_allowed = eval_detail.get("next_eval_allowed_at")
         if cooldown_minutes > 0 and next_allowed and isinstance(next_allowed, datetime):
             if _now() < next_allowed:
-                raise CooldownError(next_allowed)
+                raise CooldownError(next_allowed, eval_detail)
 
         characters = priv_data.get("characters", [])
         max_players = pub_data.get("max_players", 1)

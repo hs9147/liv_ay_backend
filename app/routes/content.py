@@ -531,11 +531,19 @@ async def evaluate_content(
         result = await svc.evaluate_content(current_user.uid, content_id)
         return result
     except CooldownError as e:
+        d = e.eval_detail
         return JSONResponse(
             status_code=429,
             content={
                 "detail": str(e),
                 "next_evaluation_at": e.next_allowed_at.isoformat(),
+                "total": d.get("total"),
+                "originality": d.get("originality"),
+                "immersion": d.get("immersion"),
+                "character_appeal": d.get("character_appeal"),
+                "interactivity": d.get("interactivity"),
+                "is_nsfw": d.get("is_nsfw", False),
+                "reason": d.get("reason", ""),
             },
         )
     except ValueError as e:
