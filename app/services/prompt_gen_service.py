@@ -341,7 +341,7 @@ class PromptGenService:
 
         system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(system, user, max_tokens=1536, is_adult=is_adult)
+        data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
         positive = _assemble_scene_prompt(data, char_visuals, is_adult)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
