@@ -398,6 +398,10 @@ class GameService:
             msg_doc.delete()
         for noti_doc in ref.collection("notifications").list_documents():
             noti_doc.delete()
+        for hist_doc in ref.collection("turn_history").list_documents():
+            hist_doc.delete()
+        for ds_doc in ref.collection("display_scenes").list_documents():
+            ds_doc.delete()
         ref.delete()
 
     def _content_priv_ref(self, content_id: str):
@@ -459,12 +463,18 @@ class GameService:
             .get()
         )
         room_list = []
+        empty_room_ids: list[str] = []
         for d in room_docs:
             data = d.to_dict()
             if not data.get("player_uids"):
-                self._delete_multi_instance(d.id)
+                empty_room_ids.append(d.id)
                 continue
             room_list.append(data)
+        if empty_room_ids:
+            # 참가자 없는 고아 방 정리는 응답을 지연시키지 않도록 백그라운드로 처리
+            import threading
+            for rid in empty_room_ids:
+                threading.Thread(target=self._delete_multi_instance, args=(rid,), daemon=True).start()
 
         if not session_list and not room_list:
             return []
@@ -477,17 +487,18 @@ class GameService:
         pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
 
         unique_cids = set(content_ids)
+        review_refs = [
+            self.db.collection("ratings").document(cid).collection("reviews").document(uid)
+            for cid in unique_cids
+        ]
         rated_cids: set[str] = set()
-        for cid in unique_cids:
+        if review_refs:
             try:
-                review_ref = (
-                    self.db.collection("ratings")
-                    .document(cid)
-                    .collection("reviews")
-                    .document(uid)
-                )
-                if review_ref.get().exists:
-                    rated_cids.add(cid)
+                rated_cids = {
+                    snap.reference.parent.parent.id
+                    for snap in self.db.get_all(review_refs)
+                    if snap.exists
+                }
             except Exception:
                 pass
 
@@ -544,8 +555,15 @@ class GameService:
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
         game_language = user_data.get("game_language") or "ko"
-        current_sessions = [s for s in self.get_sessions(uid) if s.get("session_id")]
-        if len(current_sessions) >= slot_limit:
+        # 슬롯 한도 확인만 필요하므로 전체 세션 목록(콘텐츠 조인·별점 조회 포함) 대신
+        # slot_limit개까지만 가져오는 경량 카운트 쿼리를 사용한다.
+        existing_count = len(
+            self.db.collection("gameSessions")
+            .where("players", "array_contains", uid)
+            .limit(slot_limit)
+            .get()
+        )
+        if existing_count >= slot_limit:
             raise ValueError(f"Session slots full ({slot_limit}).")
 
         session_id = str(uuid.uuid4())
@@ -1287,8 +1305,8 @@ class GameService:
         if not priv.exists:
             raise ValueError("Content data not found")
         priv_data = priv.to_dict()
-        from app.services.content_service import _download_context_from_storage
-        priv_data["context"] = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+        from app.services.content_service import _download_context_cached
+        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
     @staticmethod
@@ -1387,22 +1405,24 @@ class GameService:
 
             possible_events = _possible_events()
 
-            (summary, similarity, activate_event_ids) = await self._generate_stage_summary(
-                event_name, prev_stage, curr_stage, history_so_far, possible_events=possible_events,
+            # 요약/유사도 생성과 캐릭터 목표 생성은 서로의 결과에 의존하지 않으므로 병렬 호출
+            (summary, similarity, activate_event_ids), _ = await asyncio.gather(
+                self._generate_stage_summary(
+                    event_name, prev_stage, curr_stage, history_so_far, possible_events=possible_events,
+                ),
+                self._update_char_goals(
+                    char_states=layer2.get("char_states", {}),
+                    characters=priv_data.get("characters", []),
+                    event_name=event_name,
+                    curr_stage=curr_stage,
+                    target_ids=[i for i in scene_char_ids if i],
+                ),
             )
             if summary:
                 ev_state["stage_summary"] = summary
                 ev_state["similarity"] = similarity
 
             _activate(activate_event_ids, possible_events)
-
-            await self._update_char_goals(
-                char_states=layer2.get("char_states", {}),
-                characters=priv_data.get("characters", []),
-                event_name=event_name,
-                curr_stage=curr_stage,
-                target_ids=[i for i in scene_char_ids if i],
-            )
 
         if stage_advances:
             await asyncio.gather(*[_advance_one(eid, ps, cs) for eid, ps, cs in stage_advances])
@@ -1414,15 +1434,17 @@ class GameService:
             return
 
         activate_event_ids = await self._check_event_activation(possible_events, history_so_far)
-        for activated_id in _activate(activate_event_ids, possible_events):
-            event_info = events_info.get(activated_id, {})
-            await self._update_char_goals(
+        activated_ids = _activate(activate_event_ids, possible_events)
+        await asyncio.gather(*[
+            self._update_char_goals(
                 char_states=layer2.get("char_states", {}),
                 characters=priv_data.get("characters", []),
-                event_name=event_info.get("name", activated_id),
+                event_name=events_info.get(activated_id, {}).get("name", activated_id),
                 curr_stage=1,
                 target_ids=[i for i in scene_char_ids if i],
             )
+            for activated_id in activated_ids
+        ])
 
 
     async def _generate_stage_summary(
@@ -2099,21 +2121,19 @@ class GameService:
         raw_situation = scene_data.get("situation", "")
         raw_dialogue = scene_data.get("dialogue") or []
 
-        self._session_ref(session_id).update({
-            "current_scene": scene_data,
-            "scene_status": SceneStatus.READY.value,
-            "updated_at": _now(),
-        })
-
-        # character_id를 표시 이름으로 치환한 display_scene 생성·저장
+        # character_id를 표시 이름으로 치환한 display_scene 생성
         _chars = priv_data.get("characters", [])
         _states = layer2_state.get("char_states", {})
         display_scene = self._build_display_scene_sp(
             scene_data, raw_dialogue, _chars, _states, _protagonist_id, player_nickname, game_language,
         )
 
+        # current_scene + display_scene을 한 번의 update로 저장 (왕복 절반으로 축소)
         self._session_ref(session_id).update({
+            "current_scene": scene_data,
             "display_scene": display_scene,
+            "scene_status": SceneStatus.READY.value,
+            "updated_at": _now(),
         })
 
         display_scene["_debug_canonical_characters"] = sorted(set(_canonical_names))
@@ -2123,24 +2143,27 @@ class GameService:
         return display_scene, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
+        # 저렴한 조건(팝업 횟수·턴 임계값·최소 경과시간)을 먼저 걸러 대부분의 턴에서
+        # Firestore read(_rating_eligible)를 건너뛴다.
         try:
-            if not _rating_eligible(self.db, content_id, uid, pub_data):
-                return False
             popup_count = layer2.get("rating_popup_count", 0)
             if popup_count >= 3:
                 return False
             thresholds = [5, 15, 25]
             threshold = thresholds[popup_count] if popup_count < len(thresholds) else 999
-            if turn >= threshold:
-                if popup_count == 0:
-                    started_at = layer2.get("session_started_at")
-                    if started_at and isinstance(started_at, datetime):
-                        if (_now() - started_at).total_seconds() < 60:
-                            return False
-                self._session_ref(session_id).update({
-                    "layer2_state.rating_popup_count": popup_count + 1
-                })
-                return True
+            if turn < threshold:
+                return False
+            if popup_count == 0:
+                started_at = layer2.get("session_started_at")
+                if started_at and isinstance(started_at, datetime):
+                    if (_now() - started_at).total_seconds() < 60:
+                        return False
+            if not _rating_eligible(self.db, content_id, uid, pub_data):
+                return False
+            self._session_ref(session_id).update({
+                "layer2_state.rating_popup_count": popup_count + 1
+            })
+            return True
         except Exception as e:
             logger.warning(f"Rating popup check failed: {e}")
         return False
@@ -2155,21 +2178,21 @@ class GameService:
     def _increment_play_stats(self, uid: str, content_id: str, is_new_session: bool = False) -> None:
         try:
             pub_ref = self._content_pub_ref(content_id)
-            play_ref = (
-                self.db.collection("plays")
-                .document(content_id)
-                .collection("users")
-                .document(uid)
-            )
-            is_first_play = not play_ref.get().exists
-            if is_first_play:
-                play_ref.set({"uid": uid, "first_played_at": _now()})
             updates = {"plays_today": Increment(1), "updated_at": _now()}
             if is_new_session:
                 updates["play_count"] = Increment(1)
-            if is_first_play:
-                updates["unique_user_count"] = Increment(1)
-                updates["new_users_today"] = Increment(1)
+                # 최초 플레이 여부는 세션 시작 시에만 판정 — 계속 이어지는 턴마다 재확인할 필요 없음
+                play_ref = (
+                    self.db.collection("plays")
+                    .document(content_id)
+                    .collection("users")
+                    .document(uid)
+                )
+                is_first_play = not play_ref.get().exists
+                if is_first_play:
+                    play_ref.set({"uid": uid, "first_played_at": _now()})
+                    updates["unique_user_count"] = Increment(1)
+                    updates["new_users_today"] = Increment(1)
             pub_ref.update(updates)
 
             # if is_new_session or is_first_play:

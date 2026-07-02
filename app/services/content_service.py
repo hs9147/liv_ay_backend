@@ -47,6 +47,29 @@ def _download_context_from_storage(url: str) -> str:
         return ""
 
 
+# 스토리지 context는 게임 중 정적이므로 매 턴 재다운로드 대신 짧은 TTL로 캐싱한다.
+_CONTEXT_CACHE: dict[str, tuple[float, str]] = {}
+_CONTEXT_CACHE_TTL = 300.0
+_CONTEXT_CACHE_MAX = 64
+
+
+def _download_context_cached(url: str) -> str:
+    """context_storage_url 기준 TTL 캐시. 동일 게임 내 반복 다운로드를 줄인다."""
+    if not url:
+        return ""
+    import time
+    now = time.monotonic()
+    hit = _CONTEXT_CACHE.get(url)
+    if hit and now - hit[0] < _CONTEXT_CACHE_TTL:
+        return hit[1]
+    ctx = _download_context_from_storage(url)
+    _CONTEXT_CACHE[url] = (now, ctx)
+    if len(_CONTEXT_CACHE) > _CONTEXT_CACHE_MAX:
+        oldest = min(_CONTEXT_CACHE, key=lambda k: _CONTEXT_CACHE[k][0])
+        _CONTEXT_CACHE.pop(oldest, None)
+    return ctx
+
+
 _REL_FIELDS = ("affection", "hostility", "trust", "fear")
 
 
