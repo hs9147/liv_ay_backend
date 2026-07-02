@@ -192,8 +192,6 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
     LEFT FRONT (Reference Image #1):
     A smiling young woman ...
 
-    Keep the appearance consistent with the provided reference images.
-
     All characters depicted are adults (18+) years old. Fictional characters and scenario, not real.
     """
     if not isinstance(data, dict):
@@ -229,8 +227,6 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
             parts.append(f"{label}:\n{desc}")
         else:
             parts.append(desc)
-    if any(v.get("ref_index") for v in char_visuals):
-        parts.append("Keep the appearance consistent with the provided reference images.")
     # 수위(연령/노출) 관련 문구는 캐릭터별로 반복하지 않고 여기서 마지막에 한 번만 추가한다.
     parts.append(
         "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."
