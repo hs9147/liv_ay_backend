@@ -930,7 +930,10 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None, allow_unpublished: bool = False) -> dict:
+    def get_content_detail(
+        self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None,
+        allow_unpublished: bool = False, requester_uid: str | None = None,
+    ) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
@@ -939,11 +942,17 @@ class ContentService:
         # is_deleted(삭제됨)은 공유 토큰/우회 여부와 무관하게 항상 차단
         if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
-        # 비공개(draft/saved/registered = not is_published)는 공유 토큰이 있거나,
-        # allow_unpublished(멀티플레이 방 참가자 등 이미 접근이 허가된 경로)일 때만 우회
-        token_valid = share_token and share_token == pub_data.get("share_token")
-        if not pub_data.get("is_published") and not token_valid and not allow_unpublished:
-            raise ValueError("Content is not published")
+
+        is_author = requester_uid is not None and requester_uid == pub_data.get("author_uid")
+        if not pub_data.get("is_published") and not is_author:
+            # 미공개(registered): 공유 토큰이 있거나 allow_unpublished(멀티플레이 방 참가자 등
+            # 이미 접근이 허가된 경로)일 때만 우회. draft/saved는 작성자만 조회 가능.
+            if pub_data.get("status") == ContentStatus.REGISTERED.value:
+                token_valid = share_token and share_token == pub_data.get("share_token")
+                if not token_valid and not allow_unpublished:
+                    raise ValueError("Content is not published")
+            else:
+                raise PermissionError("Not your content")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
 
