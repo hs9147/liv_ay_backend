@@ -56,6 +56,10 @@ steps:
       - --set-secrets=APPLE_API_KEY_ID=apple-api-key-id:latest
       - --set-secrets=APPLE_API_ISSUER_ID=apple-api-issuer-id:latest
       - --set-secrets=APPLE_API_PRIVATE_KEY=apple-api-private-key:latest
+      # 비디오/TTS 대체 provider
+      - --set-secrets=KLING_API_KEY=kling-api-key:latest
+      - --set-secrets=KLING_SECRET_KEY=kling-secret-key:latest
+      - --set-secrets=ELEVENLABS_API_KEY=elevenlabs-api-key:latest
       - --service-account=liv-ay-backend@$PROJECT_ID.iam.gserviceaccount.com
 
 substitutions:
