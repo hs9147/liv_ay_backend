@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     image_provider_character: str | None = Field(default=None, env="IMAGE_PROVIDER_CHARACTER")
     image_provider_cover: str | None = Field(default=None, env="IMAGE_PROVIDER_COVER")
     image_provider_scene: str | None = Field(default=None, env="IMAGE_PROVIDER_SCENE")
+    image_provider_closeup: str | None = Field(default=None, env="IMAGE_PROVIDER_CLOSEUP")
 
     # Vertex AI Image Generation (Imagen)
     vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
@@ -102,9 +103,11 @@ class Settings(BaseSettings):
     replicate_img2img_model: str = Field(default="flux-kontext-apps/multi-image-list", env="REPLICATE_IMG2IMG_MODEL")
     replicate_img2img_model_single: str = Field(default="black-forest-labs/flux-kontext-dev", env="REPLICATE_IMG2IMG_MODEL_SINGLE")
     replicate_img2img_model_multi: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL_MULTI")
+    replicate_img2img_model_closeup: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL_CLOSEUP")
     fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
     fal_img2img_model: str = Field(default="fal-ai/flux-pro/kontext/multi", env="FAL_IMG2IMG_MODEL")
     fal_img2img_model_single: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL_SINGLE")
+    fal_img2img_model_closeup: str | None = Field(default=None, env="FAL_IMG2IMG_MODEL_CLOSEUP")
     fal_img2img_model_multi: str | None = Field(default=None, env="FAL_IMG2IMG_MODEL_MULTI")
 
     # Image Generation — style-specific models (SD WebUI checkpoint)
