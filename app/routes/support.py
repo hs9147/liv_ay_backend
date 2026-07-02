@@ -10,6 +10,10 @@ from app.core.firebase import get_db
 router = APIRouter(prefix="/support", tags=["support"])
 
 _VALID_TYPES = ("inquiry", "report")
+_VALID_CATEGORIES = {
+    "inquiry": ("payment", "bug", "account", "content", "other"),
+    "report": ("adult", "hate", "spam", "copyright", "privacy", "other"),
+}
 
 
 @router.post("/inquiry")
@@ -20,6 +24,9 @@ async def create_inquiry(
     inquiry_type = body.get("type", "inquiry")
     if inquiry_type not in _VALID_TYPES:
         raise HTTPException(status_code=400, detail="type must be inquiry or report")
+    category = (body.get("category") or "").strip()
+    if category not in _VALID_CATEGORIES[inquiry_type]:
+        raise HTTPException(status_code=400, detail="유형을 선택해 주세요.")
     content = (body.get("content") or "").strip()
     if len(content) < 5:
         raise HTTPException(status_code=400, detail="문의 내용을 입력해 주세요.")
@@ -31,6 +38,7 @@ async def create_inquiry(
         "uid": current_user.uid,
         "email": current_user.email,
         "type": inquiry_type,
+        "category": category,
         "content": content,
         "created_at": datetime.now(timezone.utc),
         "status": "open",
