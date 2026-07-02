@@ -164,7 +164,7 @@ _SYS_COVER = (
 )
 
 _SYS_SCENE = (
-    "You are an expert image prompt engineer for modern text-to-image and img2img models. "
+    "You are an expert image prompt engineer for instruction-based image editing models like FLUX Kontext (multi-image img2img). "
     "Given a scene and its characters as JSON (input may be in any language), return the building blocks of an "
     "illustration prompt as structured JSON — the final prompt is assembled by code, so fill each field exactly as specified:\n"
     "- \"opening\": one concise English sentence that opens the scene, establishing the location and the characters' "
@@ -184,15 +184,17 @@ _SYS_SCENE = (
 )
 
 # 장면 프롬프트 최종 조합은 AI가 아닌 코드가 담당한다 (레이아웃/라벨/순서 보장).
+# FLUX Kontext 컨벤션: 참조 이미지는 서수("the first image")로 지칭하고,
+# 배치는 라벨 블록 대신 지시형 문장("Place ... at the left front of the scene")으로 표현한다.
+_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 
 
 def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool) -> str:
-    """AI의 구조적 응답(opening + 캐릭터별 문장)을 확정 포맷으로 조합.
+    """AI의 구조적 응답(opening + 캐릭터별 문장)을 FLUX Kontext(multi img2img)용 지시형 프롬프트로 조합.
 
     Two students confront each other tensely in a sunlit classroom.
 
-    LEFT FRONT (Reference Image #1):
-    A smiling young woman ...
+    Place the character from the first image at the left front of the scene: A smiling young woman ...
 
     All characters depicted are adults (18+) years old. Fictional characters and scenario, not real.
     """
@@ -217,14 +219,16 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
             continue
         if not desc.endswith("."):
             desc += "."
-        position = (visual.get("position") or "").strip()
+        position = (visual.get("position") or "").strip().lower()
         ref_index = visual.get("ref_index")
-        label = position.upper() if position else ""
         if ref_index:
-            ref_note = f"(Reference Image #{ref_index})"
-            label = f"{label} {ref_note}" if label else ref_note
-        if label:
-            parts.append(f"{label}:\n{desc}")
+            ordinal = _ORDINALS.get(ref_index, f"#{ref_index}")
+            lead = f"Place the character from the {ordinal} image"
+            if position:
+                lead += f" at the {position} of the scene"
+            parts.append(f"{lead}: {desc}")
+        elif position:
+            parts.append(f"Add a new character at the {position} of the scene: {desc}")
         else:
             parts.append(desc)
     # 수위(연령/노출) 관련 문구는 캐릭터별로 반복하지 않고 여기서 마지막에 한 번만 추가한다.
