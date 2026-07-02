@@ -44,8 +44,11 @@ def _handle(fn):
         raise HTTPException(status_code=status, detail=str(e))
 
 
-def _strip_other_parties(data: dict, uid: str) -> dict:
-    """자기 파티 외 씬 데이터 제거, 자기 파티 선택지를 본인 캐릭터만 필터링, layer2_state 제거"""
+def _strip_other_parties(data: dict, uid: str, my_display_scene: Optional[dict] = None) -> dict:
+    """자기 파티 외 씬 데이터 제거, 자기 파티 선택지를 본인 캐릭터만 필터링, layer2_state 제거.
+
+    display_scene은 문서 크기·SSE 페이로드를 줄이기 위해 별도 서브컬렉션(multiInstances/{id}/display_scenes/{uid})에
+    저장되므로, 본인 것만 my_display_scene으로 전달받아 해당 파티에 병합한다."""
     rp = data.get("room_players", {})
     info = rp.get(uid)
     my_pid = info.get("party_id") if isinstance(info, dict) else None
@@ -55,18 +58,15 @@ def _strip_other_parties(data: dict, uid: str) -> dict:
         for pid, pdata in parties.items():
             if not isinstance(pdata, dict):
                 continue
-            # per-uid display_scenes → 본인 것만 display_scene으로 추출
-            display_scenes = pdata.pop("display_scenes", None)
-            if isinstance(display_scenes, dict):
-                pdata["display_scene"] = display_scenes.get(uid)
             if pid != my_pid:
-                for key in ("current_scene", "display_scene"):
-                    scene = pdata.get(key)
-                    if isinstance(scene, dict):
-                        status = scene.get("status")
-                        pdata[key] = {"status": status} if status else None
+                scene = pdata.get("current_scene")
+                if isinstance(scene, dict):
+                    status = scene.get("status")
+                    pdata["current_scene"] = {"status": status} if status else None
+                pdata["display_scene"] = None
                 continue
-            # 자기 파티: 본인 캐릭터의 선택지만 필터링
+            # 자기 파티: 본인 display_scene 병합 + 본인 캐릭터의 선택지만 필터링
+            pdata["display_scene"] = my_display_scene
             members = pdata.get("members") or {}
             member = members.get(uid)
             my_cid = member.get("character_id") if isinstance(member, dict) else None
@@ -108,7 +108,14 @@ async def get_room(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
-    return _handle(lambda: _strip_other_parties(svc.get_room(instance_id), current_user.uid))
+    from app.services.party_service import _load_display_scene
+
+    def _fetch():
+        room_data = svc.get_room(instance_id)
+        my_display_scene = _load_display_scene(svc.db, instance_id, current_user.uid)
+        return _strip_other_parties(room_data, current_user.uid, my_display_scene)
+
+    return _handle(_fetch)
 
 
 @router.get("/room/{instance_id}/content")
@@ -223,31 +230,50 @@ async def stream_room(
     """
     Room 상태 변경을 SSE로 push.
     Firestore 문서 변경 감지 → data: {json} 형식으로 전송.
+
+    본인의 display_scene은 문서 크기·SSE 페이로드를 줄이기 위해 별도 서브컬렉션 문서로
+    저장되므로, 룸 문서 watch만으로는 씬 갱신이 감지되지 않는다. 두 문서를 함께 watch해
+    병합한 스냅샷을 내보낸다.
     """
+    from app.services.party_service import _display_scene_col
+
     db = get_db()
     room_ref = db.collection("multiInstances").document(instance_id)
+    uid = current_user.uid
+    ds_ref = _display_scene_col(db, instance_id).document(uid)
 
     # 방 존재 및 접근권 확인
     doc = room_ref.get()
     if not doc.exists:
         raise HTTPException(status_code=404, detail="Room not found")
     room_data = doc.to_dict()
-    uid = current_user.uid
     if uid not in room_data.get("room_players", {}):
         raise HTTPException(status_code=403, detail="Not in this room")
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        latest: dict = {"room": None, "display_scene": None}
 
-        def on_snapshot(doc_snapshot, changes, read_time):
+        def emit():
+            if latest["room"] is None:
+                return
+            serialized = _serialize(dict(latest["room"]))
+            merged = _strip_other_parties(serialized, uid, latest["display_scene"])
+            loop.call_soon_threadsafe(queue.put_nowait, merged)
+
+        def on_room_snapshot(doc_snapshot, changes, read_time):
             for doc in doc_snapshot:
-                data = doc.to_dict()
-                serialized = _serialize(data)
-                serialized = _strip_other_parties(serialized, uid)
-                loop.call_soon_threadsafe(queue.put_nowait, serialized)
+                latest["room"] = doc.to_dict()
+            emit()
 
-        watch = room_ref.on_snapshot(on_snapshot)
+        def on_ds_snapshot(doc_snapshot, changes, read_time):
+            for doc in doc_snapshot:
+                latest["display_scene"] = (doc.to_dict() or {}).get("scene") if doc.exists else None
+            emit()
+
+        room_watch = room_ref.on_snapshot(on_room_snapshot)
+        ds_watch = ds_ref.on_snapshot(on_ds_snapshot)
         try:
             while True:
                 try:
@@ -258,7 +284,8 @@ async def stream_room(
         except asyncio.CancelledError:
             pass
         finally:
-            watch.unsubscribe()
+            room_watch.unsubscribe()
+            ds_watch.unsubscribe()
 
     return StreamingResponse(
         event_generator(),

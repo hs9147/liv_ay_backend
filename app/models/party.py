@@ -91,7 +91,6 @@ class Party(BaseModel):
     turn_count: int = 0
     consecutive_no_response: int = 0
     current_scene: Optional[dict] = None
-    display_scenes: dict[str, dict] = Field(default_factory=dict)
     timer_state: TimerState = Field(default_factory=TimerState)
     members: dict[str, PartyMember] = Field(default_factory=dict)
     active_votes: dict[str, PartyVote] = Field(default_factory=dict)
