@@ -824,23 +824,23 @@ class ImageGenService:
             if provider == "sdwebui":
                 return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
             elif provider == "replicate":
-                return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style)
+                return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style, target=target)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, w, h, ref_urls)
+                return await self._call_fal_img2img(positive, w, h, ref_urls, target=target)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
 
         if provider == "sdwebui":
-            return await self._call_sd_webui(positive, negative, w, h, style)
+            return await self._call_sd_webui(positive, negative, w, h, style, target=target)
         elif provider == "replicate":
-            return await self._call_replicate(positive, negative, w, h, style)
+            return await self._call_replicate(positive, negative, w, h, style, target=target)
         elif provider == "huggingface":
-            return await self._call_huggingface(positive, negative, w, h, style)
+            return await self._call_huggingface(positive, negative, w, h, style, target=target)
         elif provider == "fal":
-            return await self._call_fal(positive, w, h, style, is_adult=is_adult)
+            return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target)
         elif provider == "vertex":
-            return await self._call_vertex_imagen(positive, w, h)
+            return await self._call_vertex_imagen(positive, w, h, target=target)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -914,15 +914,26 @@ class ImageGenService:
             return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
-        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME
+        self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME,
+        target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
         if len(ref_urls) > 1:
-            model = settings.replicate_img2img_model_multi or settings.replicate_img2img_model
+            model = (
+                settings.replicate_img2img_model_cover
+                if target == ImageTarget.COVER and settings.replicate_img2img_model_cover
+                else settings.replicate_img2img_model_multi or settings.replicate_img2img_model
+            )
             input_data = {"prompt": positive, "input_images": ref_urls}
         else:
-            model = settings.replicate_img2img_model_single
+            model = (
+                settings.replicate_img2img_model_cover
+                if target == ImageTarget.COVER and settings.replicate_img2img_model_cover
+                else settings.replicate_img2img_model_closeup
+                if target == ImageTarget.CLOSEUP and settings.replicate_img2img_model_closeup
+                else settings.replicate_img2img_model_single
+            )
             input_data = {"prompt": positive, "input_image": ref_urls[0], "num_inference_steps": 28}
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
@@ -939,15 +950,25 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str]
+        self, positive: str, w: int, h: int, ref_urls: list[str], target: ImageTarget = ImageTarget.SCENE
     ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
         if len(ref_urls) > 1:
-            model = settings.fal_img2img_model_multi or settings.fal_img2img_model
+            model = (
+                settings.fal_img2img_model_cover
+                if target == ImageTarget.COVER and settings.fal_img2img_model_cover
+                else settings.fal_img2img_model_multi or settings.fal_img2img_model
+            )
             payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6}
         else:
-            model = settings.fal_img2img_model_single
+            model = (
+                settings.fal_img2img_model_cover
+                if target == ImageTarget.COVER and settings.fal_img2img_model_cover
+                else settings.fal_img2img_model_closeup
+                if target == ImageTarget.CLOSEUP and settings.fal_img2img_model_closeup
+                else settings.fal_img2img_model_single
+            )
             payload = {
                 "prompt": positive,
                 "image_url": ref_urls[0],
@@ -1053,7 +1074,7 @@ class ImageGenService:
 
     async def _call_sd_webui(
         self, positive: str, negative: str, w: int, h: int,
-        style: ImageStyle = ImageStyle.ANIME,
+        style: ImageStyle = ImageStyle.ANIME, target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
 
         async with httpx.AsyncClient(timeout=60) as client:
@@ -1066,7 +1087,13 @@ class ImageGenService:
                 "cfg_scale": 7.0,
                 "sampler_name": "DPM++ 2M Karras",
             }
-            checkpoint = self._sdwebui_checkpoint(style)
+            checkpoint = (
+                settings.sdwebui_model_background
+                if target == ImageTarget.BACKGROUND and settings.sdwebui_model_background
+                else settings.sdwebui_model_cover
+                if target == ImageTarget.COVER and settings.sdwebui_model_cover
+                else self._sdwebui_checkpoint(style)
+            )
             if checkpoint:
                 payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
             resp = await client.post(
@@ -1092,10 +1119,17 @@ class ImageGenService:
         w: int,
         h: int,
         style: ImageStyle = ImageStyle.ANIME,
+        target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
         if not settings.replicate_api_token:
             raise ValueError("REPLICATE_API_TOKEN not configured")
-        model_id = self._get_model_for_style(style)
+        model_id = (
+            settings.image_model_background
+            if target == ImageTarget.BACKGROUND and settings.image_model_background
+            else settings.image_model_cover
+            if target == ImageTarget.COVER and settings.image_model_cover
+            else self._get_model_for_style(style)
+        )
         MODEL_CONFIGS = {
             "animagine": {
                 "negative_prompt": True,
@@ -1180,12 +1214,22 @@ class ImageGenService:
             logger.exception("Replicate generation failed")
             raise ValueError(f"Replicate error: {str(e)}")
 
-    async def _call_fal(self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME, is_adult: bool = False) -> str:
+    async def _call_fal(
+        self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME, is_adult: bool = False,
+        target: ImageTarget = ImageTarget.SCENE,
+    ) -> str:
         if not settings.fal_api_key:
             raise ValueError("FAL_API_KEY not configured")
+        model = (
+            settings.fal_model_id_background
+            if target == ImageTarget.BACKGROUND and settings.fal_model_id_background
+            else settings.fal_model_id_cover
+            if target == ImageTarget.COVER and settings.fal_model_id_cover
+            else settings.fal_model_id
+        )
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
-                f"https://fal.run/{settings.fal_model_id}",
+                f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
                 json={
                     "prompt": prompt,
@@ -1198,12 +1242,22 @@ class ImageGenService:
             data = resp.json()
             return data["images"][0]["url"]
 
-    async def _call_huggingface(self, positive: str, negative: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME) -> str:
-        if not settings.huggingface_endpoint:
+    async def _call_huggingface(
+        self, positive: str, negative: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME,
+        target: ImageTarget = ImageTarget.SCENE,
+    ) -> str:
+        endpoint = (
+            settings.huggingface_endpoint_background
+            if target == ImageTarget.BACKGROUND and settings.huggingface_endpoint_background
+            else settings.huggingface_endpoint_cover
+            if target == ImageTarget.COVER and settings.huggingface_endpoint_cover
+            else settings.huggingface_endpoint
+        )
+        if not endpoint:
             raise ValueError("HUGGINGFACE_ENDPOINT not configured")
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(
-                settings.huggingface_endpoint,
+                endpoint,
                 json={
                     "inputs": positive,
                     "parameters": {
@@ -1217,11 +1271,17 @@ class ImageGenService:
             resp.raise_for_status()
             return await self._upload_bytes_to_storage(resp.content, "webp")
 
-    async def _call_vertex_imagen(self, positive: str, w: int, h: int) -> str:
+    async def _call_vertex_imagen(self, positive: str, w: int, h: int, target: ImageTarget = ImageTarget.SCENE) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
         from app.services.vertex_ai_service import _ensure_genai_init
 
-        model_name = settings.vertex_imagen_model
+        model_name = (
+            settings.vertex_imagen_model_background
+            if target == ImageTarget.BACKGROUND and settings.vertex_imagen_model_background
+            else settings.vertex_imagen_model_cover
+            if target == ImageTarget.COVER and settings.vertex_imagen_model_cover
+            else settings.vertex_imagen_model
+        )
 
         # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
         client = _ensure_genai_init()
