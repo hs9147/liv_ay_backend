@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     image_provider_cover: str | None = Field(default=None, env="IMAGE_PROVIDER_COVER")
     image_provider_scene: str | None = Field(default=None, env="IMAGE_PROVIDER_SCENE")
     image_provider_closeup: str | None = Field(default=None, env="IMAGE_PROVIDER_CLOSEUP")
+    image_provider_background: str | None = Field(default=None, env="IMAGE_PROVIDER_BACKGROUND")
 
     # Vertex AI Image Generation (Imagen)
     vertex_imagen_model: str = Field(default="imagen-3.0-fast-generate-001", env="VERTEX_IMAGEN_MODEL")
@@ -69,7 +70,11 @@ class Settings(BaseSettings):
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
     huggingface_endpoint: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT")
+    huggingface_endpoint_background: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT_BACKGROUND")
+    huggingface_endpoint_cover: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT_COVER")
     replicate_model_id: str | None = Field(default=None, env="REPLICATE_MODEL_ID")
+    vertex_imagen_model_background: str | None = Field(default=None, env="VERTEX_IMAGEN_MODEL_BACKGROUND")
+    vertex_imagen_model_cover: str | None = Field(default=None, env="VERTEX_IMAGEN_MODEL_COVER")
 
     # Image Generation — style-specific models (Replicate)
     image_model_anime: str = Field(
@@ -96,6 +101,8 @@ class Settings(BaseSettings):
     image_model_game_cg: str = Field(
         default="google/imagen-4-fast", env="IMAGE_MODEL_GAME_CG"
     )
+    image_model_background: str | None = Field(default=None, env="IMAGE_MODEL_BACKGROUND")
+    image_model_cover: str | None = Field(default=None, env="IMAGE_MODEL_COVER")
 
     # Image Generation — img2img / IP-Adapter (provider별)
     sdwebui_openpose_model: str | None = Field(default=None, env="SDWEBUI_OPENPOSE_MODEL")
@@ -103,10 +110,14 @@ class Settings(BaseSettings):
     replicate_img2img_model: str = Field(default="flux-kontext-apps/multi-image-list", env="REPLICATE_IMG2IMG_MODEL")
     replicate_img2img_model_single: str = Field(default="black-forest-labs/flux-kontext-dev", env="REPLICATE_IMG2IMG_MODEL_SINGLE")
     replicate_img2img_model_multi: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL_MULTI")
+    replicate_img2img_model_closeup: str | None = Field(default=None, env="REPLICATE_IMG2IMG_MODEL_CLOSEUP")
     fal_model_id: str = Field(default="fal-ai/flux/dev", env="FAL_MODEL_ID")
+    fal_model_id_background: str | None = Field(default=None, env="FAL_MODEL_ID_BACKGROUND")
+    fal_model_id_cover: str | None = Field(default=None, env="FAL_MODEL_ID_COVER")
     fal_img2img_model: str = Field(default="fal-ai/flux-pro/kontext/multi", env="FAL_IMG2IMG_MODEL")
     fal_img2img_model_single: str = Field(default="fal-ai/flux-kontext/dev", env="FAL_IMG2IMG_MODEL_SINGLE")
     fal_img2img_model_multi: str | None = Field(default=None, env="FAL_IMG2IMG_MODEL_MULTI")
+    fal_img2img_model_closeup: str | None = Field(default=None, env="FAL_IMG2IMG_MODEL_CLOSEUP")
 
     # Image Generation — style-specific models (SD WebUI checkpoint)
     sdwebui_model_anime: str | None = Field(default=None, env="SDWEBUI_MODEL_ANIME")
@@ -117,6 +128,8 @@ class Settings(BaseSettings):
     sdwebui_model_diorama: str | None = Field(default=None, env="SDWEBUI_MODEL_DIORAMA")
     sdwebui_model_pixel_art: str | None = Field(default=None, env="SDWEBUI_MODEL_PIXEL_ART")
     sdwebui_model_game_cg: str | None = Field(default=None, env="SDWEBUI_MODEL_GAME_CG")
+    sdwebui_model_background: str | None = Field(default=None, env="SDWEBUI_MODEL_BACKGROUND")
+    sdwebui_model_cover: str | None = Field(default=None, env="SDWEBUI_MODEL_COVER")
     # Video Generation — img2vid 모델 (이미지→비디오)
     video_img2vid_model: str = Field(default="stability-ai/stable-video-diffusion", env="VIDEO_IMG2VID_MODEL")
     fal_video_img2vid_model: str = Field(default="fal-ai/stable-video", env="FAL_VIDEO_IMG2VID_MODEL")

@@ -79,8 +79,9 @@ def _get_tier_limits(user_data: dict) -> dict:
 
 
 class CooldownError(Exception):
-    def __init__(self, next_allowed_at: datetime):
+    def __init__(self, next_allowed_at: datetime, eval_detail: dict | None = None):
         self.next_allowed_at = next_allowed_at
+        self.eval_detail = eval_detail or {}
         super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
 
 
@@ -1656,7 +1657,7 @@ class ContentService:
         next_allowed = eval_detail.get("next_eval_allowed_at")
         if cooldown_minutes > 0 and next_allowed and isinstance(next_allowed, datetime):
             if _now() < next_allowed:
-                raise CooldownError(next_allowed)
+                raise CooldownError(next_allowed, eval_detail)
 
         characters = priv_data.get("characters", [])
         max_players = pub_data.get("max_players", 1)
