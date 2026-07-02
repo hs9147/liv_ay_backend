@@ -11,7 +11,7 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 
 logger = logging.getLogger(__name__)
 
-_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood")
+_CHAR_VISUAL_FIELDS = ("gender", "age_group", "appearance", "face", "body_type", "hair", "initial_hair", "outfit", "initial_outfit", "mood", "position")
 
 # 캐릭터 단독 이미지 프롬프트에 사용하는 필드 (구 템플릿 방식과 동일한 필드 구성)
 _CHAR_PORTRAIT_FIELDS = ("gender", "age_group", "race", "appearance", "body_type", "skin_tone", "atmosphere")
@@ -161,10 +161,10 @@ _SYS_SCENE = (
     "<one sentence per character, separated by blank lines>.\n\n"
     "Example:\n"
     "A classroom scene.\n\n"
-    "Alice (use the first reference image) is standing near the window.\n\n"
-    "Bob (use the second reference image) is sitting at a desk.\n\n"
-    "Carol is a female student with short brown hair.\n\n"
-    "David is a male student with glasses.\n\n"
+    "Alice (use the first reference image) is standing near the window, at the left front.\n\n"
+    "Bob (use the second reference image) is sitting at a desk, at the right front.\n\n"
+    "Carol is a female student with short brown hair, at the center rear.\n\n"
+    "David is a male student with glasses, at the right rear.\n\n"
     "Describe the characters in EXACTLY the same order they appear in the input — do not reorder them for narrative reasons. "
     "Characters with a 'ref_index' field come first in the input, in the same order as the provided reference images. "
     "If a character has a 'ref_index' field, that number identifies which reference image depicts them: refer to them as "
@@ -172,6 +172,9 @@ _SYS_SCENE = (
     "(it comes from the reference image) — describe only their action/pose/placement in the scene. "
     "If a character has NO 'ref_index' field, there is no reference image for them: describe their appearance concisely "
     "(gender/age noun, hair, outfit) from their data, plus their action/pose. "
+    "Each character's sentence must end with their placement in the frame taken from that character's 'position' field "
+    "(a combination of left/center/right and front/rear, e.g. 'at the left front', 'at the center rear'). "
+    "Use the provided 'position' value as-is — do not invent or change placements; omit the placement phrase only if a character has no 'position' field. "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
     'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
@@ -184,6 +187,7 @@ _SYS_VIDEO = (
     "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
+    "If a character object has a 'position' field (a combination of left/center/right and front/rear), place them at exactly that spot in the keyframe composition (e.g., at the left front of the frame) — use it as the spatial anchor for that character and do not invent or change placements. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )

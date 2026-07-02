@@ -118,7 +118,7 @@ class VideoGenService:
             img_svc = ImageGenService(self.db)
             char_states = layer2_state.get("char_states", {})
             all_chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
-            # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 3명만 사용
+            # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
             chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
             image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
                 scene_data, chars_info, style,

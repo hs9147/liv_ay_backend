@@ -394,7 +394,7 @@ class ImageGenService:
         try:
             char_states = layer2_state.get("char_states", {})
             all_chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-            # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 3명만 사용
+            # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
             chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
             # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
             ref_urls = []
