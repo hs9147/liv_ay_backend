@@ -34,13 +34,29 @@ steps:
       - --max-instances=10            # 최대 10개 (비용 캡)
       - --memory=512Mi
       - --cpu=1
-      - --timeout=3600s              # SSE 스트림(멀티 room/party) 연결 유지를 위해 최대치로 상향
+      - --timeout=100s               # 요청 최대 처리 시간
       - --concurrency=80             # 인스턴스당 동시 요청
-      - --set-env-vars=APP_ENV=production
+      # 비밀 아닌 env(provider/model 등)는 env.production.yaml 로 관리 (deploy.sh와 동일 소스)
+      - --env-vars-file=env.production.yaml
+      # deploy.sh(최초 배포)의 SECRETS와 동일하게 유지 — 누락 시 재배포에서 해당 env가 제거됨
       - --set-secrets=GCP_PROJECT_ID=liv-ay-project-id:latest
       - --set-secrets=GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest
       - --set-secrets=REPLICATE_API_TOKEN=replicate-api-token:latest
       - --set-secrets=FAL_API_KEY=fal-api-key:latest
+      - --set-secrets=SMTP_HOST=smtp-host:latest
+      - --set-secrets=SMTP_USER=smtp-user:latest
+      - --set-secrets=SMTP_PASSWORD=smtp-password:latest
+      # RAG (Supabase 벡터 스토어)
+      - --set-secrets=SUPABASE_URL=supabase-url:latest
+      - --set-secrets=SUPABASE_KEY=supabase-key:latest
+      # 인앱결제 검증 (Google Play / App Store)
+      - --set-secrets=ANDROID_PACKAGE_NAME=android-package-name:latest
+      - --set-secrets=GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest
+      - --set-secrets=APPLE_SHARED_SECRET=apple-shared-secret:latest
+      - --set-secrets=APPLE_BUNDLE_ID=apple-bundle-id:latest
+      - --set-secrets=APPLE_API_KEY_ID=apple-api-key-id:latest
+      - --set-secrets=APPLE_API_ISSUER_ID=apple-api-issuer-id:latest
+      - --set-secrets=APPLE_API_PRIVATE_KEY=apple-api-private-key:latest
       - --service-account=liv-ay-backend@$PROJECT_ID.iam.gserviceaccount.com
 
 substitutions:
