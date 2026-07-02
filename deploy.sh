@@ -29,7 +29,16 @@ REPLICATE_API_TOKEN=replicate-api-token:latest,\
 FAL_API_KEY=fal-api-key:latest,\
 SMTP_HOST=smtp-host:latest,\
 SMTP_USER=smtp-user:latest,\
-SMTP_PASSWORD=smtp-password:latest"
+SMTP_PASSWORD=smtp-password:latest,\
+SUPABASE_URL=supabase-url:latest,\
+SUPABASE_KEY=supabase-key:latest,\
+ANDROID_PACKAGE_NAME=android-package-name:latest,\
+GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest,\
+APPLE_SHARED_SECRET=apple-shared-secret:latest,\
+APPLE_BUNDLE_ID=apple-bundle-id:latest,\
+APPLE_API_KEY_ID=apple-api-key-id:latest,\
+APPLE_API_ISSUER_ID=apple-api-issuer-id:latest,\
+APPLE_API_PRIVATE_KEY=apple-api-private-key:latest"
 
 ENABLE_APIS=(
   run.googleapis.com
@@ -58,6 +67,17 @@ SECRET_SEEDS=(
   "smtp-host|REPLACE_ME"
   "smtp-user|REPLACE_ME"
   "smtp-password|REPLACE_ME"
+  # RAG (Supabase 벡터 스토어)
+  "supabase-url|REPLACE_ME"
+  "supabase-key|REPLACE_ME"
+  # 인앱결제 검증 (Google Play / App Store)
+  "android-package-name|REPLACE_ME"
+  "google-play-key-json|REPLACE_ME"
+  "apple-shared-secret|REPLACE_ME"
+  "apple-bundle-id|REPLACE_ME"
+  "apple-api-key-id|REPLACE_ME"
+  "apple-api-issuer-id|REPLACE_ME"
+  "apple-api-private-key|REPLACE_ME"
 )
 
 step() { echo; echo "[$1] $2"; }

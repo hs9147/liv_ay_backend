@@ -46,6 +46,17 @@ steps:
       - --set-secrets=SMTP_HOST=smtp-host:latest
       - --set-secrets=SMTP_USER=smtp-user:latest
       - --set-secrets=SMTP_PASSWORD=smtp-password:latest
+      # RAG (Supabase 벡터 스토어)
+      - --set-secrets=SUPABASE_URL=supabase-url:latest
+      - --set-secrets=SUPABASE_KEY=supabase-key:latest
+      # 인앱결제 검증 (Google Play / App Store)
+      - --set-secrets=ANDROID_PACKAGE_NAME=android-package-name:latest
+      - --set-secrets=GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest
+      - --set-secrets=APPLE_SHARED_SECRET=apple-shared-secret:latest
+      - --set-secrets=APPLE_BUNDLE_ID=apple-bundle-id:latest
+      - --set-secrets=APPLE_API_KEY_ID=apple-api-key-id:latest
+      - --set-secrets=APPLE_API_ISSUER_ID=apple-api-issuer-id:latest
+      - --set-secrets=APPLE_API_PRIVATE_KEY=apple-api-private-key:latest
       - --service-account=liv-ay-backend@$PROJECT_ID.iam.gserviceaccount.com
 
 substitutions:
