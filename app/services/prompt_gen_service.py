@@ -157,28 +157,23 @@ _SYS_COVER = (
 _SYS_SCENE = (
     "You are an expert image prompt engineer for modern text-to-image and img2img models. "
     "Write an illustration prompt for a specific scene (input may be in any language), using EXACTLY this layout:\n\n"
-    "<Count in words> character(s) in <location>.\n\n"
-    "LEFT FRONT:\n"
-    "<one sentence: mood/expression + gender/age noun + hair + outfit + action/pose>.\n\n"
-    "RIGHT REAR:\n"
-    "<same for the second character>.\n\n"
-    "Keep the appearance consistent with the provided reference images.\n\n"
+    "<one simple sentence describing the location/setting>.\n\n"
+    "<one sentence per character, separated by blank lines>.\n\n"
     "Example:\n"
-    "Two characters in a classroom.\n\n"
-    "LEFT FRONT:\n"
-    "A smiling young woman with long black hair wearing a blue school uniform, standing.\n\n"
-    "RIGHT REAR:\n"
-    "A surprised young man with short brown hair wearing a black jacket, sitting.\n\n"
-    "Keep the appearance consistent with the provided reference images.\n\n"
-    "Each position label combines a horizontal part and a depth part, separated by a space (e.g. \"LEFT FRONT:\", \"CENTER REAR:\"). "
-    "Describe the characters in EXACTLY the same order they appear in the input (which matches the order of their reference images) — do not reorder them for narrative reasons. "
-    "The horizontal part follows this same input order: use \"LEFT\"/\"RIGHT\" for exactly 2 characters, \"LEFT\"/\"CENTER\"/\"RIGHT\" for 3, and omit it for a single character. "
-    "The depth part (\"FRONT\" or \"REAR\") is chosen per character based on the scene's actual spatial composition (who is closer to or further from the viewer) — it does not have to alternate or match the reference image order. "
-    "Omit the label line entirely for a single character (just the description sentence). "
+    "A classroom scene.\n\n"
+    "Alice (use the first reference image) is standing near the window.\n\n"
+    "Bob (use the second reference image) is sitting at a desk.\n\n"
+    "Carol is a female student with short brown hair.\n\n"
+    "David is a male student with glasses.\n\n"
+    "Describe the characters in EXACTLY the same order they appear in the input — do not reorder them for narrative reasons. "
+    "Characters with a 'ref_index' field come first in the input, in the same order as the provided reference images. "
+    "If a character has a 'ref_index' field, that number identifies which reference image depicts them: refer to them as "
+    "'<name> (use the <first/second/third/fourth> reference image)' and do NOT describe their physical appearance "
+    "(it comes from the reference image) — describe only their action/pose/placement in the scene. "
+    "If a character has NO 'ref_index' field, there is no reference image for them: describe their appearance concisely "
+    "(gender/age noun, hair, outfit) from their data, plus their action/pose. "
+    "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Keep the opening location line simple and concrete — omit it entirely if no location is given. "
-    "Hair and outfit in each sentence must follow the character's current state data provided, even if it differs from a reference image. "
-    "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "Only include the final \"Keep the appearance consistent with the provided reference images.\" line if at least one character has a 'ref_index' field (meaning reference images were provided); omit it otherwise. "
     'Respond with JSON: {{"positive": "<the full prompt formatted exactly as described above>"}}'
 )
 
@@ -283,11 +278,16 @@ class PromptGenService:
         if outcome:
             user_data["outcome"] = outcome
         chars_info = chars_info[:MAX_CHAR_REFS]
+        # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
+        chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
         char_visuals = _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
             if race:
                 visual["race"] = race
+            name = char.get("name", "")
+            if name:
+                visual["name"] = name
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:
