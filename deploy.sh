@@ -38,7 +38,10 @@ APPLE_SHARED_SECRET=apple-shared-secret:latest,\
 APPLE_BUNDLE_ID=apple-bundle-id:latest,\
 APPLE_API_KEY_ID=apple-api-key-id:latest,\
 APPLE_API_ISSUER_ID=apple-api-issuer-id:latest,\
-APPLE_API_PRIVATE_KEY=apple-api-private-key:latest"
+APPLE_API_PRIVATE_KEY=apple-api-private-key:latest,\
+KLING_API_KEY=kling-api-key:latest,\
+KLING_SECRET_KEY=kling-secret-key:latest,\
+ELEVENLABS_API_KEY=elevenlabs-api-key:latest"
 
 ENABLE_APIS=(
   run.googleapis.com
@@ -78,6 +81,10 @@ SECRET_SEEDS=(
   "apple-api-key-id|REPLACE_ME"
   "apple-api-issuer-id|REPLACE_ME"
   "apple-api-private-key|REPLACE_ME"
+  # 비디오/TTS 대체 provider
+  "kling-api-key|REPLACE_ME"
+  "kling-secret-key|REPLACE_ME"
+  "elevenlabs-api-key|REPLACE_ME"
 )
 
 step() { echo; echo "[$1] $2"; }
