@@ -939,10 +939,13 @@ class ContentService:
         # is_deleted(삭제됨)은 항상 차단
         if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
-        # 공개(published)가 아니면(draft/saved/registered 모두) 링크의 토큰이 일치할 때만 조회 가능
+        # 공개(published)가 아니면, registered 상태이고 링크의 토큰이 일치할 때만 조회 가능
+        # (draft/saved는 registered가 아니므로 토큰이 있어도 항상 차단)
         if not pub_data.get("is_published"):
+            is_registered = pub_data.get("status") == ContentStatus.REGISTERED.value
             stored_token = pub_data.get("share_token")
-            if not stored_token or share_token != stored_token:
+            token_valid = bool(stored_token) and share_token == stored_token
+            if not (is_registered and token_valid):
                 raise ValueError("Content is not published")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
