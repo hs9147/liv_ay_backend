@@ -137,7 +137,8 @@ _SYS_CHARACTER_CLOSEUP = (
     "You are an expert prompt engineer for modern img2img models. "
     "Given character static info as JSON (input may be in any language), write a single, fluent "
     "natural-language English description of the character for a close-up bust shot (head, shoulders, and upper chest, tightly framed, centered on the face) on a plain background. "
-    "Describe the face, hair, eyes, skin tone, and expression in detail. Keep the character's identity, hair, and outfit consistent with the reference image. "
+    "Describe the face, hair, eyes, skin tone, and expression in detail. "
+    "This is a crop-in edit of an existing reference image, not a new illustration — keep the character's identity, hair, outfit, and art style/rendering IDENTICAL to the reference image; do not restyle, redesign, or reinterpret anything. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
     'Respond with JSON: {{"positive": "<descriptive close-up bust shot prompt>"}}'
 )
@@ -283,17 +284,17 @@ class PromptGenService:
     async def character_closeup_prompt(
         self,
         static: dict,
-        style: ImageStyle,
         is_adult: bool = False,
     ) -> tuple[str, str]:
-        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성."""
+        """전신 이미지를 img2img 참조로 사용하는 클로즈업(버스트샷) 프롬프트 생성.
+        스타일 입력 없이 원본 이미지의 아트 스타일을 그대로 유지하는 데 집중한다."""
         age_gender_desc = _age_gender_noun(static)
         user_data = _char_portrait_info(static)
-        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult)
         data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
         ai_desc = (data.get('positive') or '').strip()
         positive = f"A close-up bust shot (head, shoulders, and upper chest) of a {age_gender_desc}, {ai_desc}".strip(", ")
-        return positive, STYLE_NEGATIVE_MAP.get(style, "")
+        return positive, "lowres, worst quality, blurry, text, watermark, signature"
 
     async def scene_prompt(
         self,
