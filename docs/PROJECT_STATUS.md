@@ -483,11 +483,9 @@ unpublish (status=registered, 비공개 등록) → 수정 가능
 | `IMAGE_PROVIDER` | — | replicate / fal / local |
 | `REPLICATE_API_TOKEN` | — | 이미지 생성 |
 | `FAL_API_KEY` | — | 이미지 생성 |
-| `SMTP_HOST` | — | 이메일 인증 SMTP 서버 |
-| `SMTP_PORT` | — | SMTP 포트 (기본 587) |
-| `SMTP_USER` | — | SMTP 인증 사용자 |
-| `SMTP_PASSWORD` | — | SMTP 인증 비밀번호 |
-| `SMTP_FROM` | — | 발신 이메일 주소 (기본 noreply@liv-ay.com) |
+| `MAIL_API_URL` | — | chofam 메일 발송 API URL |
+| `MAIL_API_KEY` | — | chofam 메일 발송 API 키 (source: liv-ay) |
+| `MAIL_TEMPLATE_ID_VERIFY` | — | 이메일 인증 코드 SendGrid 템플릿 ID |
 | `UPSTASH_REDIS_URL` | — | Scene Cache (미구현) |
 
 ---

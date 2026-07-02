@@ -1,11 +1,9 @@
 import hashlib
 import logging
 import secrets
-import smtplib
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
+import httpx
 from google.cloud.firestore import Client
 
 from app.core.config import get_settings
@@ -122,29 +120,26 @@ class EmailVerifyService:
         ref.set({"send_times": times})
 
     # ── email ────────────────────────────────────────────
-    def send_email(self, to: str, code: str):
+    async def send_email(self, to: str, code: str):
         settings = get_settings()
-        if not settings.smtp_host or not settings.smtp_user:
-            logger.warning("SMTP not configured — skipping email send")
+        if not settings.mail_api_key or not settings.mail_template_id_verify:
+            logger.warning("chofam mail API not configured — skipping email send")
             return
 
-        msg = MIMEMultipart("alternative")
-        msg["Subject"] = "[Liv_ay] 이메일 인증 코드"
-        msg["From"] = settings.smtp_from
-        msg["To"] = to
-
-        body = (
-            f"인증 코드: {code}\n\n"
-            f"이 코드는 5분간 유효합니다.\n"
-            f"본인이 요청하지 않은 경우 이 이메일을 무시하세요."
-        )
-        msg.attach(MIMEText(body, "plain", "utf-8"))
-
         try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as server:
-                server.starttls()
-                server.login(settings.smtp_user, settings.smtp_password)
-                server.sendmail(settings.smtp_from, to, msg.as_string())
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.post(
+                    settings.mail_api_url,
+                    headers={"x-api-key": settings.mail_api_key},
+                    json={
+                        "to": to,
+                        "templateId": settings.mail_template_id_verify,
+                        "dynamicData": {"code": code},
+                    },
+                )
+            if resp.status_code != 200:
+                logger.error(f"Email send failed: {resp.status_code} {resp.text}")
+                return
             logger.info(f"Verification email sent to {to[:4]}***")
         except Exception as e:
             logger.error(f"Email send failed: {e}")
