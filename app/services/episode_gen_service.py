@@ -258,6 +258,7 @@ class EpisodeGenService:
             model=_episode_model(),
             response_schema=EpisodeTextSchema,
             is_adult=is_adult,
+            provider=get_settings().ai_provider_episode,
         )
         text_data = _parse_json(text_raw)
         episode_text = text_data.get("episode_text") or text_raw.strip()
@@ -275,6 +276,7 @@ class EpisodeGenService:
             model=_episode_model(),
             response_schema=EpisodeExtractSchema,
             is_adult=is_adult,
+            provider=get_settings().ai_provider_episode,
         )
         extract_data = _parse_json(extract_raw)
 
