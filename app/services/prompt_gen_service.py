@@ -185,6 +185,8 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
 
     Keep the appearance consistent with the provided reference images.
     """
+    if not isinstance(data, dict):
+        data = {}
     descs = data.get("characters") or []
     if not isinstance(descs, list):
         descs = [str(descs)]
@@ -339,7 +341,7 @@ class PromptGenService:
 
         system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
-        data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
+        data = await self._call(system, user, max_tokens=1536, is_adult=is_adult)
 
         positive = _assemble_scene_prompt(data, char_visuals, is_adult)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
@@ -458,6 +460,9 @@ class PromptGenService:
             if not response.text:
                 raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 비어있습니다. (is_adult={is_adult})")
 
+        if finish_reason == types.FinishReason.MAX_TOKENS:
+            logger.warning(f"AI output truncated (max_tokens={max_tokens}), JSON may be incomplete")
+
         text = response.text.strip()
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if not match:
@@ -465,4 +470,5 @@ class PromptGenService:
         try:
             return json.loads(match.group())
         except json.JSONDecodeError as e:
+            logger.warning(f"Invalid JSON in AI response (max_tokens={max_tokens}): {match.group()[:500]}")
             raise ValueError(f"Invalid JSON in AI response: {e}") from e
