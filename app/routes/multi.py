@@ -118,7 +118,7 @@ async def get_room_content(
 ):
     """방 참가자용 콘텐츠 상세 (로비 캐릭터 목록/설정 로딩용).
 
-    - 방 참가자(room_players) 검증 후 비공개(is_hidden) 여부는 우회
+    - 방 참가자(room_players) 검증 후 비공개(미공개, not is_published) 여부는 우회
     - 성인 콘텐츠는 성인인증이 없으면 403 (경고 후 접근불가 처리용)
     """
     db = get_db()
@@ -135,7 +135,7 @@ async def get_room_content(
     is_adult_verified = user_data.get("is_adult_verified", False)
     try:
         return ContentService(db).get_content_detail(
-            content_id, is_adult_verified, allow_hidden=True,
+            content_id, is_adult_verified, allow_unpublished=True,
         )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))

@@ -718,7 +718,7 @@ class PartyService:
         if not pub.exists:
             raise ValueError("Content not found")
         pub_data = pub.to_dict()
-        if pub_data.get("is_hidden"):
+        if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
         priv = self.db.collection("contents_private").document(content_id).get()
         if not priv.exists:

@@ -124,7 +124,7 @@ class SettlementService:
             all_docs = (
                 self.db.collection("contents_public")
                 .where(filter=FieldFilter("is_published", "==", True))
-                .where(filter=FieldFilter("is_hidden", "==", False))
+                .where(filter=FieldFilter("is_deleted", "==", False))
                 .get()
             )
 

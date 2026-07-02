@@ -311,7 +311,7 @@ class ContentPublic(BaseModel):
     ratings_public: bool = False
     is_adult: bool = False
     is_appropriate: Optional[bool] = None
-    is_hidden: bool = False
+    is_deleted: bool = False
     is_featured: bool = False
     featured_until: Optional[datetime] = None
     is_trending: bool = False

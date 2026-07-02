@@ -224,7 +224,7 @@ async def my_contents(
     content_docs = (
         db.collection("contents_public")
         .where(filter=FieldFilter("author_uid", "==", current_user.uid))
-        .where(filter=FieldFilter("is_hidden", "==", False))
+        .where(filter=FieldFilter("is_deleted", "==", False))
         .order_by("updated_at", direction="DESCENDING")
         .get()
     )

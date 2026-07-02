@@ -151,7 +151,7 @@ class ContentService:
         existing_docs = (
             self.db.collection("contents_public")
             .where(filter=FieldFilter("author_uid", "==", author_uid))
-            .where(filter=FieldFilter("is_hidden", "==", False))
+            .where(filter=FieldFilter("is_deleted", "==", False))
             .get()
         )
         if len(existing_docs) >= limit:
@@ -252,7 +252,7 @@ class ContentService:
             existing_pub_data = pub.to_dict()
             if existing_pub_data.get("author_uid") != author_uid:
                 raise PermissionError("Not your content")
-            if existing_pub_data.get("is_hidden"):
+            if existing_pub_data.get("is_deleted"):
                 raise ValueError("Content is hidden")
             existing_priv_data = self._priv_ref(content_id).get().to_dict() or {}
         else:
@@ -293,7 +293,7 @@ class ContentService:
             "is_published": False,
             "is_adult": req.is_adult,
             "max_players": req.max_players,
-            "is_hidden": False,
+            "is_deleted": False,
             "is_featured": False,
             "featured_until": None,
             "is_trending": False,
@@ -394,7 +394,7 @@ class ContentService:
                 "eval_score": 0,
                 "is_published": False,
                 "is_adult": False,
-                "is_hidden": False,
+                "is_deleted": False,
                 "is_featured": False,
                 "is_trending": False,
             })
@@ -725,7 +725,7 @@ class ContentService:
             if not pub.exists or pub.to_dict().get("author_uid") != author_uid:
                 raise ValueError("Content not found")
             pub_data = pub.to_dict()
-            if pub_data.get("is_hidden"):
+            if pub_data.get("is_deleted"):
                 raise ValueError("Content is hidden")
             priv_snap = self._priv_ref(content_id).get()
             priv_data = priv_snap.to_dict() or {}
@@ -767,7 +767,7 @@ class ContentService:
             "is_published": False,
             "is_adult": req.is_adult,
             "max_players": req.max_players,
-            "is_hidden": False,
+            "is_deleted": False,
             "is_featured": False,
             "featured_until": None,
             "is_trending": False,
@@ -847,7 +847,7 @@ class ContentService:
         query = (
             self.db.collection("contents_public")
             .where(filter=FieldFilter("is_registered", "==", True))
-            .where(filter=FieldFilter("is_hidden", "==", False))
+            .where(filter=FieldFilter("is_deleted", "==", False))
         )
 
         if not include_adult:
@@ -930,16 +930,20 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None, allow_hidden: bool = False) -> dict:
+    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None, allow_unpublished: bool = False) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
 
         pub_data = pub.to_dict()
-        token_valid = share_token and share_token == pub_data.get("share_token")
-        # allow_hidden: 멀티플레이 방 참가자 등 이미 접근이 허가된 경로에서 비공개 여부만 우회
-        if pub_data.get("is_hidden") and not token_valid and not allow_hidden:
+        # is_deleted(삭제됨)은 공유 토큰/우회 여부와 무관하게 항상 차단
+        if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
+        # 비공개(draft/saved/registered = not is_published)는 공유 토큰이 있거나,
+        # allow_unpublished(멀티플레이 방 참가자 등 이미 접근이 허가된 경로)일 때만 우회
+        token_valid = share_token and share_token == pub_data.get("share_token")
+        if not pub_data.get("is_published") and not token_valid and not allow_unpublished:
+            raise ValueError("Content is not published")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
 
@@ -1366,7 +1370,7 @@ class ContentService:
             raise PermissionError("Not your content")
         now = _now()
         self._pub_ref(content_id).update({
-            "is_hidden": True,
+            "is_deleted": True,
             "is_published": False,
             "status": pub.to_dict().get("status", ContentStatus.SAVED.value),
             "updated_at": now,
@@ -1870,7 +1874,7 @@ class ContentService:
         docs = (
             self.db.collection("contents_public")
             .where(filter=FieldFilter("is_published", "==", True))
-            .where(filter=FieldFilter("is_hidden", "==", False))
+            .where(filter=FieldFilter("is_deleted", "==", False))
             .get()
         )
 
