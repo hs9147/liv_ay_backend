@@ -39,6 +39,19 @@ def _char_portrait_info(c: dict) -> dict:
     return {k: v for k, v in c.items() if k in _CHAR_PORTRAIT_FIELDS}
 
 
+def _collect_char_actions(scene: dict) -> dict[str, list[str]]:
+    """장면 dialogue의 캐릭터별 행동(action) 수집 → 자세/행동 표현의 근거 데이터로 사용."""
+    action_map: dict[str, list[str]] = {}
+    for entry in scene.get("dialogue") or []:
+        if not isinstance(entry, dict):
+            continue
+        cid = entry.get("character_id") or ""
+        act = (entry.get("action") or "").strip()
+        if cid and act:
+            action_map.setdefault(cid, []).append(act)
+    return action_map
+
+
 # 캐릭터에 인종이 명시되지 않았거나 인종을 특정하지 않는 값인 경우 대체할 국적 판단 기준
 _GENERIC_RACE_VALUES = {"인류", "인간", "human"}
 
@@ -179,8 +192,8 @@ _SYS_SCENE = (
     "Use that character's 'action' field, if provided, only as supplementary detail to refine or confirm the posture/expression — not as the primary source. "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
-    "Do not mention the character's position/placement in the sentence — position labels are added automatically from the data. "
-    "Do not include fictional-scenario disclaimers, adulthood/age-rating statements, or reference-image instructions in any field — they are added automatically.\n"
+    "Do not mention the character's position/placement in the sentence — position labels and reference-image instructions are added automatically from the data. "
+    "Do not include fictional-scenario disclaimers or adulthood/age-rating statements in any field.\n"
     'Respond with JSON: {{"opening": "<opening scene sentence>", "characters": ["<sentence per character>", ...]}}'
 )
 
@@ -190,14 +203,14 @@ _SYS_SCENE = (
 _ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 
 
-def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool) -> str:
+def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool, style: ImageStyle) -> str:
     """AI의 구조적 응답(opening + 캐릭터별 문장)을 FLUX Kontext(multi img2img)용 지시형 프롬프트로 조합.
+
+    high qualty japanese animation.
 
     Two students confront each other tensely in a sunlit classroom.
 
     Place the character from the first image at the left front of the scene: A smiling young woman ...
-
-    All characters depicted are adults (18+) years old. Fictional characters and scenario, not real.
     """
     if not isinstance(data, dict):
         data = {}
@@ -209,7 +222,7 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
     if len(descs) != n:
         logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
 
-    parts: list[str] = []
+    parts: list[str] = [_STYLE_NAMES.get(style, "high qualty japanese animation.")]
     if opening:
         if not opening.endswith("."):
             opening += "."
@@ -232,21 +245,22 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
             parts.append(f"Add a new character at the {position} of the scene: {desc}")
         else:
             parts.append(desc)
-    # 수위(연령/노출) 관련 문구는 캐릭터별로 반복하지 않고 여기서 마지막에 한 번만 추가한다.
-    parts.append(
-        "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."
-        + ("" if is_adult else " Keep exposure minimal.")
-    )
+    # 등장인물 성인/허구 고지 문구는 프롬프트에서 제외 (필요 시 아래 주석 해제)
+    # parts.append(
+    #     "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."
+    #     + ("" if is_adult else " Keep exposure minimal.")
+    # )
     return "\n\n".join(parts)
 
 _SYS_VIDEO = (
     "You are an expert AI image and video generation prompt engineer, specialized in image-to-video (I2V) and img2img animation workflows. "
     "Given a scene description and multiple characters in motion (input may be in any language), write a structured prompt that bridges a static keyframe to dynamic video:\n"
     "1. image_prompt: A detailed, natural language prompt for the keyframe. It must perfectly describe the initial visual state, acting as a flawless textual anchor for img2img pipelines. Use strict spatial anchors for multiple characters so each subject remains distinct and structurally aligned with the reference frame. No comma-separated tags.\n"
-    "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
+    "2. video_prompt: A cinematic motion description in English (max 120 words) tailored for image-guided video models. Base each character's motion primarily on that character's 'action' field, if provided — use it as the main source for what movement to depict. Clearly specify how the static characters and environment from the keyframe initiate motion (e.g., 'Starting from the initial frame's composition, Character A slowly turns their head...'). Describe camera movement and simultaneous multi-subject actions while maintaining a coherent multi-agent flow.\n"
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "If a character object has a 'ref_index' field, that number identifies exactly which of the provided reference images depicts them — always refer to that character as 'reference image #N' (using its ref_index) instead of a name or generic description. "
     "If a character object has a 'position' field (a combination of left/center/right and front/rear), place them at exactly that spot in the keyframe composition (e.g., at the left front of the frame) — use it as the spatial anchor for that character and do not invent or change placements. "
+    "Do not include fictional-scenario disclaimers or adulthood/age-rating statements in either field. "
     "All output must be in English. "
     'Respond with JSON: {{"image_prompt": "<detailed keyframe prompt aligned with the reference structure>", "video_prompt": "<cinematic motion description building upon the keyframe>"}}'
 )
@@ -343,15 +357,7 @@ class PromptGenService:
         chars_info = chars_info[:MAX_CHAR_REFS]
         # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
         chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
-        # 장면 dialogue의 캐릭터별 행동(action) 수집 → 자세/행동 표현의 근거 데이터로 전달
-        action_map: dict[str, list[str]] = {}
-        for entry in scene.get("dialogue") or []:
-            if not isinstance(entry, dict):
-                continue
-            cid = entry.get("character_id") or ""
-            act = (entry.get("action") or "").strip()
-            if cid and act:
-                action_map.setdefault(cid, []).append(act)
+        action_map = _collect_char_actions(scene)
         char_visuals = _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
@@ -373,7 +379,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
-        positive = _assemble_scene_prompt(data, char_visuals, is_adult)
+        positive = _assemble_scene_prompt(data, char_visuals, is_adult, style)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def cover_prompt(
@@ -417,9 +423,17 @@ class PromptGenService:
         ])) or scene.get("location", "")
         time_period = current_time.get("time_period", "")
 
+        action_map = _collect_char_actions(scene)
+        chars_info = chars_info[:MAX_CHAR_REFS]
+        char_visuals = _char_visuals_indexed(chars_info)
+        for visual, char in zip(char_visuals, chars_info):
+            actions = action_map.get(char.get("character_id") or "")
+            if actions:
+                visual["action"] = "; ".join(actions)[:200]
+
         user_data: dict = {
             "situation": scene.get("situation", "")[-500:],
-            "characters": _char_visuals_indexed(chars_info[:MAX_CHAR_REFS]),
+            "characters": char_visuals,
         }
         if era:
             user_data["era"] = era
@@ -429,11 +443,22 @@ class PromptGenService:
             user_data["time_period"] = time_period
 
         user = json.dumps(user_data, ensure_ascii=False)
-        system = _SYS_VIDEO + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_VIDEO + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
         data = await self._call(system, user, max_tokens=1024, is_adult=is_adult)
 
+        image_prompt = (data.get("image_prompt") or "").strip()
+        if image_prompt:
+            # 이미지 스타일을 키프레임 프롬프트 맨 앞에 추가
+            image_prompt = f"{_STYLE_NAMES.get(style, 'high qualty japanese animation.')}\n\n{image_prompt}"
+        # 등장인물 성인/허구 고지 문구는 프롬프트에서 제외 (필요 시 아래 주석 해제)
+        # disclaimer = (
+        #     "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."
+        #     + ("" if is_adult else " Keep exposure minimal.")
+        # )
+        # image_prompt = f"{image_prompt}\n\n{disclaimer}" if image_prompt else disclaimer
+
         return (
-            data.get("image_prompt", ""),
+            image_prompt,
             data.get("video_prompt", scene.get("situation", "")[-200:]),
         )
 
