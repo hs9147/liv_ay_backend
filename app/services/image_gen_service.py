@@ -1025,6 +1025,7 @@ class ImageGenService:
             if cid not in char_map:
                 continue
             info = dict(char_map[cid])
+            info["character_id"] = cid  # 장면 dialogue의 행동(action) 매칭용
             scene_cs = scene_cs_map.get(cid, {})
             dyn = (char_states or {}).get(cid, {})
 

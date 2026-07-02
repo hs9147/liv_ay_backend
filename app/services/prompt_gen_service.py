@@ -162,12 +162,14 @@ _SYS_SCENE = (
     "- \"location\": a concise English location/setting phrase, lowercase, no trailing period "
     "(e.g. \"a classroom\", \"a rain-soaked alley at night\"). Use an empty string if no location is given.\n"
     "- \"characters\": one English sentence per input character, in EXACTLY the same order as the input characters array — "
-    "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + gender/age noun + hair + outfit + action/pose "
-    "(e.g. \"A smiling young woman with long black hair wearing a blue school uniform, standing.\"). "
+    "do not reorder, merge, add, or omit any. Each sentence describes: mood/expression + adult (18+) gender/age noun + hair + outfit + posture/action "
+    "(e.g. \"A smiling adult (18+) young woman with long black hair wearing a blue school uniform, standing by the window.\"). "
+    "Each character's posture and current action must be depicted concretely, based on that character's 'action' field (if provided) and the scene situation. "
+    "Make each character's adulthood explicit in the sentence by describing them as adult (18+). "
     "Hair and outfit must follow the character's current state data provided, even if it differs from a reference image. "
     "Never refer to characters by name, even if names appear in the input — describe them only by gender and age group (e.g., 'a young woman', 'a middle-aged man'). "
     "Do not mention the character's position/placement in the sentence — position labels are added automatically from the data. "
-    "Do not include adult/fictional disclaimers or reference-image instructions in any field — they are added automatically.\n"
+    "Do not include fictional-scenario disclaimers or reference-image instructions in any field — they are added automatically.\n"
     'Respond with JSON: {{"location": "<location phrase>", "characters": ["<sentence per character>", ...]}}'
 )
 
@@ -215,8 +217,9 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool)
             parts.append(desc)
     if any(v.get("ref_index") for v in char_visuals):
         parts.append("Keep the appearance consistent with the provided reference images.")
+    # 18+ 표현은 AI가 캐릭터 문장마다 반영하고, 허구(논픽션) 문구는 여기서 마지막에 한 번만 추가한다.
     parts.append(
-        "All characters depicted are adults (18+ years old), fictional characters and scenario, not real."
+        "Fictional characters and scenario, not real."
         + ("" if is_adult else " Keep exposure minimal.")
     )
     return "\n\n".join(parts)
@@ -325,11 +328,23 @@ class PromptGenService:
         chars_info = chars_info[:MAX_CHAR_REFS]
         # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
         chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
+        # 장면 dialogue의 캐릭터별 행동(action) 수집 → 자세/행동 표현의 근거 데이터로 전달
+        action_map: dict[str, list[str]] = {}
+        for entry in scene.get("dialogue") or []:
+            if not isinstance(entry, dict):
+                continue
+            cid = entry.get("character_id") or ""
+            act = (entry.get("action") or "").strip()
+            if cid and act:
+                action_map.setdefault(cid, []).append(act)
         char_visuals = _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
             if race:
                 visual["race"] = race
+            actions = action_map.get(char.get("character_id") or "")
+            if actions:
+                visual["action"] = "; ".join(actions)[:200]
         if char_visuals:
             user_data["characters"] = char_visuals
         if era:
