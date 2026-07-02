@@ -9,6 +9,7 @@
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import secrets
 import uuid
 import logging
 
@@ -929,7 +930,7 @@ class ContentService:
 
         return {"items": items, "total": total, "page": page, "size": size}
 
-    def get_content_detail(self, content_id: str, is_adult_verified: bool = False) -> dict:
+    def get_content_detail(self, content_id: str, is_adult_verified: bool = False, share_token: str | None = None) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise ValueError("Content not found")
@@ -938,9 +939,11 @@ class ContentService:
         # is_deleted(삭제됨)은 항상 차단
         if pub_data.get("is_deleted"):
             raise ValueError("Content is hidden")
-        # 공개(published) 또는 등록(registered) 상태만 조회 가능 — draft/saved는 항상 차단, 별도 우회경로 없음
-        if not pub_data.get("is_published") and pub_data.get("status") != ContentStatus.REGISTERED.value:
-            raise ValueError("Content is not published")
+        # 공개(published)가 아니면(draft/saved/registered 모두) 링크의 토큰이 일치할 때만 조회 가능
+        if not pub_data.get("is_published"):
+            stored_token = pub_data.get("share_token")
+            if not stored_token or share_token != stored_token:
+                raise ValueError("Content is not published")
         if pub_data.get("is_adult") and not is_adult_verified:
             raise PermissionError("Adult verification required")
 
@@ -994,6 +997,25 @@ class ContentService:
             "character_selection": priv_data.get("character_selection", "player"),
             "character_selection_public": priv_data.get("character_selection_public", True),
         }
+
+    def ensure_share_token(self, content_id: str, pub_data: dict | None = None) -> str:
+        """콘텐츠의 공유 토큰(비공개 콘텐츠 조회용)을 반환. 없으면 새로 발급해 저장."""
+        if pub_data is None:
+            pub_data = self._pub_ref(content_id).get().to_dict() or {}
+        token = pub_data.get("share_token")
+        if not token:
+            token = secrets.token_urlsafe(16)
+            self._pub_ref(content_id).update({"share_token": token, "updated_at": _now()})
+        return token
+
+    def share_content(self, content_id: str, uid: str) -> dict:
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists:
+            raise ValueError("Content not found")
+        pub_data = pub.to_dict() or {}
+        if pub_data.get("author_uid") != uid:
+            raise PermissionError("Not your content")
+        return {"share_token": self.ensure_share_token(content_id, pub_data)}
 
     def get_my_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()

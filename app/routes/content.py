@@ -312,16 +312,17 @@ async def get_my_content(
 @router.get("/{content_id}", response_model=ContentDetail)
 async def get_content(
     content_id: str,
+    share_token: str | None = Query(default=None),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """콘텐츠 상세 조회 (게임 시작용). published 또는 registered 상태만 조회 가능."""
+    """콘텐츠 상세 조회 (게임 시작용). published가 아니면 공유 링크의 share_token이 있어야 조회 가능."""
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     is_adult_verified = user_data.get("is_adult_verified", False)
 
     try:
-        return svc.get_content_detail(content_id, is_adult_verified)
+        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
@@ -615,6 +616,23 @@ async def rate_content(
         return result
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+
+
+# ── 링크 공유 ───────────────────────────────────
+
+@router.post("/{content_id}/share")
+async def share_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """링크 공유 활성화 (모든 등급 사용 가능)"""
+    svc = get_content_service()
+    try:
+        return svc.share_content(content_id, current_user.uid)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # ── 신고 ────────────────────────────────────

@@ -119,6 +119,9 @@ async def get_room_content(
     """방 참가자용 콘텐츠 상세 (로비 캐릭터 목록/설정 로딩용).
 
     - 방 참가자(room_players) 검증
+    - 콘텐츠가 published가 아니면(미공개) 콘텐츠의 share_token을 직접 조회/발급해 전달
+      (참가자는 이미 room_players로 접근이 검증됐으므로 별도 우회 플래그 없이 동일한
+      토큰 경로를 그대로 이용)
     - 성인 콘텐츠는 성인인증이 없으면 403 (경고 후 접근불가 처리용)
     """
     db = get_db()
@@ -133,8 +136,10 @@ async def get_room_content(
     from app.services.content_service import ContentService
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     is_adult_verified = user_data.get("is_adult_verified", False)
+    svc = ContentService(db)
     try:
-        return ContentService(db).get_content_detail(content_id, is_adult_verified)
+        share_token = svc.ensure_share_token(content_id)
+        return svc.get_content_detail(content_id, is_adult_verified, share_token=share_token)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
