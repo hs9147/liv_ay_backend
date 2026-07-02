@@ -43,9 +43,8 @@ steps:
       - --set-secrets=GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest
       - --set-secrets=REPLICATE_API_TOKEN=replicate-api-token:latest
       - --set-secrets=FAL_API_KEY=fal-api-key:latest
-      - --set-secrets=SMTP_HOST=smtp-host:latest
-      - --set-secrets=SMTP_USER=smtp-user:latest
-      - --set-secrets=SMTP_PASSWORD=smtp-password:latest
+      - --set-secrets=MAIL_API_KEY=mail-api-key:latest
+      - --set-secrets=MAIL_TEMPLATE_ID_VERIFY=mail-template-id-verify:latest
       # RAG (Supabase 벡터 스토어)
       - --set-secrets=SUPABASE_URL=supabase-url:latest
       - --set-secrets=SUPABASE_KEY=supabase-key:latest
