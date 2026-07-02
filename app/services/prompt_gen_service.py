@@ -97,17 +97,25 @@ def _age_gender_noun(static: dict) -> str:
     return _GENDER_WORDS.get(static.get("gender", ""), "person")
 
 
-def _adult_clause(is_adult: bool) -> str:
-    return (
-        " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
-        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
-        "terminology rather than vulgar or explicit language. Explicitly state in the prompt that all "
-        "characters depicted are adults (18+ years old) and that this is a fictional character and scenario, not real."
+def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
+    """explicit_disclaimer=False: 연령/허구 고지 문구를 AI에게 쓰라고 지시하지 않음
+    (코드가 JSON 재조합 시 고정 문구로 직접 추가하는 경우, 예: scene_prompt)."""
+    disclaimer = (
+        " Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
+        "and that this is a fictional character and scenario, not real."
         if is_adult else
-        " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
-        "or graphic violence. Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
+        " Explicitly state in the prompt that all characters depicted are adults (18+ years old) "
         "and that this is a fictional character and scenario, not real, and keep exposure minimal."
     )
+    base = (
+        " The story is rated for adults (19+); explicit sexual, violent, or otherwise mature depictions "
+        "are allowed when they fit the context. Describe any sexual content using clinical/anatomical "
+        "terminology rather than vulgar or explicit language."
+        if is_adult else
+        " The story is for a general audience; keep depictions tasteful and avoid explicit sexual content "
+        "or graphic violence."
+    )
+    return base + (disclaimer if explicit_disclaimer else "")
 
 
 def _style_clause(style: ImageStyle) -> str:
@@ -360,7 +368,7 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        system = _SYS_SCENE + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_SCENE + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
