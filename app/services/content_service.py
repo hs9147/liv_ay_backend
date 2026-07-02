@@ -1122,6 +1122,8 @@ class ContentService:
         if pub_data.get("is_published") and has_changes:
             pub_updates["is_published"] = False
             pub_updates["unpublished_at"] = now
+        if has_changes:
+            priv_updates["eval_detail"] = None
 
         if len(pub_updates) > 1:
             self._pub_ref(content_id).update(pub_updates)
