@@ -57,13 +57,25 @@ _PRONOUNS = frozenset({
 def _is_pronoun(name: str) -> bool:
     return name.strip().lower() in _PRONOUNS
 
+
+_LANG_NAMES = {"ko": "한국어", "en": "English", "ja": "日本語", "zh": "中文"}
+
+
+def _lang_directive(source_language: str) -> str:
+    """AI 응답의 자연어 텍스트 필드가 UI 언어(source_language)를 따르도록 하는 지시문.
+    프롬프트에서 별도로 언어를 지정한 필드(예: title_i18n)는 그 지시가 우선한다."""
+    if source_language == "ko":
+        return ""
+    name = _LANG_NAMES.get(source_language, "한국어")
+    return f"\n\n[출력 언어] 별도로 언어를 지정한 필드를 제외한 모든 자연어 텍스트 필드는 {name}로 작성하세요."
+
 # ── 프롬프트 ────────────────────────────────────────────────────
 
 SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니다.
 주어진 씬(장면) 텍스트를 분석하여 JSON을 반환합니다.
 
 규칙:
-- summary: 씬의 핵심 내용 100자 이내 요약 (한국어)
+- summary: 씬의 핵심 내용 100자 이내 요약
 - characters: 씬에 등장하거나 언급되는 인물 정보. 인칭대명사(그, 그녀, 나, 너, 저, 자기, 이분, 저분 등)는 모든 필드에서 제외.
   씬에서 확인된 항목만 포함 (없는 항목은 키 생략):
   - full_name: 성+이름 (예: "김민준") — 텍스트에 성과 이름 모두 확인된 경우만
@@ -534,12 +546,14 @@ class SceneEventExtractService:
             "accumulated_chars": 0,
             "total_chars": total_chars,
         })
-        summarized = await self._extract_all_summaries(scenes, total_chars, _push, content_id=content_id)
+        summarized = await self._extract_all_summaries(
+            scenes, total_chars, _push, content_id=content_id, source_language=source_language,
+        )
 
         _check_cancelled()
         # Phase 3: 순차 사건 결정 + 동일인 병합
         events_raw, scene_event_map, char_identity_map = await self._determine_events(
-            summarized, total_scenes, _push
+            summarized, total_scenes, _push, source_language=source_language,
         )
 
         _check_cancelled()
@@ -593,6 +607,7 @@ class SceneEventExtractService:
         total_chars: int,
         push: Callable,
         content_id: str = "",
+        source_language: str = "ko",
     ) -> list[dict]:
         # # 병렬 처리 (동시 MAX_PARALLEL=3개)
         # semaphore = asyncio.Semaphore(MAX_PARALLEL)
@@ -602,7 +617,7 @@ class SceneEventExtractService:
         async def _summarize(scene: dict) -> dict:
             try:
                 raw = await _call_ai(
-                    SCENE_SUMMARY_SYSTEM,
+                    SCENE_SUMMARY_SYSTEM + _lang_directive(source_language),
                     _truncate_at_sentence(scene["text"], 3000),
                     max_tokens=1024,
                     is_adult=self.is_adult,
@@ -661,6 +676,7 @@ class SceneEventExtractService:
         scenes: list[dict],
         total_scenes: int,
         push: Callable,
+        source_language: str = "ko",
     ) -> tuple[list[dict], dict[str, str], dict[str, str]]:
         """씬을 순차 처리해 사건 경계를 결정하고 사건 목록을 반환.
 
@@ -734,7 +750,8 @@ class SceneEventExtractService:
                     # 누적 1500자 이상이면 중간 압축
                     if len(accumulated_summary) >= MAX_ACCUMULATED:
                         new_meta, compressed = await self._compress_event(
-                            accumulated_summary, accumulated_scene_ids, current_event_id
+                            accumulated_summary, accumulated_scene_ids, current_event_id,
+                            source_language=source_language,
                         )
                         # scene_stages 누적 병합 (연속 압축 시 이전 meta 유실 방지)
                         merged_stages = dict(partial_meta.get("scene_stages") or {})
@@ -748,6 +765,7 @@ class SceneEventExtractService:
                         priority=0 if event_counter == 1 else 1,
                         partial_meta=partial_meta,
                         known_canonicals=known_canonicals,
+                        source_language=source_language,
                     )
                     finished_events.append(event_data)
                     _accumulate_canonicals(event_data)
@@ -767,6 +785,7 @@ class SceneEventExtractService:
                 priority=0 if event_counter == 1 else 1,
                 partial_meta=partial_meta,
                 known_canonicals=known_canonicals,
+                source_language=source_language,
             )
             finished_events.append(event_data)
             _accumulate_canonicals(event_data)
@@ -856,6 +875,7 @@ class SceneEventExtractService:
         priority: int,
         partial_meta: dict,
         known_canonicals: list[str] | None = None,
+        source_language: str = "ko",
     ) -> dict:
         """사건 완성: AI로 메타데이터 추출."""
         scenes_text = "\n".join(
@@ -873,7 +893,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{scenes_text}"
         )
         try:
-            raw = await _call_ai(EVENT_FINALIZE_SYSTEM, user, max_tokens=2048, is_adult=self.is_adult)
+            raw = await _call_ai(EVENT_FINALIZE_SYSTEM + _lang_directive(source_language), user, max_tokens=2048, is_adult=self.is_adult)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event finalization failed for {event_id}: {e}")
@@ -940,6 +960,7 @@ class SceneEventExtractService:
         accumulated_summary: str,
         scene_ids: list[str],
         event_id: str,
+        source_language: str = "ko",
     ) -> tuple[dict, str]:
         """누적 요약 1500자↑ 시 중간 메타 추출 + 500자로 압축."""
         user = (
@@ -948,7 +969,7 @@ class SceneEventExtractService:
             f"씬 요약:\n{accumulated_summary}"
         )
         try:
-            raw = await _call_ai(EVENT_COMPRESS_SYSTEM, user, max_tokens=2048, is_adult=self.is_adult)
+            raw = await _call_ai(EVENT_COMPRESS_SYSTEM + _lang_directive(source_language), user, max_tokens=2048, is_adult=self.is_adult)
             data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Event compression failed for {event_id}: {e}")
@@ -1218,9 +1239,10 @@ class SceneEventExtractService:
                 # 프롬프트가 너무 길어질 것으로 예상되면 캐릭터 분석/사건 분석 호출을 분리
                 logger.debug("[DEBUG] dual second pass system")
                 char_input = (char_block or event_block) + translate_block
+                second_pass_system = SECOND_PASS_SYSTEM + _lang_directive(source_language)
                 char_raw, event_raw = await asyncio.gather(
-                    _call_ai(SECOND_PASS_SYSTEM, char_input, max_tokens=30000, is_adult=self.is_adult),
-                    _call_ai(SECOND_PASS_SYSTEM, event_block, max_tokens=30000, is_adult=self.is_adult),
+                    _call_ai(second_pass_system, char_input, max_tokens=30000, is_adult=self.is_adult),
+                    _call_ai(second_pass_system, event_block, max_tokens=30000, is_adult=self.is_adult),
                 )
                 char_data = _parse_json(char_raw)
                 event_data = _parse_json(event_raw)
@@ -1233,7 +1255,7 @@ class SceneEventExtractService:
                 }
             else:
                 logger.debug("[DEBUG] single second pass system")
-                raw = await _call_ai(SECOND_PASS_SYSTEM, combined_user, max_tokens=8192, is_adult=self.is_adult)
+                raw = await _call_ai(SECOND_PASS_SYSTEM + _lang_directive(source_language), combined_user, max_tokens=8192, is_adult=self.is_adult)
                 data = _parse_json(raw)
         except Exception as e:
             logger.warning(f"Second pass analysis failed: {e}")
