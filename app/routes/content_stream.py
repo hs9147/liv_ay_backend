@@ -71,6 +71,7 @@ async def extract_structure_stream(
         )
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+    svc.set_extracting_flag(content_id, True)
 
     # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.services.credit_engine import CreditEngine
@@ -147,6 +148,7 @@ async def extract_structure_stream(
                 )
             except Exception as refund_err:
                 logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
+            svc.set_extracting_flag(content_id, False)
             await progress_queue.put({"type": "error", "detail": str(e)})
         finally:
             monitor.log_request(current_user.uid, RequestType.CONTENT_EXTRACT, success=success)
