@@ -51,6 +51,17 @@ class ContentStructureExtractionError(RuntimeError):
     """Raised when Vertex AI returns no usable structure."""
 
 
+_LANG_NAMES = {"ko": "한국어", "en": "English", "ja": "日本語", "zh": "中文"}
+
+
+def _lang_directive(source_language: str) -> str:
+    """AI 응답의 자연어 텍스트 필드가 UI 언어(source_language)를 따르도록 하는 지시문."""
+    if source_language == "ko":
+        return ""
+    name = _LANG_NAMES.get(source_language, "한국어")
+    return f"\n\n[출력 언어] 모든 자연어 텍스트 필드는 {name}로 작성하세요."
+
+
 SYSTEM_PROMPT = """
 당신은 비주얼 노벨 삽작 보조 편집자입니다.
 사용자가 작성한 Context를 읽고 게임 제작 폼에 들어갈 구조화 데이터를 추출하세요.
@@ -161,6 +172,7 @@ class ContentStructureExtractService:
         synopsis: str | None = None,
         max_characters: int = 3,
         max_events: int = 9,
+        source_language: str = "ko",
     ) -> dict:
         truncated = context[:5000]
         prompt = USER_PROMPT_TEMPLATE.format(
@@ -171,11 +183,11 @@ class ContentStructureExtractService:
             max_events=max_events,
         )
 
-        raw = await self._call_ai_simple(prompt)
+        raw = await self._call_ai_simple(prompt, source_language=source_language)
         data = self._parse_json(raw)
         return self._normalize(data, max_characters=max_characters, max_events=max_events, context_text=truncated)
 
-    async def _call_ai_simple(self, prompt: str) -> str:
+    async def _call_ai_simple(self, prompt: str, source_language: str = "ko") -> str:
         try:
             from app.services.vertex_ai_service import _ensure_genai_init
 
@@ -188,7 +200,7 @@ class ContentStructureExtractService:
 
             # 시스템 프롬프트 및 생성 옵션을 단일 설정 객체로 통합
             config = types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
+                system_instruction=SYSTEM_PROMPT + _lang_directive(source_language),
                 temperature=0.0,
                 max_output_tokens=8192,
                 response_mime_type="application/json",
