@@ -183,6 +183,8 @@ class Settings(BaseSettings):
     # StoreKit2 JWS 서명 검증용 Apple Root CA - G3 인증서 경로 (PEM/DER)
     # 미설정 시 서명 검증을 건너뛰고 Server API 검증으로 대체
     apple_root_cert_path: str | None = Field(default=None, env="APPLE_ROOT_CERT_PATH")
+    # 딥링크 리다이렉트 페이지의 앱스토어 폴백 버튼용 (미설정 시 해당 버튼 숨김)
+    apple_app_store_id: str | None = Field(default=None, env="APPLE_APP_STORE_ID")
 
     # App
     app_env: str = Field(default="development", env="APP_ENV")
