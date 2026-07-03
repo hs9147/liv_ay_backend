@@ -1372,6 +1372,8 @@ class ContentService:
             "status": "draft",
             "is_published": False,
             "is_registered": False,
+            # 원본이 추출 진행 중(is_extracting)이어도 복사본은 새 초안이므로 상속하지 않는다.
+            "is_extracting": False,
             "eval_score": 0,
             "avg_rating": 0.0,
             "rating_count": 0,
