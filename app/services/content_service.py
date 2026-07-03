@@ -358,6 +358,7 @@ class ContentService:
             "author_nickname": (user_data or {}).get("nickname", ""),
             "title": req.title,
             "synopsis": req.synopsis,
+            "background_description": req.background.description,
             "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "eval_score": 0,
@@ -684,6 +685,10 @@ class ContentService:
             "title_i18n": title_i18n,
             "synopsis": synopsis or "",
             "synopsis_i18n": synopsis_i18n,
+            "background_description": (
+                background_description if background_description is not None
+                else existing_pub_data.get("background_description", "")
+            ),
             "status": ContentStatus.SAVED.value,
             "is_extracting": False,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
@@ -884,6 +889,10 @@ class ContentService:
             "author_nickname": (user_data or {}).get("nickname", ""),
             "title": title,
             "synopsis": synopsis,
+            "background_description": (
+                (req.background or {}).get("description", "") if req.background is not None
+                else pub_data.get("background_description", "")
+            ),
             "status": ContentStatus.DRAFT.value,
             "thumbnail_url": pub_data.get("thumbnail_url"),
             "eval_score": pub_data.get("eval_score", 0),
@@ -1041,6 +1050,7 @@ class ContentService:
                 "author_nickname": d.get("author_nickname", ""),
                 "title": _localized_title(d, lang),
                 "synopsis": d["synopsis"],
+                "background_description": d.get("background_description", ""),
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
                 "thumbnail_url": d.get("thumbnail_url"),
                 "eval_score": d.get("eval_score", 0),
@@ -1205,6 +1215,7 @@ class ContentService:
             removed_char_ids = old_char_ids - set(char_ids)
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")
+            pub_updates["background_description"] = req.background.description
         if req.initial_relations is not None:
             roster = priv_updates.get("characters")
             if roster is None:
