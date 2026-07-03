@@ -108,6 +108,11 @@ class CooldownError(Exception):
         super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
 
 
+class ExtractionInProgressError(Exception):
+    """동일 content_id에 대해 상세 추출이 이미 진행 중일 때 재요청이 들어온 경우."""
+    pass
+
+
 # ── 상수 ───────────────────────────────────────────
 EVAL_MIN_PUBLISH = 60
 EVAL_MIN_FEATURED = 90
@@ -391,8 +396,11 @@ class ContentService:
             pub_doc = self._pub_ref(content_id).get()
             if not pub_doc.exists:
                 raise ValueError(f"Content not found: {content_id}")
-            if (pub_doc.to_dict() or {}).get("author_uid") != uid:
+            existing_pub = pub_doc.to_dict() or {}
+            if existing_pub.get("author_uid") != uid:
                 raise PermissionError("Not your content")
+            if existing_pub.get("is_extracting"):
+                raise ExtractionInProgressError("이미 상세 추출이 진행 중입니다.")
         else:
             self._enforce_content_slot_limit(uid, limits["content_slots"])
             content_id = _new_content_id()
@@ -410,6 +418,7 @@ class ContentService:
             "title": title or "",
             "synopsis": synopsis or "",
             "status": ContentStatus.DRAFT.value,
+            "extraction_cancel_requested": False,
             "updated_at": now,
         }
         if is_new:
@@ -437,6 +446,23 @@ class ContentService:
     def set_extracting_flag(self, content_id: str, value: bool) -> None:
         """상세 추출 진행 중 여부 플래그. 진행 중에는 창작 허브에서 해당 작품 진입을 막는다."""
         self._pub_ref(content_id).update({"is_extracting": value})
+
+    def request_extraction_cancel(self, uid: str, content_id: str) -> None:
+        """진행 중인 상세 추출에 취소를 요청한다. 실제 중단은 다음 단계 경계에서
+        확인 후 이루어지며(AI 호출 도중에는 즉시 중단 불가), 완료 전에 취소가
+        감지되면 보석 환불과 is_extracting 해제는 기존 오류 처리 경로가 담당한다."""
+        pub_doc = self._pub_ref(content_id).get()
+        if not pub_doc.exists:
+            raise ValueError(f"Content not found: {content_id}")
+        pub_data = pub_doc.to_dict() or {}
+        if pub_data.get("author_uid") != uid:
+            raise PermissionError("Not your content")
+        if not pub_data.get("is_extracting"):
+            return
+        self._pub_ref(content_id).update({
+            "extraction_cancel_requested": True,
+            "updated_at": _now(),
+        })
 
     def auto_save_extraction(
         self,

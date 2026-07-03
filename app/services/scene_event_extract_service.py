@@ -19,6 +19,11 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
+
+class ExtractionCancelledError(Exception):
+    """사용자가 상세 추출 진행 중 취소를 요청해 단계 경계에서 중단된 경우."""
+    pass
+
 MIN_SCENE = 600
 MAX_SCENE = 1200
 
@@ -491,6 +496,7 @@ class SceneEventExtractService:
         source_language: str = "ko",
         content_id: str = "",
         is_adult: bool = False,
+        db=None,
     ) -> dict:
         self.is_adult = is_adult
         total_chars = len(context)
@@ -498,6 +504,16 @@ class SceneEventExtractService:
         async def _push(data: dict) -> None:
             if progress_queue is not None:
                 await progress_queue.put(data)
+
+        def _check_cancelled() -> None:
+            """단계 경계에서 사용자 취소 요청 여부 확인. AI 호출 도중에는 확인하지 않는다."""
+            if not content_id or db is None:
+                return
+            doc = db.collection("contents_public").document(content_id).get(
+                field_paths=["extraction_cancel_requested"]
+            )
+            if (doc.to_dict() or {}).get("extraction_cancel_requested"):
+                raise ExtractionCancelledError("사용자가 추출을 취소했습니다.")
 
         # Phase 1: 씬 분할
         if content_id:
@@ -520,11 +536,13 @@ class SceneEventExtractService:
         })
         summarized = await self._extract_all_summaries(scenes, total_chars, _push, content_id=content_id)
 
+        _check_cancelled()
         # Phase 3: 순차 사건 결정 + 동일인 병합
         events_raw, scene_event_map, char_identity_map = await self._determine_events(
             summarized, total_scenes, _push
         )
 
+        _check_cancelled()
         # Phase 4: 2차 분석
         await _push({"type": "progress", "stage": "event_relationship"})
 
