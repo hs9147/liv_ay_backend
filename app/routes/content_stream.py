@@ -427,6 +427,10 @@ async def generate_episode_stream(
                     characters_added.append(nc_name)
                     existing_names.add(nc_name)
 
+            from app.services.content_service import _resolve_trigger_char_ids
+            from app.services.story_manager import build_name_to_id
+            _resolve_trigger_char_ids([game_event], build_name_to_id(merged_characters))
+
             existing_rels = priv_data.get("initial_relations", [])
             from app.services.content_service import _filter_nonzero_relations
             nonzero_new_rels = [

@@ -143,6 +143,15 @@ def _new_char_id() -> str:
     return f"char_{uuid.uuid4().hex[:8]}"
 
 
+def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
+    """이벤트 triggers.required_characters/forbidden_characters를 이름에서
+    character_id로 변환 (in-place). 해소되지 않는 이름은 제거한다."""
+    for ev in events:
+        triggers = ev.get("triggers") or {}
+        for key in ("required_characters", "forbidden_characters"):
+            triggers[key] = [name_to_id[n] for n in (triggers.get(key) or []) if n in name_to_id]
+
+
 
 
 class ContentService:
@@ -304,6 +313,8 @@ class ContentService:
             req.characters,
             existing_characters=existing_priv_data.get("characters", []),
         )
+        events_data = [e.model_dump() for e in req.events]
+        _resolve_trigger_char_ids(events_data, build_name_to_id(characters_with_ids))
 
         pub_data = {
             "content_id": content_id,
@@ -343,7 +354,7 @@ class ContentService:
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
-            "events": [e.model_dump() for e in req.events],
+            "events": events_data,
             "audio_settings": req.audio_settings,
             "eval_detail": None,
             "revenue_rate": existing_priv_data.get("revenue_rate", 5),
@@ -715,6 +726,14 @@ class ContentService:
                 if not a_id and b_id:
                     ca_name, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
                 rel["char_a"], rel["char_b"] = ca_name, cb_name
+
+            for key in ("required_characters", "forbidden_characters"):
+                ids = []
+                for alias in triggers.get(key, []):
+                    cid = _resolve(alias, ev_scene_ids, None) or _name_to_id.get(alias)
+                    if cid:
+                        ids.append(cid)
+                triggers[key] = ids
 
         initial_relations = _filter_nonzero_relations(
             extraction_result.get("initial_relations") or []
@@ -1138,7 +1157,13 @@ class ContentService:
                 roster = existing.get("characters", [])
             priv_updates["initial_relations"] = _filter_nonzero_relations(req.initial_relations)
         if req.events is not None:
-            priv_updates["events"] = [e.model_dump() for e in req.events]
+            roster = priv_updates.get("characters")
+            if roster is None:
+                existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
+                roster = existing.get("characters", [])
+            events_data = [e.model_dump() for e in req.events]
+            _resolve_trigger_char_ids(events_data, build_name_to_id(roster))
+            priv_updates["events"] = events_data
         if req.audio_settings is not None:
             priv_updates["audio_settings"] = req.audio_settings
         if req.max_players is not None:
@@ -1554,10 +1579,19 @@ class ContentService:
                     result.append(target)
             return result
 
+        # required_characters/forbidden_characters는 character_id 기반이므로 id로 직접 교체
+        def _rename_id_list(lst: list[str]) -> list[str]:
+            result: list[str] = []
+            for item in lst:
+                target = char_b_id if item == char_a_id else item
+                if target not in result:
+                    result.append(target)
+            return result
+
         for event in events:
             triggers: dict = dict(event.get("triggers") or {})
-            triggers["required_characters"] = _rename_list(triggers.get("required_characters") or [])
-            triggers["forbidden_characters"] = _rename_list(triggers.get("forbidden_characters") or [])
+            triggers["required_characters"] = _rename_id_list(triggers.get("required_characters") or [])
+            triggers["forbidden_characters"] = _rename_id_list(triggers.get("forbidden_characters") or [])
             for cs in (triggers.get("character_states") or []):
                 if cs.get("character_name") == name_a:
                     cs["character_name"] = name_b

@@ -1403,22 +1403,20 @@ class PartyService:
         char_states = self.story_manager.init_char_states(
             characters, priv_data.get("initial_relations", [])
         )
-        # 선택된 캐릭터 이름 수집 → 가장 먼저 등장하는 이벤트의 world_state를 초기값으로 사용
-        id_to_name = {c.get("character_id", ""): (c.get("static") or {}).get("name", "")
-                      for c in characters}
-        selected_names = [
-            id_to_name.get(m.character_id, "")
+        # 선택된 캐릭터 id 수집 → 가장 먼저 등장하는 이벤트의 world_state를 초기값으로 사용
+        selected_ids = [
+            m.character_id
             for p in room.parties.values()
             for m in p.members.values()
             if m.character_id
         ]
-        intro_event = self.story_manager.find_intro_event(events, selected_names)
+        intro_event = self.story_manager.find_intro_event(events, selected_ids)
         intro_world = intro_event.get("world_state") if intro_event else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
         self.story_manager.activate_intro_event(
             events, world_state, char_states, characters,
             intro_event_id=intro_event.get("event_id") if intro_event else None,
-            active_char_names=selected_names,
+            active_char_ids=selected_ids,
         )
         now = _now()
 

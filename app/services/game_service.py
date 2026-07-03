@@ -584,13 +584,14 @@ class GameService:
         )
         protagonist = next((c for c in characters if c.get("is_protagonist")), None)
         protagonist_name = (protagonist.get("static") or {}).get("name", "") if protagonist else ""
-        intro_event = self.story_manager.find_intro_event(events, [protagonist_name])
+        protagonist_id = protagonist.get("character_id", "") if protagonist else ""
+        intro_event = self.story_manager.find_intro_event(events, [protagonist_id])
         intro_world = intro_event.get("world_state") if intro_event else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
         self.story_manager.activate_intro_event(
             events, world_state, char_states, characters,
             intro_event_id=intro_event.get("event_id") if intro_event else None,
-            active_char_names=[protagonist_name] if protagonist_name else None,
+            active_char_ids=[protagonist_id] if protagonist_id else None,
         )
 
         player_nickname = user_data.get("nickname", "")

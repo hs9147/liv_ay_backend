@@ -100,8 +100,8 @@ class EventTriggers(BaseModel):
     character_relations: list[TriggerCharacterRelation] = Field(default_factory=list)  # 서버 판단
     character_locations: list[TriggerCharacterLocation] = Field(default_factory=list)  # AI 가중치
     current_time: str = ""                                                     # AI 가중치
-    required_characters: list[str] = Field(default_factory=list)              # 서버 판단
-    forbidden_characters: list[str] = Field(default_factory=list)             # 서버 판단
+    required_characters: list[str] = Field(default_factory=list)              # 서버 판단, character_id
+    forbidden_characters: list[str] = Field(default_factory=list)             # 서버 판단, character_id
 
 
 class GameMode(str, Enum):

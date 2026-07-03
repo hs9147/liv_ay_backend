@@ -119,16 +119,20 @@ def _check_trigger_conditions(
     char_states: dict,
     active_chars: set,
     name_to_id: dict | None = None,
+    active_char_ids: set | None = None,
 ) -> bool:
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사.
 
     char_states는 character_id 키. triggers의 character_name/char_a/char_b는 이름이므로
     name_to_id로 변환 후 조회한다.
     active_chars는 characters_on_scene 기반 이름 집합.
+    active_char_ids는 characters_on_scene 기반 character_id 집합
+    (required_characters/forbidden_characters는 character_id로 저장되므로 이를 사용).
     character_name/char_a/char_b가 비어있으면 '누군가(anyone)' 조건으로 간주하여
     무대 위 등장자(active_chars) 중 조건을 만족하는 대상이 하나라도 있으면 통과시킨다.
     """
     _n2id = name_to_id or {}
+    _active_ids = active_char_ids if active_char_ids is not None else set()
 
     for cond in triggers.get("event_stages", []):
         actual_stage = events_state.get(cond.get("event_id", ""), {}).get("stage", 0)
@@ -193,11 +197,11 @@ def _check_trigger_conditions(
                 return False
 
     req_chars = triggers.get("required_characters", [])
-    if req_chars and not any(c in active_chars for c in req_chars):
+    if req_chars and not any(c in _active_ids for c in req_chars):
         return False
 
-    for char_name in triggers.get("forbidden_characters", []):
-        if char_name in active_chars:
+    for char_id in triggers.get("forbidden_characters", []):
+        if char_id in _active_ids:
             return False
 
     return True
@@ -296,27 +300,27 @@ class StoryManager:
         return char_states
 
     @staticmethod
-    def find_intro_events(events: list[dict], character_names: list[str]) -> list[dict]:
-        """character_names 중 하나라도 required_characters에 포함되거나(OR 조건),
+    def find_intro_events(events: list[dict], character_ids: list[str]) -> list[dict]:
+        """character_ids 중 하나라도 required_characters에 포함되거나(OR 조건),
         required_characters가 없는 이벤트를 리스트 순서대로 모두 반환한다.
 
-        등장인물 판정은 이벤트의 triggers.required_characters를 OR로 비교한다
+        등장인물 판정은 이벤트의 triggers.required_characters(character_id)를 OR로 비교한다
         (compute_possible_events의 required_characters 로직과 동일). 매칭 실패 시 events[0] 폴백.
         """
         if not events:
             return []
-        names = {n.lower() for n in character_names if n}
+        ids = {c for c in character_ids if c}
         matched = []
         for ev in events:
-            req = {str(c).lower() for c in ((ev.get("triggers") or {}).get("required_characters") or [])}
-            if not req or (names and names & req):
+            req = set((ev.get("triggers") or {}).get("required_characters") or [])
+            if not req or (ids and ids & req):
                 matched.append(ev)
         return matched or [events[0]]
 
     @staticmethod
-    def find_intro_event(events: list[dict], character_names: list[str]) -> dict | None:
+    def find_intro_event(events: list[dict], character_ids: list[str]) -> dict | None:
         """find_intro_events()의 가장 빠른(앞에 있는) 결과를 반환한다."""
-        matched = StoryManager.find_intro_events(events, character_names)
+        matched = StoryManager.find_intro_events(events, character_ids)
         return matched[0] if matched else None
 
     def init_world_state(self, events: list[dict], initial_world: dict | None = None) -> dict:
@@ -395,12 +399,12 @@ class StoryManager:
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
         characters: list[dict], intro_event_id: str | None = None,
-        active_char_names: list[str] | None = None,
+        active_char_ids: list[str] | None = None,
     ) -> str | None:
         """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
 
         intro_event_id: 활성화할 도입 사건 ID (find_intro_event 결과). 미지정 시 events[0] 사용.
-        active_char_names: possible_event_ids 계산 시 active_chars로 사용
+        active_char_ids: possible_event_ids 계산 시 required/forbidden_characters 판정에 사용
             (게임 시작 시점엔 플레이어 캐릭터만 등장. 싱글은 protagonist 1명, 멀티는 참여 캐릭터 전원).
         도입 사건의 트리거는 게임 시작 시 클리어 (자동 활성화이므로 트리거 불필요).
         반환: 활성화된 event_id (없으면 None).
@@ -418,15 +422,17 @@ class StoryManager:
             events_state[intro_id]["stage"] = 1.0
             world_state["active_event_ids"] = [intro_id]
         name_to_id = build_name_to_id(characters)
-        active_char_names = [n for n in (active_char_names or []) if n]
+        id_to_name = {cid: name for name, cid in name_to_id.items()}
+        active_char_ids = [c for c in (active_char_ids or []) if c]
+        active_char_names = {id_to_name[c] for c in active_char_ids if c in id_to_name}
         possible = self.compute_possible_events(
             events, world_state, char_states, name_to_id=name_to_id,
-            active_chars=set(active_char_names),
+            active_chars=active_char_names, active_char_ids=set(active_char_ids),
         )
         # required_characters가 없거나 플레이어 캐릭터와 매칭되는 이벤트는 다른 트리거 조건과
         # 무관하게 possible로 노출 (anchor는 이미 active이므로 제외).
-        if active_char_names:
-            for ev in self.find_intro_events(events, active_char_names):
+        if active_char_ids:
+            for ev in self.find_intro_events(events, active_char_ids):
                 eid = ev.get("event_id")
                 if eid and eid != intro_id and eid not in possible:
                     possible.append(eid)
@@ -442,6 +448,7 @@ class StoryManager:
         char_states: dict,
         name_to_id: dict | None = None,
         active_chars: set[str] | None = None,
+        active_char_ids: set[str] | None = None,
     ) -> list[str]:
         """
         서버 사이드 AND 조건으로 가능한 사건 목록을 계산.
@@ -451,11 +458,14 @@ class StoryManager:
         정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
 
         active_chars: 현재 장면(characters_on_scene) 기준 등장인물 이름 집합.
+        active_char_ids: 현재 장면(characters_on_scene) 기준 character_id 집합
+            (required_characters/forbidden_characters 판정에 사용).
         """
         events_state = world_state.get("events", {})
 
         event_map = {e.get("event_id", ""): e for e in events}
         active_chars = active_chars or set()
+        active_char_ids = active_char_ids or set()
 
         possible = []
         for event in events:
@@ -465,16 +475,17 @@ class StoryManager:
 
             ev_state = events_state.get(eid, {})
             current_stage = ev_state.get("stage", 0.0)
-            
+
             # 6.0 이상으로 종료된 사건
             if current_stage >= 6.0:
                 continue
 
             triggers = event.get("triggers", {})
-            
+
             # 트리거 조건 검사 직전/직후 확인
             is_triggered = _check_trigger_conditions(
-                triggers, events_state, char_states, active_chars, name_to_id=name_to_id
+                triggers, events_state, char_states, active_chars,
+                name_to_id=name_to_id, active_char_ids=active_char_ids,
             )
             
             if not is_triggered:
@@ -570,6 +581,9 @@ class StoryManager:
             id_to_name[c.get("character_id", "")]
             for c in (characters_on_scene or [])
             if c.get("character_id", "") in id_to_name
+        }
+        scene_active_char_ids: set[str] = {
+            c.get("character_id", "") for c in (characters_on_scene or []) if c.get("character_id")
         }
         # 호칭 업데이트 허용 대상: protagonist(싱글) 또는 전달된 player 캐릭터(멀티)
         protagonist_ids: set[str] = {
@@ -743,7 +757,7 @@ class StoryManager:
         if events is not None and (stage_advances or not active_event_ids):
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, name_to_id=name_to_id,
-                active_chars=scene_active_chars,
+                active_chars=scene_active_chars, active_char_ids=scene_active_char_ids,
             )
 
         if _actor_state is not None:
