@@ -154,7 +154,9 @@ fi
 # ── 7. Docker 이미지 빌드 & 푸시 ──────────────────────────
 step "7/8" "Docker 이미지 빌드..."
 gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-docker build -t "$IMAGE" .
+# Cloud Run은 linux/amd64 이미지를 사용한다. Apple Silicon 등 arm64 로컬 환경에서
+# --platform 없이 빌드하면 호스트 아키텍처(arm64)로 빌드되어 배포 이미지가 맞지 않으므로 명시한다.
+docker build --platform linux/amd64 -t "$IMAGE" .
 docker push "$IMAGE"
 echo "  Image: $IMAGE"
 
