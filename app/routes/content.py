@@ -11,7 +11,9 @@ from app.models.content import (
     ContentDetail, ContentUpdateRequest,
     RatingRequest, ReportRequest,
 )
-from app.services.content_service import ContentService, _get_tier_limits, check_and_upgrade_creator_grade
+from app.services.content_service import (
+    ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
+)
 
 router = APIRouter(prefix="/content", tags=["content"])
 
@@ -53,6 +55,8 @@ async def extract_content_structure(
             content_id=body.content_id,
             user_data=user_data,
         )
+    except ExtractionInProgressError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
     svc.set_extracting_flag(content_id, True)

@@ -13,7 +13,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
 from app.services.content_service import _get_tier_limits
-from app.services.content_service import ContentService
+from app.services.content_service import ContentService, ExtractionInProgressError
 
 router = APIRouter(prefix="/content", tags=["content-stream"])
 logger = logging.getLogger(__name__)
@@ -69,6 +69,8 @@ async def extract_structure_stream(
             content_id=body.content_id,
             user_data=user_data,
         )
+    except ExtractionInProgressError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
     svc.set_extracting_flag(content_id, True)
@@ -90,7 +92,7 @@ async def extract_structure_stream(
     progress_queue: asyncio.Queue = asyncio.Queue()
 
     async def _run() -> None:
-        from app.services.scene_event_extract_service import SceneEventExtractService
+        from app.services.scene_event_extract_service import SceneEventExtractService, ExtractionCancelledError
         from app.services.rag_service import RagService
         extract_svc = SceneEventExtractService()
         success = False
@@ -105,6 +107,7 @@ async def extract_structure_stream(
                 source_language=body.source_language,
                 content_id=content_id,
                 is_adult=body.is_adult,
+                db=db,
             )
 
             svc.auto_save_extraction(
@@ -136,6 +139,11 @@ async def extract_structure_stream(
             })
             success = True
 
+        except ExtractionCancelledError as e:
+            # 사용자가 직접 취소한 경우 — 실행 중이던 AI 호출 비용은 환불하지 않는다.
+            logger.info(f"Extraction cancelled by user for content {content_id}: {e}")
+            svc.set_extracting_flag(content_id, False)
+            await progress_queue.put({"type": "error", "detail": str(e)})
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
             # 추출 실패 시 선차감된 보석 2개 환불
@@ -171,6 +179,23 @@ async def extract_structure_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/{content_id}/extraction/cancel")
+async def cancel_extraction(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """진행 중인 상세 추출에 취소를 요청한다.
+    AI 호출 도중에는 즉시 중단할 수 없어, 다음 단계 경계에서 확인 후 중단되며
+    보석 환불과 is_extracting 해제는 그 시점의 오류 처리 경로가 담당한다."""
+    db = get_db()
+    svc = ContentService(db)
+    try:
+        svc.request_extraction_cancel(current_user.uid, content_id)
+    except (ValueError, PermissionError) as e:
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+    return {"status": "cancel_requested"}
 
 
 @router.post("/generate-episode-stream")
