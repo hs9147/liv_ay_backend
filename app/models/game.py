@@ -154,6 +154,11 @@ class GameStartRequest(BaseModel):
     is_my_content: bool = False
 
 
+class SetPlayerNameRequest(BaseModel):
+    name_choice: str = Field(pattern="^(nickname|character|custom)$")
+    custom_name: Optional[str] = Field(default=None, min_length=1, max_length=20)
+
+
 class JoinSessionRequest(BaseModel):
     session_id: str
 

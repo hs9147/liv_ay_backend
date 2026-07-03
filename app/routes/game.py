@@ -6,7 +6,7 @@ from app.core.firebase import get_db
 from app.models.game import (
     GameStartRequest, GameNextRequest,
     JoinSessionRequest, MultiReadyRequest,
-    HintRequest, EndGameRequest,
+    HintRequest, EndGameRequest, SetPlayerNameRequest,
 )
 from app.models.image import ImageStyle
 from app.services.content_service import ContentService
@@ -67,6 +67,24 @@ async def start_game(
     except ValueError as e:
         status = 409 if "slots full" in str(e) else 400
         raise HTTPException(status_code=status, detail=str(e))
+
+
+@router.post("/sessions/{session_id}/name")
+async def set_player_name(
+    session_id: str,
+    body: SetPlayerNameRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """싱글플레이 게임 시작 시 이름 선택(닉네임/캐릭터 이름/직접 입력, 직접 입력은 1보석) 반영."""
+    try:
+        return get_game_service().set_player_name(
+            current_user.uid, session_id, body.name_choice, body.custom_name,
+        )
+    except ValueError as e:
+        status = 402 if "Insufficient" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
 
 # ── 멀티: 참여 / 시작 ─────────────────────────────────
