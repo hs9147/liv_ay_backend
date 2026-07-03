@@ -338,11 +338,14 @@ class UserService:
         if len(nickname) < 2 or len(nickname) > 20:
             raise ValueError("닉네임은 2~20자 이내여야 합니다.")
 
-        if self._nickname_taken(nickname, exclude_uid=uid):
-            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
-
         user_ref = self._user_ref(uid)
         data = user_ref.get().to_dict() or {}
+
+        if nickname == data.get("nickname"):
+            raise ValueError("현재 닉네임과 동일합니다.")
+
+        if self._nickname_taken(nickname, exclude_uid=uid):
+            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
 
         last_changed = data.get("nickname_changed_at")
         if last_changed and isinstance(last_changed, datetime):
