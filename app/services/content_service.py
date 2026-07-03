@@ -1357,10 +1357,18 @@ class ContentService:
         now = _now()
         original_title = pub_data.get("title", "")
 
+        # title_i18n(ko/en/ja/zh)에도 언어별 "복사본" 접미사를 반영한다.
+        _duplicate_suffix = {"ko": " (복사본)", "en": " (Copy)", "ja": " (コピー)", "zh": " (副本)"}
+        title_i18n = dict(pub_data.get("title_i18n") or {})
+        for lang, suffix in _duplicate_suffix.items():
+            if title_i18n.get(lang):
+                title_i18n[lang] = f"{title_i18n[lang]}{suffix}"
+
         new_pub = {
             **pub_data,
             "content_id": new_id,
             "title": f"{original_title} (복사본)",
+            "title_i18n": title_i18n,
             "status": "draft",
             "is_published": False,
             "is_registered": False,
