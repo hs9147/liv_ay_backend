@@ -83,6 +83,11 @@ def _filter_nonzero_relations(rels: list) -> list[dict]:
     return out
 
 
+def _localized_title(pub_data: dict, lang: str) -> str:
+    """title_i18n에 lang 번역이 있으면 사용, 없으면 원본 title로 폴백."""
+    return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
+
+
 def _get_tier_limits(user_data: dict) -> dict:
     plan = user_data.get("subscription_plan", "free")
     grade = user_data.get("creator_grade", {})
@@ -965,6 +970,7 @@ class ContentService:
         search_q: Optional[str] = None,
         category: Optional[str] = None,
         play_mode: Optional[str] = None,
+        lang: str = "ko",
     ) -> dict:
         query = (
             self.db.collection("contents_public")
@@ -1033,7 +1039,7 @@ class ContentService:
                 "content_id": d["content_id"],
                 "author_uid": a_uid,
                 "author_nickname": d.get("author_nickname", ""),
-                "title": d["title"],
+                "title": _localized_title(d, lang),
                 "synopsis": d["synopsis"],
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
                 "thumbnail_url": d.get("thumbnail_url"),
