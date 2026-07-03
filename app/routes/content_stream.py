@@ -92,7 +92,7 @@ async def extract_structure_stream(
     progress_queue: asyncio.Queue = asyncio.Queue()
 
     async def _run() -> None:
-        from app.services.scene_event_extract_service import SceneEventExtractService
+        from app.services.scene_event_extract_service import SceneEventExtractService, ExtractionCancelledError
         from app.services.rag_service import RagService
         extract_svc = SceneEventExtractService()
         success = False
@@ -139,6 +139,11 @@ async def extract_structure_stream(
             })
             success = True
 
+        except ExtractionCancelledError as e:
+            # 사용자가 직접 취소한 경우 — 실행 중이던 AI 호출 비용은 환불하지 않는다.
+            logger.info(f"Extraction cancelled by user for content {content_id}: {e}")
+            svc.set_extracting_flag(content_id, False)
+            await progress_queue.put({"type": "error", "detail": str(e)})
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
             # 추출 실패 시 선차감된 보석 2개 환불
