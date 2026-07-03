@@ -13,6 +13,7 @@ from app.models.content import (
 )
 from app.services.content_service import (
     ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
+    _is_extraction_stale, _localized_title,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -181,10 +182,12 @@ async def list_contents(
     """콘텐츠 목록 조회. q 파라미터로 제목·시노프시스 키워드 검색 가능."""
     svc = get_content_service()
 
+    db = get_db()
+    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    game_language = user_data.get("game_language") or "ko"
+
     include_adult = False
     if adult:
-        db = get_db()
-        user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
         if not user_data.get("is_adult_verified"):
             raise HTTPException(status_code=403, detail="Adult verification required")
         include_adult = True
@@ -201,6 +204,7 @@ async def list_contents(
         search_q=q,
         category=category,
         play_mode=play_mode,
+        lang=game_language,
     )
 
 
@@ -227,6 +231,7 @@ async def my_contents(
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
+    game_language = user_data.get("game_language") or "ko"
 
     content_docs = (
         db.collection("contents_public")
@@ -243,12 +248,12 @@ async def my_contents(
             "item_type": "content",
             "id": d.get("content_id"),
             "content_id": d.get("content_id"),
-            "title": d.get("title", ""),
+            "title": _localized_title(d, game_language),
             "synopsis": d.get("synopsis", ""),
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),
-            "is_extracting": d.get("is_extracting", False),
+            "is_extracting": bool(d.get("is_extracting")) and not _is_extraction_stale(d),
             "eval_score": d.get("eval_score", 0),
             "max_players": d.get("max_players", 1),
             "avg_rating": d.get("avg_rating", 0.0),

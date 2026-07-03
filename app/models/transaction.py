@@ -41,6 +41,8 @@ class TransactionType(str, Enum):
     CONTENT_EXTRACT_STREAM_REFUND = "content_extract_stream_refund"  # 추출 실패 환불
     EPISODE_GENERATE = "episode_generate"                           # 에피소드 생성 1보석
     EPISODE_GENERATE_REFUND = "episode_generate_refund"             # 에피소드 생성 실패 환불
+    CUSTOM_NAME = "custom_name"                                     # 싱글 게임 시작 시 이름 직접 입력 1보석
+    CUSTOM_NAME_REFUND = "custom_name_refund"                       # 이름 직접 입력 처리 실패 환불
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)
     TTS = "tts"                                   # TTS 음성 합성 10자당 2코인 (캐시 히트 시 제외)
     TTS_REFUND = "tts_refund"                     # TTS 합성 실패 시 코인 환불

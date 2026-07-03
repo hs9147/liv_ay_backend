@@ -159,7 +159,7 @@ def _build_display_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
 ) -> dict[str, str]:
     """멀티플레이용 character_id → 표시 이름 매핑.
-    플레이어 캐릭터는 닉네임, NPC는 실명 우선, temp 캐릭터는 역할."""
+    플레이어 캐릭터는 닉네임(공개 설정 시 "닉네임(캐릭터이름)"), NPC는 실명 우선, temp 캐릭터는 역할."""
     char_map = {c.get("character_id"): c for c in characters}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
     labels: dict[str, str] = {}
@@ -204,7 +204,7 @@ def _build_honorific_labels_mp(
     scene_data: dict, characters: list[dict], char_states: dict, id_to_nickname: dict[str, str], game_language: str = "ko",
     viewer_id: str | None = None,
 ) -> dict[str, str]:
-    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어는 항상 닉네임, NPC 호칭→실명→대명사.
+    """멀티플레이 dialogue/choice용 호칭 라벨: 플레이어는 닉네임(공개 설정 시 "닉네임(캐릭터이름)"), NPC 호칭→실명→대명사.
     viewer_id가 주어지면 그 화자 시점의 NPC 관계 호칭을 사용한다."""
     char_map = {c.get("character_id"): c for c in characters}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
@@ -213,7 +213,7 @@ def _build_honorific_labels_mp(
     labels: dict[str, str] = {}
 
     def _resolve(cid: str, temp_role: dict | None = None) -> str:
-        # 플레이어는 항상 닉네임으로만 표기 (실명/이름/호칭 사용 안 함)
+        # 플레이어는 닉네임(공개 설정 시 "닉네임(캐릭터이름)")으로 표기 (실명/호칭 사용 안 함)
         if cid in id_to_nickname:
             return id_to_nickname[cid]
         # NPC: 화자(viewer) 시점 관계 호칭 우선
@@ -311,7 +311,7 @@ def _build_display_scene(
         _dlg_entries = []
         for e in display["dialogue"]:
             # 화자별 호칭 적용: 화자 시점의 관계 호칭으로 speech/action 내 NPC를 치환
-            # (플레이어는 항상 닉네임, NPC는 화자 시점 호칭)
+            # (플레이어는 닉네임(공개 설정 시 "닉네임(캐릭터이름)"), NPC는 화자 시점 호칭)
             speaker_id = e.get("character_id") or viewer_id
             spk_labels = _labels_for(speaker_id)
             _dlg_entries.append({
@@ -771,14 +771,18 @@ class PartyService:
         return uid[:8]
 
     def _id_to_nickname_map(self, room: "MultiInstance") -> dict[str, str]:
-        """character_id → 플레이어 닉네임 매핑 (룸 전체 기준)."""
+        """character_id → 플레이어 표시 라벨 매핑 (룸 전체 기준).
+        character_selection_public이면 "닉네임(캐릭터이름)", 아니면 닉네임만 표시."""
         mapping: dict[str, str] = {}
         for party in room.parties.values():
             for player_uid, member in party.members.items():
                 if member.character_id:
                     player = room.room_players.get(player_uid)
                     if player:
-                        mapping[member.character_id] = player.nickname
+                        label = player.nickname
+                        if room.character_selection_public and member.character_name:
+                            label = f"{label}({member.character_name})"
+                        mapping[member.character_id] = label
         return mapping
 
     # ── Room CRUD ─────────────────────────────────────────────

@@ -704,6 +704,82 @@ class GameService:
             },
         }
 
+    def set_player_name(
+        self, uid: str, session_id: str, name_choice: str, custom_name: Optional[str] = None,
+    ) -> dict:
+        """싱글플레이 게임 시작 직후, 플레이어를 스토리에서 어떻게 부를지 선택 반영.
+        AI 재호출 없이 이미 생성된 씬(current_scene)의 character_id를 새 이름으로
+        다시 치환해 display_scene/tts_configs만 갱신한다 (닉네임/캐릭터 이름/직접 입력)."""
+        session_ref = self._session_ref(session_id)
+        session_doc = session_ref.get()
+        if not session_doc.exists:
+            raise ValueError("Session not found")
+        session_data = session_doc.to_dict()
+        if session_data.get("uid") != uid:
+            raise PermissionError("Not your session")
+        if session_data.get("session_type") != SessionType.SINGLE.value:
+            raise ValueError("싱글플레이 세션에서만 이름을 선택할 수 있습니다.")
+        if session_data.get("scene_status") != SceneStatus.READY.value:
+            raise ValueError("첫 장면이 아직 준비되지 않았습니다.")
+
+        content_id = session_data["content_id"]
+        pub_data, priv_data = self._load_content(content_id)
+        characters = priv_data.get("characters", [])
+        protagonist = next((c for c in characters if c.get("is_protagonist")), None)
+        protagonist_id = protagonist.get("character_id", "") if protagonist else ""
+
+        if name_choice == "nickname":
+            user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+            player_nickname = user_data.get("nickname", "")
+        elif name_choice == "character":
+            player_nickname = ""  # 표시 로직이 캐릭터 자신의 이름/호칭으로 대체
+        elif name_choice == "custom":
+            custom_name = (custom_name or "").strip()
+            if not custom_name:
+                raise ValueError("이름을 입력해주세요.")
+            self.credit.apply_gem(
+                uid=uid, amount=-1, rate=0, tx_type=TransactionType.CUSTOM_NAME,
+            )
+            player_nickname = custom_name
+        else:
+            raise ValueError(f"Invalid name_choice: {name_choice}")
+
+        game_language = session_data.get("game_language") or "ko"
+        layer2 = session_data.get("layer2_state", {})
+        char_states = layer2.get("char_states", {})
+        current_scene = session_data.get("current_scene") or {}
+        raw_dialogue = current_scene.get("dialogue") or []
+
+        try:
+            display_scene = self._build_display_scene_sp(
+                current_scene, raw_dialogue, characters, char_states,
+                protagonist_id, player_nickname, game_language,
+            )
+            existing_display = session_data.get("display_scene") or {}
+            for key in ("tts_configs", "bgm_hint", "sfx_hints", "coin_balance", "background_image_url"):
+                if key in existing_display:
+                    display_scene[key] = existing_display[key]
+            display_scene["tts_configs"] = self._compute_tts_configs(
+                priv_data, layer2, current_scene, raw_dialogue,
+                player_nickname=player_nickname, game_language=game_language,
+            )
+        except Exception:
+            if name_choice == "custom":
+                try:
+                    self.credit.apply_gem(
+                        uid=uid, amount=+1, rate=0, tx_type=TransactionType.CUSTOM_NAME_REFUND,
+                    )
+                except Exception as refund_err:
+                    logger.error(f"Custom name gem refund failed for {uid}: {refund_err}")
+            raise
+
+        session_ref.update({
+            "player_nickname": player_nickname,
+            "display_scene": display_scene,
+            "updated_at": _now(),
+        })
+        return {"first_scene": display_scene}
+
     # ── 멀티: 참여 ────────────────────────────────────────────
     def join_game(self, uid: str, req: JoinSessionRequest) -> dict:
         from google.cloud.firestore import ArrayUnion
