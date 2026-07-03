@@ -64,9 +64,8 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - full_name: 성+이름 (예: "김민준") — 텍스트에 성과 이름 모두 확인된 경우만
   - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
-  - alias: 별명·닉네임 목록 (예: ["용이", "꽃미남"])
-  - title: 호칭 목록. {이름} 단독, 또는 {이름·성씨·일반 명사(인칭대명사 제외)}를 2개 이상 조합한 것(일반 명사끼리의 조합도 가능)만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 관계 호칭도 포함 (예: "민준의 아들", "수진의 친구"). 단, 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우에는 {성씨} 단독도 포함 (예: "Smith", "야마다"). 단어 하나짜리 일반 명사 단독(선생님, 의사, 오빠)·인칭대명사(그, 그녀, 그분 등)는 제외.
-    주의: "B의 아들"처럼 다른 인물의 이름(B)을 포함한 관계 호칭은 그 이름(B) 자신이 아니라 B와 관계된 별도 인물을 가리키는 호칭이다. 이 호칭은 B가 아닌, 실제로 그 호칭으로 지칭된 인물(예: B의 아들 본인)의 title에 넣는다.
+  - alias: 별명·애칭 목록 — 특정 개인을 유일하게 지칭하는 고유명사만 (예: ["용이", "쭈니"]). 일반 명사 수식어·통칭(꽃미남, 막내 등)은 제외.
+  - title: 호칭 목록 — 본인의 이름·성씨를 포함한 형태로 한정. {이름} 단독, {성+이름}, {본인 이름 또는 성씨}+{일반 명사} 조합만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우 {성씨} 단독도 포함 (예: "Smith", "야마다"). 본인 이름을 포함하지 않는 호칭(선생님, 경비 대장 등 일반 명사 단독·조합), 다른 인물의 이름을 포함한 관계 표현("민준의 아들", "수진의 친구"), 인칭대명사(그, 그녀, 그분 등)는 제외.
   캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명, 호칭으로 다르게 부르더라도
   별도 인물로 나누지 말고 하나의 인물로 묶는다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
@@ -143,7 +142,8 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - place: 주요 장소 (없으면 빈 문자열)
 - character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
   full_name > given_name > alias > surname 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등)·일반 명사(선생님, 의사 등) 제외.
-  같은 인물의 실명, 이름, 성씨, 별명은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
+  같은 인물의 실명, 이름, 성씨, 고유명사 애칭은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
+  일반 명사 호칭(선생님, 부장 등)과 다른 인물의 이름을 포함한 관계 표현("B의 아들")은 refs에 넣지 않는다.
   단, 같은 씬에 함께 등장한 서로 다른 표현은 동일 인물일 수 없으므로 반드시 별도 canonical로 유지하고 서로 병합하지 않는다.
   또한 "B의 아들"처럼 다른 인물의 이름(B)을 포함한 관계 표현은 그 이름(B) 자신을 가리키는 것이 아니라 B와 관계된 별도 인물을 가리키므로, 이름이 겹친다는 이유만으로 B의 canonical 그룹에 합치지 않는다.
   입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 별명의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다. 단, 같은 씬에 함께 등장한 서로 다른 인물을 같은 기존 실명으로 재사용해 서로 병합하지 않으며, "B의 아들"과 같이 이름을 포함하지만 다른 인물을 가리키는 표현을 이름 일치로 오인해 그 이름의 canonical과 병합하지 않는다.
@@ -757,17 +757,37 @@ class SceneEventExtractService:
             "total_scenes": total_scenes,
         })
 
-        # 사건별 character_groups를 집계해 전역 ref→canonical 맵 생성
+        # 사건별 character_groups를 집계해 전역 ref→canonical 맵 생성.
+        # 후행 사건이 선행 그룹을 덮어써 동일인이 분리(예: 민준→김민준 매핑이 민준→민준으로 역행)
+        # 되지 않도록, 새 그룹의 canonical이 기존 그룹에 이미 속해 있으면 그 canonical로 연결하고
+        # 자체 canonical로만 있던 이름은 새 그룹으로 승격한 뒤 체인(준이→민준→김민준)을 평탄화한다.
         char_identity_map: dict[str, str] = {}
+
+        def _resolve_canonical(name: str) -> str:
+            seen: set[str] = set()
+            while name in char_identity_map and char_identity_map[name] != name and name not in seen:
+                seen.add(name)
+                name = char_identity_map[name]
+            return name
+
         for event_data in finished_events:
             for group in (event_data.get("character_groups") or []):
                 canonical = group.get("canonical", "")
                 if not canonical:
                     continue
-                char_identity_map[canonical] = canonical
+                canonical = _resolve_canonical(canonical)
+                char_identity_map.setdefault(canonical, canonical)
                 for ref in (group.get("refs") or []):
-                    if ref:
+                    if not ref or ref == canonical:
+                        continue
+                    existing = char_identity_map.get(ref)
+                    if existing is None or existing == ref:
+                        # 신규이거나 자체 canonical로만 있던 이름 → 이 그룹의 canonical로 승격
                         char_identity_map[ref] = canonical
+                    # 이미 다른 그룹에 속한 ref는 선행 그룹 유지 (모호 병합 방지)
+
+        for k in list(char_identity_map):
+            char_identity_map[k] = _resolve_canonical(k)
         logger.debug("[extract] identity map (from events): %s", char_identity_map)
 
         return finished_events, scene_event_map, char_identity_map
@@ -948,7 +968,8 @@ class SceneEventExtractService:
         _identity = char_identity_map or {}
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
-        # given_name/full_name 유래의 실명형 별칭만 별도 추적 (일반 호칭과 구분해 중복 병합 판단에 사용)
+        # 동일 인물 병합 판단용 식별자: 실명(given/full/surname) + 고유명사 애칭(alias)만 추적.
+        # 일반 명사 호칭은 여러 인물이 공유할 수 있어 병합 근거에서 제외한다.
         char_name_aliases: dict[str, set[str]] = {}
         scene_titles_map: dict[str, dict[str, set[str]]] = {}
 
@@ -977,8 +998,9 @@ class SceneEventExtractService:
                         if alt and alt != canonical and not _is_pronoun(alt):
                             char_titles.setdefault(canonical, set()).add(alt)
                             scene_titles.add(alt)
-                    for alt in [gn, fn, sn]:
-                        if alt and alt != canonical:
+                    # 실명(이름·성+이름·성씨)과 고유명사 애칭(alias)을 동일 인물 병합 식별자로 등록
+                    for alt in [gn, fn, sn, *(char_obj.get("alias") or [])]:
+                        if alt and alt != canonical and not _is_pronoun(alt):
                             char_name_aliases.setdefault(canonical, set()).add(alt)
                 logger.debug(
                     "[extract] scene=%s | chars=%s",
@@ -1030,8 +1052,10 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[owner] = deduped
 
-        # 호칭으로만 등장한 씬을 실명(canonical) 등장으로 병합/누적.
+        # 호칭(본인 이름 포함형)으로만 등장한 씬을 실명(canonical) 등장으로 병합/누적.
         # 호칭이 단일 canonical에만 속할 때만 병합 (공유 호칭은 모호하므로 제외).
+        # 실명형 병합과 동일하게 병합 대상 명의의 호칭·static/behavioral도 owner로 이전해
+        # 애칭·호칭 키로 수집된 정보가 유실되지 않도록 한다.
         title_owners: dict[str, set[str]] = {}
         for owner, titles in char_titles.items():
             if owner not in char_scenes:
@@ -1047,6 +1071,11 @@ class SceneEventExtractService:
             if owner == name or owner not in char_scenes:
                 continue
             char_scenes[owner].extend(char_scenes.pop(name))
+            merged_name_aliases[name] = owner
+            owner_titles = char_titles.setdefault(owner, set())
+            owner_titles.update(char_titles.pop(name, set()))
+            owner_titles.add(name)
+            owner_titles.discard(owner)
             seen_ids = set()
             deduped = []
             for s in char_scenes[owner]:
@@ -1054,6 +1083,15 @@ class SceneEventExtractService:
                     deduped.append(s)
                     seen_ids.add(s["scene_id"])
             char_scenes[owner] = deduped
+
+        # 연쇄 병합(A→B→C) 평탄화: static/behavioral 리다이렉트가 최종 owner를 가리키도록
+        for a in list(merged_name_aliases):
+            owner = merged_name_aliases[a]
+            seen_chain = {a}
+            while owner in merged_name_aliases and owner not in seen_chain:
+                seen_chain.add(owner)
+                owner = merged_name_aliases[owner]
+            merged_name_aliases[a] = owner
 
         # 호칭 전용 항목 제거: char_titles에만 있고 char_scenes에 독립 등장하지 않는 것
         all_titles = {t for ts in char_titles.values() for t in ts} - set(char_scenes.keys())
