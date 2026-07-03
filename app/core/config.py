@@ -6,7 +6,7 @@ from functools import lru_cache
 class Settings(BaseSettings):
     # Google Cloud
     gcp_project_id: str = Field(..., env="GCP_PROJECT_ID")
-    gcp_region: str = Field(default="asia-northeast3", env="GCP_REGION")
+    gcp_region: str = Field(default="us-central1", env="GCP_REGION")
 
     # Firebase
     firebase_credential_path: str | None = Field(default=None, env="FIREBASE_CREDENTIAL_PATH")
