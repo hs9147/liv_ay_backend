@@ -13,6 +13,7 @@ from app.models.content import (
 )
 from app.services.content_service import (
     ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
+    _is_extraction_stale,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -248,7 +249,7 @@ async def my_contents(
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),
-            "is_extracting": d.get("is_extracting", False),
+            "is_extracting": bool(d.get("is_extracting")) and not _is_extraction_stale(d),
             "eval_score": d.get("eval_score", 0),
             "max_players": d.get("max_players", 1),
             "avg_rating": d.get("avg_rating", 0.0),

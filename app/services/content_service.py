@@ -143,6 +143,18 @@ def _new_char_id() -> str:
     return f"char_{uuid.uuid4().hex[:8]}"
 
 
+# 추출 백그라운드 태스크가 인스턴스 재기동 등으로 소실됐을 때 is_extracting이
+# 영구히 남지 않도록, 시작 후 이 시간이 지나면 유효하지 않은 플래그로 간주한다.
+_EXTRACTION_STALE_MINUTES = 30
+
+
+def _is_extraction_stale(pub_data: dict) -> bool:
+    started = pub_data.get("extraction_started_at")
+    if not isinstance(started, datetime):
+        return True
+    return _now() - started > timedelta(minutes=_EXTRACTION_STALE_MINUTES)
+
+
 def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
     """이벤트 triggers의 캐릭터 이름 참조(required/forbidden_characters,
     character_states, character_relations)를 character_id로 변환 (in-place).
@@ -429,7 +441,7 @@ class ContentService:
             existing_pub = pub_doc.to_dict() or {}
             if existing_pub.get("author_uid") != uid:
                 raise PermissionError("Not your content")
-            if existing_pub.get("is_extracting"):
+            if existing_pub.get("is_extracting") and not _is_extraction_stale(existing_pub):
                 raise ExtractionInProgressError("이미 상세 추출이 진행 중입니다.")
         else:
             self._enforce_content_slot_limit(uid, limits["content_slots"])
@@ -475,7 +487,10 @@ class ContentService:
 
     def set_extracting_flag(self, content_id: str, value: bool) -> None:
         """상세 추출 진행 중 여부 플래그. 진행 중에는 창작 허브에서 해당 작품 진입을 막는다."""
-        self._pub_ref(content_id).update({"is_extracting": value})
+        updates: dict = {"is_extracting": value}
+        if value:
+            updates["extraction_started_at"] = _now()
+        self._pub_ref(content_id).update(updates)
 
     def request_extraction_cancel(self, uid: str, content_id: str) -> None:
         """진행 중인 상세 추출에 취소를 요청한다. 실제 중단은 다음 단계 경계에서
