@@ -3,9 +3,9 @@ FROM python:3.12-slim AS builder
 
 WORKDIR /app
 
-# 빌드 도구
+# 빌드 도구 (numpy 등이 prebuilt wheel 없는 아키텍처에서 소스 빌드(meson)할 때 필요)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+    gcc g++ gfortran python3-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
