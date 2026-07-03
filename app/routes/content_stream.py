@@ -340,7 +340,7 @@ async def generate_episode_stream(
                 ],
                 "current_time": ai_event.get("current_time", ""),
                 "event_results": ai_event.get("event_results", []),
-                "stage_range": ai_event.get("stage_range", []),
+                "stage_range": [_clamp_int(v, 0, 6, 1) for v in (ai_event.get("stage_range") or [])],
                 "world_state": ai_event.get("world_state") or {},
             }
 

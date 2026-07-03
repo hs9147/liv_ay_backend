@@ -28,14 +28,28 @@ MIN_SCENE = 600
 MAX_SCENE = 1200
 
 
-_STAGE_INT = {"미발생": 0, "도입": 1, "전개": 2, "위기": 3, "절정": 4, "결론": 5, "종료": 6}
+# 서사 단계 정수 스케일(0~6): 0=미발생 1=도입 2=전개 3=위기 4=절정 5=결론 6=종료
+# event_dependencies의 event_stages(min_stage/max_stage)와 동일한 척도를 사용한다.
 
 # 캐릭터 추출 결과에서 제외할 일반 명사
 
-def _calc_event_stage(scene_idx: int, total: int, stage_range: list[str]) -> float:
+def _clamp_stage(value, default: int) -> int:
+    try:
+        return max(0, min(6, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_stage_list(values) -> list[int]:
+    if not isinstance(values, list):
+        return []
+    return [_clamp_stage(v, 1) for v in values]
+
+
+def _calc_event_stage(scene_idx: int, total: int, stage_range: list[int]) -> float:
     """씬의 사건 내 순서를 stage_range 사이에서 선형 보간한 float (0.0~6.0)."""
-    s_min = float(_STAGE_INT.get(stage_range[0], 1) if stage_range else 1)
-    s_max = float(_STAGE_INT.get(stage_range[-1], 5) if stage_range else 5)
+    s_min = float(_clamp_stage(stage_range[0], 1)) if stage_range else 1.0
+    s_max = float(_clamp_stage(stage_range[-1], 5)) if stage_range else 5.0
     if total <= 1:
         return s_min
     return round(s_min + (scene_idx / (total - 1)) * (s_max - s_min), 2)
@@ -137,9 +151,8 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
 - summary: 사건 전체 요약 100자 이내 (최대 150자)
 - first_occurrence_condition.time: 사건 시작 시점의 시간/계절 정보 (없으면 빈 문자열)
 - first_occurrence_condition.character_changes: 사건 시작 시점의 주요 캐릭터 상태 변화 {이름: 변화내용}
-- stage_range: [최초 씬의 서사 단계명, 최종 씬의 서사 단계명]
-- scene_stages: 각 씬의 서사 단계 목록 {scene_id: [단계명, ...]}
-  서사 단계명 예시: 발단 갈등 고조 위기 절정 반전 해소 결말
+- stage_range: [최초 씬의 서사 단계, 최종 씬의 서사 단계] (정수 0~6: 0=미발생 1=도입 2=전개 3=위기 4=절정 5=결론 6=종료)
+- scene_stages: 각 씬의 서사 단계 목록 {scene_id: [정수, ...]} (stage_range와 동일한 0~6 척도)
 - required_characters: 사건 발생에 반드시 필요한 인물 이름 목록 (없으면 [])
 - forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
 - character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
@@ -174,8 +187,8 @@ JSON Schema:
     {
         "time": string,
         "character_changes": {string: string}},
-        "stage_range": [string, string],
-        "scene_stages": {string: [string]},
+        "stage_range": [integer, integer],
+        "scene_stages": {string: [integer]},
         "required_characters": [string],
         "forbidden_characters": [string],
         "character_locations": [{
@@ -903,7 +916,7 @@ class SceneEventExtractService:
         scene_stages = dict(partial_meta.get("scene_stages") or {})
         new_stages = data.get("scene_stages") or {}
         if isinstance(new_stages, dict):
-            scene_stages.update(new_stages)
+            scene_stages.update({k: _clamp_stage_list(v) for k, v in new_stages.items()})
 
         focc = data.get("first_occurrence_condition") or {}
         if not isinstance(focc, dict):
@@ -925,7 +938,7 @@ class SceneEventExtractService:
             "priority": priority,
             "scene_ids": list(scene_ids),
             "scene_stages": scene_stages,
-            "stage_range": list(data.get("stage_range") or []),
+            "stage_range": _clamp_stage_list(data.get("stage_range")),
             "first_occurrence_condition": {
                 "time": str(focc.get("time") or ""),
                 "character_changes": dict(focc.get("character_changes") or {}),
@@ -976,8 +989,9 @@ class SceneEventExtractService:
             data = {}
 
         compressed = str(data.get("compressed_summary") or accumulated_summary[-COMPRESSED_LEN:])[:COMPRESSED_LEN]
+        raw_stages = data.get("scene_stages") or {}
         partial = {
-            "scene_stages": data.get("scene_stages") or {},
+            "scene_stages": {k: _clamp_stage_list(v) for k, v in raw_stages.items()} if isinstance(raw_stages, dict) else {},
         }
         return partial, compressed
 
@@ -1465,9 +1479,9 @@ class SceneEventExtractService:
     ) -> list:
         from app.models.content import SceneInfo
 
-        event_stage_map: dict[str, dict[str, list[str]]] = {}
+        event_stage_map: dict[str, dict[str, list[int]]] = {}
         event_scene_ids: dict[str, list[str]] = {}
-        event_stage_range: dict[str, list[str]] = {}
+        event_stage_range: dict[str, list[int]] = {}
         for e in events:
             eid = e.event_id if hasattr(e, "event_id") else e.get("event_id", "")
             event_stage_map[eid] = e.scene_stages if hasattr(e, "scene_stages") else e.get("scene_stages", {})
