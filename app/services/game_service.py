@@ -183,9 +183,17 @@ def _merge_char_link_state(
 
 
 def _rating_eligible(db, content_id: str, uid: str, pub_data: dict) -> bool:
-    """별점 요청 공통 게이트: 평가 활성 + 아직 미평가일 때만 True.
+    """별점 요청 공통 게이트: 평가 활성 + 작가가 크리에이터/프로 크리에이터 + 아직 미평가일 때만 True.
     싱글(진행 중·종료)과 멀티(종료/퇴장)에서 동일하게 사용한다."""
     if not pub_data.get("ratings_enabled", False):
+        return False
+    author_uid = pub_data.get("author_uid", "")
+    if not author_uid:
+        return False
+    author_data = db.collection("users").document(author_uid).get().to_dict() or {}
+    grade = author_data.get("creator_grade", {})
+    grade_name = grade.get("grade", "player") if isinstance(grade, dict) else str(grade)
+    if grade_name not in ("creator", "pro_creator"):
         return False
     review_ref = (
         db.collection("ratings").document(content_id).collection("reviews").document(uid)
