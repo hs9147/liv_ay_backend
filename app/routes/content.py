@@ -55,6 +55,7 @@ async def extract_content_structure(
         )
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+    svc.set_extracting_flag(content_id, True)
 
     from app.services.content_structure_extract_service import (
         ContentStructureExtractionError,
@@ -88,6 +89,7 @@ async def extract_content_structure(
 
         return {"content_id": content_id}
     except ContentStructureExtractionError as e:
+        svc.set_extracting_flag(content_id, False)
         raise HTTPException(status_code=502, detail=str(e))
     finally:
         monitor.log_request(
@@ -241,6 +243,7 @@ async def my_contents(
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),
+            "is_extracting": d.get("is_extracting", False),
             "eval_score": d.get("eval_score", 0),
             "max_players": d.get("max_players", 1),
             "avg_rating": d.get("avg_rating", 0.0),

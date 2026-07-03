@@ -434,6 +434,10 @@ class ContentService:
 
         return content_id, context_url
 
+    def set_extracting_flag(self, content_id: str, value: bool) -> None:
+        """상세 추출 진행 중 여부 플래그. 진행 중에는 창작 허브에서 해당 작품 진입을 막는다."""
+        self._pub_ref(content_id).update({"is_extracting": value})
+
     def auto_save_extraction(
         self,
         uid: str,
@@ -605,6 +609,7 @@ class ContentService:
             "synopsis": synopsis or "",
             "synopsis_i18n": synopsis_i18n,
             "status": ContentStatus.SAVED.value,
+            "is_extracting": False,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "protagonist_gender": protagonist_gender,
             "created_at": existing_pub_data.get("created_at", now),
