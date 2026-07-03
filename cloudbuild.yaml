@@ -4,21 +4,21 @@ steps:
     args:
       - build
       - -t
-      - 'asia-northeast3-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA'
+      - 'us-central1-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA'
       - -t
-      - 'asia-northeast3-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:latest'
+      - 'us-central1-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:latest'
       - .
 
   # 2. Artifact Registry 푸시
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - push
-      - 'asia-northeast3-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA'
+      - 'us-central1-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA'
 
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - push
-      - 'asia-northeast3-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:latest'
+      - 'us-central1-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:latest'
 
   # 3. Cloud Run 배포
   - name: 'gcr.io/cloud-builders/gcloud'
@@ -26,8 +26,8 @@ steps:
       - run
       - deploy
       - liv-ay-backend
-      - --image=asia-northeast3-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA
-      - --region=asia-northeast3
+      - --image=us-central1-docker.pkg.dev/$PROJECT_ID/liv-ay/backend:$COMMIT_SHA
+      - --region=us-central1
       - --platform=managed
       - --allow-unauthenticated       # Firebase 토큰으로 자체 인증
       - --min-instances=1             # Cold Start 방지 (최소 1개 유지)
@@ -63,7 +63,7 @@ steps:
       - --service-account=liv-ay-backend@$PROJECT_ID.iam.gserviceaccount.com
 
 substitutions:
-  _REGION: asia-northeast3
+  _REGION: us-central1
 
 options:
   logging: CLOUD_LOGGING_ONLY

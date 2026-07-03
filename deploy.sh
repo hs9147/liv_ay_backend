@@ -6,7 +6,7 @@ set -euo pipefail
 
 # ── 설정 ──────────────────────────────────────────────────
 PROJECT_ID="$(gcloud config get-value project)"
-REGION="asia-northeast3"
+REGION="us-central1"
 SERVICE_NAME="liv-ay-backend"
 REPO_NAME="liv-ay"
 SA_NAME="liv-ay-backend"
