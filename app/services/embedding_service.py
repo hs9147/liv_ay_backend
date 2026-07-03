@@ -65,6 +65,19 @@ async def index_one_scene_embedding(content_id: str, scene_id: str, embedding: l
         logger.warning(f"[embedding] Supabase upsert failed (content_id={content_id}, scene_id={scene_id}): {e}")
 
 
+async def delete_scene_embeddings(content_id: str) -> None:
+    """해당 콘텐츠의 기존 씬 임베딩을 모두 삭제 (재추출 시 이전 씬 구성의 잔재 방지)."""
+    from app.core.supabase_client import get_supabase
+    sb = get_supabase()
+    if not sb:
+        return
+    try:
+        sb.table("scene_embeddings").delete().eq("content_id", content_id).execute()
+        logger.info(f"[embedding] Deleted existing scene embeddings (content_id={content_id})")
+    except Exception as e:
+        logger.warning(f"[embedding] Failed to delete existing scene embeddings (content_id={content_id}): {e}")
+
+
 async def index_scene_embeddings(
     content_id: str,
     scenes: list,

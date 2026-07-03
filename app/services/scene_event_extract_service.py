@@ -500,6 +500,9 @@ class SceneEventExtractService:
                 await progress_queue.put(data)
 
         # Phase 1: 씬 분할
+        if content_id:
+            from app.services.embedding_service import delete_scene_embeddings
+            await delete_scene_embeddings(content_id)
         scene_dicts = _split_into_scenes(context)
         scenes = [
             {"scene_id": f"scene_{i + 1:03d}", "text": d["text"], "offset": d["offset"], "size": d["size"]}
