@@ -143,6 +143,34 @@ def _new_char_id() -> str:
     return f"char_{uuid.uuid4().hex[:8]}"
 
 
+def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
+    """이벤트 triggers의 캐릭터 이름 참조(required/forbidden_characters,
+    character_states, character_relations)를 character_id로 변환 (in-place).
+    이름이 비어있으면(anyone 조건) 그대로 두고, 해소되지 않는 이름은 조건 자체를 제거한다."""
+    for ev in events:
+        triggers = ev.get("triggers") or {}
+        for key in ("required_characters", "forbidden_characters"):
+            triggers[key] = [name_to_id[n] for n in (triggers.get(key) or []) if n in name_to_id]
+
+        new_states = []
+        for cs in (triggers.get("character_states") or []):
+            name = cs.get("character_name", "")
+            if not name:
+                new_states.append(cs)
+            elif name in name_to_id:
+                new_states.append({**cs, "character_name": name_to_id[name]})
+        triggers["character_states"] = new_states
+
+        new_relations = []
+        for cr in (triggers.get("character_relations") or []):
+            ca, cb = cr.get("char_a", ""), cr.get("char_b", "")
+            if not ca or not cb:
+                new_relations.append(cr)
+            elif ca in name_to_id and cb in name_to_id:
+                new_relations.append({**cr, "char_a": name_to_id[ca], "char_b": name_to_id[cb]})
+        triggers["character_relations"] = new_relations
+
+
 
 
 class ContentService:
@@ -304,6 +332,8 @@ class ContentService:
             req.characters,
             existing_characters=existing_priv_data.get("characters", []),
         )
+        events_data = [e.model_dump() for e in req.events]
+        _resolve_trigger_char_ids(events_data, build_name_to_id(characters_with_ids))
 
         pub_data = {
             "content_id": content_id,
@@ -343,7 +373,7 @@ class ContentService:
             "character_ids": char_ids,
             "background": req.background.model_dump(mode="json"),
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
-            "events": [e.model_dump() for e in req.events],
+            "events": events_data,
             "audio_settings": req.audio_settings,
             "eval_detail": None,
             "revenue_rate": existing_priv_data.get("revenue_rate", 5),
@@ -700,21 +730,44 @@ class ContentService:
             ev_scene_ids: list[str] = ev.get("scene_ids", [])
             triggers = ev.get("triggers") or {}
 
+            new_states = []
             for cond in triggers.get("character_states", []):
                 alias = cond.get("character_name", "")
-                if alias:
-                    cond["character_name"] = _canonical(alias, ev_scene_ids, None)[0]
+                if not alias:
+                    new_states.append(cond)
+                    continue
+                _, cid = _canonical(alias, ev_scene_ids, None)
+                cid = cid or _name_to_id.get(alias)
+                if cid:
+                    cond["character_name"] = cid
+                    new_states.append(cond)
+            triggers["character_states"] = new_states
 
+            new_relations = []
             for rel in triggers.get("character_relations", []):
                 ca_alias = rel.get("char_a", "")
                 cb_alias = rel.get("char_b", "")
                 if not (ca_alias and cb_alias):
+                    new_relations.append(rel)
                     continue
-                ca_name, a_id = _canonical(ca_alias, ev_scene_ids, None)
-                cb_name, b_id = _canonical(cb_alias, ev_scene_ids, a_id)
+                _, a_id = _canonical(ca_alias, ev_scene_ids, None)
+                _, b_id = _canonical(cb_alias, ev_scene_ids, a_id)
                 if not a_id and b_id:
-                    ca_name, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
-                rel["char_a"], rel["char_b"] = ca_name, cb_name
+                    _, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
+                a_id = a_id or _name_to_id.get(ca_alias)
+                b_id = b_id or _name_to_id.get(cb_alias)
+                if a_id and b_id:
+                    rel["char_a"], rel["char_b"] = a_id, b_id
+                    new_relations.append(rel)
+            triggers["character_relations"] = new_relations
+
+            for key in ("required_characters", "forbidden_characters"):
+                ids = []
+                for alias in triggers.get(key, []):
+                    cid = _resolve(alias, ev_scene_ids, None) or _name_to_id.get(alias)
+                    if cid:
+                        ids.append(cid)
+                triggers[key] = ids
 
         initial_relations = _filter_nonzero_relations(
             extraction_result.get("initial_relations") or []
@@ -1138,7 +1191,13 @@ class ContentService:
                 roster = existing.get("characters", [])
             priv_updates["initial_relations"] = _filter_nonzero_relations(req.initial_relations)
         if req.events is not None:
-            priv_updates["events"] = [e.model_dump() for e in req.events]
+            roster = priv_updates.get("characters")
+            if roster is None:
+                existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
+                roster = existing.get("characters", [])
+            events_data = [e.model_dump() for e in req.events]
+            _resolve_trigger_char_ids(events_data, build_name_to_id(roster))
+            priv_updates["events"] = events_data
         if req.audio_settings is not None:
             priv_updates["audio_settings"] = req.audio_settings
         if req.max_players is not None:
@@ -1554,18 +1613,27 @@ class ContentService:
                     result.append(target)
             return result
 
+        # required_characters/forbidden_characters는 character_id 기반이므로 id로 직접 교체
+        def _rename_id_list(lst: list[str]) -> list[str]:
+            result: list[str] = []
+            for item in lst:
+                target = char_b_id if item == char_a_id else item
+                if target not in result:
+                    result.append(target)
+            return result
+
         for event in events:
             triggers: dict = dict(event.get("triggers") or {})
-            triggers["required_characters"] = _rename_list(triggers.get("required_characters") or [])
-            triggers["forbidden_characters"] = _rename_list(triggers.get("forbidden_characters") or [])
+            triggers["required_characters"] = _rename_id_list(triggers.get("required_characters") or [])
+            triggers["forbidden_characters"] = _rename_id_list(triggers.get("forbidden_characters") or [])
             for cs in (triggers.get("character_states") or []):
-                if cs.get("character_name") == name_a:
-                    cs["character_name"] = name_b
+                if cs.get("character_name") == char_a_id:
+                    cs["character_name"] = char_b_id
             for cr in (triggers.get("character_relations") or []):
-                if cr.get("char_a") == name_a:
-                    cr["char_a"] = name_b
-                if cr.get("char_b") == name_a:
-                    cr["char_b"] = name_b
+                if cr.get("char_a") == char_a_id:
+                    cr["char_a"] = char_b_id
+                if cr.get("char_b") == char_a_id:
+                    cr["char_b"] = char_b_id
             for cl in (triggers.get("character_locations") or []):
                 if cl.get("character_name") == name_a:
                     cl["character_name"] = name_b

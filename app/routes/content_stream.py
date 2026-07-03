@@ -340,7 +340,7 @@ async def generate_episode_stream(
                 ],
                 "current_time": ai_event.get("current_time", ""),
                 "event_results": ai_event.get("event_results", []),
-                "stage_range": ai_event.get("stage_range", []),
+                "stage_range": [_clamp_int(v, 0, 6, 1) for v in (ai_event.get("stage_range") or [])],
                 "world_state": ai_event.get("world_state") or {},
             }
 
@@ -426,6 +426,10 @@ async def generate_episode_stream(
                     merged_characters.append(char_dict)
                     characters_added.append(nc_name)
                     existing_names.add(nc_name)
+
+            from app.services.content_service import _resolve_trigger_char_ids
+            from app.services.story_manager import build_name_to_id
+            _resolve_trigger_char_ids([game_event], build_name_to_id(merged_characters))
 
             existing_rels = priv_data.get("initial_relations", [])
             from app.services.content_service import _filter_nonzero_relations

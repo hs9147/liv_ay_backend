@@ -71,7 +71,7 @@ class TriggerEventResult(BaseModel):
 
 class TriggerCharacterState(BaseModel):
     """캐릭터 감정/에너지/장애 상태 조건 (서버 사이드 판단)"""
-    character_name: str
+    character_name: str  # character_id (비어있으면 anyone 조건)
     stat: str  # joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
     min_value: Optional[int] = None
     max_value: Optional[int] = None
@@ -79,8 +79,8 @@ class TriggerCharacterState(BaseModel):
 
 class TriggerCharacterRelation(BaseModel):
     """캐릭터 간 관계 조건 (서버 사이드 판단)"""
-    char_a: str
-    char_b: str
+    char_a: str  # character_id (비어있으면 anyone 조건)
+    char_b: str  # character_id (비어있으면 anyone 조건)
     relation: str  # 호의|악의|신뢰|두려움
     min_value: Optional[int] = None
     max_value: Optional[int] = None
@@ -100,8 +100,8 @@ class EventTriggers(BaseModel):
     character_relations: list[TriggerCharacterRelation] = Field(default_factory=list)  # 서버 판단
     character_locations: list[TriggerCharacterLocation] = Field(default_factory=list)  # AI 가중치
     current_time: str = ""                                                     # AI 가중치
-    required_characters: list[str] = Field(default_factory=list)              # 서버 판단
-    forbidden_characters: list[str] = Field(default_factory=list)             # 서버 판단
+    required_characters: list[str] = Field(default_factory=list)              # 서버 판단, character_id
+    forbidden_characters: list[str] = Field(default_factory=list)             # 서버 판단, character_id
 
 
 class GameMode(str, Enum):
@@ -262,8 +262,8 @@ class Event(BaseModel):
     # v2.5 선택 필드 — 씬 기반 추출 파이프라인이 채운 경우에만 존재
     first_occurrence_condition: Optional[dict] = None   # {time, character_changes}
     scene_ids: list[str] = Field(default_factory=list)
-    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
-    stage_range: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[int]] = Field(default_factory=dict)  # 0~6 정수 척도
+    stage_range: list[int] = Field(default_factory=list)  # 0~6 정수 척도
 
 
 # ── 배경 ─────────────────────────────────────────────────────────
@@ -470,7 +470,7 @@ class SceneInfo(BaseModel):
     character_titles: dict[str, list[str]] = Field(default_factory=dict)  # {실명: [호칭...]}
     event_id: str = ""
     event_stage: float = 0.0          # stage_range 선형 보간값 (0.0~6.0)
-    event_stage_labels: list[str] = Field(default_factory=list)
+    event_stage_labels: list[int] = Field(default_factory=list)  # 0~6 정수 척도
     offset: int = 0                   # 원본 context 내 시작 위치
     size: int = 0                     # 원본 context 내 길이
 
@@ -491,8 +491,8 @@ class SceneExtractedEvent(BaseModel):
     summary: str
     priority: int = 1  # 0=긴급 1=메인 2=서브 3=일상
     scene_ids: list[str] = Field(default_factory=list)
-    scene_stages: dict[str, list[str]] = Field(default_factory=dict)
-    stage_range: list[str] = Field(default_factory=list)
+    scene_stages: dict[str, list[int]] = Field(default_factory=dict)  # 0~6 정수 척도
+    stage_range: list[int] = Field(default_factory=list)  # 0~6 정수 척도
     first_occurrence_condition: SceneEventFirstCondition = Field(default_factory=SceneEventFirstCondition)
     second_occurrence_condition: SceneEventSecondCondition = Field(default_factory=SceneEventSecondCondition)
     trigger_required_characters: list[str] = Field(default_factory=list)

@@ -101,7 +101,7 @@ class _Event(BaseModel):
     character_locations: list[dict] = []
     current_time: str = ""
     event_results: list[dict] = []
-    stage_range: list[str] = []
+    stage_range: list[int] = []  # 0~6 정수 척도
     world_state: Optional[dict] = None
 
 class _Relationship(BaseModel):
@@ -165,7 +165,7 @@ EPISODE_EXTRACT_SYSTEM = """당신은 소설 에피소드 텍스트를 분석하
 - name: 사건명 20자 이내
 - summary: 사건 전체 요약 100자 이내
 - priority: 0(긴급)|1(메인)|2(서브)|3(일상) 정수. 최우선 발생 사건은 0, 스토리 핵심 사건은 1, 보조 사건은 2, 배경/일상 사건은 3.
-- stage_range: [최초 씬의 서사 단계명, 최종 씬의 서사 단계명] (서사 단계명 예시: 발단 갈등 고조 위기 절정 반전 해소 결말)
+- stage_range: [최초 씬의 서사 단계, 최종 씬의 서사 단계] (정수 0~6: 0=미발생 1=도입 2=전개 3=위기 4=절정 5=결론 6=종료)
 - required_characters: 사건 발생에 반드시 필요한 인물 이름 목록
 - forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
 - character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
