@@ -117,21 +117,16 @@ def _check_trigger_conditions(
     triggers: dict,
     events_state: dict,
     char_states: dict,
-    active_chars: set,
-    name_to_id: dict | None = None,
     active_char_ids: set | None = None,
 ) -> bool:
     """AND 조건으로 모든 서버 사이드 트리거 조건을 검사.
 
-    char_states는 character_id 키. triggers의 character_name/char_a/char_b는 이름이므로
-    name_to_id로 변환 후 조회한다.
-    active_chars는 characters_on_scene 기반 이름 집합.
-    active_char_ids는 characters_on_scene 기반 character_id 집합
-    (required_characters/forbidden_characters는 character_id로 저장되므로 이를 사용).
+    char_states는 character_id 키. triggers의 character_name/char_a/char_b/
+    required_characters/forbidden_characters는 모두 character_id로 저장되어 있다.
+    active_char_ids는 characters_on_scene 기반 character_id 집합.
     character_name/char_a/char_b가 비어있으면 '누군가(anyone)' 조건으로 간주하여
-    무대 위 등장자(active_chars) 중 조건을 만족하는 대상이 하나라도 있으면 통과시킨다.
+    무대 위 등장자(active_char_ids) 중 조건을 만족하는 대상이 하나라도 있으면 통과시킨다.
     """
-    _n2id = name_to_id or {}
     _active_ids = active_char_ids if active_char_ids is not None else set()
 
     for cond in triggers.get("event_stages", []):
@@ -142,13 +137,12 @@ def _check_trigger_conditions(
             return False
 
     for cond in triggers.get("character_states", []):
-        name = cond.get("character_name", "")
+        cid_cond = cond.get("character_name", "")
         stat = cond.get("stat", "")
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
 
-        def _state_ok(cname: str) -> bool | None:
-            cid = _n2id.get(cname, cname)
+        def _state_ok(cid: str) -> bool | None:
             actual = _get_stat_value(char_states.get(cid, {}), stat)
             if actual is None:
                 return None  # 추적되지 않는 stat
@@ -158,16 +152,16 @@ def _check_trigger_conditions(
                 return False
             return True
 
-        if name:
-            if _state_ok(name) is False:
+        if cid_cond:
+            if _state_ok(cid_cond) is False:
                 return False
-        elif not any(_state_ok(n) for n in active_chars):
+        elif not any(_state_ok(cid) for cid in _active_ids):
             return False  # anyone: 무대 위 등장자 중 조건을 만족하는 대상이 없음
 
     _REL_EN_KO = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
     for cond in triggers.get("character_relations", []):
-        char_a = cond.get("char_a") or ""
-        char_b = cond.get("char_b") or ""
+        id_a = cond.get("char_a") or ""
+        id_b = cond.get("char_b") or ""
         relation = cond.get("relation")
         if relation is None:
             continue  # 필수 필드 누락 시 해당 조건은 건너뜀
@@ -176,10 +170,8 @@ def _check_trigger_conditions(
         min_v = cond.get("min_value")
         max_v = cond.get("max_value")
 
-        def _rel_ok(name_a: str, name_b: str) -> bool:
-            id_a = _n2id.get(name_a, name_a)
-            id_b = _n2id.get(name_b, name_b)
-            rel = char_states.get(id_a, {}).get("relationships", {}).get(id_b, {})
+        def _rel_ok(a: str, b: str) -> bool:
+            rel = char_states.get(a, {}).get("relationships", {}).get(b, {})
             actual = rel.get(relation, 0) if isinstance(rel, dict) else 0
             if min_v is not None and actual < min_v:
                 return False
@@ -187,13 +179,13 @@ def _check_trigger_conditions(
                 return False
             return True
 
-        if char_a and char_b:
-            if not _rel_ok(char_a, char_b):
+        if id_a and id_b:
+            if not _rel_ok(id_a, id_b):
                 return False
         else:
-            names_a = [char_a] if char_a else list(active_chars)
-            names_b = [char_b] if char_b else list(active_chars)
-            if not any(_rel_ok(na, nb) for na in names_a for nb in names_b if na != nb):
+            ids_a = [id_a] if id_a else list(_active_ids)
+            ids_b = [id_b] if id_b else list(_active_ids)
+            if not any(_rel_ok(a, b) for a in ids_a for b in ids_b if a != b):
                 return False
 
     req_chars = triggers.get("required_characters", [])
@@ -356,12 +348,12 @@ class StoryManager:
         }
 
     @staticmethod
-    def _seed_initial_states(char_states: dict, triggers: dict, characters: list[dict]) -> None:
+    def _seed_initial_states(char_states: dict, triggers: dict) -> None:
         """도입 사건의 상태/관계 조건을 char_states 초기값으로 시드한다.
-        조건의 min/max 평균을 사용. emotion/energy/impairment stat과 관계를 매핑한다."""
+        조건의 min/max 평균을 사용. emotion/energy/impairment stat과 관계를 매핑한다.
+        character_name/char_a/char_b는 character_id로 저장되어 있다."""
         if not triggers:
             return
-        name_to_id = build_name_to_id(characters)
 
         def _avg(cond: dict) -> int | None:
             vals = [v for v in (cond.get("min_value"), cond.get("max_value")) if isinstance(v, (int, float))]
@@ -372,7 +364,7 @@ class StoryManager:
         # 초기값 시드는 대상 char id가 특정돼야 적용 가능 — char id 누락 조건(anyone)은 제외.
         # (possible_event 트리거 평가에서는 char id 누락을 anyone으로 처리하는 것과 대비된다.)
         for cond in triggers.get("character_states", []):
-            cid = name_to_id.get((cond.get("character_name") or "").strip(), "")
+            cid = (cond.get("character_name") or "").strip()
             if not cid or cid not in char_states:
                 continue
             key = _STAT_EN_KO.get(cond.get("stat", ""), cond.get("stat", ""))
@@ -386,8 +378,8 @@ class StoryManager:
 
         rel_map = {"affection": "호의", "hostility": "악의", "trust": "신뢰", "fear": "두려움"}
         for cond in triggers.get("character_relations", []):
-            id_a = name_to_id.get((cond.get("char_a") or "").strip(), "")
-            id_b = name_to_id.get((cond.get("char_b") or "").strip(), "")
+            id_a = (cond.get("char_a") or "").strip()
+            id_b = (cond.get("char_b") or "").strip()
             if not id_a or not id_b:
                 continue
             key = rel_map.get(cond.get("relation", ""))
@@ -398,7 +390,7 @@ class StoryManager:
 
     def activate_intro_event(
         self, events: list[dict], world_state: dict, char_states: dict,
-        characters: list[dict], intro_event_id: str | None = None,
+        intro_event_id: str | None = None,
         active_char_ids: list[str] | None = None,
     ) -> str | None:
         """첫 등장 이벤트를 무조건 활성화하고, possible_event_ids를 트리거 조건 기반으로 계산한다.
@@ -414,20 +406,16 @@ class StoryManager:
         if intro_id:
             for ev in events:
                 if ev.get("event_id") == intro_id:
-                    self._seed_initial_states(char_states, ev.get("triggers") or {}, characters)
+                    self._seed_initial_states(char_states, ev.get("triggers") or {})
                     ev["triggers"] = {}
                     break
         events_state = world_state.get("events", {})
         if intro_id and intro_id in events_state:
             events_state[intro_id]["stage"] = 1.0
             world_state["active_event_ids"] = [intro_id]
-        name_to_id = build_name_to_id(characters)
-        id_to_name = {cid: name for name, cid in name_to_id.items()}
         active_char_ids = [c for c in (active_char_ids or []) if c]
-        active_char_names = {id_to_name[c] for c in active_char_ids if c in id_to_name}
         possible = self.compute_possible_events(
-            events, world_state, char_states, name_to_id=name_to_id,
-            active_chars=active_char_names, active_char_ids=set(active_char_ids),
+            events, world_state, char_states, active_char_ids=set(active_char_ids),
         )
         # required_characters가 없거나 플레이어 캐릭터와 매칭되는 이벤트는 다른 트리거 조건과
         # 무관하게 possible로 노출 (anchor는 이미 active이므로 제외).
@@ -446,8 +434,6 @@ class StoryManager:
         events: list[dict],
         world_state: dict,
         char_states: dict,
-        name_to_id: dict | None = None,
-        active_chars: set[str] | None = None,
         active_char_ids: set[str] | None = None,
     ) -> list[str]:
         """
@@ -457,14 +443,13 @@ class StoryManager:
         미사용: event_results, character_locations, current_time (서버 사이드 미지원)
         정렬: priority 오름차순 → 조건 수 많은 순 (안정 정렬)
 
-        active_chars: 현재 장면(characters_on_scene) 기준 등장인물 이름 집합.
         active_char_ids: 현재 장면(characters_on_scene) 기준 character_id 집합
-            (required_characters/forbidden_characters 판정에 사용).
+            (character_states/character_relations의 anyone 조건, required_characters/
+            forbidden_characters 판정에 사용).
         """
         events_state = world_state.get("events", {})
 
         event_map = {e.get("event_id", ""): e for e in events}
-        active_chars = active_chars or set()
         active_char_ids = active_char_ids or set()
 
         possible = []
@@ -484,10 +469,9 @@ class StoryManager:
 
             # 트리거 조건 검사 직전/직후 확인
             is_triggered = _check_trigger_conditions(
-                triggers, events_state, char_states, active_chars,
-                name_to_id=name_to_id, active_char_ids=active_char_ids,
+                triggers, events_state, char_states, active_char_ids=active_char_ids,
             )
-            
+
             if not is_triggered:
                 continue
 
@@ -575,13 +559,6 @@ class StoryManager:
         if state_changes is None:
             state_changes = {}
 
-        name_to_id = build_name_to_id(characters or [])
-        id_to_name = {cid: name for name, cid in name_to_id.items()}
-        scene_active_chars: set[str] = {
-            id_to_name[c.get("character_id", "")]
-            for c in (characters_on_scene or [])
-            if c.get("character_id", "") in id_to_name
-        }
         scene_active_char_ids: set[str] = {
             c.get("character_id", "") for c in (characters_on_scene or []) if c.get("character_id")
         }
@@ -756,8 +733,7 @@ class StoryManager:
         # stage 전환 또는 시간/장소 변경 시, 혹은 진행 중인 사건이 없을 때 possible_event_ids 재계산
         if events is not None and (stage_advances or not active_event_ids):
             possible_event_ids = self.compute_possible_events(
-                events, world_state, char_states, name_to_id=name_to_id,
-                active_chars=scene_active_chars, active_char_ids=scene_active_char_ids,
+                events, world_state, char_states, active_char_ids=scene_active_char_ids,
             )
 
         if _actor_state is not None:

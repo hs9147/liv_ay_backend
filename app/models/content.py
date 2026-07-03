@@ -71,7 +71,7 @@ class TriggerEventResult(BaseModel):
 
 class TriggerCharacterState(BaseModel):
     """캐릭터 감정/에너지/장애 상태 조건 (서버 사이드 판단)"""
-    character_name: str
+    character_name: str  # character_id (비어있으면 anyone 조건)
     stat: str  # joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
     min_value: Optional[int] = None
     max_value: Optional[int] = None
@@ -79,8 +79,8 @@ class TriggerCharacterState(BaseModel):
 
 class TriggerCharacterRelation(BaseModel):
     """캐릭터 간 관계 조건 (서버 사이드 판단)"""
-    char_a: str
-    char_b: str
+    char_a: str  # character_id (비어있으면 anyone 조건)
+    char_b: str  # character_id (비어있으면 anyone 조건)
     relation: str  # 호의|악의|신뢰|두려움
     min_value: Optional[int] = None
     max_value: Optional[int] = None

@@ -589,7 +589,7 @@ class GameService:
         intro_world = intro_event.get("world_state") if intro_event else None
         world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
         self.story_manager.activate_intro_event(
-            events, world_state, char_states, characters,
+            events, world_state, char_states,
             intro_event_id=intro_event.get("event_id") if intro_event else None,
             active_char_ids=[protagonist_id] if protagonist_id else None,
         )
