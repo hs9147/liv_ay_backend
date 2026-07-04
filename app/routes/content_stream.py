@@ -1,6 +1,6 @@
 """
-v2.5 씬 기반 구조 추출 - SSE 스트리밍 엔드포인트
-POST /api/v1/content/extract-structure-stream
+v2.5 씬 기반 구조 추출 - 백그라운드 실행 + Firestore 구독
+POST /api/v1/content/extract-structure-async
 """
 import asyncio
 import json
@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
-from app.services.content_service import _get_tier_limits
+from app.services.content_service import _get_tier_limits, _now
 from app.services.content_service import ContentService, ExtractionInProgressError
 
 router = APIRouter(prefix="/content", tags=["content-stream"])
@@ -156,15 +156,16 @@ def _start_paid_extraction(
     return content_id, progress_queue
 
 
-@router.post("/extract-structure-stream")
-async def extract_structure_stream(
+@router.post("/extract-structure-async")
+async def extract_structure_async(
     body: ContentStructureExtractRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    씬 분할 → 병렬 요약 → 순차 사건 결정 → 2차 분석을 SSE로 스트리밍.
-    (구버전 앱 호환용 — Cloud Run 요청 timeout에 걸릴 수 있어
-     신규 클라이언트는 extract-structure-async + Firestore 리스너를 사용한다.)
+    상세 추출을 백그라운드로 시작하고 즉시 content_id를 반환한다.
+    진행/결과/오류는 contents_public/{content_id}.extraction_progress 필드에 기록되며
+    클라이언트는 Firestore 리스너로 구독한다 — HTTP 연결을 유지하지 않으므로 Cloud Run
+    요청 timeout(--timeout)의 영향을 받지 않는다.
 
     진행 이벤트:
       {"type":"progress","stage":"scene_extraction","accumulated_chars":N,"total_chars":M}
@@ -174,38 +175,6 @@ async def extract_structure_stream(
       {"type":"result","content_id":"...","scene_count":N,"event_count":M,"characters":[...]}
     오류 이벤트:
       {"type":"error","detail":"..."}
-    """
-    db = get_db()
-    _, progress_queue = _start_paid_extraction(db, body, current_user)
-
-    async def event_generator():
-        while True:
-            item = await progress_queue.get()
-            if item is None:
-                break
-            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-@router.post("/extract-structure-async")
-async def extract_structure_async(
-    body: ContentStructureExtractRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """
-    상세 추출을 백그라운드로 시작하고 즉시 content_id를 반환한다.
-    진행/결과/오류는 contents_public/{content_id}.extraction_progress 필드에
-    기록되며(이벤트 형식은 extract-structure-stream과 동일), 클라이언트는
-    Firestore 리스너로 구독한다 — HTTP 연결을 유지하지 않으므로 Cloud Run
-    요청 timeout(--timeout)의 영향을 받지 않는다.
     """
     db = get_db()
     content_id, progress_queue = _start_paid_extraction(db, body, current_user)
@@ -238,7 +207,13 @@ async def extract_structure_async(
                 # pub_ref.update()는 동기(블로킹) Firestore 호출이라, 이벤트 루프를
                 # 막지 않도록 별도 스레드에서 실행한다 — 그렇지 않으면 이 쓰기가
                 # 끝날 때까지 동시 진행 중인 씬 요약 AI 호출들도 잠깐씩 멈춘다.
-                await asyncio.to_thread(pub_ref.update, {"extraction_progress": item})
+                # extraction_last_progress_at은 "마지막 호출" 시각으로, 만료(stale)
+                # 판정의 기준이 된다 — 매 진행 이벤트마다 갱신해 살아있는 작업이
+                # 오래 걸린다는 이유만으로 만료 처리되지 않게 한다.
+                await asyncio.to_thread(
+                    pub_ref.update,
+                    {"extraction_progress": item, "extraction_last_progress_at": _now()},
+                )
             except Exception as e:
                 logger.warning(f"Extraction progress write failed for {content_id}: {e}")
 

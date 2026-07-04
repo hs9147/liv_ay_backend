@@ -149,15 +149,16 @@ def _new_char_id() -> str:
 
 
 # 추출 백그라운드 태스크가 인스턴스 재기동 등으로 소실됐을 때 is_extracting이
-# 영구히 남지 않도록, 시작 후 이 시간이 지나면 유효하지 않은 플래그로 간주한다.
-_EXTRACTION_STALE_MINUTES = 30
+# 영구히 남지 않도록, 마지막 진행 이벤트로부터 이 시간이 지나면 유효하지 않은
+# 플래그로 간주한다.
+_EXTRACTION_STALE_MINUTES = 10
 
 
 def _is_extraction_stale(pub_data: dict) -> bool:
-    started = pub_data.get("extraction_started_at")
-    if not isinstance(started, datetime):
+    last_progress = pub_data.get("extraction_last_progress_at")
+    if not isinstance(last_progress, datetime):
         return True
-    return _now() - started > timedelta(minutes=_EXTRACTION_STALE_MINUTES)
+    return _now() - last_progress > timedelta(minutes=_EXTRACTION_STALE_MINUTES)
 
 
 def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
@@ -495,7 +496,7 @@ class ContentService:
         """상세 추출 진행 중 여부 플래그. 진행 중에는 창작 허브에서 해당 작품 진입을 막는다."""
         updates: dict = {"is_extracting": value}
         if value:
-            updates["extraction_started_at"] = _now()
+            updates["extraction_last_progress_at"] = _now()
         self._pub_ref(content_id).update(updates)
 
     def request_extraction_cancel(self, uid: str, content_id: str) -> None:
