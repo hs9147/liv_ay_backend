@@ -285,8 +285,15 @@ async def stream_room(
         def on_noti_snapshot(doc_snapshot, changes, read_time):
             latest_doc = doc_snapshot[0] if doc_snapshot else None
             data = latest_doc.to_dict() if latest_doc and latest_doc.exists else None
-            if data and data.get("type") == "scene_error":
-                latest["error_notification"] = {"id": latest_doc.id, "body": data.get("body", "")}
+            if data:
+                if data.get("type") == "scene_error":
+                    latest["error_notification"] = {"id": latest_doc.id, "body": data.get("body", "")}
+                else:
+                    latest["error_notification"] = None
+                # 플레이 화면이 이 스트림을 열어둔 동안(=플레이 중) 도착한 알림은
+                # 이미 실시간으로 확인한 것으로 보고 자동으로 읽음 처리한다.
+                if not data.get("read", False):
+                    latest_doc.reference.update({"read": True})
             else:
                 latest["error_notification"] = None
             emit()
