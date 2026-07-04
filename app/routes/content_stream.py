@@ -221,7 +221,7 @@ async def extract_structure_async(
         },
     })
 
-    _MIN_WRITE_INTERVAL = 0.5  # 진행 이벤트 쓰기 최소 간격(초) — result/error는 예외로 항상 즉시 반영
+    _MIN_WRITE_INTERVAL = 1.0  # 진행 이벤트 쓰기 최소 간격(초) — result/error는 예외로 항상 즉시 반영
 
     async def _pump_to_firestore() -> None:
         last_write_at = 0.0
