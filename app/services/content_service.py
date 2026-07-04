@@ -1172,7 +1172,8 @@ class ContentService:
         for ep in priv_data.get("episodes") or []:
             off, length = ep.get("char_offset", 0), ep.get("char_length", 0)
             episodes.append({**ep, "text": context[off:off + length]})
-        return {**pub_data, **priv_data, "characters": characters, "episodes": episodes, "status": status, "context": context}
+        is_extracting = bool(pub_data.get("is_extracting")) and not _is_extraction_stale(pub_data)
+        return {**pub_data, **priv_data, "characters": characters, "episodes": episodes, "status": status, "context": context, "is_extracting": is_extracting}
 
     # ── 수정 ───────────────────────────────────────────
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> list[str]:
