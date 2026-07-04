@@ -170,14 +170,6 @@ EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보
   - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
   - region: 주요 지역 (없으면 빈 문자열)
   - place: 주요 장소 (없으면 빈 문자열)
-- character_groups: 이 사건에 등장하는 동일 인물 그룹. canonical(가장 구체적 식별자)과 해당 인물의 모든 표현(refs) 목록.
-  full_name > given_name > alias > surname 순으로 canonical 결정. 인칭대명사(그, 그녀, 나, 너 등)·일반 명사(선생님, 의사 등) 제외.
-  같은 인물의 실명, 이름, 성씨, 고유명사 애칭은 모두 같은 그룹의 refs로 묶고 실명을 canonical로 둔다. 별도 인물로 나누지 않는다.
-  일반 명사 호칭(선생님, 부장 등)과 다른 인물의 이름을 포함한 관계 표현("B의 아들")은 refs에 넣지 않는다.
-  단, 같은 씬에 함께 등장한 서로 다른 표현은 동일 인물일 수 없으므로 반드시 별도 canonical로 유지하고 서로 병합하지 않는다.
-  또한 "B의 아들"처럼 다른 인물의 이름(B)을 포함한 관계 표현은 그 이름(B) 자신을 가리키는 것이 아니라 B와 관계된 별도 인물을 가리키므로, 이름이 겹친다는 이유만으로 B의 canonical 그룹에 합치지 않는다.
-  입력에 [기존 실명 목록]이 주어지면, 이번 사건의 인물이 그 목록의 인물과 동일·연속(이름 일치 또는 별명의 연속성)이면 새 인물로 만들지 말고 해당 기존 실명을 canonical로 그대로 재사용하고 현재 표현을 refs에 넣는다. 문맥상 명백히 새로 등장한 인물만 새 canonical로 만든다. 단, 같은 씬에 함께 등장한 서로 다른 인물을 같은 기존 실명으로 재사용해 서로 병합하지 않으며, "B의 아들"과 같이 이름을 포함하지만 다른 인물을 가리키는 표현을 이름 일치로 오인해 그 이름의 canonical과 병합하지 않는다.
-
 반드시 JSON만 반환합니다.
 JSON Schema:
 {
@@ -202,10 +194,7 @@ JSON Schema:
         }],
         "world_state": {
             "era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string
-        },
-        "character_groups": [{
-            "canonical": string, "refs": [string]
-        }]
+        }
     }
 }
 """
@@ -564,8 +553,8 @@ class SceneEventExtractService:
         )
 
         _check_cancelled()
-        # Phase 3: 순차 사건 결정 + 동일인 병합
-        events_raw, scene_event_map, char_identity_map = await self._determine_events(
+        # Phase 3: 순차 사건 결정
+        events_raw, scene_event_map = await self._determine_events(
             summarized, total_scenes, _push, source_language=source_language,
         )
 
@@ -576,14 +565,14 @@ class SceneEventExtractService:
     # 💡 수정: _second_pass에서 반환되는 튜플의 값을 명시적으로 받고, relations가 None일 경우 기본값으로 빈 리스트를 할당합니다.
         try:
             events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
-                events_raw, summarized, char_identity_map,
+                events_raw, summarized,
                 title=title, synopsis=synopsis, source_language=source_language,
             )
         except TypeError:
             # _second_pass 반환 값의 개수가 맞지 않을 경우 (예: relations가 누락)
             # relations에 기본값을 할당하여 오류를 방지합니다.
             events, characters, scene_canonical_map, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
-                events_raw, summarized, char_identity_map,
+                events_raw, summarized,
                 title=title, synopsis=synopsis, source_language=source_language,
             )
             relations = []
@@ -694,16 +683,21 @@ class SceneEventExtractService:
         total_scenes: int,
         push: Callable,
         source_language: str = "ko",
-    ) -> tuple[list[dict], dict[str, str], dict[str, str]]:
+    ) -> tuple[list[dict], dict[str, str]]:
         """씬을 순차 처리해 사건 경계를 결정하고 사건 목록을 반환.
+
+        동일 인물 판단은 여기서 하지 않는다 — Phase 2가 씬 단위로 이미 추출한
+        given_name/full_name/surname/alias(char_objects)를 Phase 4(_second_pass)가
+        구조적으로 매칭해 처리하며, 모호하면 병합하지 않는 원칙이 이미 내장돼 있다.
+        여기서 사건 텍스트만 보고 별도로 동일인을 판단하면 이 안전장치를 우회해
+        서로 다른 인물이 잘못 합쳐질 위험이 있어 제거했다.
 
         Returns:
             events_raw: 완성된 사건 dict 목록
             scene_event_map: {scene_id: event_id}
-            char_identity_map: {ref: canonical} 동일인 병합 결과
         """
         if not scenes:
-            return [], {}, {}
+            return [], {}
 
         accumulated_summary = ""
         accumulated_scene_ids: list[str] = []
@@ -713,14 +707,6 @@ class SceneEventExtractService:
         current_event_id = f"evt_{event_counter:03d}"
         finished_events: list[dict] = []
         scene_event_map: dict[str, str] = {}
-        # 순차 검토로 누적되는 실명(canonical) 목록 — 이후 사건의 동일인 판단에 컨텍스트로 전달
-        known_canonicals: list[str] = []
-
-        def _accumulate_canonicals(event_data: dict) -> None:
-            for g in (event_data.get("character_groups") or []):
-                c = g.get("canonical")
-                if c and c not in known_canonicals:
-                    known_canonicals.append(c)
 
         for i, scene in enumerate(scenes):
             sid = scene["scene_id"]
@@ -781,11 +767,9 @@ class SceneEventExtractService:
                         accumulated_summary, accumulated_scene_ids, current_event_id,
                         priority=0 if event_counter == 1 else 1,
                         partial_meta=partial_meta,
-                        known_canonicals=known_canonicals,
                         source_language=source_language,
                     )
                     finished_events.append(event_data)
-                    _accumulate_canonicals(event_data)
                     partial_meta = {}
 
                     # 새 사건 시작
@@ -801,11 +785,9 @@ class SceneEventExtractService:
                 accumulated_summary, accumulated_scene_ids, current_event_id,
                 priority=0 if event_counter == 1 else 1,
                 partial_meta=partial_meta,
-                known_canonicals=known_canonicals,
                 source_language=source_language,
             )
             finished_events.append(event_data)
-            _accumulate_canonicals(event_data)
 
         await push({
             "type": "progress",
@@ -814,40 +796,7 @@ class SceneEventExtractService:
             "total_scenes": total_scenes,
         })
 
-        # 사건별 character_groups를 집계해 전역 ref→canonical 맵 생성.
-        # 후행 사건이 선행 그룹을 덮어써 동일인이 분리(예: 민준→김민준 매핑이 민준→민준으로 역행)
-        # 되지 않도록, 새 그룹의 canonical이 기존 그룹에 이미 속해 있으면 그 canonical로 연결하고
-        # 자체 canonical로만 있던 이름은 새 그룹으로 승격한 뒤 체인(준이→민준→김민준)을 평탄화한다.
-        char_identity_map: dict[str, str] = {}
-
-        def _resolve_canonical(name: str) -> str:
-            seen: set[str] = set()
-            while name in char_identity_map and char_identity_map[name] != name and name not in seen:
-                seen.add(name)
-                name = char_identity_map[name]
-            return name
-
-        for event_data in finished_events:
-            for group in (event_data.get("character_groups") or []):
-                canonical = group.get("canonical", "")
-                if not canonical:
-                    continue
-                canonical = _resolve_canonical(canonical)
-                char_identity_map.setdefault(canonical, canonical)
-                for ref in (group.get("refs") or []):
-                    if not ref or ref == canonical:
-                        continue
-                    existing = char_identity_map.get(ref)
-                    if existing is None or existing == ref:
-                        # 신규이거나 자체 canonical로만 있던 이름 → 이 그룹의 canonical로 승격
-                        char_identity_map[ref] = canonical
-                    # 이미 다른 그룹에 속한 ref는 선행 그룹 유지 (모호 병합 방지)
-
-        for k in list(char_identity_map):
-            char_identity_map[k] = _resolve_canonical(k)
-        logger.debug("[extract] identity map (from events): %s", char_identity_map)
-
-        return finished_events, scene_event_map, char_identity_map
+        return finished_events, scene_event_map
 
     async def _judge_same_event(self, accumulated: str, new_summary: str, prev_event_summary: str = "") -> tuple[bool, bool]:
         """누적 요약과 새 씬 요약을 비교해 (동일 사건 여부, 사건 관련성) 튜플 반환."""
@@ -891,7 +840,6 @@ class SceneEventExtractService:
         event_id: str,
         priority: int,
         partial_meta: dict,
-        known_canonicals: list[str] | None = None,
         source_language: str = "ko",
     ) -> dict:
         """사건 완성: AI로 메타데이터 추출."""
@@ -899,14 +847,9 @@ class SceneEventExtractService:
             f"[{sid}] {s}" for sid, s in zip(scene_ids, accumulated_summary.split('\n'))
             if s.strip()
         )
-        known_block = (
-            f"기존 실명 목록(이 인물들과 동일·연속이면 canonical 재사용): {known_canonicals}\n\n"
-            if known_canonicals else ""
-        )
         user = (
             f"event_id: {event_id}\n"
             f"씬 목록: {scene_ids}\n\n"
-            f"{known_block}"
             f"씬 요약:\n{scenes_text}"
         )
         try:
@@ -929,11 +872,6 @@ class SceneEventExtractService:
         ws = data.get("world_state") or {}
         if not isinstance(ws, dict):
             ws = {}
-
-        char_groups = [
-            g for g in (data.get("character_groups") or [])
-            if isinstance(g, dict) and g.get("canonical")
-        ]
 
         return {
             "event_id": event_id,
@@ -961,7 +899,6 @@ class SceneEventExtractService:
                 for r in (data.get("character_relations") or [])
                 if isinstance(r, dict)
             ],
-            "character_groups": char_groups,
             "world_state": {
                 "era": str(ws.get("era") or ""),
                 "period": str(ws.get("period") or ""),
@@ -1005,7 +942,6 @@ class SceneEventExtractService:
         self,
         events_raw: list[dict],
         scenes: list[dict],
-        char_identity_map: dict[str, str] | None = None,
         title: str = "",
         synopsis: str = "",
         source_language: str = "ko",
@@ -1024,8 +960,7 @@ class SceneEventExtractService:
         _VALID_VOICE_TONES = {"활발", "냉정", "다정", "병약", "차분", "거침", "고상", "신비"}
         _VALID_AGE_GROUPS = {"아동", "청소년", "청년", "성인", "중년", "고령", "불명"}
 
-        # ── 캐릭터별 등장 씬 수집 (identity map 기반)
-        _identity = char_identity_map or {}
+        # ── 캐릭터별 등장 씬 수집 (씬별 char_objects의 최적 식별자 기준)
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
         # 동일 인물 병합 판단용 식별자: 실명(given/full/surname) + 고유명사 애칭(alias)만 추적.
@@ -1041,7 +976,7 @@ class SceneEventExtractService:
                     ref = _get_char_ref(char_obj)
                     if not ref:
                         continue
-                    canonical = _identity.get(ref, ref)
+                    canonical = ref
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
                     # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
@@ -1174,8 +1109,6 @@ class SceneEventExtractService:
 
         # 호칭 → 실명 역인덱스 (char_behavioral_map 정규화용)
         title_to_canonical: dict[str, str] = {}
-        for ref, canonical in _identity.items():
-            title_to_canonical.setdefault(ref, canonical)
         for name, titles in char_titles.items():
             for t in titles:
                 title_to_canonical.setdefault(t, name)
