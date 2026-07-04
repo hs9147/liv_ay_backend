@@ -25,11 +25,13 @@ service cloud.firestore {
     }
 
     // ── contents_public ────────────────────────────────
-    // 전체 읽기 허용 (성인물은 인증자만)
+    // 전체 읽기 허용 (성인물은 인증자만, 단 작성자 본인은 성인인증 여부와
+    // 무관하게 항상 읽기 가능 — 추출 진행 상황 리스너 구독용)
     // 쓰기 완전 차단
     match /contents_public/{contentId} {
       allow read:  if isAuth() &&
-                      (resource.data.is_adult == false || isAdultVerified());
+                      (resource.data.author_uid == request.auth.uid ||
+                       resource.data.is_adult == false || isAdultVerified());
       allow write: if false;
     }
 
