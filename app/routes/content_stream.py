@@ -26,6 +26,21 @@ logger = logging.getLogger(__name__)
 # 기존 Firestore 플래그 확인 경로로 자연히 폴백된다.)
 _extraction_tasks: dict[str, asyncio.Task] = {}
 
+# content_id → 최신 추출 진행 상황(progress_queue의 최신 이벤트). Firestore 구독
+# 대신 클라이언트가 /extraction/progress를 롱폴링으로 호출해 읽어간다. 진행 상황은
+# 연속성(순번)을 유지할 필요가 없어, 조회 시점 기준으로 값이 바뀌었는지만 본다.
+# _extraction_owner는 그 조회 요청의 소유자 확인용(Firestore 조회 없이 메모리로 확인).
+# 둘 다 인스턴스별 메모리이므로, 조회 요청이 추출을 실행 중인 인스턴스와 다른
+# 인스턴스로 가면 못 찾을 수 있다 — Cloud Run은 요청을 특정 인스턴스에 고정하지
+# 않으므로, 이 경우 클라이언트가 재호출을 반복하면 결국 같은 인스턴스로 갈 수 있다.
+_extraction_progress: dict[str, dict] = {}
+_extraction_owner: dict[str, str] = {}
+
+# 진행 조회는 최대한 연결을 유지하다가(롱폴링) 이 시간 안에 새 이벤트가 없으면 그때
+# 반환한다. Cloud Run 요청 timeout(100s)보다 여유 있게 짧게 잡는다.
+_LONG_POLL_TIMEOUT = 80.0
+_LONG_POLL_CHECK_INTERVAL = 0.5
+
 
 def _clamp_int(value, lo: int, hi: int, default: int) -> int:
     try:
@@ -71,6 +86,15 @@ def _start_paid_extraction(
     except (ValueError, PermissionError, RuntimeError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
     svc.set_extracting_flag(content_id, True)
+
+    _extraction_owner[content_id] = current_user.uid
+    # 이전 추출의 result/error가 남아 있으면 클라이언트가 즉시 완료로 오인하므로 초기화
+    _extraction_progress[content_id] = {
+        "type": "progress",
+        "stage": "scene_extraction",
+        "accumulated_chars": 0,
+        "total_chars": len(body.context),
+    }
 
     # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.services.credit_engine import CreditEngine
@@ -177,9 +201,11 @@ async def extract_structure_async(
 ):
     """
     상세 추출을 백그라운드로 시작하고 즉시 content_id를 반환한다.
-    진행/결과/오류는 contents_public/{content_id}.extraction_progress 필드에 기록되며
-    클라이언트는 Firestore 리스너로 구독한다 — HTTP 연결을 유지하지 않으므로 Cloud Run
-    요청 timeout(--timeout)의 영향을 받지 않는다.
+    진행 상황은 Firestore 구독이 아니라 서버 메모리(_extraction_progress)에 보관되며,
+    클라이언트는 GET /{content_id}/extraction/progress를 롱폴링으로 호출해 조회한다
+    (새 이벤트가 생기거나 시간 만료될 때까지 연결을 유지하다 응답). 이 시작 호출
+    자체는 HTTP 연결을 유지하지 않으므로 Cloud Run 요청 timeout(--timeout)의 영향을
+    받지 않는다.
 
     진행 이벤트:
       {"type":"progress","stage":"scene_extraction","accumulated_chars":N,"total_chars":M}
@@ -194,45 +220,59 @@ async def extract_structure_async(
     content_id, progress_queue = _start_paid_extraction(db, body, current_user)
 
     pub_ref = db.collection("contents_public").document(content_id)
-    # 이전 추출의 result/error가 남아 있으면 리스너가 즉시 완료로 오인하므로 초기화
-    pub_ref.update({
-        "extraction_progress": {
-            "type": "progress",
-            "stage": "scene_extraction",
-            "accumulated_chars": 0,
-            "total_chars": len(body.context),
-        },
-    })
+    _MIN_HEARTBEAT_INTERVAL = 1.0  # 만료 판정용 하트비트 쓰기 최소 간격(초)
 
-    _MIN_WRITE_INTERVAL = 1.0  # 진행 이벤트 쓰기 최소 간격(초) — result/error는 예외로 항상 즉시 반영
-
-    async def _pump_to_firestore() -> None:
-        last_write_at = 0.0
+    async def _pump_progress() -> None:
+        last_heartbeat_at = 0.0
         while True:
             item = await progress_queue.get()
             if item is None:
                 break
+            _extraction_progress[content_id] = item
             is_final = item.get("type") in ("result", "error")
             now = time.monotonic()
-            if not is_final and now - last_write_at < _MIN_WRITE_INTERVAL:
+            if not is_final and now - last_heartbeat_at < _MIN_HEARTBEAT_INTERVAL:
                 continue
-            last_write_at = now
+            last_heartbeat_at = now
             try:
-                # pub_ref.update()는 동기(블로킹) Firestore 호출이라, 이벤트 루프를
-                # 막지 않도록 별도 스레드에서 실행한다 — 그렇지 않으면 이 쓰기가
-                # 끝날 때까지 동시 진행 중인 씬 요약 AI 호출들도 잠깐씩 멈춘다.
                 # extraction_last_progress_at은 "마지막 호출" 시각으로, 만료(stale)
                 # 판정의 기준이 된다 — 매 진행 이벤트마다 갱신해 살아있는 작업이
-                # 오래 걸린다는 이유만으로 만료 처리되지 않게 한다.
-                await asyncio.to_thread(
-                    pub_ref.update,
-                    {"extraction_progress": item, "extraction_last_progress_at": _now()},
-                )
+                # 오래 걸린다는 이유만으로 만료 처리되지 않게 한다. 진행 상황 자체는
+                # 더 이상 Firestore에 쓰지 않으므로 타임스탬프 필드 하나만 갱신한다.
+                await asyncio.to_thread(pub_ref.update, {"extraction_last_progress_at": _now()})
             except Exception as e:
-                logger.warning(f"Extraction progress write failed for {content_id}: {e}")
+                logger.warning(f"Extraction heartbeat write failed for {content_id}: {e}")
 
-    asyncio.create_task(_pump_to_firestore())
+    asyncio.create_task(_pump_progress())
     return {"content_id": content_id, "status": "started"}
+
+
+@router.get("/{content_id}/extraction/progress")
+async def get_extraction_progress(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """상세 추출 진행 상황 조회(롱폴링). 진행 상황은 연속성(순번)을 유지할 필요가
+    없어, 이 호출을 받은 시점의 상태를 기준으로 값이 바뀌거나 완료(result/error)될
+    때까지 최대 _LONG_POLL_TIMEOUT초 동안 연결을 유지하다 반환한다. 그동안 아무
+    변화가 없으면 시간 만료 시 그 상태를 그대로 반환한다. 이 호출이 타임아웃되거나
+    실패해도 클라이언트는 그냥 다시 호출하면 된다(매번 그 시점의 최신 상태를
+    멱등적으로 반환한다)."""
+    if _extraction_owner.get(content_id) != current_user.uid:
+        raise HTTPException(status_code=404, detail="Extraction not found")
+
+    initial = _extraction_progress.get(content_id)
+    deadline = time.monotonic() + _LONG_POLL_TIMEOUT
+    while True:
+        current = _extraction_progress.get(content_id)
+        if current != initial or (current and current.get("type") in ("result", "error")):
+            return current
+        if time.monotonic() >= deadline:
+            return current or {
+                "type": "progress", "stage": "scene_extraction",
+                "accumulated_chars": 0, "total_chars": 0,
+            }
+        await asyncio.sleep(_LONG_POLL_CHECK_INTERVAL)
 
 
 @router.post("/{content_id}/extraction/cancel")
