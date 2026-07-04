@@ -571,6 +571,23 @@ async def get_dm(
     })
 
 
+@router.post("/{instance_id}/messages/read")
+async def mark_messages_read(
+    instance_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    """플레이 중 채팅/DM을 Firestore 리스너로 실시간으로 이미 봤을 때, 목록을 다시
+    불러오지 않고 읽음 시각만 갱신한다 (channel: "party" | "dm")."""
+    channel = body.get("channel", "")
+    try:
+        chat.mark_read(current_user.uid, instance_id, channel)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "ok"}
+
+
 # ── Party Media ─────────────────────────────────────────────
 
 @router.post("/{instance_id}/party/{party_id}/media")
