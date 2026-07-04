@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
-from app.services.content_service import _get_tier_limits
+from app.services.content_service import _get_tier_limits, _now
 from app.services.content_service import ContentService, ExtractionInProgressError
 
 router = APIRouter(prefix="/content", tags=["content-stream"])
@@ -238,7 +238,13 @@ async def extract_structure_async(
                 # pub_ref.update()는 동기(블로킹) Firestore 호출이라, 이벤트 루프를
                 # 막지 않도록 별도 스레드에서 실행한다 — 그렇지 않으면 이 쓰기가
                 # 끝날 때까지 동시 진행 중인 씬 요약 AI 호출들도 잠깐씩 멈춘다.
-                await asyncio.to_thread(pub_ref.update, {"extraction_progress": item})
+                # extraction_last_progress_at은 "마지막 호출" 시각으로, 만료(stale)
+                # 판정의 기준이 된다 — 매 진행 이벤트마다 갱신해 살아있는 작업이
+                # 오래 걸린다는 이유만으로 만료 처리되지 않게 한다.
+                await asyncio.to_thread(
+                    pub_ref.update,
+                    {"extraction_progress": item, "extraction_last_progress_at": _now()},
+                )
             except Exception as e:
                 logger.warning(f"Extraction progress write failed for {content_id}: {e}")
 
