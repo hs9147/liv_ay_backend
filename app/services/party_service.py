@@ -105,6 +105,7 @@ def _send_scene_push(
     db: Client, instance_id: str, party: "Party", content_title: str,
     exclude_uid: str | None = None,
     body: str = "새로운 장면이 도착했습니다.",
+    notif_type: str = "scene_update",
 ):
     """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송 + 알림 이력 저장"""
     uids = [
@@ -120,7 +121,7 @@ def _send_scene_push(
     for uid in uids:
         batch.set(noti_ref.document(), {
             "uid": uid,
-            "type": "scene_update",
+            "type": notif_type,
             "title": content_title,
             "body": body,
             "read": False,
@@ -1924,7 +1925,7 @@ class PartyService:
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
         return _filter_choices_for_player(
-            await self._maybe_trigger_sync(instance_id, party_id, uid),
+            await self._maybe_trigger_sync(instance_id, party_id),
             my_cid,
         )
 
@@ -1932,7 +1933,10 @@ class PartyService:
         self, uid: str, instance_id: str, party_id: str,
         room: "MultiInstance", choice_text: str | None,
     ) -> dict:
-        """실시간 모드: 큐 순서대로 처리, 미응답 경과 시간만큼 변화 반영"""
+        """실시간 모드: 큐 순서대로 처리, 미응답 경과 시간만큼 변화 반영.
+        코인 차감과 processing 상태 반영까지만 동기로 처리하고, 실제 AI 생성/커밋은
+        백그라운드로 넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다.
+        결과는 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로 전달된다."""
         pub_data, priv_data = self._load_content(room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
 
@@ -1965,88 +1969,97 @@ class PartyService:
             {member_uid: {"status": SceneStatus.PROCESSING.value} for member_uid in party.members},
         )
 
-        try:
-            result = await self._generate_party_scene(
-                instance_id=instance_id,
-                party_id=party_id,
-                content_id=room.content_id,
-                pub_data=pub_data,
-                priv_data=priv_data,
-                layer2_state=layer2_state,
-                members_actions=members_actions,
-                room=room,
-            )
-        except Exception:
-            # 실패 복구: 차감 코인 환불 + 이전 씬 그대로 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
-            logger.error(
-                f"Async scene generation failed (instance={instance_id}, party={party_id})",
-                exc_info=True,
-            )
-            _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
-            error_restore: dict = {
-                f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
-                f"parties.{party_id}.timer_state.is_paused": False,
-                f"parties.{party_id}.timer_state.paused_at": None,
-                f"parties.{party_id}.members.{uid}.action_submitted": False,
-                f"parties.{party_id}.members.{uid}.submitted_action": None,
-            }
-            _commit_room_and_display_scenes(
-                self.db, instance_id, error_restore, party_id,
-                {
-                    member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
-                    for member_uid in party.members
-                },
-            )
-            # 이전 씬 그대로 응답 (재시도 가능)
-            return {"waiting": False, "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
-
-        scene, state_changes = result["scene"], result.get("state_changes", {})
-        if state_changes:
-            self.story_manager.apply_state_changes(
-                layer2_state, state_changes,
-                events=priv_data.get("events", []),
-                characters=priv_data.get("characters", []),
-                player_character_ids=[member.character_id] if member.character_id else None,
-            )
-
-        # 멀티 자유 플레이 전환/복귀
-        ws = layer2_state.get("world_state", {})
-        if layer2_state.get("free_play", False):
-            if ws.get("active_event_ids"):
-                layer2_state["free_play"] = False
-        else:
-            if (
-                not ws.get("active_event_ids")
-                and not ws.get("possible_event_ids")
-                and bool(ws.get("finished_event_ids"))
-            ):
-                layer2_state["free_play"] = True
-
-        commit_result = self._commit_party_turn(
-            instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
-            display_scenes=result.get("display_scenes"),
-            uid=uid,
-        )
-
-        # 큐에 대기 중인 다음 행동 처리 — 내 응답을 지연시키지 않도록 백그라운드로 처리
-        refreshed = self._get_room(instance_id)
-        rp = refreshed.parties.get(party_id)
-        if rp:
-            queued = [m for m in rp.members.values() if m.action_submitted]
-            if queued:
-                next_m = queued[0]
-                next_action = next_m.submitted_action or {}
-                next_req = ActionSubmitRequest(**next_action)
-                next_text = _resolve_choice_text(next_req, rp.current_scene)
-                task = asyncio.create_task(
-                    self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
+        async def _generate_and_commit() -> None:
+            try:
+                result = await self._generate_party_scene(
+                    instance_id=instance_id,
+                    party_id=party_id,
+                    content_id=room.content_id,
+                    pub_data=pub_data,
+                    priv_data=priv_data,
+                    layer2_state=layer2_state,
+                    members_actions=members_actions,
+                    room=room,
                 )
-                _BG_TASKS.add(task)
-                task.add_done_callback(_BG_TASKS.discard)
-            else:
-                _send_scene_push(self.db, instance_id, rp, pub_data.get("title", ""), exclude_uid=uid, body="입력이 활성화되었습니다.")
+            except Exception:
+                # 실패 복구: 차감 코인 환불 + 이전 씬 그대로 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+                logger.error(
+                    f"Async scene generation failed (instance={instance_id}, party={party_id})",
+                    exc_info=True,
+                )
+                _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
+                error_restore: dict = {
+                    f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
+                    f"parties.{party_id}.timer_state.is_paused": False,
+                    f"parties.{party_id}.timer_state.paused_at": None,
+                    f"parties.{party_id}.members.{uid}.action_submitted": False,
+                    f"parties.{party_id}.members.{uid}.submitted_action": None,
+                }
+                _commit_room_and_display_scenes(
+                    self.db, instance_id, error_restore, party_id,
+                    {
+                        member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
+                        for member_uid in party.members
+                    },
+                )
+                _send_scene_push(
+                    self.db, instance_id, party, pub_data.get("title", ""),
+                    body="씬 생성에 실패했습니다. 다시 시도해 주세요.",
+                    notif_type="scene_error",
+                )
+                return
 
-        return commit_result
+            scene, state_changes = result["scene"], result.get("state_changes", {})
+            if state_changes:
+                self.story_manager.apply_state_changes(
+                    layer2_state, state_changes,
+                    events=priv_data.get("events", []),
+                    characters=priv_data.get("characters", []),
+                    player_character_ids=[member.character_id] if member.character_id else None,
+                )
+
+            # 멀티 자유 플레이 전환/복귀
+            ws = layer2_state.get("world_state", {})
+            if layer2_state.get("free_play", False):
+                if ws.get("active_event_ids"):
+                    layer2_state["free_play"] = False
+            else:
+                if (
+                    not ws.get("active_event_ids")
+                    and not ws.get("possible_event_ids")
+                    and bool(ws.get("finished_event_ids"))
+                ):
+                    layer2_state["free_play"] = True
+
+            self._commit_party_turn(
+                instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
+                display_scenes=result.get("display_scenes"),
+                uid=uid,
+            )
+
+            # 큐에 대기 중인 다음 행동 처리
+            refreshed = self._get_room(instance_id)
+            rp = refreshed.parties.get(party_id)
+            if rp:
+                queued = [m for m in rp.members.values() if m.action_submitted]
+                if queued:
+                    next_m = queued[0]
+                    next_action = next_m.submitted_action or {}
+                    next_req = ActionSubmitRequest(**next_action)
+                    next_text = _resolve_choice_text(next_req, rp.current_scene)
+                    next_task = asyncio.create_task(
+                        self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
+                    )
+                    _BG_TASKS.add(next_task)
+                    next_task.add_done_callback(_BG_TASKS.discard)
+                else:
+                    _send_scene_push(self.db, instance_id, rp, pub_data.get("title", ""), exclude_uid=uid, body="입력이 활성화되었습니다.")
+
+        task = asyncio.create_task(_generate_and_commit())
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
+
+        return {"waiting": False, "queued": True, "message": "처리 중입니다..."}
 
     async def _process_solo_turn(
         self, uid: str, instance_id: str, party_id: str,
@@ -2203,8 +2216,12 @@ class PartyService:
 
         return {**scene_data, "display_scene": display_scene, "is_solo": True}
 
-    async def _maybe_trigger_sync(self, instance_id: str, party_id: str, uid: str = "") -> dict:
-        """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리"""
+    async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
+        """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리.
+        큐 점유(트랜잭션)까지만 동기로 처리하고, 실제 AI 생성/커밋은 백그라운드로
+        넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다. 결과는 각
+        파티원에게 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로
+        전달된다."""
         room = self._get_room(instance_id)
 
         # 활성 파티 (솔로 제외 — 솔로는 별도 처리)
@@ -2218,155 +2235,154 @@ class PartyService:
         if queue is None:
             return {"waiting": True, "message": "다른 파티의 행동을 기다리는 중..."}
 
-        pub_data, priv_data = self._load_content(room.content_id)
-        layer2_state = _load_layer2(self.db, instance_id, room)
+        async def _generate_and_commit() -> None:
+            pub_data, priv_data = self._load_content(room.content_id)
+            layer2_state = _load_layer2(self.db, instance_id, room)
 
-        # 스냅샷 기준 모든 파티 씬 병렬 생성
-        import asyncio, copy
-        snapshot = copy.deepcopy(layer2_state)
+            # 스냅샷 기준 모든 파티 씬 병렬 생성
+            import copy
+            snapshot = copy.deepcopy(layer2_state)
 
-        async def gen_one(item: dict):
-            pid = item["actor_id"]
-            party = room.parties.get(pid)
-            try:
-                result = await self._generate_party_scene(
-                    instance_id=instance_id,
-                    party_id=pid,
-                    content_id=room.content_id,
-                    pub_data=pub_data,
-                    priv_data=priv_data,
-                    layer2_state=copy.deepcopy(snapshot),
-                    members_actions=item.get("members_actions", []),
-                    room=room,
+            async def gen_one(item: dict):
+                pid = item["actor_id"]
+                party = room.parties.get(pid)
+                try:
+                    result = await self._generate_party_scene(
+                        instance_id=instance_id,
+                        party_id=pid,
+                        content_id=room.content_id,
+                        pub_data=pub_data,
+                        priv_data=priv_data,
+                        layer2_state=copy.deepcopy(snapshot),
+                        members_actions=item.get("members_actions", []),
+                        room=room,
+                    )
+                    return pid, party, result, None
+                except Exception as e:
+                    return pid, party, None, e
+
+            results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
+
+            # 큐 순서대로 state_changes 순차 반영
+            for pid, party, result, err in results:
+                if err or result is None:
+                    logger.error(f"Failed to generate scene for party {pid}: {err}", exc_info=err)
+                    _q_item = next((item for item in queue if item["actor_id"] == pid), None)
+                    # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
+                    if _q_item:
+                        _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
+                    # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
+                    fail_update: dict = {
+                        f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
+                        f"parties.{pid}.timer_state": {
+                            "is_paused": False, "turn_started_at": _now(),
+                            "elapsed_before_pause": 0.0, "paused_at": None,
+                        },
+                    }
+                    if party:
+                        for member_uid in party.members:
+                            fail_update[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
+                            fail_update[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+                    _commit_room_and_display_scenes(
+                        self.db, instance_id, fail_update, pid,
+                        {
+                            member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
+                            for member_uid in party.members
+                        } if party else None,
+                    )
+                    if party:
+                        _send_scene_push(
+                            self.db, instance_id, party, pub_data.get("title", ""),
+                            body="씬 생성에 실패했습니다. 다시 시도해 주세요.",
+                            notif_type="scene_error",
+                        )
+                    continue
+                sc = result.get("state_changes", {})
+                if sc:
+                    _q_item = next((item for item in queue if item["actor_id"] == pid), None)
+                    _p_char_ids = [
+                        ma.get("character_id") for ma in (_q_item.get("members_actions", []) if _q_item else [])
+                        if ma.get("character_id")
+                    ]
+                    self.story_manager.apply_state_changes(
+                        layer2_state, sc,
+                        events=priv_data.get("events", []),
+                        characters=priv_data.get("characters", []),
+                        player_character_ids=_p_char_ids or None,
+                    )
+
+            # 멀티 자유 플레이 전환/복귀
+            ws = layer2_state.get("world_state", {})
+            if layer2_state.get("free_play", False):
+                if ws.get("active_event_ids"):
+                    layer2_state["free_play"] = False
+            else:
+                if (
+                    not ws.get("active_event_ids")
+                    and not ws.get("possible_event_ids")
+                    and bool(ws.get("finished_event_ids"))
+                ):
+                    layer2_state["free_play"] = True
+
+            # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화
+            turn = layer2_state.get("turn_count", 0) + 1
+            layer2_state["turn_count"] = turn
+            history = layer2_state.get("choices_history", [])
+            now2 = _now()
+            # turn_queue는 _claim_sync_queue에서 이미 비웠으므로 재차 비우지 않는다.
+            # (처리 중 적재된 다음 턴 항목 보존)
+            update_payload: dict = {"layer2_state": _persistable_layer2(layer2_state), "updated_at": now2}
+
+            _history_seq = 0
+            for pid, party, result, err in results:
+                if result is None:
+                    continue
+                scene = result["scene"]
+                choice_text = " / ".join(
+                    f"{a.get('character_id', '')}: {a.get('choice_text') or ''}" if a.get("character_id") else (a.get("choice_text") or "")
+                    for a in next(
+                        (item["members_actions"] for item in queue if item["actor_id"] == pid), []
+                    )
                 )
-                return pid, party, result, None
-            except Exception as e:
-                return pid, party, None, e
-
-        results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
-
-        # 큐 순서대로 state_changes 순차 반영
-        for pid, party, result, err in results:
-            if err or result is None:
-                logger.error(f"Failed to generate scene for party {pid}: {err}", exc_info=err)
-                _q_item = next((item for item in queue if item["actor_id"] == pid), None)
-                # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
-                if _q_item:
-                    _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
-                # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
-                fail_update: dict = {
-                    f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
+                history_entry = {
+                    "turn": turn,
+                    "outcome_description": scene.get("outcome_description") or "",
+                    "dialogue": scene.get("dialogue") or [],
+                    "user_action": choice_text,
+                    "npc_actions": scene.get("npc_actions") or [],
+                }
+                history.append(history_entry)
+                # 동기 모드는 한 turn에 파티 수만큼 항목이 동시에 쌓이므로 파티별 순번을 부여해 저장
+                _save_turn_history(self.db, instance_id, history_entry, seq_index=_history_seq)
+                _history_seq += 1
+                vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
+                update_payload.update({
+                    f"parties.{pid}.turn_count": turn,
+                    f"parties.{pid}.consecutive_no_response": 0,
                     f"parties.{pid}.timer_state": {
-                        "is_paused": False, "turn_started_at": _now(),
+                        "is_paused": False, "turn_started_at": now2,
                         "elapsed_before_pause": 0.0, "paused_at": None,
                     },
-                }
-                if party:
-                    for member_uid in party.members:
-                        fail_update[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
-                        fail_update[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
-                _commit_room_and_display_scenes(
-                    self.db, instance_id, fail_update, pid,
-                    {
-                        member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
-                        for member_uid in party.members
-                    } if party else None,
-                )
-                continue
-            sc = result.get("state_changes", {})
-            if sc:
-                _q_item = next((item for item in queue if item["actor_id"] == pid), None)
-                _p_char_ids = [
-                    ma.get("character_id") for ma in (_q_item.get("members_actions", []) if _q_item else [])
-                    if ma.get("character_id")
-                ]
-                self.story_manager.apply_state_changes(
-                    layer2_state, sc,
-                    events=priv_data.get("events", []),
-                    characters=priv_data.get("characters", []),
-                    player_character_ids=_p_char_ids or None,
-                )
+                    **vote_expiry_updates,
+                })
+                for member_uid in party.members:
+                    update_payload[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
+                    update_payload[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
 
-        # 멀티 자유 플레이 전환/복귀
-        ws = layer2_state.get("world_state", {})
-        if layer2_state.get("free_play", False):
-            if ws.get("active_event_ids"):
-                layer2_state["free_play"] = False
-        else:
-            if (
-                not ws.get("active_event_ids")
-                and not ws.get("possible_event_ids")
-                and bool(ws.get("finished_event_ids"))
-            ):
-                layer2_state["free_play"] = True
+            layer2_state["choices_history"] = history[-20:]
+            update_payload["layer2_state"] = _persistable_layer2(layer2_state)
+            self._room_ref(instance_id).update(update_payload)
 
-        # 턴 카운트 + 히스토리 + 파티별 씬/타이머/멤버 초기화
-        turn = layer2_state.get("turn_count", 0) + 1
-        layer2_state["turn_count"] = turn
-        history = layer2_state.get("choices_history", [])
-        now2 = _now()
-        # turn_queue는 _claim_sync_queue에서 이미 비웠으므로 재차 비우지 않는다.
-        # (처리 중 적재된 다음 턴 항목 보존)
-        update_payload: dict = {"layer2_state": _persistable_layer2(layer2_state), "updated_at": now2}
+            content_title = pub_data.get("title", "")
+            for pid, party, result, err in results:
+                if result is not None:
+                    _send_scene_push(self.db, instance_id, party, content_title)
 
-        _history_seq = 0
-        for pid, party, result, err in results:
-            if result is None:
-                continue
-            scene = result["scene"]
-            choice_text = " / ".join(
-                f"{a.get('character_id', '')}: {a.get('choice_text') or ''}" if a.get("character_id") else (a.get("choice_text") or "")
-                for a in next(
-                    (item["members_actions"] for item in queue if item["actor_id"] == pid), []
-                )
-            )
-            history_entry = {
-                "turn": turn,
-                "outcome_description": scene.get("outcome_description") or "",
-                "dialogue": scene.get("dialogue") or [],
-                "user_action": choice_text,
-                "npc_actions": scene.get("npc_actions") or [],
-            }
-            history.append(history_entry)
-            # 동기 모드는 한 turn에 파티 수만큼 항목이 동시에 쌓이므로 파티별 순번을 부여해 저장
-            _save_turn_history(self.db, instance_id, history_entry, seq_index=_history_seq)
-            _history_seq += 1
-            vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
-            update_payload.update({
-                f"parties.{pid}.turn_count": turn,
-                f"parties.{pid}.consecutive_no_response": 0,
-                f"parties.{pid}.timer_state": {
-                    "is_paused": False, "turn_started_at": now2,
-                    "elapsed_before_pause": 0.0, "paused_at": None,
-                },
-                **vote_expiry_updates,
-            })
-            for member_uid in party.members:
-                update_payload[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
-                update_payload[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+        task = asyncio.create_task(_generate_and_commit())
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
 
-        layer2_state["choices_history"] = history[-20:]
-        update_payload["layer2_state"] = _persistable_layer2(layer2_state)
-        self._room_ref(instance_id).update(update_payload)
-
-        content_title = pub_data.get("title", "")
-        for pid, party, result, err in results:
-            if result is not None:
-                _send_scene_push(self.db, instance_id, party, content_title)
-
-        # 요청한 파티의 씬만 반환
-        for pid, party, result, err in results:
-            if pid == party_id and result:
-                display_scenes = result.get("display_scenes") or {}
-                return {
-                    **result["scene"],
-                    "display_scene": display_scenes.get(uid) if uid else result["scene"],
-                    "turn_count": turn,
-                    "waiting": False,
-                }
-        # 요청 파티 씬 생성 실패 → 이전 씬 그대로 유지하고 재시도 안내
-        return {"turn_count": turn, "waiting": False,
-                "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요."}
+        return {"waiting": False, "queued": True, "message": "처리 중입니다..."}
 
     # ── 타임아웃 처리 ─────────────────────────────────────────
 

@@ -250,6 +250,7 @@ async def my_contents(
             "content_id": d.get("content_id"),
             "title": _localized_title(d, game_language),
             "synopsis": d.get("synopsis", ""),
+            "background_description": d.get("background_description", ""),
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),

@@ -233,14 +233,23 @@ async def stream_room(
 
     본인의 display_scene은 문서 크기·SSE 페이로드를 줄이기 위해 별도 서브컬렉션 문서로
     저장되므로, 룸 문서 watch만으로는 씬 갱신이 감지되지 않는다. 두 문서를 함께 watch해
-    병합한 스냅샷을 내보낸다.
+    병합한 스냅샷을 내보낸다. display_scene은 성공한 최종 씬만 담고, 씬 생성 실패는
+    알림(notifications, type=scene_error)으로 분리해 보내므로, 본인의 최신 알림 1건도
+    함께 watch해 error_notification 필드로 실어 보낸다.
     """
     from app.services.party_service import _display_scene_col
+    from google.cloud.firestore_v1.base_query import FieldFilter
 
     db = get_db()
     room_ref = db.collection("multiInstances").document(instance_id)
     uid = current_user.uid
     ds_ref = _display_scene_col(db, instance_id).document(uid)
+    noti_query = (
+        room_ref.collection("notifications")
+        .where(filter=FieldFilter("uid", "==", uid))
+        .order_by("created_at", direction="DESCENDING")
+        .limit(1)
+    )
 
     # 방 존재 및 접근권 확인
     doc = room_ref.get()
@@ -253,13 +262,14 @@ async def stream_room(
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
-        latest: dict = {"room": None, "display_scene": None}
+        latest: dict = {"room": None, "display_scene": None, "error_notification": None}
 
         def emit():
             if latest["room"] is None:
                 return
             serialized = _serialize(dict(latest["room"]))
             merged = _strip_other_parties(serialized, uid, latest["display_scene"])
+            merged["error_notification"] = latest["error_notification"]
             loop.call_soon_threadsafe(queue.put_nowait, merged)
 
         def on_room_snapshot(doc_snapshot, changes, read_time):
@@ -272,8 +282,25 @@ async def stream_room(
                 latest["display_scene"] = (doc.to_dict() or {}).get("scene") if doc.exists else None
             emit()
 
+        def on_noti_snapshot(doc_snapshot, changes, read_time):
+            latest_doc = doc_snapshot[0] if doc_snapshot else None
+            data = latest_doc.to_dict() if latest_doc and latest_doc.exists else None
+            if data:
+                if data.get("type") == "scene_error":
+                    latest["error_notification"] = {"id": latest_doc.id, "body": data.get("body", "")}
+                else:
+                    latest["error_notification"] = None
+                # 플레이 화면이 이 스트림을 열어둔 동안(=플레이 중) 도착한 알림은
+                # 이미 실시간으로 확인한 것으로 보고 자동으로 읽음 처리한다.
+                if not data.get("read", False):
+                    latest_doc.reference.update({"read": True})
+            else:
+                latest["error_notification"] = None
+            emit()
+
         room_watch = room_ref.on_snapshot(on_room_snapshot)
         ds_watch = ds_ref.on_snapshot(on_ds_snapshot)
+        noti_watch = noti_query.on_snapshot(on_noti_snapshot)
         try:
             while True:
                 try:
@@ -286,6 +313,7 @@ async def stream_room(
         finally:
             room_watch.unsubscribe()
             ds_watch.unsubscribe()
+            noti_watch.unsubscribe()
 
     return StreamingResponse(
         event_generator(),
@@ -541,6 +569,23 @@ async def get_dm(
             current_user.uid, instance_id, target_uid, limit=limit
         )
     })
+
+
+@router.post("/{instance_id}/messages/read")
+async def mark_messages_read(
+    instance_id: str,
+    body: dict,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    chat: ChatService = Depends(get_chat_service),
+):
+    """플레이 중 채팅/DM을 Firestore 리스너로 실시간으로 이미 봤을 때, 목록을 다시
+    불러오지 않고 읽음 시각만 갱신한다 (channel: "party" | "dm")."""
+    channel = body.get("channel", "")
+    try:
+        chat.mark_read(current_user.uid, instance_id, channel)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "ok"}
 
 
 # ── Party Media ─────────────────────────────────────────────

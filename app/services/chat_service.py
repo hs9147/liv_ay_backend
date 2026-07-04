@@ -39,6 +39,13 @@ class ChatService:
             {channel: _now()}, merge=True
         )
 
+    def mark_read(self, uid: str, instance_id: str, channel: str) -> None:
+        """플레이 중 채팅/DM을 실시간으로 이미 확인했을 때, 목록 재조회 없이
+        읽음 시각만 갱신하기 위한 공개 엔드포인트용 래퍼."""
+        if channel not in ("party", "dm"):
+            raise ValueError("channel must be 'party' or 'dm'")
+        self._mark_read(uid, instance_id, channel)
+
     def _get_room_data(self, instance_id: str) -> dict:
         doc = self._room_ref(instance_id).get()
         if not doc.exists:
