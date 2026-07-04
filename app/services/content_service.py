@@ -360,6 +360,7 @@ class ContentService:
             "title": req.title,
             "synopsis": req.synopsis,
             "background_description": req.background.description,
+            "era": req.background.era,
             "status": ContentStatus.SAVED.value,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
             "eval_score": 0,
@@ -690,6 +691,7 @@ class ContentService:
                 background_description if background_description is not None
                 else existing_pub_data.get("background_description", "")
             ),
+            "era": era if era is not None else existing_pub_data.get("era", ""),
             "status": ContentStatus.SAVED.value,
             "is_extracting": False,
             "thumbnail_url": existing_pub_data.get("thumbnail_url"),
@@ -894,6 +896,10 @@ class ContentService:
                 (req.background or {}).get("description", "") if req.background is not None
                 else pub_data.get("background_description", "")
             ),
+            "era": (
+                (req.background or {}).get("era", "") if req.background is not None
+                else pub_data.get("era", "")
+            ),
             "status": ContentStatus.DRAFT.value,
             "thumbnail_url": pub_data.get("thumbnail_url"),
             "eval_score": pub_data.get("eval_score", 0),
@@ -1052,6 +1058,7 @@ class ContentService:
                 "title": _localized_title(d, lang),
                 "synopsis": d["synopsis"],
                 "background_description": d.get("background_description", ""),
+                "era": d.get("era", ""),
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
                 "thumbnail_url": d.get("thumbnail_url"),
                 "eval_score": d.get("eval_score", 0),
@@ -1218,6 +1225,7 @@ class ContentService:
         if req.background is not None:
             priv_updates["background"] = req.background.model_dump(mode="json")
             pub_updates["background_description"] = req.background.description
+            pub_updates["era"] = req.background.era
         if req.initial_relations is not None:
             roster = priv_updates.get("characters")
             if roster is None:
