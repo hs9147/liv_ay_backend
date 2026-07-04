@@ -1994,12 +1994,16 @@ class PartyService:
                     f"parties.{party_id}.members.{uid}.action_submitted": False,
                     f"parties.{party_id}.members.{uid}.submitted_action": None,
                 }
+                # warning_id: 파티 전체가 같은 실패 1건을 공유하므로 값은 동일해도 되지만,
+                # 클라이언트가 "이미 본 경고"와 구분할 수 있도록 발생 시마다 새로 발급한다.
+                warning_id = uuid.uuid4().hex
                 _commit_room_and_display_scenes(
                     self.db, instance_id, error_restore, party_id,
                     {
                         member_uid: {
                             **(_load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}),
                             "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
+                            "warning_id": warning_id,
                         }
                         for member_uid in party.members
                     },
@@ -2280,12 +2284,15 @@ class PartyService:
                         for member_uid in party.members:
                             fail_update[f"parties.{pid}.members.{member_uid}.action_submitted"] = False
                             fail_update[f"parties.{pid}.members.{member_uid}.submitted_action"] = None
+                    # warning_id: 실패한 파티마다(같은 배치 내에서도) 별개 사건이므로 개별 발급한다.
+                    warning_id = uuid.uuid4().hex
                     _commit_room_and_display_scenes(
                         self.db, instance_id, fail_update, pid,
                         {
                             member_uid: {
                                 **(_load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}),
                                 "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
+                                "warning_id": warning_id,
                             }
                             for member_uid in party.members
                         } if party else None,
