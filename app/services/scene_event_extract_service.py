@@ -622,10 +622,9 @@ class SceneEventExtractService:
         content_id: str = "",
         source_language: str = "ko",
     ) -> list[dict]:
-        # # 병렬 처리 (동시 MAX_PARALLEL=3개)
-        # semaphore = asyncio.Semaphore(MAX_PARALLEL)
-        # async def _one(scene): ...
-        # results = await asyncio.gather(*[_one(s) for s in scenes])
+        # 씬별 요약은 서로 독립적이므로 MAX_PARALLEL개씩 동시에 처리한다.
+        semaphore = asyncio.Semaphore(MAX_PARALLEL)
+        accumulated_chars = 0
 
         async def _summarize(scene: dict) -> dict:
             try:
@@ -647,12 +646,14 @@ class SceneEventExtractService:
             embedding = await generate_embedding(scene["text"][:2000])
             await index_one_scene_embedding(content_id, scene["scene_id"], embedding)
 
-        accumulated_chars = 0
-        results = []
-        for scene in scenes:
+        async def _process_one(scene: dict) -> dict:
+            nonlocal accumulated_chars
             # 씬 요약 AI 호출과 임베딩 생성/Supabase 저장을 씬 1개 단위로 동시 수행
-            data, _ = await asyncio.gather(_summarize(scene), _embed_scene(scene))
+            async with semaphore:
+                data, _ = await asyncio.gather(_summarize(scene), _embed_scene(scene))
 
+            # asyncio.gather로 여러 씬이 동시 진행되므로 완료 순서는 씬 순서와 다를 수
+            # 있지만, 진행률은 누적 글자 수 합계만 의미가 있어 문제 없다.
             accumulated_chars += len(scene["text"])
             await push({
                 "type": "progress",
@@ -668,7 +669,7 @@ class SceneEventExtractService:
             char_objs = [c for c in char_objs if _get_char_ref(c)]
             raw_static = data.get("character_static") or {}
             raw_behavioral = data.get("character_behavioral") or {}
-            results.append({
+            return {
                 "scene_id": scene["scene_id"],
                 "text": scene["text"],
                 "offset": scene.get("offset", 0),
@@ -679,8 +680,11 @@ class SceneEventExtractService:
                 "character_titles": {},
                 "character_static": {k: v for k, v in raw_static.items() if not _is_pronoun(k)},
                 "character_behavioral": {k: v for k, v in raw_behavioral.items() if not _is_pronoun(k)},
-            })
-        return results
+            }
+
+        # asyncio.gather는 입력 순서대로 결과를 반환하므로, 동시 실행돼도
+        # 반환되는 results 순서는 scenes 순서와 항상 일치한다.
+        return await asyncio.gather(*[_process_one(scene) for scene in scenes])
 
     # ── Phase 3 ───────────────────────────────────────────────
 

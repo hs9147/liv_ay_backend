@@ -5,6 +5,7 @@ POST /api/v1/content/extract-structure-stream
 import asyncio
 import json
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -220,13 +221,24 @@ async def extract_structure_async(
         },
     })
 
+    _MIN_WRITE_INTERVAL = 0.5  # 진행 이벤트 쓰기 최소 간격(초) — result/error는 예외로 항상 즉시 반영
+
     async def _pump_to_firestore() -> None:
+        last_write_at = 0.0
         while True:
             item = await progress_queue.get()
             if item is None:
                 break
+            is_final = item.get("type") in ("result", "error")
+            now = time.monotonic()
+            if not is_final and now - last_write_at < _MIN_WRITE_INTERVAL:
+                continue
+            last_write_at = now
             try:
-                pub_ref.update({"extraction_progress": item})
+                # pub_ref.update()는 동기(블로킹) Firestore 호출이라, 이벤트 루프를
+                # 막지 않도록 별도 스레드에서 실행한다 — 그렇지 않으면 이 쓰기가
+                # 끝날 때까지 동시 진행 중인 씬 요약 AI 호출들도 잠깐씩 멈춘다.
+                await asyncio.to_thread(pub_ref.update, {"extraction_progress": item})
             except Exception as e:
                 logger.warning(f"Extraction progress write failed for {content_id}: {e}")
 
