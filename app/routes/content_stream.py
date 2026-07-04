@@ -26,8 +26,9 @@ logger = logging.getLogger(__name__)
 # 기존 Firestore 플래그 확인 경로로 자연히 폴백된다.)
 _extraction_tasks: dict[str, asyncio.Task] = {}
 
-# content_id → 최신 추출 진행 상황(progress_queue의 최신 이벤트 + seq 번호). Firestore
-# 구독 대신 클라이언트가 /extraction/progress를 롱폴링으로 호출해 읽어간다.
+# content_id → 최신 추출 진행 상황(progress_queue의 최신 이벤트). Firestore 구독
+# 대신 클라이언트가 /extraction/progress를 롱폴링으로 호출해 읽어간다. 진행 상황은
+# 연속성(순번)을 유지할 필요가 없어, 조회 시점 기준으로 값이 바뀌었는지만 본다.
 # _extraction_owner는 그 조회 요청의 소유자 확인용(Firestore 조회 없이 메모리로 확인).
 # 둘 다 인스턴스별 메모리이므로, 조회 요청이 추출을 실행 중인 인스턴스와 다른
 # 인스턴스로 가면 못 찾을 수 있다 — Cloud Run은 요청을 특정 인스턴스에 고정하지
@@ -93,7 +94,6 @@ def _start_paid_extraction(
         "stage": "scene_extraction",
         "accumulated_chars": 0,
         "total_chars": len(body.context),
-        "seq": 0,
     }
 
     # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
@@ -223,14 +223,12 @@ async def extract_structure_async(
     _MIN_HEARTBEAT_INTERVAL = 1.0  # 만료 판정용 하트비트 쓰기 최소 간격(초)
 
     async def _pump_progress() -> None:
-        seq = 0
         last_heartbeat_at = 0.0
         while True:
             item = await progress_queue.get()
             if item is None:
                 break
-            seq += 1
-            _extraction_progress[content_id] = {**item, "seq": seq}
+            _extraction_progress[content_id] = item
             is_final = item.get("type") in ("result", "error")
             now = time.monotonic()
             if not is_final and now - last_heartbeat_at < _MIN_HEARTBEAT_INTERVAL:
@@ -252,26 +250,27 @@ async def extract_structure_async(
 @router.get("/{content_id}/extraction/progress")
 async def get_extraction_progress(
     content_id: str,
-    since_seq: int = 0,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """상세 추출 진행 상황 조회(롱폴링). since_seq보다 새로운 이벤트가 생길 때까지
-    최대 _LONG_POLL_TIMEOUT초 동안 연결을 유지하다가, 새 이벤트가 생기면 즉시,
-    없으면 시간 만료 시 현재 상태를 그대로 반환한다. 클라이언트는 응답의 seq를
-    다음 since_seq로 사용해 다시 호출하며, 이 호출이 타임아웃되거나 실패해도
-    그냥 다시 호출하면 된다(매 호출이 최신 스냅샷을 멱등적으로 반환한다)."""
+    """상세 추출 진행 상황 조회(롱폴링). 진행 상황은 연속성(순번)을 유지할 필요가
+    없어, 이 호출을 받은 시점의 상태를 기준으로 값이 바뀌거나 완료(result/error)될
+    때까지 최대 _LONG_POLL_TIMEOUT초 동안 연결을 유지하다 반환한다. 그동안 아무
+    변화가 없으면 시간 만료 시 그 상태를 그대로 반환한다. 이 호출이 타임아웃되거나
+    실패해도 클라이언트는 그냥 다시 호출하면 된다(매번 그 시점의 최신 상태를
+    멱등적으로 반환한다)."""
     if _extraction_owner.get(content_id) != current_user.uid:
         raise HTTPException(status_code=404, detail="Extraction not found")
 
+    initial = _extraction_progress.get(content_id)
     deadline = time.monotonic() + _LONG_POLL_TIMEOUT
     while True:
         current = _extraction_progress.get(content_id)
-        if current and current["seq"] > since_seq:
+        if current != initial or (current and current.get("type") in ("result", "error")):
             return current
         if time.monotonic() >= deadline:
             return current or {
                 "type": "progress", "stage": "scene_extraction",
-                "accumulated_chars": 0, "total_chars": 0, "seq": since_seq,
+                "accumulated_chars": 0, "total_chars": 0,
             }
         await asyncio.sleep(_LONG_POLL_CHECK_INTERVAL)
 
