@@ -9,7 +9,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
@@ -41,7 +41,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
@@ -73,7 +73,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
@@ -91,7 +91,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
@@ -113,7 +113,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
@@ -139,7 +139,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "is_hidden",
+          "fieldPath": "is_deleted",
           "order": "ASCENDING"
         },
         {
