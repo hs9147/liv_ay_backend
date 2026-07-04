@@ -19,6 +19,13 @@ from app.services.content_service import ContentService, ExtractionInProgressErr
 router = APIRouter(prefix="/content", tags=["content-stream"])
 logger = logging.getLogger(__name__)
 
+# content_id → 진행 중인 추출 백그라운드 태스크. 취소 요청이 같은 인스턴스에서
+# 처리되는 경우, Firestore 플래그(다음 단계 경계에서 확인)를 기다리지 않고
+# asyncio.Task.cancel()로 실행 중인 AI 호출까지 즉시 중단시키는 데 쓰인다.
+# (인스턴스별 메모리이므로 취소 요청이 다른 인스턴스로 갈 경우엔 적용되지 않고,
+# 기존 Firestore 플래그 확인 경로로 자연히 폴백된다.)
+_extraction_tasks: dict[str, asyncio.Task] = {}
+
 
 def _clamp_int(value, lo: int, hi: int, default: int) -> int:
     try:
@@ -134,6 +141,12 @@ def _start_paid_extraction(
             logger.info(f"Extraction cancelled by user for content {content_id}: {e}")
             svc.set_extracting_flag(content_id, False)
             await progress_queue.put({"type": "error", "detail": str(e)})
+        except asyncio.CancelledError:
+            # task.cancel()로 실행 중인 AI 호출 도중에 즉시 중단된 경우.
+            # (asyncio.CancelledError는 BaseException이라 아래 Exception 절에 안 걸린다.)
+            logger.info(f"Extraction task cancelled (in-flight call aborted) for content {content_id}")
+            svc.set_extracting_flag(content_id, False)
+            await progress_queue.put({"type": "error", "detail": "사용자가 추출을 취소했습니다."})
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
             # 추출 실패 시 선차감된 보석 2개 환불
@@ -151,8 +164,9 @@ def _start_paid_extraction(
         finally:
             monitor.log_request(current_user.uid, RequestType.CONTENT_EXTRACT, success=success)
             await progress_queue.put(None)  # sentinel
+            _extraction_tasks.pop(content_id, None)
 
-    asyncio.create_task(_run())
+    _extraction_tasks[content_id] = asyncio.create_task(_run())
     return content_id, progress_queue
 
 
@@ -227,14 +241,19 @@ async def cancel_extraction(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """진행 중인 상세 추출에 취소를 요청한다.
-    AI 호출 도중에는 즉시 중단할 수 없어, 다음 단계 경계에서 확인 후 중단되며
-    보석 환불과 is_extracting 해제는 그 시점의 오류 처리 경로가 담당한다."""
+    취소 요청을 처리하는 인스턴스가 추출을 실행 중인 인스턴스와 같다면
+    실행 중인 AI 호출까지 즉시 중단하고(asyncio.Task.cancel()), 그렇지 않다면
+    (다른 인스턴스에서 실행 중) 다음 단계 경계에서 확인 후 중단된다.
+    보석 환불과 is_extracting 해제는 두 경우 모두 그 시점의 오류 처리 경로가 담당한다."""
     db = get_db()
     svc = ContentService(db)
     try:
         svc.request_extraction_cancel(current_user.uid, content_id)
     except (ValueError, PermissionError) as e:
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+    task = _extraction_tasks.get(content_id)
+    if task is not None and not task.done():
+        task.cancel()
     return {"status": "cancel_requested"}
 
 
