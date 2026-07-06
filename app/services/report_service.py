@@ -14,6 +14,8 @@ from datetime import datetime, timezone, timedelta
 from google.cloud import firestore
 from google.cloud.firestore import Client
 
+from app.core.errors import AppError, AppPermissionError
+
 logger = logging.getLogger(__name__)
 
 _USERS = "users"
@@ -43,12 +45,10 @@ def assert_not_banned(db: Client, uid: str) -> None:
     data = (db.collection(_USERS).document(uid).get().to_dict() or {})
     rb = data.get("report_ban") or {}
     if rb.get("permanent"):
-        raise PermissionError("계정이 영구 정지되어 멀티플레이를 이용할 수 없습니다.")
+        raise AppPermissionError("ACCOUNT_SUSPENDED_MULTIPLAYER")
     until = rb.get("banned_until")
     if until and until > _now():
-        raise PermissionError(
-            f"신고 누적으로 멀티플레이 이용이 제한되었습니다. 해제: {until.isoformat()}"
-        )
+        raise AppPermissionError("REPORT_RESTRICTED_MULTIPLAYER", until=until.isoformat())
 
 
 def _next_level(level: int, last_ban_at, now: datetime) -> int:
@@ -76,16 +76,16 @@ class ReportService:
         reason: str = "",
     ) -> dict:
         if reporter_uid == reported_uid:
-            raise ValueError("자기 자신을 신고할 수 없습니다.")
+            raise AppError("CANNOT_REPORT_SELF")
 
         room = self.db.collection("multiInstances").document(instance_id).get()
         if not room.exists:
             raise ValueError("Room not found")
         room_players = (room.to_dict() or {}).get("room_players", {})
         if reporter_uid not in room_players:
-            raise PermissionError("해당 방의 참가자만 신고할 수 있습니다.")
+            raise AppPermissionError("REPORT_ROOM_PARTICIPANTS_ONLY")
         if reported_uid not in room_players:
-            raise ValueError("신고 대상이 방에 없습니다.")
+            raise AppError("REPORT_TARGET_NOT_IN_ROOM")
 
         report_id = str(uuid.uuid4())
         self.db.collection(_REPORTS).document(report_id).set({

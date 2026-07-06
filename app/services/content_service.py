@@ -16,6 +16,7 @@ import logging
 from google.cloud.firestore import Client, Increment
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.core.errors import AppError, AppPermissionError
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
@@ -113,7 +114,7 @@ class CooldownError(Exception):
         super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
 
 
-class ExtractionInProgressError(Exception):
+class ExtractionInProgressError(AppError):
     """동일 content_id에 대해 상세 추출이 이미 진행 중일 때 재요청이 들어온 경우."""
     pass
 
@@ -450,7 +451,7 @@ class ContentService:
             if existing_pub.get("author_uid") != uid:
                 raise PermissionError("Not your content")
             if existing_pub.get("is_extracting") and not _is_extraction_stale(existing_pub):
-                raise ExtractionInProgressError("이미 상세 추출이 진행 중입니다.")
+                raise ExtractionInProgressError("EXTRACTION_ALREADY_IN_PROGRESS")
         else:
             self._enforce_content_slot_limit(uid, limits["content_slots"])
             content_id = _new_content_id()
@@ -1729,9 +1730,9 @@ class ContentService:
             raise PermissionError("Not the content author")
         score = data.get("eval_score") or 0
         if score < EVAL_MIN_PUBLISH:
-            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 {EVAL_MIN_PUBLISH}점 필요)")
+            raise AppError("EVAL_SCORE_INSUFFICIENT", score=score, min_score=EVAL_MIN_PUBLISH)
         if data.get("is_appropriate") is False:
-            raise ValueError("콘텐츠 적합성 검사 미통과: 비성인작으로 등록된 작품에 성인 전용 내용이 포함되어 있습니다.")
+            raise AppError("CONTENT_SUITABILITY_CHECK_FAILED")
 
         now = _now()
         pub_ref.update({
@@ -1755,7 +1756,7 @@ class ContentService:
         grade_info = user_data.get("creator_grade") or {}
         grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
         if grade not in ("creator", "pro_creator"):
-            raise PermissionError("크리에이터 이상 등급만 공개 게시할 수 있습니다.")
+            raise AppPermissionError("CREATOR_GRADE_REQUIRED")
 
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
@@ -1768,7 +1769,7 @@ class ContentService:
             return {"message": "이미 퍼블리시된 작품입니다.", "content_id": content_id}
         score = data.get("eval_score") or 0
         if score < 60:
-            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 60점 필요)")
+            raise AppError("EVAL_SCORE_INSUFFICIENT", score=score, min_score=60)
 
         now = _now()
         pub_ref.update({
@@ -1845,15 +1846,16 @@ class ContentService:
         if max_players <= 1:
             has_protagonist = any(c.get("is_protagonist") for c in characters)
             if not has_protagonist:
-                raise ValueError("주인공이 지정되지 않았습니다.")
+                raise AppError("PROTAGONIST_NOT_DESIGNATED")
         else:
             playable_count = sum(
                 1 for c in characters
                 if (c.get("static") or {}).get("is_playable", True)
             )
             if playable_count < max_players:
-                raise ValueError(
-                    f"플레이어블 캐릭터 수({playable_count})가 참가자 수({max_players})보다 적습니다."
+                raise AppError(
+                    "PLAYABLE_CHARACTERS_INSUFFICIENT",
+                    playable_count=playable_count, max_players=max_players,
                 )
 
         from app.services.monitor_service import MonitorService
@@ -1950,7 +1952,7 @@ class ContentService:
         if not pub_doc.exists:
             raise ValueError("Content not found")
         if not pub_doc.to_dict().get("ratings_enabled", False):
-            raise ValueError("별점 기능이 활성화되지 않은 콘텐츠입니다.")
+            raise AppError("RATING_NOT_ENABLED")
 
         review_ref = (
             self.db.collection("ratings")

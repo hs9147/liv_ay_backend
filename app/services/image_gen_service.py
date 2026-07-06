@@ -24,6 +24,7 @@ from google.cloud import storage
 import urllib.parse
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
@@ -210,7 +211,7 @@ class ImageGenService:
         static = char.get("static") or {}
         base_image_url = static.get("base_image_url")
         if not base_image_url:
-            raise ValueError("전신 이미지가 있어야 클로즈업 이미지를 생성할 수 있습니다.")
+            raise AppError("FULL_BODY_IMAGE_REQUIRED")
 
         try:
             self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
@@ -623,7 +624,7 @@ class ImageGenService:
         doc_ref = self.db.collection("media_library").document(media_id)
         doc = doc_ref.get()
         if not doc.exists:
-            raise ValueError("미디어를 찾을 수 없습니다.")
+            raise AppError("MEDIA_NOT_FOUND")
         data = doc.to_dict() or {}
 
         url = data.get("url", "")
@@ -632,13 +633,13 @@ class ImageGenService:
         eff_content = content_id or data.get("content_id", "")
         eff_char = (character_id or "") if eff_type == "character" else ""
         if not eff_content:
-            raise ValueError("content_id가 없습니다.")
+            raise AppError("CONTENT_ID_MISSING")
 
         pub_doc = self.db.collection("contents_public").document(eff_content).get()
         if not pub_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub_doc.to_dict() or {}).get("author_uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
+            raise AppError("ACCESS_DENIED")
 
         if eff_type == "cover":
             self._expire_previous_in_use(uid, "cover", eff_content)
@@ -646,11 +647,11 @@ class ImageGenService:
 
         elif eff_type == "character":
             if not eff_char:
-                raise ValueError("character_id가 없는 미디어입니다.")
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
             self._expire_previous_in_use(uid, "character", eff_content, eff_char)
             priv_doc = self.db.collection("contents_private").document(eff_content).get()
             if not priv_doc.exists:
-                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+                raise AppError("CONTENT_NOT_FOUND")
             characters = (priv_doc.to_dict() or {}).get("characters", [])
             updated = False
             for char in characters:
@@ -661,11 +662,11 @@ class ImageGenService:
                     updated = True
                     break
             if not updated:
-                raise ValueError("캐릭터를 찾을 수 없습니다.")
+                raise AppError("CHARACTER_NOT_FOUND")
             self.db.collection("contents_private").document(eff_content).update({"characters": characters})
 
         else:
-            raise ValueError(f"적용할 수 없는 미디어 타입입니다: {eff_type}")
+            raise AppError("UNSUPPORTED_MEDIA_TYPE", media_type=eff_type)
 
         # 소스와 동일 대상이면 해당 항목을 사용 중으로, 다른 대상이면 대상 소유 항목 신규 등록
         same_target = (
@@ -696,9 +697,9 @@ class ImageGenService:
         """
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         if not pub_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub_doc.to_dict() or {}).get("author_uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
+            raise AppError("ACCESS_DENIED")
 
         if target == "cover":
             self._expire_previous_in_use(uid, "cover", content_id)
@@ -706,11 +707,11 @@ class ImageGenService:
 
         elif target == "character":
             if not character_id:
-                raise ValueError("character_id가 필요합니다.")
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
             self._expire_previous_in_use(uid, "character", content_id, character_id)
             priv_doc = self.db.collection("contents_private").document(content_id).get()
             if not priv_doc.exists:
-                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+                raise AppError("CONTENT_NOT_FOUND")
             characters = (priv_doc.to_dict() or {}).get("characters", [])
             updated = False
             for char in characters:
@@ -721,11 +722,11 @@ class ImageGenService:
                     updated = True
                     break
             if not updated:
-                raise ValueError("캐릭터를 찾을 수 없습니다.")
+                raise AppError("CHARACTER_NOT_FOUND")
             self.db.collection("contents_private").document(content_id).update({"characters": characters})
 
         else:
-            raise ValueError(f"알 수 없는 target입니다: {target}")
+            raise AppError("UNKNOWN_TARGET", target=target)
 
         return {"content_id": content_id, "target": target, "url": ""}
 

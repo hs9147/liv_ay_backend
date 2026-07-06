@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
 from app.services.content_service import _get_tier_limits, _now
@@ -63,7 +64,7 @@ def _start_paid_extraction(
     try:
         monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
@@ -82,9 +83,9 @@ def _start_paid_extraction(
             user_data=user_data,
         )
     except ExtractionInProgressError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=error_detail(e))
     except (ValueError, PermissionError, RuntimeError) as e:
-        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=error_detail(e))
     svc.set_extracting_flag(content_id, True)
 
     _extraction_owner[content_id] = current_user.uid
@@ -108,7 +109,7 @@ def _start_paid_extraction(
             tx_type=TransactionType.CONTENT_EXTRACT_STREAM,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="Not enough gems. (2 gems required)")
+        raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_GEMS", "params": {"required": 2}})
 
     progress_queue: asyncio.Queue = asyncio.Queue()
 
@@ -290,7 +291,7 @@ async def cancel_extraction(
     try:
         svc.request_extraction_cancel(current_user.uid, content_id)
     except (ValueError, PermissionError) as e:
-        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=str(e))
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 404, detail=error_detail(e))
     task = _extraction_tasks.get(content_id)
     if task is not None and not task.done():
         task.cancel()
@@ -310,7 +311,7 @@ async def generate_episode_stream(
     try:
         monitor.check_and_increment(current_user.uid, RequestType.EPISODE_GENERATE)
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
 
@@ -338,7 +339,7 @@ async def generate_episode_stream(
                 user_data=user_data,
             )
         except (ValueError, PermissionError, RuntimeError) as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=error_detail(e))
 
     from app.services.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
@@ -351,7 +352,7 @@ async def generate_episode_stream(
             tx_type=TransactionType.EPISODE_GENERATE,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="Not enough gems. (1 gem required)")
+        raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_GEMS", "params": {"required": 1}})
 
     progress_queue: asyncio.Queue = asyncio.Queue()
 

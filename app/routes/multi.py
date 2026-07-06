@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
@@ -38,10 +39,10 @@ def _handle(fn):
     try:
         return fn()
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
         status = 409 if "already" in str(e).lower() else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 def _strip_other_parties(data: dict, uid: str, my_display_scene: Optional[dict] = None) -> dict:
@@ -144,9 +145,9 @@ async def get_room_content(
     try:
         return svc.get_content_detail(content_id, is_adult_verified)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
 
 
 @router.post("/room/join/code/{room_code}")
@@ -185,9 +186,9 @@ async def start_game(
     try:
         return await svc.start_game(current_user.uid, instance_id)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.delete("/room/{instance_id}")
@@ -488,9 +489,9 @@ async def submit_action(
     try:
         return await svc.submit_action(current_user.uid, instance_id, party_id, req)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.post("/{instance_id}/party/{party_id}/timeout")
@@ -503,7 +504,7 @@ async def process_timeout(
     try:
         return await svc.process_timeout(current_user.uid, instance_id, party_id)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 # ── Chat ──────────────────────────────────────────────────────
@@ -584,7 +585,7 @@ async def mark_messages_read(
     try:
         chat.mark_read(current_user.uid, instance_id, channel)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     return {"status": "ok"}
 
 

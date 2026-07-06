@@ -14,6 +14,7 @@ import logging
 from google.cloud.firestore import Client, DocumentReference, Transaction as FSTransaction, Increment
 from google.cloud import firestore
 
+from app.core.errors import AppError
 from app.models.transaction import TransactionType, CurrencyType
 
 logger = logging.getLogger(__name__)
@@ -193,15 +194,15 @@ class CreditEngine:
             data = snapshot.to_dict()
             sub = data.get("subscription") or {}
             if sub.get("plan", "free") != "pro":
-                raise ValueError("프로 구독자만 보석을 받을 수 있습니다.")
+                raise AppError("PRO_SUBSCRIBER_ONLY_GEMS")
 
             expires_at = sub.get("expires_at")
             if expires_at and isinstance(expires_at, datetime) and now > expires_at:
-                raise ValueError("구독이 만료되었습니다.")
+                raise AppError("SUBSCRIPTION_EXPIRED")
 
             next_grant = sub.get("next_gem_grant")
             if next_grant and isinstance(next_grant, datetime) and now < next_grant:
-                raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
+                raise AppError("GEM_REFILL_NOT_YET_AVAILABLE")
 
             amount = 150
             new_balance = data.get("credits", {}).get("gem", 0) + amount

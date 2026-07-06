@@ -7,6 +7,7 @@ from typing import Optional
 from datetime import datetime, timezone
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.services.user_service import UserService, NicknameTakenError, AgeRestrictionError
 from app.services.credit_engine import CreditEngine
@@ -107,9 +108,9 @@ async def register(
             birth_date=body.birth_date,
         )
     except NicknameTakenError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=error_detail(e))
     except AgeRestrictionError:
-        raise HTTPException(status_code=409, detail="AGE_RESTRICTION")
+        raise HTTPException(status_code=409, detail={"code": "AGE_RESTRICTION", "params": {}})
     credits = profile.get("credits", {}) or {}
     return {
         "uid": profile["uid"],
@@ -129,7 +130,7 @@ async def get_me(
     try:
         result = svc.get_user_public(current_user.uid)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     background_tasks.add_task(check_and_upgrade_creator_grade, current_user.uid, get_db())
     return result
 
@@ -148,7 +149,7 @@ async def phone_verify(
     - 중복 계정이면 인증만 처리, 보석 미지급
     """
     if not current_user.phone_number:
-        raise HTTPException(status_code=400, detail="No phone number information.")
+        raise HTTPException(status_code=400, detail={"code": "PHONE_NUMBER_MISSING", "params": {}})
 
     svc = get_user_service()
     credit = get_credit_engine()
@@ -156,7 +157,7 @@ async def phone_verify(
     try:
         eligible = svc.register_phone(current_user.uid, current_user.phone_number)
     except ValueError:
-        raise HTTPException(status_code=409, detail="This phone number is already in use.")
+        raise HTTPException(status_code=409, detail={"code": "PHONE_NUMBER_ALREADY_USED", "params": {}})
 
     if eligible:
         try:
@@ -184,7 +185,7 @@ async def claim_daily_coin(
             "coin_balance": result["balance_after"],
         }
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
 
 @router.post("/ad-watch")
@@ -200,7 +201,7 @@ async def claim_ad_coin(
             "coin_balance": result["balance_after"],
         }
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
 
 @router.post("/gem-to-coin")
@@ -216,7 +217,7 @@ async def exchange_gem_to_coin(
         result = credit.gem_to_coin(current_user.uid, gem_amount)
         return {"coin_balance": result["coin_balance"], "gem_balance": result["gem_balance"]}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.patch("/nickname")
@@ -229,9 +230,9 @@ async def update_nickname(
     try:
         return svc.update_nickname(current_user.uid, body.nickname)
     except NicknameTakenError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
 
 @router.post("/adult-verify/start")
@@ -248,7 +249,7 @@ async def start_adult_verify(
     try:
         return svc.start_adult_verification(current_user.uid, body.method)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.post("/adult-verify")
@@ -265,9 +266,9 @@ async def adult_verify(
     try:
         svc.confirm_adult_verification(current_user.uid, body.verification_id, body.method)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
 
 
@@ -281,7 +282,7 @@ async def adult_verify_callback(body: AdultVerifyCallbackRequest):
     try:
         svc.handle_adult_verification_callback(body.verification_id, body.status)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     return {"message": "콜백이 처리되었습니다."}
 
 
@@ -294,7 +295,7 @@ async def set_nsfw_filter(
     db = get_db()
     data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     if not data.get("is_adult_verified", False):
-        raise HTTPException(status_code=403, detail="Adult verification is required.")
+        raise HTTPException(status_code=403, detail={"code": "ADULT_VERIFICATION_REQUIRED", "params": {}})
     db.collection("users").document(current_user.uid).update({
         "nsfw_enabled": body.enabled,
         "updated_at": datetime.now(timezone.utc),
@@ -309,12 +310,12 @@ async def update_language(
 ):
     """UI 언어 및 게임 내 언어 설정 (ko / en / ja / zh)"""
     if body.ui_language is None and body.game_language is None:
-        raise HTTPException(status_code=400, detail="No language setting to change.")
+        raise HTTPException(status_code=400, detail={"code": "LANGUAGE_SETTING_REQUIRED", "params": {}})
     svc = get_user_service()
     try:
         svc.update_language(current_user.uid, body.ui_language, body.game_language)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     result: dict = {"message": "언어 설정이 변경되었습니다."}
     if body.ui_language is not None:
         result["ui_language"] = body.ui_language
@@ -401,7 +402,7 @@ async def request_withdraw(
     try:
         return svc.request_withdraw(current_user.uid)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.delete("/withdraw")
@@ -413,7 +414,7 @@ async def cancel_withdraw(
     try:
         return svc.cancel_withdraw(current_user.uid)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.get("/creator-status")
@@ -442,7 +443,7 @@ async def claim_monthly_gem(
             "gem_balance": result["balance_after"],
         }
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
 
 @router.get("/usage")
@@ -475,13 +476,13 @@ async def email_verify_send(
 ):
     email = body.email.lower().strip()
     if not _EMAIL_RE.match(email):
-        raise HTTPException(status_code=400, detail="유효하지 않은 이메일 형식입니다.")
+        raise HTTPException(status_code=400, detail={"code": "INVALID_EMAIL_FORMAT", "params": {}})
 
     svc = get_email_verify_service()
     try:
         code = svc.send_code(email, client_ip=_extract_ip(request))
     except RateLimitError:
-        raise HTTPException(status_code=429, detail="요청이 너무 많습니다. 잠시 후 다시 시도하세요.")
+        raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "params": {}})
 
     background_tasks.add_task(svc.send_email, email, code)
     return {"message": "인증 코드가 발송되었습니다.", "expires_in": 300}
@@ -494,9 +495,9 @@ async def email_verify_confirm(body: EmailVerifyConfirmRequest):
     try:
         svc.verify_code(email, body.code.strip())
     except CodeExpiredError:
-        raise HTTPException(status_code=410, detail="인증 코드가 만료되었습니다. 재발송해 주세요.")
+        raise HTTPException(status_code=410, detail={"code": "VERIFICATION_CODE_EXPIRED", "params": {}})
     except AttemptsExceededError:
-        raise HTTPException(status_code=422, detail="시도 횟수를 초과했습니다. 코드를 재발송해 주세요.")
+        raise HTTPException(status_code=422, detail={"code": "VERIFICATION_ATTEMPTS_EXCEEDED", "params": {}})
     except CodeInvalidError:
-        raise HTTPException(status_code=400, detail="인증 코드가 올바르지 않습니다.")
+        raise HTTPException(status_code=400, detail={"code": "VERIFICATION_CODE_INVALID", "params": {}})
     return {"verified": True}

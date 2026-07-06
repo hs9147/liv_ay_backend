@@ -26,10 +26,10 @@ async def create_inquiry(
         raise HTTPException(status_code=400, detail="type must be inquiry or report")
     category = (body.get("category") or "").strip()
     if category not in _VALID_CATEGORIES[inquiry_type]:
-        raise HTTPException(status_code=400, detail="Please select a category.")
+        raise HTTPException(status_code=400, detail={"code": "SUPPORT_CATEGORY_REQUIRED", "params": {}})
     content = (body.get("content") or "").strip()
     if len(content) < 5:
-        raise HTTPException(status_code=400, detail="Please enter your inquiry.")
+        raise HTTPException(status_code=400, detail={"code": "SUPPORT_CONTENT_TOO_SHORT", "params": {"min_length": 5}})
 
     db = get_db()
     inquiry_id = str(uuid.uuid4())

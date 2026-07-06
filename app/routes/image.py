@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.image import (
     ImageGenerateRequest, ImageGenerateResponse,
@@ -42,7 +43,7 @@ async def generate_character(
         return result
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 @router.post("/generate/character/closeup", response_model=ImageGenerateResponse)
@@ -66,4 +67,4 @@ async def generate_character_closeup(
         return result
     except ValueError as e:
         status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        raise HTTPException(status_code=status, detail=error_detail(e))

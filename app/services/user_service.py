@@ -13,6 +13,8 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 from firebase_admin import auth
 
+from app.core.errors import AppError, AppPermissionError
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,7 +25,7 @@ WITHDRAW_HOLD_HOURS = 24
 ADULT_VERIFY_METHODS = {"pass", "card"}
 
 
-class NicknameTakenError(ValueError):
+class NicknameTakenError(AppError):
     """이미 사용 중인 닉네임"""
 
 
@@ -138,7 +140,7 @@ class UserService:
             return existing.to_dict()
 
         if self._nickname_taken(nickname):
-            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
+            raise NicknameTakenError("NICKNAME_ALREADY_TAKEN")
 
         if birth_date and _calc_age(birth_date, _now()) < MIN_SIGNUP_AGE:
             raise AgeRestrictionError("만 14세 미만은 가입할 수 없습니다.")
@@ -336,24 +338,22 @@ class UserService:
         """닉네임 변경 (30일 1회 제한, 2~20자)"""
         nickname = new_nickname.strip()
         if len(nickname) < 2 or len(nickname) > 20:
-            raise ValueError("닉네임은 2~20자 이내여야 합니다.")
+            raise AppError("NICKNAME_LENGTH_INVALID", min_length=2, max_length=20)
 
         user_ref = self._user_ref(uid)
         data = user_ref.get().to_dict() or {}
 
         if nickname == data.get("nickname"):
-            raise ValueError("현재 닉네임과 동일합니다.")
+            raise AppError("NICKNAME_SAME_AS_CURRENT")
 
         if self._nickname_taken(nickname, exclude_uid=uid):
-            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
+            raise NicknameTakenError("NICKNAME_ALREADY_TAKEN")
 
         last_changed = data.get("nickname_changed_at")
         if last_changed and isinstance(last_changed, datetime):
             if (_now() - last_changed) < timedelta(days=30):
                 days_left = 30 - (_now() - last_changed).days
-                raise ValueError(
-                    f"닉네임은 30일에 1회만 변경 가능합니다. ({days_left}일 후 변경 가능)"
-                )
+                raise AppError("NICKNAME_CHANGE_COOLDOWN", days_left=days_left)
 
         user_ref.update({
             "nickname": nickname,
@@ -379,7 +379,7 @@ class UserService:
         실제 PASS/PG 연동 전까지는 placeholder URL을 반환하는 Mock 구현이다.
         """
         if method not in ADULT_VERIFY_METHODS:
-            raise ValueError("지원하지 않는 인증 방식입니다.")
+            raise AppError("UNSUPPORTED_AUTH_METHOD")
 
         verification_id = str(uuid.uuid4())
         now = _now()
@@ -402,15 +402,15 @@ class UserService:
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
         if not doc.exists:
-            raise ValueError("인증 요청을 찾을 수 없습니다.")
+            raise AppError("VERIFICATION_REQUEST_NOT_FOUND")
 
         data = doc.to_dict() or {}
         if data.get("uid") != uid:
-            raise PermissionError("본인의 인증 요청이 아닙니다.")
+            raise AppPermissionError("VERIFICATION_REQUEST_NOT_YOURS")
         if data.get("method") != method:
-            raise ValueError("인증 방식이 일치하지 않습니다.")
+            raise AppError("AUTH_METHOD_MISMATCH")
         if data.get("status") != "verified":
-            raise ValueError("인증이 완료되지 않았습니다.")
+            raise AppError("VERIFICATION_NOT_COMPLETE")
 
         self.mark_adult_verified(uid)
 
@@ -422,7 +422,7 @@ class UserService:
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
         if not doc.exists:
-            raise ValueError("인증 요청을 찾을 수 없습니다.")
+            raise AppError("VERIFICATION_REQUEST_NOT_FOUND")
 
         ref.update({"status": status, "updated_at": _now()})
         logger.info(f"Adult verification callback: {verification_id} -> {status}")

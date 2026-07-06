@@ -61,7 +61,7 @@ async def get_current_user(
             data = user_doc.to_dict()
             # 신고 누적 영구정지 계정은 로그인/모든 API 차단
             if (data.get("report_ban") or {}).get("permanent"):
-                raise HTTPException(status_code=403, detail="계정이 영구 정지되었습니다.")
+                raise HTTPException(status_code=403, detail={"code": "ACCOUNT_SUSPENDED", "params": {}})
             is_admin = data.get("is_admin", False)
 
     return AuthenticatedUser(

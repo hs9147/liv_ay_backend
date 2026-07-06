@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from google.cloud.firestore_v1.base_query import FieldFilter
 from app.models.content import (
@@ -39,7 +40,7 @@ async def extract_content_structure(
     try:
         monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     limits = _get_tier_limits(user_data)
@@ -57,9 +58,9 @@ async def extract_content_structure(
             user_data=user_data,
         )
     except ExtractionInProgressError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=error_detail(e))
     except (ValueError, PermissionError, RuntimeError) as e:
-        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=str(e))
+        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=error_detail(e))
     svc.set_extracting_flag(content_id, True)
 
     from app.services.content_structure_extract_service import (
@@ -96,7 +97,7 @@ async def extract_content_structure(
         return {"content_id": content_id}
     except ContentStructureExtractionError as e:
         svc.set_extracting_flag(content_id, False)
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=502, detail=error_detail(e))
     finally:
         monitor.log_request(
             current_user.uid,
@@ -302,7 +303,7 @@ async def save_draft_content(
             "message": "임시저장되었습니다.",
         }
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 # ── 내 콘텐츠 상세 ───────────────────────────
@@ -317,9 +318,9 @@ async def get_my_content(
     try:
         return svc.get_my_content(current_user.uid, content_id)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 상세 ────────────────────────────────────
@@ -338,9 +339,9 @@ async def get_content(
     try:
         return svc.get_content_detail(content_id, is_adult_verified)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 생성 ────────────────────────────────────
@@ -358,9 +359,9 @@ async def create_content(
     try:
         content_id = svc.create_content(current_user.uid, body, user_data=user_data)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
     if body.scenes:
         background_tasks.add_task(_index_scene_chunks_bg, db, content_id, body.scenes)
@@ -393,9 +394,9 @@ async def update_content(
         char_ids = svc.update_content(current_user.uid, content_id, body)
         return {"message": "수정되었습니다.", "character_ids": char_ids}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 복제 ────────────────────────────────────
@@ -411,9 +412,9 @@ async def duplicate_content(
         return svc.duplicate_content(current_user.uid, content_id)
     except ValueError as e:
         status = 409 if "slot" in str(e).lower() else 404
-        raise HTTPException(status_code=status, detail=str(e))
+        raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 삭제 ────────────────────────────────────
@@ -429,9 +430,9 @@ async def delete_content(
         svc.delete_content(current_user.uid, content_id)
         return {"message": "삭제되었습니다."}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 편집 스냅샷 ────────────────────────────────
@@ -447,9 +448,9 @@ async def save_snapshot(
         svc.save_entry_snapshot(current_user.uid, content_id)
         return {"message": "Snapshot saved"}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 @router.post("/{content_id}/restore-snapshot")
@@ -463,9 +464,9 @@ async def restore_snapshot(
         restored = svc.restore_entry_snapshot(current_user.uid, content_id)
         return {"restored": restored}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 에피소드 삭제 ──────────────────────────────
@@ -482,9 +483,9 @@ async def delete_episode(
     try:
         result = svc.delete_episode(current_user.uid, content_id, episode_id)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
     background_tasks.add_task(_cleanup_episode_rag, content_id, episode_id)
     return result
@@ -538,7 +539,7 @@ async def evaluate_content(
     try:
         monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EVAL)
     except ValueError as e:
-        raise HTTPException(status_code=429, detail=str(e))
+        raise HTTPException(status_code=429, detail=error_detail(e))
 
     svc = get_content_service()
     try:
@@ -561,9 +562,9 @@ async def evaluate_content(
             },
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 작품 등록 ──────────────────────────────────────
@@ -579,9 +580,9 @@ async def register_content(
         result = svc.register_content(content_id, current_user.uid)
         return result
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 @router.post("/{content_id}/publish")
@@ -594,9 +595,9 @@ async def publish_content(
     try:
         return svc.publish_content(content_id, current_user.uid)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 
@@ -610,9 +611,9 @@ async def unpublish_content(
     try:
         return svc.unpublish_content(content_id, current_user.uid)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 # ── 별점 평가 ─────────────────────────────────────
@@ -629,7 +630,7 @@ async def rate_content(
         result = svc.rate_content(current_user.uid, body.content_id, body.score)
         return result
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=error_detail(e))
 
 
 # ── 링크 공유 ───────────────────────────────────
@@ -644,9 +645,9 @@ async def share_content(
     try:
         return svc.share_content(content_id, current_user.uid)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
 
 
 # ── 신고 ────────────────────────────────────
@@ -686,9 +687,9 @@ async def merge_characters(
         )
         return {"merged": True, "char_a_id": body.char_a_id, "char_b_id": body.char_b_id}
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 from app.models.image import CoverGenRequest
