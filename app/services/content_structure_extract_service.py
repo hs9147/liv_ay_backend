@@ -55,51 +55,53 @@ _LANG_NAMES = {"ko": "한국어", "en": "English", "ja": "日本語", "zh": "中
 
 
 def _lang_directive(source_language: str) -> str:
-    """AI 응답의 자연어 텍스트 필드가 UI 언어(source_language)를 따르도록 하는 지시문."""
-    if source_language == "ko":
-        return ""
+    """AI 응답의 자연어 텍스트 필드가 UI 언어(source_language)를 따르도록 하는 지시문.
+    프롬프트 본문이 영어이므로 ko를 포함한 모든 언어에 대해 항상 명시한다."""
     name = _LANG_NAMES.get(source_language, "한국어")
-    return f"\n\n[출력 언어] 모든 자연어 텍스트 필드는 {name}로 작성하세요."
+    return (
+        f"\n\n[Output language] Write every natural-language text field in {name}, "
+        "except fields with fixed token values."
+    )
 
 
 SYSTEM_PROMPT = """
-당신은 비주얼 노벨 삽작 보조 편집자입니다.
-사용자가 작성한 Context를 읽고 게임 제작 폼에 들어갈 구조화 데이터를 추출하세요.
+You are an assistant editor for visual-novel creation.
+Read the Context the user wrote and extract structured data for the game creation form.
 
-규칙:
-- Context에 명시되거나 강하게 암시된 정보만 JSON Structure로 추가하고, 부족한 값은 제외합니다.
-- characters는 최대 요청 개수만 반환합니다. 주인공이 있으면 is_protagonist=true로 표시합니다.
-- gender는 male, female, unknown 중 하나만 사용합니다.
-- job은 캐릭터의 직업 또는 역할을 나타냅니다. Context에서 명시된 경우에만 사용합니다.
-- secret은 게임 중 드러날 수 있는 캐릭터의 비밀입니다. hidden과 달리 스토리에서 공개될 수 있습니다.
-- voice_tone은 각 캐릭터의 성격/말투를 바탕으로 활발/냉정/다정/병약/차분/거침/고상/신비 중 하나를 선택합니다.
-- voice_age_group은 캐릭터 나이를 기반으로 소년/청년/성인/고령 중 하나를 선택합니다.
-- character_age_group은 캐릭터의 연령대로 불명/아동/청소년/청년/성인/중년/고령 중 하나를 선택합니다. 연령을 알 수 없으면 불명을 선택합니다.
-- talent는 캐릭터의 재능이나 특기입니다. Context에 명시된 경우에만 사용합니다.
-- abilities는 캐릭터의 능력이나 스킬입니다. Context에 명시된 경우에만 사용합니다.
-- initial_relations는 캐릭터 간 초기 관계입니다.
-- 관계의 char_a/char_b는 캐릭터 이름을 사용합니다.
-- affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
-- events는 실제 플레이 중 발생 가능한 사건 단위로 나누고 event_id는 evt_001 형식으로 부여합니다.
-- start_anchor: 해당 사건이 Context에서 시작되는 위치의 원문 텍스트 앞 20자를 그대로 복사합니다. 첫 사건은 Context 첫 문자부터입니다.
-- priority는 0(긴급),1(메인),2(서브),3(일상) 정수입니다. 최우선 발생 사건은 priority=0, 보조 사건은 priority=2로 표시합니다.
-- allow_repeat은 사건 완료 후 재발생 여부입니다. 반복 가능한 일상 이벤트에 true를 사용합니다.
-- triggers.event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건입니다.
-- triggers.character_states: stat은 joy/anger/sadness/pleasure/stamina/reason/will/injury/stress/fatigue 중 하나입니다.
-  (감정: joy/anger/sadness/pleasure · 에너지: stamina/reason/will[0:고갈~100:충만] · 장애: injury/stress/fatigue[0:없음~100:심각])
-- triggers.character_relations: 사건 발생조건용 입니다. 단순한 관계가 아니라 "관계로 인해서 발생"이 명확한 경우에만 사용됩니다.
-- triggers.character_locations: 사건 발생에 필요한 캐릭터별 위치 키워드입니다.
-- triggers.current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름)입니다.
-- 첫 번째 도입부 사건(evt_001)은 triggers를 빈 객체로 둡니다. 도입부에는 아무 조건도 넣지 마세요.
-- triggers.required_characters/forbidden_characters는 발생조건용입니다. 단순 등장인물, 주연, 대화 참여자를 넣지 말고, "이 인물이 이미 무대/활성 사건에 있어야만 발생" 또는 "이 인물이 있으면 발생 불가"가 명확한 경우에만 넣습니다.
-- 발생조건이 없는 사건은 triggers를 빈 객체로 두거나 해당 항목을 빈 배열로 둡니다.
-- 반드시 JSON만 반환하세요.
+Rules:
+- Add to the JSON Structure only information stated or strongly implied in the Context; leave out anything insufficient.
+- Return at most the requested number of characters. If there is a protagonist, mark is_protagonist=true.
+- gender must be one of male, female, unknown.
+- job is the character's occupation or role. Use it only when stated in the Context.
+- secret is a character secret that may be revealed during play. Unlike hidden, it can become public in the story.
+- voice_tone: based on each character's personality/speech style, choose one of 활발/냉정/다정/병약/차분/거침/고상/신비 (lively/cold/affectionate/frail/calm/rough/refined/mysterious — always output the exact Korean token).
+- voice_age_group: based on the character's age, choose one of 소년/청년/성인/고령 (boy/young adult/adult/elderly — always output the exact Korean token).
+- character_age_group: the character's age bracket, one of 불명/아동/청소년/청년/성인/중년/고령 (unknown/child/teen/young adult/adult/middle-aged/elderly — always output the exact Korean token). Use 불명 when the age is unknown.
+- talent is the character's talent or specialty. Use it only when stated in the Context.
+- abilities are the character's abilities or skills. Use them only when stated in the Context.
+- initial_relations are the initial relationships between characters.
+- char_a/char_b in relations use character names.
+- affection/hostility/trust/fear are integers between 0 and 100. Neutral is 0.
+- Split events into units that can actually occur during play, and assign event_id in the form evt_001.
+- start_anchor: copy verbatim the first 20 characters of the original text where the event begins in the Context. The first event starts at the first character of the Context.
+- priority is an integer: 0(urgent), 1(main), 2(sub), 3(daily). Mark must-fire-first events priority=0 and supporting events priority=2.
+- allow_repeat indicates whether the event can reoccur after completion. Use true for repeatable daily events.
+- triggers.event_results: outcome conditions triggered when another event completes (stage 6).
+- triggers.character_states: stat is one of joy/anger/sadness/pleasure/stamina/reason/will/injury/stress/fatigue.
+  (emotions: joy/anger/sadness/pleasure · energy: stamina/reason/will [0:depleted - 100:full] · impairments: injury/stress/fatigue [0:none - 100:severe])
+- triggers.character_relations: occurrence conditions only. Use only when "occurs because of the relationship" is explicit, not for mere relationships.
+- triggers.character_locations: per-character location keywords required for the event to occur.
+- triggers.current_time: time keyword for when the event occurs (e.g., night, morning, summer).
+- Leave triggers as an empty object for the first introductory event (evt_001). Put no conditions on the introduction.
+- triggers.required_characters/forbidden_characters are occurrence conditions. Do not list mere cast members, leads, or conversation participants — use them only when "occurs only if this character is already on stage / in an active event" or "cannot occur if this character is present" is explicit.
+- For events with no occurrence conditions, leave triggers as an empty object or the relevant items as empty arrays.
+- Return JSON only.
 """
 
 USER_PROMPT_TEMPLATE = """
-[작품 정보]
-제목: {title}
-시노프시스: {synopsis}
+[Work info]
+Title: {title}
+Synopsis: {synopsis}
 
 [Context]
 {context}
@@ -109,33 +111,33 @@ USER_PROMPT_TEMPLATE = """
   "characters": [
     {{
       "static": {{
-        "name": "인물 이름",
-        "intro": "캐릭터를 소개하는 100자 이내 한 문장 요약 (능력·비밀은 직접 드러내지 말고 암시적으로만 표현, 줄거리·반전 스포일러 금지)",
+        "name": "character name",
+        "intro": "one-sentence character introduction within 100 characters (hint at abilities/secrets rather than stating them; never spoil the plot or twists)",
         "gender": "male|female|unknown",
         "age": null,
         "age_groups": "아동|청소년|청년|성인|중년|고령"
         "voice_tones": "활발|냉정|다정|병약|차분|거침|고상|신비"
-        "race": "인간|엘프|마족|드워프|벰파이어|수인",
-        "personality": "성격",
-        "job": "직업/역할",
-        "secret": "게임 중 드러날 수 있는 비밀",
-        "hidden": "비밀 (AI만 인지)",
-        "forbidden": "절대금지 행동/발언",
-        "appearance": "전체 외형",
-        "face": "얼굴",
-        "body_type": "체형",
-        "skin_tone": "피부톤",
-        "atmosphere": "전반적 분위기",
-        "speech_style": "말투",
-        "talent": "재능/특기"
+        "race": "species (e.g., human, elf, demon, dwarf, vampire, beastfolk)",
+        "personality": "personality",
+        "job": "occupation/role",
+        "secret": "secret that may be revealed during play",
+        "hidden": "secret known only to the AI",
+        "forbidden": "absolutely prohibited actions/statements",
+        "appearance": "overall appearance",
+        "face": "face",
+        "body_type": "body type",
+        "skin_tone": "skin tone",
+        "atmosphere": "overall vibe",
+        "speech_style": "speech style",
+        "talent": "talent/specialty"
       }},
       "behavioral": {{
-        "background": "작품의 시작 이전 시점의 과거 이력·사연",
-        "values": "가치관",
-        "restrictions": "제한/금기",
-        "desires": "욕망",
-        "abilities": "능력/스킬",
-        "trauma": "트라우마"
+        "background": "personal history from before the story begins",
+        "values": "values",
+        "restrictions": "restrictions/taboos",
+        "desires": "desires",
+        "abilities": "abilities/skills",
+        "trauma": "trauma"
       }},
       "is_protagonist": false
     }}
@@ -143,20 +145,20 @@ USER_PROMPT_TEMPLATE = """
   "events": [
     {{
       "event_id": "evt_001",
-      "name": "사건명",
-      "description": "사건 설명",
+      "name": "event name",
+      "description": "event description",
       "triggers": {{
-        "event_results": [{{"event_id": "evt_000", "event_name": "선행사건명", "stage": 6, "result": "선행사건 완료 시 발생하는 결과"}}],
-        "character_locations": [{{"character_name": "이름", "location_keyword": "도서관"}}],
-        "character_relations": [{{"char_a": "이름", "char_b": "이름", "relation": "affection|hostility|trust|fear", "min_value": 0, "max_value": 100}}],
-        "current_time": "밤"
+        "event_results": [{{"event_id": "evt_000", "event_name": "prerequisite event name", "stage": 6, "result": "outcome produced when the prerequisite event completes"}}],
+        "character_locations": [{{"character_name": "name", "location_keyword": "library"}}],
+        "character_relations": [{{"char_a": "name", "char_b": "name", "relation": "affection|hostility|trust|fear", "min_value": 0, "max_value": 100}}],
+        "current_time": "night"
       }},
       "priority": 1,
-      "start_anchor": "사건 시작 원문 앞 10자"
+      "start_anchor": "first characters of the original text where the event begins"
     }}
   ],
-  "initial_relations": [{{"char_a": "이름", "char_b": "이름", "affection": 50, "hostility": 50, "trust": 50, "fear": 50 }}],
-  "warnings": ["추출 과정에서 사용자 확인이 필요한 내용"]
+  "initial_relations": [{{"char_a": "name", "char_b": "name", "affection": 50, "hostility": 50, "trust": 50, "fear": 50 }}],
+  "warnings": ["anything that needs user confirmation from the extraction"]
 }}
 
 max_characters={max_characters}

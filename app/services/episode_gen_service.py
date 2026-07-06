@@ -122,63 +122,63 @@ class EpisodeExtractSchema(BaseModel):
     event: Optional[_Event] = None
 
 
-EPISODE_GEN_SYSTEM = """당신은 인터랙티브 소설의 에피소드 작가입니다.
+EPISODE_GEN_SYSTEM = """You are an episode writer for an interactive novel.
 
-규칙:
-- 주어진 시놉시스와 배경 설정을 바탕으로 에피소드를 작성합니다.
-- 에피소드는 4000자 내외(한국어 기준) 분량의 서사적 장면으로, 캐릭터의 대사와 행동을 포함합니다.
-- 3인칭 전지적 작가시점으로 서술합니다.
-- 장면은 도입-전개-위기-절정-결말의 흐름(기승전결)을 따라 구성합니다.
-- 대사와 지문(서술)의 비율은 균형 있게 구성하며, 한쪽에 치우치지 않습니다.
-- 등장인물은 인칭대명사(그/그녀 등) 대신 이름을 명시하여 지칭합니다.
-- episode_title: 에피소드 내용을 압축적으로 드러내는 15자 이내의 소제목을 작성합니다.
-- 최근 스토리에 "### 소제목" 형식으로 표시된 구분선이 있다면 각각 하나의 이전 에피소드 경계이니, 이를 참고해 새 에피소드를 자연스럽게 이어갑니다.
-- 이전 에피소드의 인물과 사건을 자연스럽게 이어갑니다.
-- 사용자 방향이 주어지면 해당 방향으로 스토리를 전개합니다.
-- 에피소드 끝에 다음 화로 이어질 수 있는 여운을 남깁니다."""
+Rules:
+- Write the episode based on the given synopsis and setting.
+- The episode is a narrative scene of roughly 4000 characters (Korean-equivalent length) that includes character dialogue and actions.
+- Narrate in third-person omniscient point of view.
+- Structure the scene to follow the arc: introduction → development → crisis → climax → resolution.
+- Keep a balanced ratio of dialogue to narration; do not let either dominate.
+- Refer to characters by name instead of personal pronouns (he/she, etc.).
+- episode_title: write a subtitle within 15 characters that condenses the episode's content.
+- If the recent story contains separators in the form "### subtitle", each marks the boundary of a previous episode; use them to continue naturally into the new episode.
+- Carry over the characters and events of previous episodes naturally.
+- If a user direction is given, develop the story in that direction.
+- End the episode with a lingering note that can lead into the next installment."""
 
 
-EPISODE_EXTRACT_SYSTEM = """당신은 소설 에피소드 텍스트를 분석하여 사건·신규 인물·관계 정보를 구조화된 JSON으로 추출하는 분석가입니다.
+EPISODE_EXTRACT_SYSTEM = """You are an analyst who extracts events, new characters, and relationship info from a novel episode as structured JSON.
 
-신규 인물 추출 규칙:
-- 주어진 에피소드 텍스트에 등장한 인물 중 [기존 인물 목록]에 없는 인물을 모두 빠짐없이 추출합니다 (기존 인물은 제외).
-- static: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
-  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약. 능력·비밀은 직접 드러내지 않는다.
+New character extraction rules:
+- From the given episode text, extract every character not present in the [Existing character list] (exclude existing characters).
+- static: include only what is stated or strongly implied. Omit empty-string fields.
+  - intro: a one-sentence character introduction within 100 characters. Do not state abilities or secrets directly.
   - gender: "male" | "female" | "unknown"
-  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
-  - race: 종족 (인간이 아닌 경우만 기재. 인간·미지정은 생략)
-  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
-- behavioral: 명시되거나 강하게 암시된 정보만 포함. 빈 문자열 필드는 생략.
-  - background: 과거 이력·사연
-  - values, restrictions, desires, abilities, trauma: 문자열
-  - secret: 게임 중 드러날 수 있는 비밀
-  - hidden: AI만 인지하는 내부 정보
-  - forbidden: 절대 금지 행동
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" (child | teen | young adult | adult | middle-aged | elderly — always output the exact Korean token)
+  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (lively | cold | affectionate | frail | calm | rough | refined | mysterious — always output the exact Korean token)
+  - race: species (only for non-humans; omit for humans or when unspecified)
+  - personality, job, appearance, atmosphere, speech_style, talent: strings
+- behavioral: include only what is stated or strongly implied. Omit empty-string fields.
+  - background: personal history/backstory
+  - values, restrictions, desires, abilities, trauma: strings
+  - secret: a secret that may be revealed during play
+  - hidden: internal information known only to the AI
+  - forbidden: absolutely prohibited actions
 
-관계 추출 규칙:
-- 신규 인물과 기존 인물 간 관계가 있으면 초기 관계값을 설정합니다.
-- affection/hostility/trust/fear는 0~100 정수. 중립은 0. 0인 값은 생략.
+Relationship extraction rules:
+- If a new character has a relationship with an existing character, set initial relationship values.
+- affection/hostility/trust/fear are integers between 0 and 100. Neutral is 0. Omit zero values.
 
-사건 추출 규칙:
-- 에피소드에서 발생한 핵심 사건 1개를 추출합니다.
-- name: 사건명 20자 이내
-- summary: 사건 전체 요약 100자 이내
-- priority: 0(긴급)|1(메인)|2(서브)|3(일상) 정수. 최우선 발생 사건은 0, 스토리 핵심 사건은 1, 보조 사건은 2, 배경/일상 사건은 3.
-- stage_range: [최초 씬의 서사 단계, 최종 씬의 서사 단계] (정수 0~6: 0=미발생 1=도입 2=전개 3=위기 4=절정 5=결론 6=종료)
-- required_characters: 사건 발생에 반드시 필요한 인물 이름 목록
-- forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
-- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
-  stat 값: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
-    (감정: joy/anger/sadness/pleasure, 에너지: stamina/reason/will[0:고갈~100:충만], 장애: injury/stress/fatigue[0:없음~100:심각])
-  min_value/max_value: 0~100 사이의 정수
-- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}] (없으면 [])
-  relation 값: affection|hostility|trust|fear
-  min_value/max_value: 0~100 사이의 정수
-- character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
-- current_time: 사건이 발생하는 시간대 키워드 (예: 밤, 아침, 여름. 없으면 빈 문자열)
-- event_results: 다른 사건이 완료(stage 6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}] (없으면 [])
-- world_state: 사건 시점의 세계 상태 {era, period, region, place 등} (없으면 null)"""
+Event extraction rules:
+- Extract the single core event that occurs in the episode.
+- name: event name within 20 characters
+- summary: summary of the whole event within 100 characters
+- priority: integer 0(urgent)|1(main)|2(sub)|3(daily). 0 for must-fire-first events, 1 for core story events, 2 for supporting events, 3 for background/daily events.
+- stage_range: [narrative stage of the first scene, narrative stage of the last scene] (integers 0-6: 0=not started 1=introduction 2=development 3=crisis 4=climax 5=resolution 6=finished)
+- required_characters: names of characters required for the event to occur
+- forbidden_characters: names of characters whose presence prevents the event (or [])
+- character_states: character-state occurrence conditions [{character_name, stat, min_value, max_value}] (or [])
+  stat values: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
+    (emotions: joy/anger/sadness/pleasure; energy: stamina/reason/will [0:depleted - 100:full]; impairments: injury/stress/fatigue [0:none - 100:severe])
+  min_value/max_value: integers between 0 and 100
+- character_relations: character-relationship occurrence conditions [{char_a, char_b, relation, min_value, max_value}] (or [])
+  relation values: affection|hostility|trust|fear
+  min_value/max_value: integers between 0 and 100
+- character_locations: character-location occurrence conditions [{character_name, location_keyword}] (or [])
+- current_time: time keyword for when the event occurs (e.g., night, morning, summer; empty string if none)
+- event_results: outcome conditions triggered when another event completes (stage 6) [{event_id, event_name, stage, result}] (or [])
+- world_state: state of the world at the time of the event {era, period, region, place, ...} (or null)"""
 
 
 class EpisodeGenService:
@@ -198,18 +198,18 @@ class EpisodeGenService:
         is_adult: bool = False,
     ) -> dict:
         adult_note = (
-            "\n\n[성인 콘텐츠 허용: 성인용 표현 가능]"
+            "\n\n[Adult content allowed: explicit adult expression is permitted]"
             if is_adult
-            else "\n\n[15세 이하 콘텐츠 기준: 폭력·유혈·성적 묘사·욕설·약물 사용 등 부적절한 표현을 금지하고, 연령에 적합한 건전한 서사를 유지하세요]"
+            else "\n\n[Content rating 15 and under: no violence, gore, sexual content, profanity, or drug use; keep the narrative wholesome and age-appropriate]"
         )
         system_prompt = EPISODE_GEN_SYSTEM + adult_note
 
         parts = []
         if not recent_context and synopsis:
-            parts.append(f"시놉시스: {synopsis}")
-        parts.append(f"시대/배경: {era}")
+            parts.append(f"Synopsis: {synopsis}")
+        parts.append(f"Era/Setting: {era}")
         if background_description:
-            parts.append(f"배경 설명: {background_description}")
+            parts.append(f"Setting description: {background_description}")
 
         char_lines = []
         if characters:
@@ -227,13 +227,13 @@ class EpisodeGenService:
                 else:
                     char_lines.append(f"- {name}")
             if char_lines:
-                parts.append("등장인물:\n" + "\n".join(char_lines))
+                parts.append("Characters:\n" + "\n".join(char_lines))
 
         if existing_character_names:
-            parts.append(f"[기존 인물 목록]: {', '.join(existing_character_names)}")
+            parts.append(f"[Existing character list]: {', '.join(existing_character_names)}")
 
         if recent_context:
-            parts.append(f"최근 스토리:\n{recent_context}")
+            parts.append(f"Recent story:\n{recent_context}")
 
         if previous_events:
             event_lines = []
@@ -241,15 +241,15 @@ class EpisodeGenService:
                 name = ev.get("name", "")
                 desc = ev.get("description", "")
                 event_lines.append(f"- {name}: {desc}" if desc else f"- {name}")
-            parts.append("이전 사건:\n" + "\n".join(event_lines))
+            parts.append("Previous events:\n" + "\n".join(event_lines))
 
         if user_direction:
-            parts.append(f"사용자 방향: {user_direction}")
+            parts.append(f"User direction: {user_direction}")
 
-        parts.append(f"{episode_number}번째 에피소드를 4000자 내외 분량으로 작성하세요.")
-        if source_language != "ko":
-            lang_map = {"en": "영어", "ja": "일본어", "zh": "중국어"}
-            parts.append(f"작성 언어: {lang_map.get(source_language, source_language)}")
+        parts.append(f"Write episode #{episode_number}, roughly 4000 characters long.")
+        # 프롬프트가 영어이므로 ko를 포함해 항상 출력 언어를 명시한다
+        lang_map = {"ko": "Korean", "en": "English", "ja": "Japanese", "zh": "Chinese"}
+        parts.append(f"Output language: {lang_map.get(source_language, source_language)}")
 
         user_msg = "\n\n".join(parts)
         text_raw = await _call_ai(
@@ -264,11 +264,14 @@ class EpisodeGenService:
         episode_text = text_data.get("episode_text") or text_raw.strip()
         episode_title = (text_data.get("episode_title") or "").strip()
 
-        extract_parts = [f"에피소드 텍스트:\n{episode_text}"]
+        extract_parts = [f"Episode text:\n{episode_text}"]
         if char_lines:
-            extract_parts.append("등장인물:\n" + "\n".join(char_lines))
+            extract_parts.append("Characters:\n" + "\n".join(char_lines))
         if existing_character_names:
-            extract_parts.append(f"[기존 인물 목록]: {', '.join(existing_character_names)}")
+            extract_parts.append(f"[Existing character list]: {', '.join(existing_character_names)}")
+        extract_parts.append(
+            f"Output language for natural-language fields: {lang_map.get(source_language, source_language)}"
+        )
         extract_msg = "\n\n".join(extract_parts)
         extract_raw = await _call_ai(
             EPISODE_EXTRACT_SYSTEM, extract_msg,

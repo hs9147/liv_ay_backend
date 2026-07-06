@@ -10,29 +10,30 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-EVAL_PROMPT_TEMPLATE = """당신은 비주얼 노벨 게임 콘텐츠를 심사하는 전문 편집자입니다.
-아래 구조화된 콘텐츠 정보를 바탕으로 4개 항목을 각각 0~25점으로 채점하고, 적합성을 판별하세요.
+EVAL_PROMPT_TEMPLATE = """You are a professional editor who reviews visual-novel game content.
+Based on the structured content information below, score four criteria from 0 to 25 each and determine content suitability.
 
-[등장인물]
+[Characters]
 {characters_info}
 
-[인물관계]
+[Relationships]
 {relationships_info}
 
-[사건 목록]
+[Event list]
 {events_info}
 
-[채점 기준]
-1. 독창성(25점): 흔한 클리셰를 벗어난 참신한 설정과 사건 구성인가?
-2. 몰입도(25점): 사건 전개와 캐릭터 배경이 독자의 궁금증을 유발하는가?
-3. 캐릭터 매력(25점): 등장인물의 외모·성격·배경·인물관계가 입체적인가?
-4. 상호작용성(25점): 사건 구성이 유저의 선택과 개입 여지를 충분히 제공하는가?
+[Scoring criteria]
+1. Originality (25): Does the premise and event structure break away from common cliches?
+2. Immersion (25): Do the event progression and character backgrounds provoke the reader's curiosity?
+3. Character appeal (25): Are the characters' looks, personalities, backgrounds, and relationships three-dimensional?
+4. Interactivity (25): Does the event structure offer ample room for player choice and intervention?
 
-[적합성 판별]
-위 콘텐츠에 성인 전용 내용(성적 묘사, 과도한 폭력, 성인물 주제)이 포함되어 있으면 is_adult_content를 true로 표시하세요.
+[Suitability check]
+If the content includes adult-only material (sexual description, excessive violence, adult themes), set is_adult_content to true.
 
-반드시 아래 JSON 형식으로만 응답하세요:
-{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<평가 이유 1~2줄>"}}"""
+Respond only in the JSON format below.
+Write "reason" in the same language as the content information above:
+{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<1-2 lines explaining the evaluation>"}}"""
 
 
 class ContentEvalService:
@@ -85,19 +86,19 @@ class ContentEvalService:
             a = r.get("char_a", "?")
             b_name = r.get("char_b", "?")
             dims = [f"{k}={r[k]}" for k in ("affection", "hostility", "trust", "fear") if r.get(k)]
-            rel_lines.append(f"{a} → {b_name}: {', '.join(dims) or '중립'}")
+            rel_lines.append(f"{a} → {b_name}: {', '.join(dims) or 'neutral'}")
 
         event_lines = []
         for ev in events:
             name = ev.get("name", "")
             summary = ev.get("summary", "")
-            priority_label = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}.get(ev.get("priority", 1), "메인")
+            priority_label = {0: "urgent", 1: "main", 2: "sub", 3: "daily"}.get(ev.get("priority", 1), "main")
             event_lines.append(f"[{priority_label}] {name}: {summary}")
 
         return {
-            "characters_info": "\n\n".join(char_lines) or "(없음)",
-            "relationships_info": "\n".join(rel_lines) or "(없음)",
-            "events_info": "\n".join(event_lines) or "(없음)",
+            "characters_info": "\n\n".join(char_lines) or "(none)",
+            "relationships_info": "\n".join(rel_lines) or "(none)",
+            "events_info": "\n".join(event_lines) or "(none)",
         }
 
     async def _call_vertex_ai(self, prompt: str) -> str:

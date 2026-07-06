@@ -362,10 +362,11 @@ async def _update_char_goals_impl(
 
     char_schema = ", ".join(f'"{c["character_id"]}": {{"goals": "...", "plans": "..."}}' for c in chars_info)
     prompt = (
-        f"사건 [{event_name}], 단계 [{stage_label}] 기준으로 각 캐릭터의 현재 목표/방법을 작성하라.\n"
-        "goals: 지금 가장 원하는 것 / plans: 그것을 위한 방법 (각 50자 이내)\n\n"
-        f"캐릭터 정보:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
-        f'반드시 character_id를 키로 사용해 JSON만 반환: {{{char_schema}}}'
+        f"Based on event [{event_name}] at stage [{stage_label}], write each character's current goals and methods.\n"
+        "goals: what they want most right now / plans: how they intend to get it (each within 50 characters), "
+        "written in the same language as the character info.\n\n"
+        f"Character info:\n{json.dumps(chars_info, ensure_ascii=False)}\n\n"
+        f'Return JSON only, keyed by character_id: {{{char_schema}}}'
     )
     try:
         # 캐릭터당 goals/plans 각 50자 이내 + JSON 오버헤드 → 캐릭터 수 기준 산정
@@ -1551,33 +1552,34 @@ class GameService:
 
         # 최근 10턴 히스토리 텍스트화
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[Turn {h.get('turn')}] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-10:]
         )
 
         possible_section = ""
         activate_field = ""
         if possible_events:
-            _PLABEL = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}
+            _PLABEL = {0: "urgent", 1: "main", 2: "sub", 3: "daily"}
             ev_lines = "\n".join(
-                f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), '메인')}]: {e['name']} — {e.get('description', '')}"
+                f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), 'main')}]: {e['name']} — {e.get('description', '')}"
                 for e in possible_events
             )
             possible_section = (
-                f"\n\n발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
-                f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
-                f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id들을 (동시에 여러 개도 가능), 없으면 빈 배열을 activate_event_ids로 반환하세요."
+                f"\n\nEvents whose occurrence conditions are met:\n{ev_lines}\n"
+                f"Prefer events with a lower priority number (urgent > main > sub > daily), but choose whichever fits the flow naturally.\n"
+                f"If any events are suitable to start now given the progress above, return their event_ids in activate_event_ids (multiple allowed); otherwise return an empty array."
             )
             activate_field = ', "activate_event_ids": []'
 
         prompt = (
-            f"비주얼 노벨 게임의 장면 요약자입니다.\n"
-            f"사건 [{event_name}]의 단계가 {prev_name} → {curr_name}로 전환되었습니다.\n"
-            f"최근 진행:\n{history_text or '(없음)'}\n\n"
-            f"summary: 최근 진행 내용을 읽고 이번 단계의 핵심을 500자 이내로 간결하게 요약하세요.\n\n"
-            f"similarity: 원작 설명과 실제 진행 내용의 일치도를 0-100 정수로 평가하세요."
+            f"You are a scene summarizer for a visual-novel game.\n"
+            f"The stage of event [{event_name}] has transitioned {prev_name} → {curr_name}.\n"
+            f"Recent progress:\n{history_text or '(none)'}\n\n"
+            f"summary: read the recent progress and concisely summarize the core of this stage within 500 characters, "
+            f"written in the same language as the story content.\n\n"
+            f"similarity: rate how closely the actual progress matches the original description, as an integer 0-100."
             f"{possible_section}\n\n"
-            f'반드시 JSON만 반환: {{"summary": "요약 내용 (500자 이내)", "similarity": 85{activate_field}}}'
+            f'Return JSON only: {{"summary": "summary text (within 500 characters)", "similarity": 85{activate_field}}}'
         )
 
         try:
@@ -1614,22 +1616,22 @@ class GameService:
         import re
 
         history_text = "\n".join(
-            f"[{h.get('turn')}턴] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
+            f"[Turn {h.get('turn')}] {_dlg_to_str(h.get('dialogue', []))[:60]} → {str(h.get('user_action', ''))[:40]}"
             for h in history[-5:]
         )
-        _PLABEL = {0: "긴급", 1: "메인", 2: "서브", 3: "일상"}
+        _PLABEL = {0: "urgent", 1: "main", 2: "sub", 3: "daily"}
         ev_lines = "\n".join(
-            f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), '메인')}]: {e['name']} — {e.get('description', '')}"
+            f"- {e['event_id']} [{_PLABEL.get(e.get('priority', 1), 'main')}]: {e['name']} — {e.get('description', '')}"
             for e in possible_events
         )
 
         prompt = (
-            f"비주얼 노벨 게임의 사건 진행 관리자입니다.\n"
-            f"최근 진행:\n{history_text or '(없음)'}\n\n"
-            f"발생 조건이 충족된 사건 목록:\n{ev_lines}\n"
-            f"우선순위가 낮은 번호(긴급>메인>서브>일상)의 사건을 우선 고려하되, 진행 흐름에 자연스러운 사건을 선택하세요.\n"
-            f"위 진행 내용에 이어 지금 시작하기에 적합한 사건이 있다면 해당 event_id들을 (동시에 여러 개도 가능), 없으면 빈 배열을 activate_event_ids로 반환하세요.\n"
-            f'반드시 JSON만 반환: {{"activate_event_ids": []}}'
+            f"You are an event progression manager for a visual-novel game.\n"
+            f"Recent progress:\n{history_text or '(none)'}\n\n"
+            f"Events whose occurrence conditions are met:\n{ev_lines}\n"
+            f"Prefer events with a lower priority number (urgent > main > sub > daily), but choose whichever fits the flow naturally.\n"
+            f"If any events are suitable to start now given the progress above, return their event_ids in activate_event_ids (multiple allowed); otherwise return an empty array.\n"
+            f'Return JSON only: {{"activate_event_ids": []}}'
         )
 
         try:

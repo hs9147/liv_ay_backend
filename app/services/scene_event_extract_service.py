@@ -77,170 +77,170 @@ _LANG_NAMES = {"ko": "한국어", "en": "English", "ja": "日本語", "zh": "中
 
 def _lang_directive(source_language: str) -> str:
     """AI 응답의 자연어 텍스트 필드가 UI 언어(source_language)를 따르도록 하는 지시문.
-    프롬프트에서 별도로 언어를 지정한 필드(예: title_i18n)는 그 지시가 우선한다."""
-    if source_language == "ko":
-        return ""
+    프롬프트에서 별도로 언어를 지정한 필드(예: title_i18n, 고정 한국어 토큰)는 그 지시가 우선한다.
+    프롬프트 본문이 영어이므로 ko를 포함한 모든 언어에 대해 항상 명시한다."""
     name = _LANG_NAMES.get(source_language, "한국어")
-    return f"\n\n[출력 언어] 별도로 언어를 지정한 필드를 제외한 모든 자연어 텍스트 필드는 {name}로 작성하세요."
+    return (
+        f"\n\n[Output language] Write every natural-language text field in {name}, "
+        "except fields whose language or fixed token values are explicitly specified otherwise."
+    )
 
 # ── 프롬프트 ────────────────────────────────────────────────────
 
-SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니다.
-주어진 씬(장면) 텍스트를 분석하여 JSON을 반환합니다.
+SCENE_SUMMARY_SYSTEM = """You are an editorial assistant AI for novels and screenplays.
+Analyze the given scene text and return JSON.
 
-규칙:
-- summary: 씬의 핵심 내용 100자 이내 요약
-- characters: 씬에 등장하거나 언급되는 인물 정보. 인칭대명사(그, 그녀, 나, 너, 저, 자기, 이분, 저분 등)는 모든 필드에서 제외.
-  씬에서 확인된 항목만 포함 (없는 항목은 키 생략):
-  - full_name: 성+이름 (예: "김민준") — 텍스트에 성과 이름 모두 확인된 경우만
-  - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
-  - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
-  - alias: 별명·애칭 목록 — 특정 개인을 유일하게 지칭하는 고유명사만 (예: ["용이", "쭈니"]). 일반 명사 수식어·통칭(꽃미남, 막내 등)은 제외.
-  - title: 호칭 목록 — 본인의 이름·성씨를 포함한 형태로 한정. {이름} 단독, {성+이름}, {본인 이름 또는 성씨}+{일반 명사} 조합만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우 {성씨} 단독도 포함 (예: "Smith", "야마다"). 본인 이름을 포함하지 않는 호칭(선생님, 경비 대장 등 일반 명사 단독·조합), 다른 인물의 이름을 포함한 관계 표현("민준의 아들", "수진의 친구"), 인칭대명사(그, 그녀, 그분 등)는 제외.
-  캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명, 호칭으로 다르게 부르더라도
-  별도 인물로 나누지 말고 하나의 인물로 묶는다.
-  character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
-  같은 씬에 동일한 이름을 가진 서로 다른 인물이 여럿 등장하는 경우, 이름 뒤에 A, B, C를 붙여 구분한다. (예: 장군A, 장군B)
-- character_static: 씬에서 명시되거나 강하게 암시된 인물별 고정 정보. null·빈 문자열 필드는 키 자체를 생략한다.
+Rules:
+- summary: a summary of the scene's key content within 100 characters.
+- characters: people who appear or are mentioned in the scene. Exclude personal pronouns (he, she, I, you, this person, etc.) from every field.
+  Include only items confirmed in the scene (omit keys for anything not confirmed):
+  - full_name: surname + given name (e.g., "김민준") — only when both the surname and given name are confirmed in the text
+  - given_name: given name only (e.g., "민준") — the given-name part of full_name, or when only a given name is confirmed
+  - surname: surname only (e.g., "김") — when only a surname is mentioned, without a full name
+  - alias: list of nicknames/pet names — proper nouns that uniquely identify one specific individual (e.g., ["용이", "쭈니"]). Exclude common-noun descriptors and generic labels (e.g., "the handsome one", "the youngest").
+  - title: list of forms of address — limited to forms containing the person's own name or surname. Include only: {given name} alone, {surname + given name}, or {own name or surname} + {common noun} (US examples: ["John", "John Smith", "Mr. Smith", "Uncle John"]; Japanese examples: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). Handle each language's address conventions differently: in English and Japanese, include the bare surname when the text uses it to directly address or refer to the person (e.g., "Smith", "야마다"); in Korean, a given name alone is a valid form of address without any suffix, but a surname is never used alone — it becomes a valid form of address only with an address suffix such as 씨/군/양 (e.g., "김씨", "이군", "박양"). Never include a bare Korean surname. Exclude forms that do not contain the person's own name (standalone common nouns or combinations like "선생님", "경비 대장"), relational expressions containing another person's name ("민준의 아들", "수진의 친구"), and personal pronouns.
+  Extract each character as one independent individual. When the same person is referred to by surname, given name, full name, nickname, or title, group all of those under a single character — never split them into separate characters.
+  For character_static and character_behavioral, use keys in this order of preference: full_name → given_name → alias[0] → surname.
+  If multiple distinct characters share the same name within one scene, append A, B, C after the name to distinguish them (e.g., 장군A, 장군B).
+- character_static: per-character fixed attributes stated or strongly implied in the scene. Omit keys whose value would be null or an empty string.
   - gender: "male" | "female" | "unknown"
-  - age: 정수 (연령대만 언급된 경우 생략)
-  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-  - voice_tone: 성격/말투 기반 "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
-  - race: 종족 (인간이 아닌 경우만 기재, 예: 엘프·마족·드워프·뱀파이어·수인. 인간·미지정은 생략)
-  - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: 문자열
-  - initial_outfit, initial_hair, initial_region, initial_place: 첫 등장 씬에서만 포함
-- character_behavioral: 씬에서 명시되거나 강하게 암시된 인물별 행동·심리 정보. null·빈 문자열 필드는 키 자체를 생략한다.
-  - background: 작품의 시작 이전 시점의 과거 이력·사연
-  - values, restrictions, desires, abilities, trauma: 문자열
-  - secret: 게임 중 드러날 수 있는 비밀
-  - hidden: AI만 인지하는 내부 정보
-  - forbidden: 절대 금지 행동
+  - age: integer (omit when only an age range is mentioned)
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" (child | teen | young adult | adult | middle-aged | elderly — always output the exact Korean token)
+  - voice_tone: based on personality/speech style, one of "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (lively | cold | affectionate | frail | calm | rough | refined | mysterious — always output the exact Korean token)
+  - race: species (only for non-humans, e.g., elf, demon, dwarf, vampire, beastfolk; omit for humans or when unspecified)
+  - personality, job, appearance, face, body_type, skin_tone, atmosphere, speech_style, talent: strings
+  - initial_outfit, initial_hair, initial_region, initial_place: include only in the character's first-appearance scene
+- character_behavioral: per-character behavioral/psychological attributes stated or strongly implied in the scene. Omit keys whose value would be null or an empty string.
+  - background: personal history from before the story begins
+  - values, restrictions, desires, abilities, trauma: strings
+  - secret: a secret that may be revealed during play
+  - hidden: internal information known only to the AI
+  - forbidden: absolutely prohibited actions
 
-반드시 JSON만 반환합니다.
+Return JSON only.
 JSON Schema:
 {"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string], "title"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
-SAME_EVENT_SYSTEM = """당신은 장편 소설과 시나리오의 사건(Event)을 구분하는 분석가이다.
+SAME_EVENT_SYSTEM = """You are an analyst who segments long-form novels and screenplays into events.
 
-[누적 사건 요약]과 [새 Scene 요약]을 비교하여 동일 사건 여부를 판단하라.
+Compare the [Accumulated event summary] with the [New scene summary] and judge whether they belong to the same event.
 
-판단 기준:
-1. 가장 중요한 기준은 핵심 갈등과 상황의 연속성이다.
-2. 목표가 변하더라도 동일한 갈등을 해결하는 과정이면 동일 사건으로 본다.
-3. 장소 변경만으로 사건을 분리하지 않는다.
-4. 등장인물 변경만으로 사건을 분리하지 않는다.
-5. 이전 Scene의 결과가 현재 Scene의 원인이 되면 동일 사건 가능성이 높다.
-6. 새로운 갈등, 새로운 위협, 새로운 문제 제기가 시작되면 새로운 사건 가능성이 높다.
-7. 큰 시간 점프는 새로운 사건 가능성을 높인다.
-8. 사건은 가능한 한 서사적으로 의미 있는 단위로 유지한다. 불필요하게 세분화하지 않는다.
-9. isEventRelevant: 새 Scene이 서사적으로 의미 있는 사건(갈등·행동·변화)을 포함하는지 판단한다.
-   배경 묘사, 세계관 설명, 장면 전환, 심리 독백만으로 구성된 씬은 false이다.
+Criteria:
+1. The most important criterion is continuity of the core conflict and situation.
+2. Even if goals shift, treat it as the same event while it remains the process of resolving the same conflict.
+3. Do not split events merely because the location changes.
+4. Do not split events merely because the cast changes.
+5. If the outcome of the previous scene is the cause of the current scene, the same event is likely.
+6. If a new conflict, a new threat, or a newly raised problem begins, a new event is likely.
+7. A large time jump raises the likelihood of a new event.
+8. Keep events at narratively meaningful units; do not fragment them unnecessarily.
+9. isEventRelevant: judge whether the new scene contains narratively meaningful event material (conflict, action, change).
+   A scene consisting only of scenery description, worldbuilding exposition, scene transitions, or inner monologue is false.
 
-sameEventScore는 0.0~1.0 사이의 값이다.
+sameEventScore is a value between 0.0 and 1.0.
 
-출력은 반드시 JSON만 반환한다.
+Return JSON only.
 JSON Schema:
 {"sameEventScore": number, "sameEvent": boolean, "isEventRelevant": boolean}"""
 
-EVENT_FINALIZE_SYSTEM = """당신은 소설/시나리오의 사건(Event) 정보를 구조화하는 분석가입니다.
+EVENT_FINALIZE_SYSTEM = """You are an analyst who structures event information from novels and screenplays.
 
-주어진 씬 요약 목록을 분석하여 하나의 사건 정보를 JSON으로 추출합니다.
+Analyze the given list of scene summaries and extract one event as JSON.
 
-규칙:
-- name: 사건명 20자 이내
-- summary: 사건 전체 요약 100자 이내 (최대 150자)
-- first_occurrence_condition.time: 사건 시작 시점의 시간/계절 정보 (없으면 빈 문자열)
-- first_occurrence_condition.character_changes: 사건 시작 시점의 주요 캐릭터 상태 변화 {이름: 변화내용}
-- stage_range: [최초 씬의 서사 단계, 최종 씬의 서사 단계] (정수 0~6: 0=미발생 1=도입 2=전개 3=위기 4=절정 5=결론 6=종료)
-- scene_stages: 각 씬의 서사 단계 목록 {scene_id: [정수, ...]} (stage_range와 동일한 0~6 척도)
-- required_characters: 사건 발생에 반드시 필요한 인물 이름 목록 (없으면 [])
-- forbidden_characters: 존재하면 사건 발생이 불가한 인물 이름 목록 (없으면 [])
-- character_locations: 발생 조건의 캐릭터 위치 [{character_name, location_keyword}] (없으면 [])
-- character_states: 발생 조건의 캐릭터 상태 [{character_name, stat, min_value, max_value}] (없으면 [])
-  stat 값: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
-    (감정: joy/anger/sadness/pleasure, 에너지: stamina/reason/will[0:고갈~100:충만], 장애: injury/stress/fatigue[0:없음~100:심각])
-  min_value/max_value: 0~100 사이의 정수
-- character_relations: 발생 조건의 캐릭터 관계 [{char_a, char_b, relation, min_value, max_value}] (없으면 [])
-  relation 값: affection|hostility|trust|fear
-  min_value/max_value: 0~100 사이의 정수
-- world_state: 사건 시작 시점의 세계 상태 (없으면 빈 문자열)
-  - era: 시대 (예: 중세, 근대, 현대, 미래 / 없으면 빈 문자열)
-  - period: 연대/세기 (예: 14세기, 1900년대 / 없으면 빈 문자열)
-  - date: 일자/계절 (예: 봄, 3월 15일 / 없으면 빈 문자열)
-  - time_of_day: 시간대 (새벽/아침/오후/저녁/밤 / 없으면 빈 문자열)
-  - region: 주요 지역 (없으면 빈 문자열)
-  - place: 주요 장소 (없으면 빈 문자열)
-반드시 JSON만 반환합니다.
+Rules:
+- name: event name within 20 characters
+- summary: summary of the whole event within 100 characters (150 max)
+- first_occurrence_condition.time: time/season at the moment the event begins (empty string if none)
+- first_occurrence_condition.character_changes: key character state changes at the start of the event, as {name: change}
+- stage_range: [narrative stage of the first scene, narrative stage of the last scene] (integers 0-6: 0=not started 1=introduction 2=development 3=crisis 4=climax 5=resolution 6=finished)
+- scene_stages: narrative stages per scene, as {scene_id: [integer, ...]} (same 0-6 scale as stage_range)
+- required_characters: names of characters required for the event to occur (or [])
+- forbidden_characters: names of characters whose presence prevents the event (or [])
+- character_locations: character-location occurrence conditions [{character_name, location_keyword}] (or [])
+- character_states: character-state occurrence conditions [{character_name, stat, min_value, max_value}] (or [])
+  stat values: joy|anger|sadness|pleasure|stamina|reason|will|injury|stress|fatigue
+    (emotions: joy/anger/sadness/pleasure; energy: stamina/reason/will [0:depleted - 100:full]; impairments: injury/stress/fatigue [0:none - 100:severe])
+  min_value/max_value: integers between 0 and 100
+- character_relations: character-relationship occurrence conditions [{char_a, char_b, relation, min_value, max_value}] (or [])
+  relation values: affection|hostility|trust|fear
+  min_value/max_value: integers between 0 and 100
+- world_state: state of the world at the start of the event (empty strings if unknown)
+  - era: era (e.g., medieval, early modern, modern, future / empty string if none)
+  - period: century/decade (e.g., 14th century, 1900s / empty string if none)
+  - date: date/season (e.g., spring, March 15 / empty string if none)
+  - time_of_day: time of day (dawn/morning/afternoon/evening/night / empty string if none)
+  - region: main region (empty string if none)
+  - place: main place (empty string if none)
+Return JSON only.
 JSON Schema:
 {
     "name": string,
     "summary": string,
-    "first_occurrence_condition":
-    {
+    "first_occurrence_condition": {
         "time": string,
-        "character_changes": {string: string}},
-        "stage_range": [integer, integer],
-        "scene_stages": {string: [integer]},
-        "required_characters": [string],
-        "forbidden_characters": [string],
-        "character_locations": [{
-            "character_name": string, "location_keyword": string
-        }],
-        "character_states": [{
-            "character_name": string, "stat": string, "min_value": number, "max_value": number
-        }],
-        "character_relations": [{
-            "char_a": string, "char_b": string, "relation": string, "min_value": number, "max_value": number
-        }],
-        "world_state": {
-            "era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string
-        }
+        "character_changes": {string: string}
+    },
+    "stage_range": [integer, integer],
+    "scene_stages": {string: [integer]},
+    "required_characters": [string],
+    "forbidden_characters": [string],
+    "character_locations": [{
+        "character_name": string, "location_keyword": string
+    }],
+    "character_states": [{
+        "character_name": string, "stat": string, "min_value": number, "max_value": number
+    }],
+    "character_relations": [{
+        "char_a": string, "char_b": string, "relation": string, "min_value": number, "max_value": number
+    }],
+    "world_state": {
+        "era": string, "period": string, "date": string, "time_of_day": string, "region": string, "place": string
     }
 }
 """
 
 EVENT_COMPRESS_SYSTEM = EVENT_FINALIZE_SYSTEM + """
 
-추가 필드:
-- compressed_summary: 이 사건의 핵심 내용을 500자 이내로 압축 (scene ID 생략, 사건 흐름 중심)"""
+Additional field:
+- compressed_summary: compress the core content of this event into at most 500 characters (omit scene IDs; focus on the flow of the event)"""
 
 
 # 2차 분석 프롬프트(캐릭터 정보 + 사건 목록) 길이가 이를 초과하면 캐릭터/사건 분석 호출을 분리
 _SECOND_PASS_SPLIT_THRESHOLD = 8000
 
-SECOND_PASS_SYSTEM = """당신은 소설/시나리오의 사건 관계와 캐릭터 행동을 분석하는 AI입니다.
+SECOND_PASS_SYSTEM = """You are an AI that analyzes event dependencies and character behavior in novels and screenplays.
 
-입력으로 캐릭터별 취합 정보(여러 씬에서 모은 단편적인 static/behavioral 정보)와 사건 목록 전체가 주어집니다. 둘 다 주어질 수도, 하나만 주어질 수도 있습니다.
+The input contains aggregated per-character info (fragmentary static/behavioral data collected across scenes) and/or the full event list. Either or both may be present.
 
-규칙:
-- character_static: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 캐릭터 고정 정보. 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다. 명시되거나 강하게 암시된 정보만 포함하고 null·빈 문자열 필드는 키 자체를 생략한다.
-  - intro: 캐릭터를 소개하는 100자 이내 한 문장 요약 (역할·성격·특징을 압축). 능력·비밀은 직접 드러내지 말고 암시적으로만 표현하며, 줄거리·반전을 스포일러하지 않는다.
+Rules:
+- character_static: consolidated fixed attributes per character, synthesized from the aggregated info and the overall event analysis. Merge fragmentary, duplicated, or contradictory pieces into one coherent value. Include only what is stated or strongly implied; omit keys whose value would be null or an empty string.
+  - intro: a one-sentence character introduction within 100 characters (condensing role, personality, defining traits). Do not state abilities or secrets directly — only hint at them — and never spoil the plot or twists.
   - gender: "male" | "female" | "unknown"
-  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령"
-  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비"
-  - race: 종족 (인간이 아닌 경우만 기재, 예: 엘프·마족·드워프·뱀파이어·수인. 인간·미지정은 생략)
-  - personality, job, appearance, atmosphere, speech_style, talent: 문자열
-- character_behavioral: 캐릭터별 취합 정보와 전체 사건 분석을 종합하여 정리한 행동정보 및 비밀 (목적·계획·할일 제외). 단편적이거나 중복·모순된 내용은 하나의 일관된 값으로 요약한다.
-  - 행동정보: background(작품의 시작 이전 시점의 과거 이력·사연), values, restrictions, desires, abilities, trauma
-  - secret: 게임 중 드러날 수 있는 비밀 (없으면 빈 문자열)
-  - hidden: AI만 인지하는 내부 정보 (없으면 빈 문자열)
-  - forbidden: 절대 금지 행동 (없으면 빈 문자열)
-- event_dependencies: 각 사건의 2차 발생조건
-  - event_stages: 다른 사건이 특정 진행단계 범위에 있어야 발생 [{event_id, event_name, min_stage, max_stage}] (예: min_stage=2, max_stage=5 → 전개~절정 사이)
-    - max_stage는 이 조건을 가진 사건의 우선순위(priority)가 선행 사건(event_id)보다 높을 때를 제외하고는 일괄 6으로 설정한다.
-  - event_results: 다른 사건이 완료(6)되었을 때의 결과 조건 [{event_id, event_name, stage, result}]
-  - 독립 발생 사건은 빈 객체 {}
+  - age_group: "아동" | "청소년" | "청년" | "성인" | "중년" | "고령" (child | teen | young adult | adult | middle-aged | elderly — always output the exact Korean token)
+  - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (lively | cold | affectionate | frail | calm | rough | refined | mysterious — always output the exact Korean token)
+  - race: species (only for non-humans, e.g., elf, demon, dwarf, vampire, beastfolk; omit for humans or when unspecified)
+  - personality, job, appearance, atmosphere, speech_style, talent: strings
+- character_behavioral: consolidated behavioral info and secrets per character, synthesized the same way (exclude goals/plans/todos). Merge fragmentary, duplicated, or contradictory pieces into one coherent value.
+  - behavioral info: background (personal history from before the story begins), values, restrictions, desires, abilities, trauma
+  - secret: a secret that may be revealed during play (empty string if none)
+  - hidden: internal information known only to the AI (empty string if none)
+  - forbidden: absolutely prohibited actions (empty string if none)
+- event_dependencies: secondary occurrence conditions per event
+  - event_stages: the event occurs only while another event is within a stage range [{event_id, event_name, min_stage, max_stage}] (e.g., min_stage=2, max_stage=5 → between development and climax)
+    - Set max_stage to 6 across the board, except when the event holding this condition has a greater priority value than the prerequisite event (event_id) (priority values: 0=urgent, 1=main, 2=sub, 3=daily; greater value = lower urgency).
+  - event_results: outcome conditions triggered when another event completes (stage 6) [{event_id, event_name, stage, result}]
+  - Use an empty object {} for events that occur independently.
 
 
-추가 작업 — 제목·시놉시스 번역:
-- 입력에 "번역 대상"이 주어지면, source_language를 제외한 나머지 3개 언어(ko/en/ja/zh)로 번역하여 title_i18n과 synopsis_i18n에 포함합니다.
-- source_language의 원문도 그대로 포함합니다.
-- 번역은 게임/소설 분위기에 맞게 자연스럽게 합니다.
+Additional task — title/synopsis translation:
+- If the input contains a "Translation source" section, translate the title and synopsis into the other three languages of ko/en/ja/zh (excluding source_language) and include them in title_i18n and synopsis_i18n.
+- Also include the original source_language text unchanged.
+- Translate naturally, matching the tone of a game/novel.
 
-반드시 JSON만 반환합니다.
+Return JSON only.
 JSON Schema:
 {
-    "character_static": {string: object}
+    "character_static": {string: object},
     "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}},
     "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
     "title_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
@@ -250,16 +250,16 @@ JSON Schema:
 
 
 # initial_relations 전용 프롬프트. SECOND_PASS와 분리해 static/behavioral 출력 절단의 영향을 받지 않게 한다.
-RELATIONS_SYSTEM = """당신은 소설/시나리오의 캐릭터 간 초기 관계를 분석하는 AI입니다.
+RELATIONS_SYSTEM = """You are an AI that analyzes initial relationships between characters in novels and screenplays.
 
-입력으로 캐릭터별 취합 정보와 사건 목록이 주어집니다. 캐릭터 간 초기 관계를 추출하세요.
+The input contains aggregated per-character info and the event list. Extract the initial relationships between characters.
 
-규칙:
-- char_a/char_b는 캐릭터 이름을 사용합니다.
-- affection/hostility/trust/fear는 0~100 정수입니다. 중립은 0입니다.
-- 관계가 명확하거나 강하게 암시된 쌍만 포함합니다.
+Rules:
+- char_a/char_b use character names.
+- affection/hostility/trust/fear are integers between 0 and 100. Neutral is 0.
+- Include only pairs whose relationship is explicit or strongly implied.
 
-반드시 JSON만 반환합니다.
+Return JSON only.
 JSON Schema:
 {
     "initial_relations": [{"char_a": string, "char_b": string, "affection": number, "hostility": number, "trust": number, "fear": number}]
@@ -802,11 +802,11 @@ class SceneEventExtractService:
         """누적 요약과 새 씬 요약을 비교해 (동일 사건 여부, 사건 관련성) 튜플 반환."""
         if not accumulated:
             return False, True
-        prev_section = f"[직전 완성 사건 요약]\n{prev_event_summary}\n\n" if prev_event_summary else ""
+        prev_section = f"[Previous completed event summary]\n{prev_event_summary}\n\n" if prev_event_summary else ""
         user = (
             f"{prev_section}"
-            f"[현재 누적 사건 요약]\n{accumulated}\n\n"
-            f"[새 Scene 요약]\n{new_summary}"
+            f"[Accumulated event summary]\n{accumulated}\n\n"
+            f"[New scene summary]\n{new_summary}"
         )
         try:
             raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512, is_adult=self.is_adult)
@@ -823,7 +823,7 @@ class SceneEventExtractService:
 
     async def _judge_event_relevant(self, summary: str) -> bool:
         """단일 씬의 사건 관련성을 판단 (누적 요약이 없을 때 사용)."""
-        user = f"[현재 누적 사건 요약]\n\n[새 Scene 요약]\n{summary}"
+        user = f"[Accumulated event summary]\n\n[New scene summary]\n{summary}"
         try:
             raw = await _call_ai(SAME_EVENT_SYSTEM, user, max_tokens=512, is_adult=self.is_adult)
             data = _parse_json(raw)
@@ -849,8 +849,8 @@ class SceneEventExtractService:
         )
         user = (
             f"event_id: {event_id}\n"
-            f"씬 목록: {scene_ids}\n\n"
-            f"씬 요약:\n{scenes_text}"
+            f"Scene list: {scene_ids}\n\n"
+            f"Scene summaries:\n{scenes_text}"
         )
         try:
             raw = await _call_ai(EVENT_FINALIZE_SYSTEM + _lang_directive(source_language), user, max_tokens=2048, is_adult=self.is_adult)
@@ -919,8 +919,8 @@ class SceneEventExtractService:
         """누적 요약 1500자↑ 시 중간 메타 추출 + 500자로 압축."""
         user = (
             f"event_id: {event_id}\n"
-            f"씬 목록: {scene_ids}\n\n"
-            f"씬 요약:\n{accumulated_summary}"
+            f"Scene list: {scene_ids}\n\n"
+            f"Scene summaries:\n{accumulated_summary}"
         )
         try:
             raw = await _call_ai(EVENT_COMPRESS_SYSTEM + _lang_directive(source_language), user, max_tokens=2048, is_adult=self.is_adult)
@@ -1079,6 +1079,40 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[owner] = deduped
 
+        # 실명 포함관계 기반 교차 병합: 짧은 이름(예: "민준")과 긴 실명(예: "김민준")이
+        # 같은 인물 표현 안에서 함께 관측되지 않아(예: 서로 다른 씬에서 각각 등장) 위의
+        # 별칭 인덱스로는 연결되지 않은 경우를 위한 보완 규칙. 짧은 이름이 정확히 하나의
+        # 긴 이름에만 포함되면(모호하지 않으면) 병합하며, 항상 더 긴(더 완전한) 실명을
+        # canonical로 둔다. 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
+        substring_owners: dict[str, set[str]] = {}
+        for shorter in char_scenes:
+            if len(shorter) < 2:
+                continue
+            for longer in char_scenes:
+                if len(longer) <= len(shorter):
+                    continue
+                if shorter in longer:
+                    substring_owners.setdefault(shorter, set()).add(longer)
+        for shorter, owners in substring_owners.items():
+            if len(owners) != 1:
+                continue
+            owner = next(iter(owners))
+            if shorter not in char_scenes or owner not in char_scenes:
+                continue
+            char_scenes[owner].extend(char_scenes.pop(shorter))
+            merged_name_aliases[shorter] = owner
+            owner_titles = char_titles.setdefault(owner, set())
+            owner_titles.update(char_titles.pop(shorter, set()))
+            owner_titles.add(shorter)
+            owner_titles.discard(owner)
+            seen_ids = set()
+            deduped = []
+            for s in char_scenes[owner]:
+                if s["scene_id"] not in seen_ids:
+                    deduped.append(s)
+                    seen_ids.add(s["scene_id"])
+            char_scenes[owner] = deduped
+
         # 연쇄 병합(A→B→C) 평탄화: static/behavioral 리다이렉트가 최종 owner를 가리키도록
         for a in list(merged_name_aliases):
             owner = merged_name_aliases[a]
@@ -1162,17 +1196,17 @@ class SceneEventExtractService:
                 info["behavioral"] = char_behavioral_scene_map[name]
             if info:
                 char_info_lines.append(f"[{name}] {json.dumps(info, ensure_ascii=False)}")
-        char_block = ("캐릭터별 취합 정보:\n" + "\n".join(char_info_lines)) if char_info_lines else ""
+        char_block = ("Aggregated per-character info:\n" + "\n".join(char_info_lines)) if char_info_lines else ""
 
         events_summary = "\n".join(
             f"[{e['event_id']}] {e['name']}: {e['summary']}"
             for e in events_raw
         )
-        event_block = f"사건 목록:\n{events_summary}"
+        event_block = f"Event list:\n{events_summary}"
 
         translate_block = ""
         if title or synopsis:
-            translate_block = f"\n\n번역 대상 (source_language={source_language}):\ntitle: {title}\nsynopsis: {synopsis}"
+            translate_block = f"\n\nTranslation source (source_language={source_language}):\ntitle: {title}\nsynopsis: {synopsis}"
 
         combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
         combined_user += translate_block
