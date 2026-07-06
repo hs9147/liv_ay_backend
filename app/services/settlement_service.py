@@ -318,7 +318,7 @@ class SettlementService:
 
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount}캐시, net={net}원")
+        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW")
         return {
             "cashout_id": cashout_id,
             "cash_amount": req.cash_amount,

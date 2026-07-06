@@ -349,7 +349,7 @@ class VideoGenService:
         # ========================================================
         # 6. ★ 수정: 'operation.result()' 대신 비동기 폴링 루프 사용
         # ========================================================
-        logger.debug(f"🎬 Veo 비디오 생성 작업 시작 (Operation ID: {operation.name})")
+        logger.debug(f"🎬 Veo video generation job started (Operation ID: {operation.name})")
         
         while not operation.done:
             # 비디오 생성은 시간이 걸리므로 15초 간격으로 폴링합니다.
@@ -357,7 +357,7 @@ class VideoGenService:
             
             # ★ 수정: name= 키워드를 제거하고 operation 객체를 직접 대입합니다.
             operation = await client.aio.operations.get(operation)
-            logger.debug(f"⏳ 비디오 생성 중... (완료 여부: {operation.done})")
+            logger.debug(f"⏳ Generating video... (done: {operation.done})")
 
         # 7. 에러 처리 및 최종 결과 반환
         if operation.error:

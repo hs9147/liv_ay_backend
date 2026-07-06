@@ -119,11 +119,11 @@ _CACHE_MAX = 256
 #             return _kokoro_model
 #         from kokoro_onnx import Kokoro
 #         from huggingface_hub import hf_hub_download
-#         logger.info("Kokoro TTS 모델 다운로드/로드 중...")
+#         logger.info("Downloading/loading Kokoro TTS model...")
 #         onnx_path = hf_hub_download("hexgrad/Kokoro-82M", "kokoro-v1.0.onnx")
 #         voices_path = hf_hub_download("hexgrad/Kokoro-82M", "voices-v1.0.bin")
 #         _kokoro_model = Kokoro(onnx_path, voices_path)
-#         logger.info("Kokoro TTS 모델 로드 완료")
+#         logger.info("Kokoro TTS model loaded")
 #     return _kokoro_model
 
 
