@@ -17,6 +17,7 @@ import jwt
 from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import Client
 
+from app.core.errors import AppError
 from app.models.settlement import PRODUCT_MAP
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -53,12 +54,12 @@ class PurchaseService:
         """
         product = PRODUCT_MAP.get(product_id)
         if not product:
-            raise ValueError(f"Unknown product: {product_id}")
+            raise AppError("UNKNOWN_PRODUCT", product_id=product_id)
 
         # 영수증 검증
         receipt_valid, order_id = await self._verify_receipt(store, store_receipt, product_id)
         if not receipt_valid:
-            raise ValueError("Invalid receipt")
+            raise AppError("INVALID_RECEIPT")
 
         now = _now()
         price = product.get("price_krw", 0)
@@ -145,7 +146,7 @@ class PurchaseService:
         elif store == "app_store":
             return await self._verify_app_store_v2(receipt)
         else:
-            raise ValueError(f"Unknown store: {store}")
+            raise AppError("UNKNOWN_STORE", store=store)
 
     # ── Google Play ──────────────────────────────────────────────
 
@@ -155,7 +156,7 @@ class PurchaseService:
         settings = get_settings()
 
         if not settings.android_package_name or not settings.google_play_key_json:
-            raise ValueError("Google Play credentials not configured (ANDROID_PACKAGE_NAME, GOOGLE_PLAY_KEY_JSON)")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
 
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
@@ -186,7 +187,7 @@ class PurchaseService:
         settings = get_settings()
 
         if not settings.android_package_name or not settings.google_play_key_json:
-            raise ValueError("Google Play credentials not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
 
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
@@ -317,7 +318,7 @@ class PurchaseService:
 
         certs = [x509.load_der_x509_certificate(base64.b64decode(c)) for c in x5c]
         if not certs:
-            raise ValueError("empty x5c chain")
+            raise AppError("INVALID_RECEIPT")
 
         now = datetime.now(timezone.utc)
         for cert in certs:
@@ -326,7 +327,7 @@ class PurchaseService:
             not_after = getattr(cert, "not_valid_after_utc", None) \
                 or cert.not_valid_after.replace(tzinfo=timezone.utc)
             if not (not_before <= now <= not_after):
-                raise ValueError("certificate expired or not yet valid")
+                raise AppError("INVALID_RECEIPT")
 
         # 체인 내부 서명 검증 (각 인증서는 다음 인증서가 서명)
         for i in range(len(certs) - 1):
@@ -441,4 +442,4 @@ class PurchaseService:
                 "created_at": ts,
             })
         except AlreadyExists:
-            raise ValueError("Duplicate order")
+            raise AppError("DUPLICATE_ORDER")

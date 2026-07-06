@@ -214,11 +214,11 @@ class UserService:
         update: dict = {}
         if ui_language is not None:
             if ui_language not in valid:
-                raise ValueError(f"Invalid ui_language: {ui_language}")
+                raise AppError("INVALID_LANGUAGE_CODE", language=ui_language)
             update["ui_language"] = ui_language
         if game_language is not None:
             if game_language not in valid:
-                raise ValueError(f"Invalid game_language: {game_language}")
+                raise AppError("INVALID_LANGUAGE_CODE", language=game_language)
             update["game_language"] = game_language
         if not update:
             return
@@ -228,10 +228,10 @@ class UserService:
     def get_user_profile(self, uid: str) -> dict:
         doc = self._user_ref(uid).get()
         if not doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
         data = doc.to_dict()
         if data.get("is_withdrawn"):
-            raise ValueError("Withdrawn user")
+            raise AppError("WITHDRAWN_USER")
         return data
 
     def get_user_public(self, uid: str) -> dict:
@@ -307,7 +307,7 @@ class UserService:
         data = user_ref.get().to_dict() or {}
 
         if data.get("phone_number"):
-            raise ValueError("Phone number already registered")
+            raise AppError("PHONE_NUMBER_ALREADY_USED")
 
         # 전화번호 저장 전에 판별 (저장 후에는 본인도 카운트되므로)
         by_phone = self._is_first_account_by_phone(normalized)
@@ -417,7 +417,7 @@ class UserService:
     def handle_adult_verification_callback(self, verification_id: str, status: str) -> None:
         """PASS/카드 인증 제공사의 콜백/웹훅을 수신하여 인증 결과를 기록한다."""
         if status not in ("verified", "failed"):
-            raise ValueError("Invalid status")
+            raise AppError("INVALID_STATUS")
 
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
@@ -434,9 +434,9 @@ class UserService:
         data = user_ref.get().to_dict() or {}
 
         if data.get("is_withdrawn"):
-            raise ValueError("Already withdrawn")
+            raise AppError("ALREADY_WITHDRAWN")
         if data.get("withdraw_requested_at"):
-            raise ValueError("Withdraw already requested")
+            raise AppError("WITHDRAW_ALREADY_REQUESTED")
 
         now = _now()
         scheduled_at = now + timedelta(hours=WITHDRAW_HOLD_HOURS)
@@ -455,10 +455,10 @@ class UserService:
 
         requested_at = data.get("withdraw_requested_at")
         if not requested_at:
-            raise ValueError("No withdraw request found")
+            raise AppError("NO_WITHDRAW_REQUEST")
         if isinstance(requested_at, datetime):
             if (_now() - requested_at) > timedelta(hours=WITHDRAW_HOLD_HOURS):
-                raise ValueError("Withdraw hold period expired")
+                raise AppError("WITHDRAW_HOLD_EXPIRED")
 
         user_ref.update({"withdraw_requested_at": None, "updated_at": _now()})
         logger.info(f"Withdraw cancelled: {uid}")
@@ -471,10 +471,10 @@ class UserService:
 
         requested_at = data.get("withdraw_requested_at")
         if not requested_at:
-            raise ValueError("No withdraw request")
+            raise AppError("NO_WITHDRAW_REQUEST")
         if isinstance(requested_at, datetime):
             if (_now() - requested_at) < timedelta(hours=WITHDRAW_HOLD_HOURS):
-                raise ValueError("Hold period not expired yet")
+                raise AppError("WITHDRAW_HOLD_NOT_EXPIRED")
 
         # 개인정보 익명화
         user_ref.update({

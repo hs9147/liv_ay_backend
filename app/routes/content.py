@@ -706,7 +706,6 @@ async def generate_cover_image(
     try:
         return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, body.style)
     except ValueError as e:
-        msg = str(e)
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=400, detail=msg)
+        code = getattr(e, "code", None)
+        status = 404 if code == "CONTENT_NOT_FOUND" else 402 if code == "INSUFFICIENT_GEM_BALANCE" else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))

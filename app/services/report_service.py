@@ -80,7 +80,7 @@ class ReportService:
 
         room = self.db.collection("multiInstances").document(instance_id).get()
         if not room.exists:
-            raise ValueError("Room not found")
+            raise AppError("ROOM_NOT_FOUND")
         room_players = (room.to_dict() or {}).get("room_players", {})
         if reporter_uid not in room_players:
             raise AppPermissionError("REPORT_ROOM_PARTICIPANTS_ONLY")

@@ -66,7 +66,7 @@ async def start_game(
     try:
         return await get_game_service().start_game(current_user.uid, body)
     except ValueError as e:
-        status = 409 if "slots full" in str(e) else 400
+        status = 409 if getattr(e, "code", None) == "SESSION_SLOTS_FULL" else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
 
 
@@ -82,7 +82,7 @@ async def set_player_name(
             current_user.uid, session_id, body.name_choice, body.custom_name,
         )
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
@@ -128,7 +128,7 @@ async def next_scene(
     try:
         return await get_game_service().next_scene(current_user.uid, body)
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
@@ -145,7 +145,7 @@ async def get_hint(
     try:
         return await get_game_service().request_hint(current_user.uid, body)
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 404
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 404
         raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
@@ -187,7 +187,7 @@ async def generate_scene_image(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
 
 
@@ -209,5 +209,5 @@ async def generate_scene_video(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))

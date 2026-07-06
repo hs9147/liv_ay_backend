@@ -174,7 +174,7 @@ class SettlementService:
         """크리에이터 수익 요약"""
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
 
         user_data = user_doc.to_dict()
         plan = user_data.get("creator_grade", {}).get("grade", "player")
@@ -268,7 +268,7 @@ class SettlementService:
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
 
         user_data = user_doc.to_dict()
         if user_data.get("creator_grade", {}).get("grade") != "pro_creator":

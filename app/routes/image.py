@@ -42,7 +42,7 @@ async def generate_character(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
 
 
@@ -66,5 +66,5 @@ async def generate_character_closeup(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
