@@ -8,6 +8,7 @@ from typing import Optional
 
 from google.cloud.firestore import Client
 
+from app.core.errors import AppError, AppPermissionError
 from app.models.game import PlayerAction, GameSession, SessionType
 from app.modes.single.single_session_handler import SingleSessionHandler
 
@@ -27,14 +28,9 @@ class SessionManager:
     ) -> PlayerAction:
         """싱글 세션 행동을 SingleSessionHandler로 위임."""
         if session.session_type != SessionType.SINGLE:
-            raise ValueError(
-                f"session_type '{session.session_type}' is not supported via GameService. "
-                "Use the /multi/ API for multiplayer sessions."
-            )
+            raise AppError("NOT_SINGLE_SESSION")
 
         if not self._single.can_accept_action(session, uid):
-            raise PermissionError(
-                f"User {uid} cannot act on session {session.session_id}"
-            )
+            raise AppPermissionError("NOT_YOUR_SESSION")
 
         return self._single.resolve_action(session, action)

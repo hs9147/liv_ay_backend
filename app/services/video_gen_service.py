@@ -30,6 +30,7 @@ from datetime import datetime, timezone, timedelta
 from google.cloud.firestore import Client
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -90,7 +91,7 @@ class VideoGenService:
         else:
             scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
         if not scene_data:
-            raise ValueError("Scene data is empty")
+            raise AppError("SCENE_DATA_EMPTY")
         
         timestamp = int(datetime.now().timestamp())
 
@@ -98,17 +99,14 @@ class VideoGenService:
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
         await self._upload_to_storage(context_bytes, context_path, "application/json")
 
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-SCENE_VIDEO_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.SCENE_VIDEO_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
+        tx = self.credit.apply_gem(
+            uid=uid,
+            amount=-SCENE_VIDEO_GEM_COST,
+            rate=0,
+            tx_type=TransactionType.SCENE_VIDEO_GEN,
+            content_id=content_id,
+        )
+        gem_balance = tx["balance_after"]
         
         storage_path = f"media/videos/{uid}/{content_id}/{timestamp}.mp4"
 
@@ -251,7 +249,7 @@ class VideoGenService:
     ) -> str:
         provider = settings.video_provider
         if not provider:
-            raise ValueError("VIDEO_PROVIDER not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         if provider == "replicate":
             return await self._call_replicate_img2vid(prompt, image_url)
         if provider == "fal":
@@ -270,7 +268,7 @@ class VideoGenService:
 
     async def _call_replicate_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.replicate_api_token:
-            raise ValueError("REPLICATE_API_TOKEN not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         try:
             client = replicate.Client(api_token=settings.replicate_api_token)
             output = client.run(
@@ -293,7 +291,7 @@ class VideoGenService:
 
     async def _call_fal_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.fal_api_key:
-            raise ValueError("FAL_API_KEY not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         async with httpx.AsyncClient(timeout=180) as client:
             resp = await client.post(
                 f"https://fal.run/{settings.fal_video_img2vid_model}",
@@ -351,7 +349,7 @@ class VideoGenService:
         # ========================================================
         # 6. ★ 수정: 'operation.result()' 대신 비동기 폴링 루프 사용
         # ========================================================
-        logger.debug(f"🎬 Veo 비디오 생성 작업 시작 (Operation ID: {operation.name})")
+        logger.debug(f"🎬 Veo video generation job started (Operation ID: {operation.name})")
         
         while not operation.done:
             # 비디오 생성은 시간이 걸리므로 15초 간격으로 폴링합니다.
@@ -359,11 +357,11 @@ class VideoGenService:
             
             # ★ 수정: name= 키워드를 제거하고 operation 객체를 직접 대입합니다.
             operation = await client.aio.operations.get(operation)
-            logger.debug(f"⏳ 비디오 생성 중... (완료 여부: {operation.done})")
+            logger.debug(f"⏳ Generating video... (done: {operation.done})")
 
         # 7. 에러 처리 및 최종 결과 반환
         if operation.error:
-            raise Exception(f"Veo 비디오 생성 실패: {operation.error}")
+            raise Exception(f"Veo video generation failed: {operation.error}")
 
         # 작업이 완료되면 operation.response 내부에 결과 데이터가 채워집니다.
         if operation.response and hasattr(operation.response, "generated_videos"):
@@ -372,7 +370,7 @@ class VideoGenService:
 
             return gs_video_url
         
-        raise Exception("비디오 작업은 완료되었으나, 결과 URI를 찾을 수 없습니다.")
+        raise Exception("Video job completed but no result URI was found.")
                         
     # ── Kling img2vid ─────────────────────────────────────────
 
@@ -412,12 +410,12 @@ class VideoGenService:
                 return data["task_result"]["videos"][0]["url"]
             if data["task_status"] == "failed":
                 raise ValueError(f"Kling img2vid failed: {data.get('task_status_msg', '')}")
-        raise ValueError("Kling img2vid timed out")
+        raise AppError("GENERATION_FAILED")
 
     async def _call_fal_kling_img2vid(self, prompt: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         """Kling 직접 키 없을 때 fal.ai 경유 Kling video 생성."""
         if not settings.fal_api_key:
-            raise ValueError("FAL_API_KEY not configured (Kling fallback)")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         async with httpx.AsyncClient(timeout=300) as client:
             resp = await client.post(
                 f"https://fal.run/{settings.fal_kling_model}",
@@ -438,7 +436,7 @@ class VideoGenService:
 
     async def _call_runway_img2vid(self, prompt: str, image_url: str, uid: str = "", content_id: str = "") -> str:
         if not settings.runway_api_key:
-            raise ValueError("RUNWAY_API_KEY not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         headers = {
             "Authorization": f"Bearer {settings.runway_api_key}",
             "Content-Type": "application/json",
@@ -472,13 +470,13 @@ class VideoGenService:
                 return data["output"][0]
             if data.get("status") == "FAILED":
                 raise ValueError(f"Runway img2vid failed: {data.get('failure', '')}")
-        raise ValueError("Runway img2vid timed out")
+        raise AppError("GENERATION_FAILED")
 
     # ── Pika img2vid ──────────────────────────────────────────
 
     async def _call_pika_img2vid(self, prompt: str, image_url: str) -> str:
         if not settings.pika_api_key:
-            raise ValueError("PIKA_API_KEY not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         headers = {
             "Authorization": f"Bearer {settings.pika_api_key}",
             "Content-Type": "application/json",
@@ -515,7 +513,7 @@ class VideoGenService:
                 return data["video"]["url"]
             if status in ("failed", "error"):
                 raise ValueError(f"Pika img2vid failed: {data.get('message', '')}")
-        raise ValueError("Pika img2vid timed out")
+        raise AppError("GENERATION_FAILED")
 
     # ── TTS 오디오 → 비디오 합성 ────────────────────────────────
 
@@ -630,7 +628,7 @@ class VideoGenService:
         )
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
         if not m:
-            raise ValueError("Failed to probe video duration")
+            raise AppError("GENERATION_FAILED")
         h, mi, s = m.groups()
         return int(h) * 3600 + int(mi) * 60 + float(s)
 
@@ -639,7 +637,7 @@ class VideoGenService:
     def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, dict]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
-            raise ValueError("Game session not found")
+            raise AppError("SESSION_NOT_FOUND")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {}), data
@@ -648,7 +646,7 @@ class VideoGenService:
         from app.services.party_service import _load_display_scene
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
-            raise ValueError("Multi instance not found")
+            raise AppError("ROOM_NOT_FOUND")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         layer2_state = data.get("layer2_state") or {}

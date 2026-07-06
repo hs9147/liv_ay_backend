@@ -119,11 +119,11 @@ _CACHE_MAX = 256
 #             return _kokoro_model
 #         from kokoro_onnx import Kokoro
 #         from huggingface_hub import hf_hub_download
-#         logger.info("Kokoro TTS 모델 다운로드/로드 중...")
+#         logger.info("Downloading/loading Kokoro TTS model...")
 #         onnx_path = hf_hub_download("hexgrad/Kokoro-82M", "kokoro-v1.0.onnx")
 #         voices_path = hf_hub_download("hexgrad/Kokoro-82M", "voices-v1.0.bin")
 #         _kokoro_model = Kokoro(onnx_path, voices_path)
-#         logger.info("Kokoro TTS 모델 로드 완료")
+#         logger.info("Kokoro TTS model loaded")
 #     return _kokoro_model
 
 
@@ -149,7 +149,7 @@ def _pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
 def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
     samples = np.asarray(samples, dtype=np.float32)
     if samples.size == 0:
-        raise ValueError("TTS 합성 결과가 비어 있습니다 (오디오 샘플 없음)")
+        raise ValueError("TTS synthesis result is empty (no audio samples)")
     if abs(pitch) >= 0.05:
         samples = _pitch_shift(samples, pitch)
     buf = io.BytesIO()
@@ -266,7 +266,7 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         samples = np.frombuffer(audio_resp.content, dtype=np.int16).astype(np.float32) / 32768.0
         return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
-    raise ValueError("ELEVENLABS_API_KEY 또는 FAL_API_KEY가 설정되지 않았습니다")
+    raise ValueError("ELEVENLABS_API_KEY or FAL_API_KEY is not configured")
 
 
 _PROVIDERS = {

@@ -509,14 +509,14 @@ class PromptGenService:
                 f"AI response returned no candidates (is_adult={is_adult}, "
                 f"prompt_feedback={response.prompt_feedback})"
             )
-            raise ContentSafetyError("AI 응답이 반환되지 않았습니다.")
+            raise ContentSafetyError("No AI response was returned.")
         finish_reason = response.candidates[0].finish_reason
         if finish_reason == types.FinishReason.SAFETY and not is_adult:
-            raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 거부되었습니다. (is_adult={is_adult})", is_violation=True)
+            raise ContentSafetyError(f"AI response was rejected by safety policy. (is_adult={is_adult})", is_violation=True)
         if finish_reason == types.FinishReason.SAFETY and is_adult:
             logger.warning(f"AI safety filter triggered but ignored (is_adult={is_adult})")
             if not response.text:
-                raise ContentSafetyError(f"AI 응답이 안전 정책에 의해 비어있습니다. (is_adult={is_adult})")
+                raise ContentSafetyError(f"AI response was empty due to safety policy. (is_adult={is_adult})")
 
         if finish_reason == types.FinishReason.MAX_TOKENS:
             logger.warning(f"AI output truncated (max_tokens={max_tokens}), JSON may be incomplete")

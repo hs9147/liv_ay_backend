@@ -16,6 +16,7 @@ import logging
 from google.cloud.firestore import Client, Increment
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.core.errors import AppError, AppPermissionError
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
@@ -113,7 +114,7 @@ class CooldownError(Exception):
         super().__init__(f"Re-evaluation not allowed until {next_allowed_at.isoformat()}")
 
 
-class ExtractionInProgressError(Exception):
+class ExtractionInProgressError(AppError):
     """동일 content_id에 대해 상세 추출이 이미 진행 중일 때 재요청이 들어온 경우."""
     pass
 
@@ -229,7 +230,7 @@ class ContentService:
             .get()
         )
         if len(existing_docs) >= limit:
-            raise ValueError(f"Content slot limit reached ({limit}). Delete an existing work first.")
+            raise AppError("CONTENT_SLOT_LIMIT_REACHED", limit=limit)
 
     def _build_characters_private(
         self,
@@ -322,23 +323,23 @@ class ContentService:
             content_id = req.content_id
             pub = self._pub_ref(content_id).get()
             if not pub.exists:
-                raise ValueError("Content not found")
+                raise AppError("CONTENT_NOT_FOUND")
             existing_pub_data = pub.to_dict()
             if existing_pub_data.get("author_uid") != author_uid:
-                raise PermissionError("Not your content")
+                raise AppPermissionError("ACCESS_DENIED")
             if existing_pub_data.get("is_deleted"):
-                raise ValueError("Content is hidden")
+                raise AppError("CONTENT_HIDDEN")
             existing_priv_data = self._priv_ref(content_id).get().to_dict() or {}
         else:
             self._enforce_content_slot_limit(author_uid, limits["content_slots"])
             content_id = _new_content_id()
 
         if len(req.context) > limits["context_max_length"]:
-            raise ValueError(f"Context too long (max {limits['context_max_length']} chars).")
+            raise AppError("CONTEXT_TOO_LONG", max_length=limits["context_max_length"])
         if len(req.characters) > limits["max_characters"]:
-            raise ValueError(f"Too many characters (max {limits['max_characters']}).")
+            raise AppError("TOO_MANY_CHARACTERS", max_characters=limits["max_characters"])
         if len(req.events) > limits["max_events"]:
-            raise ValueError(f"Too many events (max {limits['max_events']}).")
+            raise AppError("TOO_MANY_EVENTS", max_events=limits["max_events"])
 
         now = _now()
 
@@ -445,12 +446,12 @@ class ContentService:
         if content_id:
             pub_doc = self._pub_ref(content_id).get()
             if not pub_doc.exists:
-                raise ValueError(f"Content not found: {content_id}")
+                raise AppError("CONTENT_NOT_FOUND")
             existing_pub = pub_doc.to_dict() or {}
             if existing_pub.get("author_uid") != uid:
-                raise PermissionError("Not your content")
+                raise AppPermissionError("ACCESS_DENIED")
             if existing_pub.get("is_extracting") and not _is_extraction_stale(existing_pub):
-                raise ExtractionInProgressError("이미 상세 추출이 진행 중입니다.")
+                raise ExtractionInProgressError("EXTRACTION_ALREADY_IN_PROGRESS")
         else:
             self._enforce_content_slot_limit(uid, limits["content_slots"])
             content_id = _new_content_id()
@@ -459,7 +460,7 @@ class ContentService:
             f"contents/{uid}/{content_id}/context.txt", context
         )
         if not context_url:
-            raise RuntimeError("컨텍스트 GCS 업로드에 실패했습니다.")
+            raise RuntimeError("Failed to upload context to GCS.")
 
         pub_fields: dict = {
             "content_id": content_id,
@@ -506,10 +507,10 @@ class ContentService:
         감지되면 보석 환불과 is_extracting 해제는 기존 오류 처리 경로가 담당한다."""
         pub_doc = self._pub_ref(content_id).get()
         if not pub_doc.exists:
-            raise ValueError(f"Content not found: {content_id}")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub_doc.to_dict() or {}
         if pub_data.get("author_uid") != uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         if not pub_data.get("is_extracting"):
             return
         self._pub_ref(content_id).update({
@@ -542,10 +543,10 @@ class ContentService:
 
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         if not pub_doc.exists:
-            raise ValueError(f"Content not found: {content_id}")
+            raise AppError("CONTENT_NOT_FOUND")
         existing_pub_data = pub_doc.to_dict() or {}
         if existing_pub_data.get("author_uid") != uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         existing_chars_by_name: dict[str, dict] = {}
         priv = self.db.collection("contents_private").document(content_id).get()
         old_char_ids = {
@@ -562,7 +563,7 @@ class ContentService:
                 f"contents/{uid}/{content_id}/context.txt", context
             )
         if not context_url:
-            raise RuntimeError("컨텍스트 GCS 업로드 실패로 저장을 중단합니다.")
+            raise RuntimeError("Aborting save due to context GCS upload failure.")
 
         # SceneExtractedEvent → 게임 호환 Event dict 변환
         def _to_event_dict(e: dict) -> dict:
@@ -858,10 +859,10 @@ class ContentService:
             pub_ref = self._pub_ref(content_id)
             pub = pub_ref.get()
             if not pub.exists or pub.to_dict().get("author_uid") != author_uid:
-                raise ValueError("Content not found")
+                raise AppError("CONTENT_NOT_FOUND")
             pub_data = pub.to_dict()
             if pub_data.get("is_deleted"):
-                raise ValueError("Content is hidden")
+                raise AppError("CONTENT_HIDDEN")
             priv_snap = self._priv_ref(content_id).get()
             priv_data = priv_snap.to_dict() or {}
             priv_exists = priv_snap.exists
@@ -1079,18 +1080,18 @@ class ContentService:
     def get_content_detail(self, content_id: str, is_adult_verified: bool = False) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
 
         pub_data = pub.to_dict()
         # is_deleted(삭제됨)은 항상 차단
         if pub_data.get("is_deleted"):
-            raise ValueError("Content is hidden")
+            raise AppError("CONTENT_HIDDEN")
         if pub_data.get("is_adult") and not is_adult_verified:
-            raise PermissionError("Adult verification required")
+            raise AppPermissionError("ADULT_VERIFICATION_REQUIRED")
 
         priv = self._priv_ref(content_id).get()
         if not priv.exists:
-            raise ValueError("Content private data not found")
+            raise AppError("CONTENT_DATA_NOT_FOUND")
 
         priv_data = priv.to_dict()
 
@@ -1152,19 +1153,19 @@ class ContentService:
     def share_content(self, content_id: str, uid: str) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict() or {}
         if pub_data.get("author_uid") != uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         return {"share_token": self.ensure_share_token(content_id, pub_data)}
 
     def get_my_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
         status = pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value)
@@ -1187,10 +1188,10 @@ class ContentService:
     def update_content(self, author_uid: str, content_id: str, req: ContentUpdateRequest) -> list[str]:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         now = _now()
         pub_updates = {"updated_at": now}
@@ -1297,10 +1298,10 @@ class ContentService:
     def save_entry_snapshot(self, author_uid: str, content_id: str) -> None:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
 
         context_url = priv_data.get("context_storage_url", "")
@@ -1332,9 +1333,9 @@ class ContentService:
     def restore_entry_snapshot(self, author_uid: str, content_id: str) -> bool:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub.to_dict() or {}).get("author_uid") != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         snap_ref = self.db.collection("contents_private").document(content_id) \
             .collection("snapshots").document("entry")
@@ -1406,9 +1407,9 @@ class ContentService:
     def delete_episode(self, author_uid: str, content_id: str, episode_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub.to_dict() or {}).get("author_uid") != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
         episodes = priv_data.get("episodes", [])
@@ -1421,7 +1422,7 @@ class ContentService:
             else:
                 remaining.append(ep)
         if target is None:
-            raise ValueError("Episode not found")
+            raise AppError("EPISODE_NOT_FOUND")
 
         ep_title = target.get("title", "")
         context_url = priv_data.get("context_storage_url", "")
@@ -1468,10 +1469,10 @@ class ContentService:
     def duplicate_content(self, author_uid: str, content_id: str) -> dict:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict() or {}
         if pub_data.get("author_uid") != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         user_data = self.db.collection("users").document(author_uid).get().to_dict() or {}
         limits = _get_tier_limits(user_data)
@@ -1532,9 +1533,9 @@ class ContentService:
     def delete_content(self, author_uid: str, content_id: str) -> None:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         if pub.to_dict()["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
         now = _now()
         self._pub_ref(content_id).update({
             "is_deleted": True,
@@ -1561,15 +1562,15 @@ class ContentService:
         - 이벤트 트리거 내 A 이름 참조를 B로 교체
         """
         if char_a_id == char_b_id:
-            raise ValueError("Cannot merge a character with itself")
+            raise AppError("CANNOT_MERGE_CHARACTER_WITH_ITSELF")
 
         pub = self._pub_ref(content_id).get()
         if not pub.exists or (pub.to_dict() or {}).get("author_uid") != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         priv_snap = self._priv_ref(content_id).get()
         if not priv_snap.exists:
-            raise ValueError("Content data not found")
+            raise AppError("CONTENT_DATA_NOT_FOUND")
         priv_data = priv_snap.to_dict() or {}
 
         characters: list[dict] = [dict(c) for c in priv_data.get("characters", [])]
@@ -1579,9 +1580,9 @@ class ContentService:
         char_a = next((c for c in characters if c.get("character_id") == char_a_id), None)
         char_b = next((c for c in characters if c.get("character_id") == char_b_id), None)
         if not char_a:
-            raise ValueError(f"Character A not found: {char_a_id}")
+            raise AppError("CHARACTER_NOT_FOUND")
         if not char_b:
-            raise ValueError(f"Character B not found: {char_b_id}")
+            raise AppError("CHARACTER_NOT_FOUND")
 
         name_a = (char_a.get("static") or {}).get("name", "")
         name_b = (char_b.get("static") or {}).get("name", "")
@@ -1723,15 +1724,15 @@ class ContentService:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         data = doc.to_dict()
         if data.get("author_uid") != uid:
-            raise PermissionError("Not the content author")
+            raise AppPermissionError("ACCESS_DENIED")
         score = data.get("eval_score") or 0
         if score < EVAL_MIN_PUBLISH:
-            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 {EVAL_MIN_PUBLISH}점 필요)")
+            raise AppError("EVAL_SCORE_INSUFFICIENT", score=score, min_score=EVAL_MIN_PUBLISH)
         if data.get("is_appropriate") is False:
-            raise ValueError("콘텐츠 적합성 검사 미통과: 비성인작으로 등록된 작품에 성인 전용 내용이 포함되어 있습니다.")
+            raise AppError("CONTENT_SUITABILITY_CHECK_FAILED")
 
         now = _now()
         pub_ref.update({
@@ -1755,20 +1756,20 @@ class ContentService:
         grade_info = user_data.get("creator_grade") or {}
         grade = grade_info.get("grade", "player") if isinstance(grade_info, dict) else str(grade_info)
         if grade not in ("creator", "pro_creator"):
-            raise PermissionError("크리에이터 이상 등급만 공개 게시할 수 있습니다.")
+            raise AppPermissionError("CREATOR_GRADE_REQUIRED")
 
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         data = doc.to_dict()
         if data.get("author_uid") != uid:
-            raise PermissionError("Not the content author")
+            raise AppPermissionError("ACCESS_DENIED")
         if data.get("is_published"):
             return {"message": "이미 퍼블리시된 작품입니다.", "content_id": content_id}
         score = data.get("eval_score") or 0
         if score < 60:
-            raise ValueError(f"평가 점수 부족 (현재 {score}점, 최소 60점 필요)")
+            raise AppError("EVAL_SCORE_INSUFFICIENT", score=score, min_score=60)
 
         now = _now()
         pub_ref.update({
@@ -1790,10 +1791,10 @@ class ContentService:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()
         if not doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         data = doc.to_dict()
         if data.get("author_uid") != uid:
-            raise PermissionError("Not the content author")
+            raise AppPermissionError("ACCESS_DENIED")
         if not data.get("is_published"):
             return {
                 "message": "이미 공개되지 않은 상태입니다.",
@@ -1818,10 +1819,10 @@ class ContentService:
     async def evaluate_content(self, author_uid: str, content_id: str) -> EvalResponse:
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data["author_uid"] != author_uid:
-            raise PermissionError("Not your content")
+            raise AppPermissionError("ACCESS_DENIED")
 
         priv_data = self._priv_ref(content_id).get().to_dict() or {}
 
@@ -1845,24 +1846,22 @@ class ContentService:
         if max_players <= 1:
             has_protagonist = any(c.get("is_protagonist") for c in characters)
             if not has_protagonist:
-                raise ValueError("주인공이 지정되지 않았습니다.")
+                raise AppError("PROTAGONIST_NOT_DESIGNATED")
         else:
             playable_count = sum(
                 1 for c in characters
                 if (c.get("static") or {}).get("is_playable", True)
             )
             if playable_count < max_players:
-                raise ValueError(
-                    f"플레이어블 캐릭터 수({playable_count})가 참가자 수({max_players})보다 적습니다."
+                raise AppError(
+                    "PLAYABLE_CHARACTERS_INSUFFICIENT",
+                    playable_count=playable_count, max_players=max_players,
                 )
 
         from app.services.monitor_service import MonitorService
         from app.models.monitor import RequestType
         monitor = MonitorService(self.db)
-        try:
-            monitor.check_and_increment(author_uid, RequestType.CONTENT_EVAL)
-        except ValueError as e:
-            raise ValueError(str(e))
+        monitor.check_and_increment(author_uid, RequestType.CONTENT_EVAL)
 
         from app.services.content_eval_service import ContentEvalService
         eval_svc = ContentEvalService()
@@ -1948,9 +1947,9 @@ class ContentService:
     def rate_content(self, uid: str, content_id: str, score: int) -> dict:
         pub_doc = self._pub_ref(content_id).get()
         if not pub_doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         if not pub_doc.to_dict().get("ratings_enabled", False):
-            raise ValueError("별점 기능이 활성화되지 않은 콘텐츠입니다.")
+            raise AppError("RATING_NOT_ENABLED")
 
         review_ref = (
             self.db.collection("ratings")
@@ -1960,7 +1959,7 @@ class ContentService:
         )
 
         if review_ref.get().exists:
-            raise ValueError("Already rated this content")
+            raise AppError("ALREADY_RATED_CONTENT")
 
         now = _now()
         review_ref.set({"uid": uid, "score": score, "created_at": now})

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.game import (
     GameStartRequest, GameNextRequest,
@@ -50,9 +51,9 @@ async def delete_session(session_id: str, current_user: AuthenticatedUser = Depe
         get_game_service().delete_session(current_user.uid, session_id)
         return {"message": "세션이 삭제되었습니다."}
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
 
 
 # ── 게임 시작 ────────────────────────────────────────
@@ -65,8 +66,8 @@ async def start_game(
     try:
         return await get_game_service().start_game(current_user.uid, body)
     except ValueError as e:
-        status = 409 if "slots full" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 409 if getattr(e, "code", None) == "SESSION_SLOTS_FULL" else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 @router.post("/sessions/{session_id}/name")
@@ -81,10 +82,10 @@ async def set_player_name(
             current_user.uid, session_id, body.name_choice, body.custom_name,
         )
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 멀티: 참여 / 시작 ─────────────────────────────────
@@ -98,9 +99,9 @@ async def join_game(
     try:
         return get_game_service().join_game(current_user.uid, body)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 @router.post("/ready")
@@ -112,9 +113,9 @@ async def ready_game(
     try:
         return await get_game_service().ready_game(current_user.uid, body)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 다음 장면 ────────────────────────────────────────
@@ -127,10 +128,10 @@ async def next_scene(
     try:
         return await get_game_service().next_scene(current_user.uid, body)
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 힙트 (1코인) ────────────────────────────────────────
@@ -144,10 +145,10 @@ async def get_hint(
     try:
         return await get_game_service().request_hint(current_user.uid, body)
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 404
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 404
+        raise HTTPException(status_code=status, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 게임 종료 ────────────────────────────────────────
@@ -161,9 +162,9 @@ async def end_game(
     try:
         return await get_game_service().end_game(current_user.uid, body)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
 
 
 # ── 장면 미디어 생성 ─────────────────────────
@@ -186,8 +187,8 @@ async def generate_scene_image(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 @router.post("/generate/video")
@@ -208,5 +209,5 @@ async def generate_scene_video(
         )
         return result
     except ValueError as e:
-        status = 402 if "Insufficient" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))

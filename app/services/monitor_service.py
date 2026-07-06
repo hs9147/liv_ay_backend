@@ -13,6 +13,7 @@ from typing import Optional
 from google.cloud.firestore import Client
 from google.cloud import firestore
 
+from app.core.errors import AppError
 from app.models.monitor import (
     RequestType, COST_KRW, get_tier_limits, get_user_tier,
     SERVER_DAILY_BUDGET_KRW,
@@ -143,20 +144,14 @@ class MonitorService:
             if doc.exists:
                 data = doc.to_dict()
                 if data.get("is_blocked"):
-                    raise ValueError(
-                        f"서버 일일 예산({SERVER_DAILY_BUDGET_KRW:,}원)이 초과되었습니다. "
-                        "내일 다시 시도해 주세요."
-                    )
+                    raise AppError("SERVER_DAILY_BUDGET_EXCEEDED", budget_krw=SERVER_DAILY_BUDGET_KRW)
                 total = data.get("total_cost_krw", 0)
                 if total >= SERVER_DAILY_BUDGET_KRW:
                     # 차단 플래그 설정
                     self.db.collection("server_budget").document(today).update({
                         "is_blocked": True
                     })
-                    raise ValueError(
-                        f"서버 일일 예산({SERVER_DAILY_BUDGET_KRW:,}원)이 초과되었습니다. "
-                        "내일 다시 시도해 주세요."
-                    )
+                    raise AppError("SERVER_DAILY_BUDGET_EXCEEDED", budget_krw=SERVER_DAILY_BUDGET_KRW)
         except ValueError:
             raise
         except Exception as e:
@@ -194,9 +189,7 @@ class MonitorService:
         count = snap.to_dict().get(field, 0) if snap.exists else 0
         limit = limits[request_type]
         if count >= limit:
-            raise ValueError(
-                f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
-            )
+            raise AppError("DAILY_USAGE_LIMIT_EXCEEDED", limit=limit)
 
     def _check_and_increment_user(
         self, uid: str, today: str, request_type: RequestType,
@@ -223,9 +216,7 @@ class MonitorService:
                 count = 0
 
             if count >= limit:
-                raise ValueError(
-                    f"일일 사용량 한도({limit}회)를 초과했습니다. 내일 다시 시도해 주세요."
-                )
+                raise AppError("DAILY_USAGE_LIMIT_EXCEEDED", limit=limit)
 
             # 카운터 증가
             if snap.exists:

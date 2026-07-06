@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.firebase import get_db
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.models.shop import ShopPurchaseRequest
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -43,7 +44,7 @@ async def get_shop_item(
     db = get_db()
     item_doc = db.collection("shop_items").document(item_id).get()
     if not item_doc.exists:
-        raise HTTPException(status_code=404, detail="아이템을 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail={"code": "ITEM_NOT_FOUND", "params": {}})
     item = item_doc.to_dict() or {}
 
     owned_ref = db.collection("users").document(current_user.uid)\
@@ -63,10 +64,10 @@ async def purchase_shop_item(
 
     item_doc = db.collection("shop_items").document(body.item_id).get()
     if not item_doc.exists:
-        raise HTTPException(status_code=404, detail="아이템을 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail={"code": "ITEM_NOT_FOUND", "params": {}})
     item = item_doc.to_dict() or {}
     if not item.get("is_available", True):
-        raise HTTPException(status_code=400, detail="현재 판매하지 않는 아이템입니다.")
+        raise HTTPException(status_code=400, detail={"code": "ITEM_NOT_FOR_SALE", "params": {}})
 
     owned_ref = db.collection("users").document(current_user.uid)\
                   .collection("owned_items").document(body.item_id)
@@ -85,7 +86,7 @@ async def purchase_shop_item(
         return True
 
     if not _claim_item(transaction):
-        raise HTTPException(status_code=409, detail="이미 보유 중인 아이템입니다.")
+        raise HTTPException(status_code=409, detail={"code": "ITEM_ALREADY_OWNED", "params": {}})
 
     gem_cost = item.get("gem_cost", 0)
     credit = CreditEngine(db)
@@ -98,7 +99,7 @@ async def purchase_shop_item(
         )
     except ValueError as e:
         owned_ref.delete()  # 보석 부족 시 소유권 롤백
-        raise HTTPException(status_code=402, detail=str(e))
+        raise HTTPException(status_code=402, detail=error_detail(e))
 
     catalog_base = db.collection("users").document(current_user.uid)\
                      .collection("owned_catalog_items")

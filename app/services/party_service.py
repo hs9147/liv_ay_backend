@@ -25,6 +25,7 @@ from app.models.party import (
     MemberStatus, VoteType, VoteStatus, VoteResponse, InstanceStatus,
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
+from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
 from app.services.report_service import assert_not_banned
 from app.services.story_manager import StoryManager
@@ -552,7 +553,7 @@ def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_pl
             content_id=content_id,
         )
     except ValueError:
-        raise ValueError("Insufficient coin balance")
+        raise AppError("INSUFFICIENT_COIN_BALANCE")
     return coin_cost, is_custom
 
 
@@ -748,19 +749,19 @@ class PartyService:
     def _get_room(self, instance_id: str) -> MultiInstance:
         doc = self._room_ref(instance_id).get()
         if not doc.exists:
-            raise ValueError("Room not found")
+            raise AppError("ROOM_NOT_FOUND")
         return MultiInstance.model_validate(doc.to_dict())
 
     def _load_content(self, content_id: str) -> tuple[dict, dict]:
         pub = self.db.collection("contents_public").document(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data.get("is_deleted"):
-            raise ValueError("Content is hidden")
+            raise AppError("CONTENT_HIDDEN")
         priv = self.db.collection("contents_private").document(content_id).get()
         if not priv.exists:
-            raise ValueError("Content data not found")
+            raise AppError("CONTENT_DATA_NOT_FOUND")
         priv_data = priv.to_dict()
         priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
@@ -878,7 +879,7 @@ class PartyService:
     def get_room(self, instance_id: str) -> dict:
         doc = self._room_ref(instance_id).get()
         if not doc.exists:
-            raise ValueError("Room not found")
+            raise AppError("ROOM_NOT_FOUND")
         return doc.to_dict()
 
     def get_rooms_by_content(self, content_id: str) -> list[dict]:
@@ -901,13 +902,13 @@ class PartyService:
 
         total = len(room.room_players)
         if total >= room.max_players:
-            raise ValueError("Room is full")
+            raise AppError("ROOM_FULL")
         if room.status == InstanceStatus.WAITING:
             pass
         elif room.status == InstanceStatus.ACTIVE and room.allow_late_join:
             pass
         else:
-            raise ValueError("Room is not accepting players")
+            raise AppError("ROOM_NOT_ACCEPTING_PLAYERS")
 
         nickname = self._nickname_for(uid)
         now = _now()
@@ -932,7 +933,7 @@ class PartyService:
             .get()
         )
         if not docs:
-            raise ValueError("Room not found")
+            raise AppError("ROOM_NOT_FOUND")
         instance_id = docs[0].id
         return self._join_room(uid, instance_id)
 
@@ -945,10 +946,10 @@ class PartyService:
     def create_party(self, uid: str, instance_id: str) -> dict:
         room = self._get_room(instance_id)
         if uid not in room.room_players:
-            raise PermissionError("Not in this room")
+            raise AppPermissionError("NOT_IN_THIS_ROOM")
         player = room.room_players[uid]
         if player.party_id is not None:
-            raise ValueError("Already in a party")
+            raise AppError("ALREADY_IN_A_PARTY")
 
         party_id = str(uuid.uuid4())[:8]
         now = _now()
@@ -985,7 +986,7 @@ class PartyService:
     def rename_room(self, uid: str, instance_id: str, name: str) -> dict:
         room = self._get_room(instance_id)
         if room.host_uid != uid:
-            raise PermissionError("Only the host can rename the room")
+            raise AppPermissionError("HOST_ONLY_CAN_RENAME_ROOM")
         self._room_ref(instance_id).update({
             "room_name": name[:30],
             "updated_at": _now(),
@@ -995,12 +996,12 @@ class PartyService:
     def rename_party(self, uid: str, instance_id: str, party_id: str, name: str) -> dict:
         room = self._get_room(instance_id)
         if uid not in room.room_players:
-            raise PermissionError("Not in this room")
+            raise AppPermissionError("NOT_IN_THIS_ROOM")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if _party_leader_uid(party) != uid:
-            raise PermissionError("Only the party leader can rename the party")
+            raise AppPermissionError("PARTY_LEADER_ONLY_CAN_RENAME")
         self._room_ref(instance_id).update({
             f"parties.{party_id}.name": name,
             "updated_at": _now(),
@@ -1014,11 +1015,11 @@ class PartyService:
         """
         room = self._get_room(instance_id)
         if uid not in room.room_players:
-            raise PermissionError("Not in this room")
+            raise AppPermissionError("NOT_IN_THIS_ROOM")
         if room.room_players[uid].party_id == party_id:
-            raise ValueError("Already in this party")
+            raise AppError("ALREADY_IN_THIS_PARTY")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
 
         party = room.parties[party_id]
         active_members = [
@@ -1026,9 +1027,9 @@ class PartyService:
             if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO)
         ]
         if len(active_members) >= room.party_size_limit:
-            raise ValueError("Party is full")
+            raise AppError("PARTY_FULL")
         if not room.allow_party_change and room.status == InstanceStatus.ACTIVE:
-            raise ValueError("Party change not allowed during game")
+            raise AppError("PARTY_CHANGE_NOT_ALLOWED_DURING_GAME")
 
         # 로비: 투표 없이 즉시 파티 이동/합류
         if room.status == InstanceStatus.WAITING:
@@ -1082,10 +1083,10 @@ class PartyService:
     def leave_party(self, uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if uid not in party.members:
-            raise ValueError("Not in this party")
+            raise AppError("NOT_IN_THIS_PARTY")
 
         is_host = uid == room.host_uid
         should_rate = self._multi_should_rate(room, uid)
@@ -1157,7 +1158,7 @@ class PartyService:
     def end_game(self, uid: str, instance_id: str) -> dict:
         room = self._get_room(instance_id)
         if uid != room.host_uid:
-            raise PermissionError("Only the host can end the game")
+            raise AppPermissionError("HOST_ONLY_CAN_END_GAME")
         should_rate = self._multi_should_rate(room, uid)
         self._delete_room(instance_id)
         return {"status": "deleted", "should_show_rating": should_rate}
@@ -1277,14 +1278,14 @@ class PartyService:
         """로비에서 호스트가 투표 없이 즉시 멤버를 파티에서 제외"""
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.WAITING:
-            raise ValueError("Kick is only available in the lobby")
+            raise AppError("KICK_LOBBY_ONLY")
         if requester_uid != room.host_uid:
-            raise PermissionError("Only the host can remove members")
+            raise AppPermissionError("HOST_ONLY_CAN_REMOVE_MEMBERS")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if target_uid not in party.members:
-            raise ValueError("Target not in this party")
+            raise AppError("TARGET_NOT_IN_PARTY")
 
         self._execute_leave_party(target_uid, instance_id, party_id)
         return {"status": "kicked"}
@@ -1292,12 +1293,12 @@ class PartyService:
     def toggle_solo(self, uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
         if not room.temp_solo_allowed:
-            raise ValueError("Solo action not allowed in this content")
+            raise AppError("SOLO_ACTION_NOT_ALLOWED")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if uid not in party.members:
-            raise ValueError("Not in this party")
+            raise AppError("NOT_IN_THIS_PARTY")
 
         member = party.members[uid]
         if member.status == MemberStatus.ACTIVE:
@@ -1305,7 +1306,7 @@ class PartyService:
         elif member.status == MemberStatus.SOLO:
             new_status = MemberStatus.ACTIVE
         else:
-            raise ValueError("Cannot toggle solo in current status")
+            raise AppError("CANNOT_TOGGLE_SOLO_STATUS")
 
         update_payload: dict = {
             f"parties.{party_id}.members.{uid}.status": new_status.value,
@@ -1341,12 +1342,12 @@ class PartyService:
     def toggle_ready(self, uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.WAITING:
-            raise ValueError("Game already started")
+            raise AppError("GAME_ALREADY_STARTED")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if uid not in party.members:
-            raise ValueError("Not in this party")
+            raise AppError("NOT_IN_THIS_PARTY")
         current = party.members[uid].is_ready
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.is_ready": not current,
@@ -1359,17 +1360,17 @@ class PartyService:
     def select_character(self, uid: str, instance_id: str, party_id: str, character_id: str) -> dict:
         room = self._get_room(instance_id)
         if room.character_selection != "player":
-            raise ValueError("Character selection is automatic in this room")
+            raise AppError("CHARACTER_SELECTION_AUTOMATIC")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if uid not in party.members:
-            raise ValueError("Not in this party")
+            raise AppError("NOT_IN_THIS_PARTY")
 
         # 같은 파티 내 중복 체크
         for m in party.members.values():
             if m.uid != uid and m.character_id == character_id:
-                raise ValueError("Character already selected by another party member")
+                raise AppError("CHARACTER_ALREADY_SELECTED")
 
         pub_data, priv_data = self._load_content(room.content_id)
         character_name = character_id
@@ -1390,13 +1391,13 @@ class PartyService:
     async def start_game(self, uid: str, instance_id: str) -> dict:
         room = self._get_room(instance_id)
         if room.host_uid != uid:
-            raise PermissionError("Only host can start the game")
+            raise AppPermissionError("HOST_ONLY_CAN_START")
         if room.status != InstanceStatus.WAITING:
-            raise ValueError("Game already started")
+            raise AppError("GAME_ALREADY_STARTED")
         for party in room.parties.values():
             for m in party.members.values():
                 if m.status == MemberStatus.ACTIVE and m.uid != uid and not m.is_ready:
-                    raise ValueError("Not all players are ready")
+                    raise AppError("NOT_ALL_PLAYERS_READY")
 
         pub_data, priv_data = self._load_content(room.content_id)
         characters = priv_data.get("characters", [])
@@ -1838,12 +1839,12 @@ class PartyService:
         assert_not_banned(self.db, uid)
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.ACTIVE:
-            raise ValueError("Game is not active")
+            raise AppError("GAME_NOT_ACTIVE")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if uid not in party.members:
-            raise ValueError("Not in this party")
+            raise AppError("NOT_IN_THIS_PARTY")
 
         member = party.members[uid]
         my_cid = member.character_id
@@ -2391,7 +2392,7 @@ class PartyService:
         if room.status != InstanceStatus.ACTIVE:
             return {"skipped": True}
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
 
         # 제출한 멤버가 있으면 처리
@@ -2470,22 +2471,22 @@ class PartyService:
     def propose_expel(self, proposer_uid: str, target_uid: str, instance_id: str, party_id: str) -> dict:
         room = self._get_room(instance_id)
         if not room.allow_party_change:
-            raise ValueError("Party change not allowed in this room")
+            raise AppError("PARTY_CHANGE_NOT_ALLOWED_IN_ROOM")
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if proposer_uid not in party.members:
-            raise PermissionError("Not in this party")
+            raise AppPermissionError("NOT_IN_THIS_PARTY")
         # 추방 발의는 파티 리더(가장 먼저 합류한 활성 멤버)만 가능
         if proposer_uid != _party_leader_uid(party):
-            raise PermissionError("Only the party leader can propose an expel vote")
+            raise AppPermissionError("PARTY_LEADER_ONLY_CAN_PROPOSE_VOTE")
         if target_uid not in party.members:
-            raise ValueError("Target not in this party")
+            raise AppError("TARGET_NOT_IN_PARTY")
 
         # 동일 대상 진행 중 투표 체크
         for v in party.active_votes.values():
             if v.type == VoteType.EXPEL and v.target_uid == target_uid and v.status == VoteStatus.PENDING:
-                raise ValueError("Vote already in progress for this target")
+                raise AppError("VOTE_ALREADY_IN_PROGRESS")
 
         vote_id = str(uuid.uuid4())[:8]
         active_members = [
@@ -2516,15 +2517,15 @@ class PartyService:
     ) -> dict:
         room = self._get_room(instance_id)
         if party_id not in room.parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         party = room.parties[party_id]
         if vote_id not in party.active_votes:
-            raise ValueError("Vote not found")
+            raise AppError("VOTE_NOT_FOUND")
         vote = party.active_votes[vote_id]
         if vote.status != VoteStatus.PENDING:
-            raise ValueError("Vote already resolved")
+            raise AppError("VOTE_ALREADY_RESOLVED")
         if uid not in vote.responses:
-            raise PermissionError("Not eligible to vote")
+            raise AppPermissionError("NOT_ELIGIBLE_TO_VOTE")
 
         # 응답 업데이트
         self._room_ref(instance_id).update({

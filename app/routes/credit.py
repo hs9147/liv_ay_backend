@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.settlement import (
     CashoutRequest,
@@ -58,7 +59,7 @@ async def purchase(
             store_receipt=body.store_receipt,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 # ── PRO 캐시 상점 ──────────────────────────────────────────
@@ -73,10 +74,10 @@ async def cash_purchase(
 
     user_doc = db.collection("users").document(current_user.uid).get()
     if not user_doc.exists:
-        raise HTTPException(status_code=404, detail="사용자를 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND", "params": {}})
     user_data = user_doc.to_dict() or {}
     if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
-        raise HTTPException(status_code=403, detail="PRO 크리에이터만 이용 가능합니다.")
+        raise HTTPException(status_code=403, detail={"code": "PRO_CREATOR_ONLY", "params": {}})
 
     product = CASH_PURCHASE_PRODUCTS[body.purchase_type]
     total_cash = product["cash_cost"] * body.quantity
@@ -86,7 +87,10 @@ async def cash_purchase(
     if summary["cashable_coin"] < total_cash:
         raise HTTPException(
             status_code=402,
-            detail=f"캐시가 부족합니다. 보유: {summary['cashable_coin']}캐시, 필요: {total_cash}캐시",
+            detail={
+                "code": "INSUFFICIENT_CASH",
+                "params": {"balance": summary["cashable_coin"], "required": total_cash},
+            },
         )
 
     now = datetime.now(timezone.utc)
@@ -161,9 +165,9 @@ async def get_revenue(
     try:
         return svc.get_revenue_summary(current_user.uid)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
 
 
 # ── 캐시 시세 ──────────────────────────────────────────────
@@ -182,9 +186,9 @@ async def get_cash_rate(
     try:
         return svc.get_cash_rate(current_user.uid)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=error_detail(e))
 
 
 @router.post("/settle-cash-rate", include_in_schema=False)
@@ -213,6 +217,6 @@ async def request_cashout(
     try:
         return svc.request_cashout(current_user.uid, body)
     except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))

@@ -19,6 +19,7 @@ import logging
 
 from google.cloud.firestore import Client, Increment
 
+from app.core.errors import AppError, AppPermissionError
 from app.models.game import (
     GameStartRequest, GameNextRequest,
     JoinSessionRequest, MultiReadyRequest,
@@ -549,10 +550,10 @@ class GameService:
         ref = self._session_ref(session_id)
         doc = ref.get()
         if not doc.exists:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         data = doc.to_dict() or {}
         if uid not in data.get("players", []) and data.get("host_uid") != uid:
-            raise PermissionError("Not your session")
+            raise AppPermissionError("NOT_YOUR_SESSION")
         ref.delete()
 
     # ── 게임 시작 ────────────────────────────────────────────
@@ -573,7 +574,7 @@ class GameService:
             .get()
         )
         if existing_count >= slot_limit:
-            raise ValueError(f"Session slots full ({slot_limit}).")
+            raise AppError("SESSION_SLOTS_FULL", limit=slot_limit)
 
         session_id = str(uuid.uuid4())
         now = _now()
@@ -714,14 +715,14 @@ class GameService:
         session_ref = self._session_ref(session_id)
         session_doc = session_ref.get()
         if not session_doc.exists:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         session_data = session_doc.to_dict()
         if session_data.get("uid") != uid:
-            raise PermissionError("Not your session")
+            raise AppPermissionError("NOT_YOUR_SESSION")
         if session_data.get("session_type") != SessionType.SINGLE.value:
-            raise ValueError("싱글플레이 세션에서만 이름을 선택할 수 있습니다.")
+            raise AppError("NAME_SELECTION_SINGLE_ONLY")
         if session_data.get("scene_status") != SceneStatus.READY.value:
-            raise ValueError("첫 장면이 아직 준비되지 않았습니다.")
+            raise AppError("FIRST_SCENE_NOT_READY")
 
         content_id = session_data["content_id"]
         pub_data, priv_data = self._load_content(content_id)
@@ -737,13 +738,13 @@ class GameService:
         elif name_choice == "custom":
             custom_name = (custom_name or "").strip()
             if not custom_name:
-                raise ValueError("이름을 입력해주세요.")
+                raise AppError("NAME_REQUIRED")
             self.credit.apply_gem(
                 uid=uid, amount=-1, rate=0, tx_type=TransactionType.CUSTOM_NAME,
             )
             player_nickname = custom_name
         else:
-            raise ValueError(f"Invalid name_choice: {name_choice}")
+            raise AppError("INVALID_NAME_CHOICE", name_choice=name_choice)
 
         game_language = session_data.get("game_language") or "ko"
         layer2 = session_data.get("layer2_state", {})
@@ -787,16 +788,16 @@ class GameService:
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         if session_data.get("session_type") != SessionType.MULTI.value:
-            raise ValueError("싱글 세션에는 참여할 수 없습니다.")
+            raise AppError("CANNOT_JOIN_SINGLE_SESSION")
         if session_data.get("lobby_status") != "lobby":
-            raise ValueError("이미 시작된 세션에는 참여할 수 없습니다.")
+            raise AppError("SESSION_ALREADY_STARTED")
         if uid in session_data.get("players", []):
-            raise ValueError("이미 참여 중인 세션입니다.")
+            raise AppError("ALREADY_JOINED_SESSION")
         max_players = session_data.get("max_players", 1)
         if len(session_data.get("players", [])) >= max_players:
-            raise ValueError(f"세션 정원({max_players}명)이 가득 찼습니다.")
+            raise AppError("SESSION_FULL", max_players=max_players)
 
         session_ref.update({
             "players": ArrayUnion([uid]),
@@ -826,16 +827,16 @@ class GameService:
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         if session_data.get("host_uid") != uid:
-            raise PermissionError("호스트만 게임을 시작할 수 있습니다.")
+            raise AppPermissionError("HOST_ONLY_CAN_START")
         if session_data.get("session_type") != SessionType.MULTI.value:
-            raise ValueError("멀티 세션이 아닙니다.")
+            raise AppError("NOT_MULTI_SESSION")
         if session_data.get("lobby_status") != "lobby":
-            raise ValueError("이미 시작된 세션입니다.")
+            raise AppError("SESSION_ALREADY_STARTED")
         players = session_data.get("players", [])
         if len(players) < 2:
-            raise ValueError("게임 시작에 최소 2명이 필요합니다.")
+            raise AppError("MIN_PLAYERS_REQUIRED", min_players=2)
 
         content_id = session_data["content_id"]
         pub_data, priv_data = self._load_content(content_id)
@@ -926,11 +927,11 @@ class GameService:
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
-            raise PermissionError("Not your session")
+            raise AppPermissionError("NOT_YOUR_SESSION")
         if session_data.get("lobby_status", "playing") == "lobby":
-            raise ValueError("게임이 아직 시작되지 않았습니다. 호스트가 /game/ready를 호출해야 합니다.")
+            raise AppError("GAME_NOT_STARTED_HOST_MUST_READY")
         content_id = session_data["content_id"]
 
         # choice_id, custom_text 모두 없으면 AI 호출 없이 현재 장면 재반환
@@ -1015,13 +1016,10 @@ class GameService:
             else:
                 coin_amount = TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
-            try:
-                coin_tx = self.credit.apply_coin(
-                    uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
-                )
-                coin_spent = coin_amount
-            except ValueError:
-                raise ValueError("Insufficient coin balance")
+            coin_tx = self.credit.apply_coin(
+                uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
+            )
+            coin_spent = coin_amount
 
         session_ref.update({
             "scene_status": SceneStatus.PROCESSING.value,
@@ -1029,10 +1027,7 @@ class GameService:
         })
 
         req_type = RequestType.GAME_NEXT
-        try:
-            self.monitor.check_limit(uid, req_type)
-        except ValueError as e:
-            raise ValueError(str(e))
+        self.monitor.check_limit(uid, req_type)
 
         is_free_play = layer2.get("free_play", False)
         try:
@@ -1240,9 +1235,9 @@ class GameService:
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict() or {}
         if not session_data:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
-            raise PermissionError("Not your session")
+            raise AppPermissionError("NOT_YOUR_SESSION")
         content_id = session_data["content_id"]
 
         current_scene = session_data.get("current_scene", {})
@@ -1251,17 +1246,14 @@ class GameService:
             None,
         )
         if not target_choice:
-            raise ValueError("Choice not found")
+            raise AppError("CHOICE_NOT_FOUND")
 
-        try:
-            hint_coin_tx = self.credit.apply_coin(
-                uid=uid,
-                amount=-HINT_COIN_COST,
-                tx_type=TransactionType.HINT,
-                content_id=content_id,
-            )
-        except ValueError:
-            raise ValueError("Insufficient coin balance")
+        hint_coin_tx = self.credit.apply_coin(
+            uid=uid,
+            amount=-HINT_COIN_COST,
+            tx_type=TransactionType.HINT,
+            content_id=content_id,
+        )
 
         pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
@@ -1322,9 +1314,9 @@ class GameService:
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict() or {}
         if not session_data:
-            raise ValueError("Session not found")
+            raise AppError("SESSION_NOT_FOUND")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
-            raise PermissionError("Not your session")
+            raise AppPermissionError("NOT_YOUR_SESSION")
         content_id = session_data["content_id"]
 
         pub_data, priv_data = self._load_content(content_id)
@@ -1383,13 +1375,13 @@ class GameService:
     def _load_content(self, content_id: str) -> tuple[dict, dict]:
         pub = self._content_pub_ref(content_id).get()
         if not pub.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         pub_data = pub.to_dict()
         if pub_data.get("is_deleted"):
-            raise ValueError("Content is hidden")
+            raise AppError("CONTENT_HIDDEN")
         priv = self._content_priv_ref(content_id).get()
         if not priv.exists:
-            raise ValueError("Content data not found")
+            raise AppError("CONTENT_DATA_NOT_FOUND")
         priv_data = priv.to_dict()
         from app.services.content_service import _download_context_cached
         priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))

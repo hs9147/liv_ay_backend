@@ -14,6 +14,7 @@ import logging
 from google.cloud.firestore import Client, DocumentReference, Transaction as FSTransaction, Increment
 from google.cloud import firestore
 
+from app.core.errors import AppError
 from app.models.transaction import TransactionType, CurrencyType
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ class CreditEngine:
     def _assert_reward_eligible(self, user_data: dict) -> None:
         """출석 외 보상 지급 자격 검사"""
         if not user_data.get("is_reward_eligible", False):
-            raise ValueError("Not eligible: reward is only for first account per device/phone")
+            raise AppError("NOT_ELIGIBLE_FIRST_ACCOUNT_REWARD")
 
     # ── 공개 API: 출석 (모든 계정) ───────────────────────
 
@@ -88,13 +89,13 @@ class CreditEngine:
             snapshot = user_ref.get(transaction=transaction)
             
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             last = data.get("daily_status", {}).get("last_daily_coin")
             if last and isinstance(last, datetime):
                 if not _kst_midnight_passed(last):
-                    raise ValueError("Daily coin already claimed")
+                    raise AppError("DAILY_COIN_ALREADY_CLAIMED")
 
             current = data.get("credits", {}).get("coin", 0)
             is_pro = data.get("subscription", {}).get("plan") == "pro"
@@ -138,7 +139,7 @@ class CreditEngine:
             snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             daily = data.get("daily_status", {})
@@ -147,7 +148,7 @@ class CreditEngine:
             count = daily.get("ad_watch_count", 0) if last_date == today else 0
 
             if count >= MAX_AD_PER_DAY:
-                raise ValueError(f"Max ad watch limit ({MAX_AD_PER_DAY}) reached today")
+                raise AppError("AD_WATCH_LIMIT_REACHED", limit=MAX_AD_PER_DAY)
 
             current = data.get("credits", {}).get("coin", 0)
             amount = REWARD_COINS[TransactionType.AD_WATCH]
@@ -188,20 +189,20 @@ class CreditEngine:
         def _apply_monthly_gem(transaction: FSTransaction) -> dict:
             snapshot = user_ref.get(transaction=transaction)
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             sub = data.get("subscription") or {}
             if sub.get("plan", "free") != "pro":
-                raise ValueError("프로 구독자만 보석을 받을 수 있습니다.")
+                raise AppError("PRO_SUBSCRIBER_ONLY_GEMS")
 
             expires_at = sub.get("expires_at")
             if expires_at and isinstance(expires_at, datetime) and now > expires_at:
-                raise ValueError("구독이 만료되었습니다.")
+                raise AppError("SUBSCRIPTION_EXPIRED")
 
             next_grant = sub.get("next_gem_grant")
             if next_grant and isinstance(next_grant, datetime) and now < next_grant:
-                raise ValueError("아직 보석 충전 시간이 되지 않았습니다.")
+                raise AppError("GEM_REFILL_NOT_YET_AVAILABLE")
 
             amount = 150
             new_balance = data.get("credits", {}).get("gem", 0) + amount
@@ -240,12 +241,12 @@ class CreditEngine:
         def _apply(transaction: FSTransaction) -> dict:
             snapshot = user_ref.get(transaction=transaction)
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             self._assert_reward_eligible(data)
             if data.get("reward_flags", {}).get("phone_verified"):
-                raise ValueError("Phone verify reward already claimed")
+                raise AppError("PHONE_VERIFY_REWARD_ALREADY_CLAIMED")
 
             amount = 5
             new_balance = data.get("credits", {}).get("gem", 0) + amount
@@ -281,12 +282,12 @@ class CreditEngine:
         def _apply(transaction: FSTransaction) -> dict:
             snapshot = user_ref.get(transaction=transaction)
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             self._assert_reward_eligible(data)
             if data.get("reward_flags", {}).get("first_content_posted"):
-                raise ValueError("First content reward already claimed")
+                raise AppError("FIRST_CONTENT_REWARD_ALREADY_CLAIMED")
 
             new_balance = data.get("credits", {}).get("coin", 0) + amount
             transaction.update(user_ref, {
@@ -324,14 +325,14 @@ class CreditEngine:
             user_snap = user_ref.get(transaction=transaction)
             content_snap = content_ref.get(transaction=transaction)
             if not user_snap.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             user_data = user_snap.to_dict()
             self._assert_reward_eligible(user_data)
 
             content_data = content_snap.to_dict() or {}
             if content_data.get("viral_reward_granted"):
-                raise ValueError("Viral reward already granted for this content")
+                raise AppError("VIRAL_REWARD_ALREADY_GRANTED")
 
             new_balance = user_data.get("credits", {}).get("coin", 0) + amount
             transaction.update(content_ref, {"viral_reward_granted": True})
@@ -372,7 +373,7 @@ class CreditEngine:
             snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             credits = data.get("credits", {})
@@ -380,7 +381,7 @@ class CreditEngine:
             current_coin = credits.get("coin", 0)
 
             if current_gem < gem_amount:
-                raise ValueError("Insufficient gem balance")
+                raise AppError("INSUFFICIENT_GEM_BALANCE")
 
             new_gem = current_gem - gem_amount
             new_coin = current_coin + gem_amount * RATE
@@ -429,14 +430,14 @@ class CreditEngine:
             snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             current = data.get("credits", {}).get("coin", 0)
             new_balance = current + amount
 
             if new_balance < 0:
-                raise ValueError("Insufficient coin balance")
+                raise AppError("INSUFFICIENT_COIN_BALANCE")
 
             expires_at = (now + ttl) if ttl else None
 
@@ -475,7 +476,7 @@ class CreditEngine:
             snapshot = user_ref.get(transaction=transaction)
 
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             current = data.get("credits", {}).get("gem", 0)
@@ -486,7 +487,7 @@ class CreditEngine:
                 gem_rate = (current * gem_rate + amount * rate) / new_balance
 
             if new_balance < 0:
-                raise ValueError("Insufficient gem balance")
+                raise AppError("INSUFFICIENT_GEM_BALANCE")
 
             transaction.update(user_ref, {
                 "credits.gem": new_balance,
@@ -521,13 +522,13 @@ class CreditEngine:
         def _apply_cash(transaction: FSTransaction) -> dict:
             snapshot = user_ref.get(transaction=transaction)
             if not snapshot.exists:
-                raise ValueError(f"User {uid} not found")
+                raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
             current = data.get("credits", {}).get("cash", 0)
             new_balance = current + amount
             if new_balance < 0:
-                raise ValueError("Insufficient cash balance")
+                raise AppError("INSUFFICIENT_CASH_BALANCE")
 
             transaction.update(user_ref, {
                 "credits.cash": new_balance,

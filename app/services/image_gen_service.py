@@ -24,6 +24,7 @@ from google.cloud import storage
 import urllib.parse
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
@@ -74,28 +75,25 @@ def handle_generation_failure(
     db: Client, credit: CreditEngine, uid: str, content_id: str, e: Exception,
     refund_amount: int, refund_tx_type, fail_label: str,
 ) -> None:
-    """이미지/동영상 생성 실패 처리: safety 위반 시 계정 정지 기록, 보석 환불 후 raise."""
+    """이미지/동영상 생성 실패 처리: safety 위반 시 로그 기록, 보석 환불 후 raise.
+    code/params를 보존해 re-raise한다(이전에는 새 ValueError로 감싸며 유실했음)."""
     from app.services.vertex_ai_service import ContentSafetyError
-    # from app.services.report_service import record_safety_ban
 
     if isinstance(e, ContentSafetyError):
         pub_doc = db.collection("contents_public").document(content_id).get()
         is_adult = bool((pub_doc.to_dict() or {}).get("is_adult", False)) if pub_doc.exists else False
         logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id}, is_adult={is_adult})")
-        detail = (
-            # record_safety_ban(db, uid).get("warning", "콘텐츠 안전 정책에 의해 거부되었습니다.")
-            "콘텐츠 안전 정책에 의해 거부되었습니다."
-            if e.is_violation else str(e)
-        )
+        code = "SAFETY_POLICY_REJECTED" if e.is_violation else (getattr(e, "code", None) or "GENERATION_FAILED")
     else:
         logger.error(f"{fail_label} failed: {e}")
-        detail = str(e)
+        code = getattr(e, "code", None) or "GENERATION_FAILED"
+    params = getattr(e, "params", {}) if code == getattr(e, "code", None) else {}
 
     try:
         credit.apply_gem(uid=uid, amount=refund_amount, rate=0, tx_type=refund_tx_type, content_id=content_id)
     except Exception as re:
         logger.error(f"Gem refund failed: {re}")
-    raise ValueError(f"{detail} Gem has been refunded.")
+    raise AppError(code, **params)
 
 
 class ImageGenService:
@@ -115,22 +113,16 @@ class ImageGenService:
         character_id: str,
     ) -> dict:
 
-        try:
-            self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
-        except ValueError as e:
-            raise ValueError(str(e))
+        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-IMAGE_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.IMAGE_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
+        tx = self.credit.apply_gem(
+            uid=uid,
+            amount=-IMAGE_GEM_COST,
+            rate=0,
+            tx_type=TransactionType.IMAGE_GEN,
+            content_id=content_id,
+        )
+        gem_balance = tx["balance_after"]
 
         try:
             positive, negative = await self._build_prompt(
@@ -199,35 +191,29 @@ class ImageGenService:
         style = ImageStyle.ANIME  # 스타일 입력을 받지 않음: 원본 이미지 스타일 유지가 목적이라 값 자체는 라우팅용으로만 사용
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         priv_data = priv_doc.to_dict() or {}
         char = next(
             (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
             None,
         )
         if not char:
-            raise ValueError("Character not found")
+            raise AppError("CHARACTER_NOT_FOUND")
         static = char.get("static") or {}
         base_image_url = static.get("base_image_url")
         if not base_image_url:
-            raise ValueError("전신 이미지가 있어야 클로즈업 이미지를 생성할 수 있습니다.")
+            raise AppError("FULL_BODY_IMAGE_REQUIRED")
 
-        try:
-            self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
-        except ValueError as e:
-            raise ValueError(str(e))
+        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-CHARACTER_CLOSEUP_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.CHARACTER_CLOSEUP_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
+        tx = self.credit.apply_gem(
+            uid=uid,
+            amount=-CHARACTER_CLOSEUP_GEM_COST,
+            rate=0,
+            tx_type=TransactionType.CHARACTER_CLOSEUP_GEN,
+            content_id=content_id,
+        )
+        gem_balance = tx["balance_after"]
 
         try:
             positive, negative = await self.prompt_gen.character_closeup_prompt(
@@ -299,7 +285,7 @@ class ImageGenService:
         """
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         priv_data = priv_doc.to_dict() or {}
 
         char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
@@ -311,17 +297,14 @@ class ImageGenService:
 
         gem_cost = min(len(ref_urls) + 1, COVER_IMAGE_GEM_COST_MAX)
 
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-gem_cost,
-                rate=0,
-                tx_type=TransactionType.COVER_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
+        tx = self.credit.apply_gem(
+            uid=uid,
+            amount=-gem_cost,
+            rate=0,
+            tx_type=TransactionType.COVER_GEN,
+            content_id=content_id,
+        )
+        gem_balance = tx["balance_after"]
 
         try:
             pub_doc = self.db.collection("contents_public").document(content_id).get()
@@ -379,17 +362,14 @@ class ImageGenService:
         else:
             scene_data, content_id, layer2_state, game_language = self._fetch_scene(session_id)
 
-        try:
-            tx = self.credit.apply_gem(
-                uid=uid,
-                amount=-SCENE_IMAGE_GEM_COST,
-                rate=0,
-                tx_type=TransactionType.SCENE_IMAGE_GEN,
-                content_id=content_id,
-            )
-            gem_balance = tx["balance_after"]
-        except ValueError:
-            raise ValueError("Insufficient gem balance")
+        tx = self.credit.apply_gem(
+            uid=uid,
+            amount=-SCENE_IMAGE_GEM_COST,
+            rate=0,
+            tx_type=TransactionType.SCENE_IMAGE_GEN,
+            content_id=content_id,
+        )
+        gem_balance = tx["balance_after"]
 
         try:
             char_states = layer2_state.get("char_states", {})
@@ -517,7 +497,7 @@ class ImageGenService:
     def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, str]:
         doc = self.db.collection("gameSessions").document(session_id).get()
         if not doc.exists:
-            raise ValueError("Game session not found")
+            raise AppError("SESSION_NOT_FOUND")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         scene = data.get("display_scene") or data.get("current_scene") or {}
@@ -527,7 +507,7 @@ class ImageGenService:
         from app.services.party_service import _load_display_scene
         doc = self.db.collection("multiInstances").document(instance_id).get()
         if not doc.exists:
-            raise ValueError("Multi instance not found")
+            raise AppError("ROOM_NOT_FOUND")
         data = doc.to_dict() or {}
         content_id = data.get("content_id", "")
         layer2_state = data.get("layer2_state") or {}
@@ -623,7 +603,7 @@ class ImageGenService:
         doc_ref = self.db.collection("media_library").document(media_id)
         doc = doc_ref.get()
         if not doc.exists:
-            raise ValueError("미디어를 찾을 수 없습니다.")
+            raise AppError("MEDIA_NOT_FOUND")
         data = doc.to_dict() or {}
 
         url = data.get("url", "")
@@ -632,13 +612,13 @@ class ImageGenService:
         eff_content = content_id or data.get("content_id", "")
         eff_char = (character_id or "") if eff_type == "character" else ""
         if not eff_content:
-            raise ValueError("content_id가 없습니다.")
+            raise AppError("CONTENT_ID_MISSING")
 
         pub_doc = self.db.collection("contents_public").document(eff_content).get()
         if not pub_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub_doc.to_dict() or {}).get("author_uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
+            raise AppError("ACCESS_DENIED")
 
         if eff_type == "cover":
             self._expire_previous_in_use(uid, "cover", eff_content)
@@ -646,11 +626,11 @@ class ImageGenService:
 
         elif eff_type == "character":
             if not eff_char:
-                raise ValueError("character_id가 없는 미디어입니다.")
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
             self._expire_previous_in_use(uid, "character", eff_content, eff_char)
             priv_doc = self.db.collection("contents_private").document(eff_content).get()
             if not priv_doc.exists:
-                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+                raise AppError("CONTENT_NOT_FOUND")
             characters = (priv_doc.to_dict() or {}).get("characters", [])
             updated = False
             for char in characters:
@@ -661,11 +641,11 @@ class ImageGenService:
                     updated = True
                     break
             if not updated:
-                raise ValueError("캐릭터를 찾을 수 없습니다.")
+                raise AppError("CHARACTER_NOT_FOUND")
             self.db.collection("contents_private").document(eff_content).update({"characters": characters})
 
         else:
-            raise ValueError(f"적용할 수 없는 미디어 타입입니다: {eff_type}")
+            raise AppError("UNSUPPORTED_MEDIA_TYPE", media_type=eff_type)
 
         # 소스와 동일 대상이면 해당 항목을 사용 중으로, 다른 대상이면 대상 소유 항목 신규 등록
         same_target = (
@@ -696,9 +676,9 @@ class ImageGenService:
         """
         pub_doc = self.db.collection("contents_public").document(content_id).get()
         if not pub_doc.exists:
-            raise ValueError("콘텐츠를 찾을 수 없습니다.")
+            raise AppError("CONTENT_NOT_FOUND")
         if (pub_doc.to_dict() or {}).get("author_uid") != uid:
-            raise ValueError("접근 권한이 없습니다.")
+            raise AppError("ACCESS_DENIED")
 
         if target == "cover":
             self._expire_previous_in_use(uid, "cover", content_id)
@@ -706,11 +686,11 @@ class ImageGenService:
 
         elif target == "character":
             if not character_id:
-                raise ValueError("character_id가 필요합니다.")
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
             self._expire_previous_in_use(uid, "character", content_id, character_id)
             priv_doc = self.db.collection("contents_private").document(content_id).get()
             if not priv_doc.exists:
-                raise ValueError("콘텐츠를 찾을 수 없습니다.")
+                raise AppError("CONTENT_NOT_FOUND")
             characters = (priv_doc.to_dict() or {}).get("characters", [])
             updated = False
             for char in characters:
@@ -721,11 +701,11 @@ class ImageGenService:
                     updated = True
                     break
             if not updated:
-                raise ValueError("캐릭터를 찾을 수 없습니다.")
+                raise AppError("CHARACTER_NOT_FOUND")
             self.db.collection("contents_private").document(content_id).update({"characters": characters})
 
         else:
-            raise ValueError(f"알 수 없는 target입니다: {target}")
+            raise AppError("UNKNOWN_TARGET", target=target)
 
         return {"content_id": content_id, "target": target, "url": ""}
 
@@ -740,17 +720,17 @@ class ImageGenService:
     ) -> tuple[str, str]:
         priv_doc = self.db.collection("contents_private").document(content_id).get()
         if not priv_doc.exists:
-            raise ValueError("Content not found")
+            raise AppError("CONTENT_NOT_FOUND")
         priv_data = priv_doc.to_dict() or {}
 
         if not character_id:
-            raise ValueError("character_id required for character image")
+            raise AppError("CHARACTER_ID_REQUIRED")
         char = next(
             (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
             None,
         )
         if not char:
-            raise ValueError("Character not found")
+            raise AppError("CHARACTER_NOT_FOUND")
         ch = char.get("static") or {}
         era = priv_data.get("background", {}).get("era", "")
         provider = self._resolve_provider(target)
@@ -920,7 +900,7 @@ class ImageGenService:
         target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
         if not settings.replicate_api_token:
-            raise ValueError("REPLICATE_API_TOKEN not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         if len(ref_urls) > 1:
             model = settings.replicate_img2img_model_multi or settings.replicate_img2img_model
             input_data = {"prompt": positive, "input_images": ref_urls}
@@ -949,7 +929,7 @@ class ImageGenService:
         self, positive: str, w: int, h: int, ref_urls: list[str], target: ImageTarget = ImageTarget.SCENE
     ) -> str:
         if not settings.fal_api_key:
-            raise ValueError("FAL_API_KEY not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         if len(ref_urls) > 1:
             model = settings.fal_img2img_model_multi or settings.fal_img2img_model
             payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6}
@@ -1113,7 +1093,7 @@ class ImageGenService:
         target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
         if not settings.replicate_api_token:
-            raise ValueError("REPLICATE_API_TOKEN not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         model_id = (
             settings.image_model_background
             if target == ImageTarget.BACKGROUND and settings.image_model_background
@@ -1195,7 +1175,7 @@ class ImageGenService:
             
             if isinstance(output, list):
                 if not output:
-                    raise ValueError("Replicate returned empty output")
+                    raise AppError("GENERATION_FAILED")
                 return str(output[0])
             result = str(output)
             if not result.startswith("http"):
@@ -1210,7 +1190,7 @@ class ImageGenService:
         target: ImageTarget = ImageTarget.SCENE,
     ) -> str:
         if not settings.fal_api_key:
-            raise ValueError("FAL_API_KEY not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         model = (
             settings.fal_model_id_background
             if target == ImageTarget.BACKGROUND and settings.fal_model_id_background
@@ -1245,7 +1225,7 @@ class ImageGenService:
             else settings.huggingface_endpoint
         )
         if not endpoint:
-            raise ValueError("HUGGINGFACE_ENDPOINT not configured")
+            raise AppError("PROVIDER_NOT_CONFIGURED")
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(
                 endpoint,
@@ -1297,7 +1277,7 @@ class ImageGenService:
         )
 
         if not response or not response.generated_images:
-            raise ValueError("Vertex Imagen returned no images")
+            raise AppError("GENERATION_FAILED")
 
         # 3. 결과 데이터 추출
         # 차세대 SDK에서는 구조화된 퍼블릭 속성(.image.image_bytes)으로 제공됩니다.

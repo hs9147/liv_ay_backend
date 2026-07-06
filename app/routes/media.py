@@ -2,6 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.errors import error_detail
 from app.core.firebase import get_db, get_bucket
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -108,8 +109,11 @@ async def apply_media(
             character_id=(b.get("character_id") or None),
         )
     except ValueError as e:
-        status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        code = getattr(e, "code", None)
+        status = 403 if code == "ACCESS_DENIED" else 404 if code in (
+            "CONTENT_NOT_FOUND", "MEDIA_NOT_FOUND", "CHARACTER_NOT_FOUND",
+        ) else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 # ── 커버/캐릭터 이미지 없음 처리 ─────────────────────────────────
@@ -131,8 +135,11 @@ async def clear_content_image(
     try:
         return svc.clear_content_image(current_user.uid, content_id, target, character_id)
     except ValueError as e:
-        status = 403 if "권한" in str(e) else 404 if "찾을 수" in str(e) else 400
-        raise HTTPException(status_code=status, detail=str(e))
+        code = getattr(e, "code", None)
+        status = 403 if code == "ACCESS_DENIED" else 404 if code in (
+            "CONTENT_NOT_FOUND", "MEDIA_NOT_FOUND", "CHARACTER_NOT_FOUND",
+        ) else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
 
 
 # ── 미디어 삭제 ──────────────────────────────────────────────────
@@ -146,11 +153,11 @@ async def delete_media(
     doc_ref = db.collection("media_library").document(media_id)
     doc = doc_ref.get()
     if not doc.exists:
-        raise HTTPException(status_code=404, detail="미디어를 찾을 수 없습니다.")
+        raise HTTPException(status_code=404, detail={"code": "MEDIA_NOT_FOUND", "params": {}})
 
     data = doc.to_dict() or {}
     if data.get("uid") != current_user.uid:
-        raise HTTPException(status_code=403, detail="접근 권한이 없습니다.")
+        raise HTTPException(status_code=403, detail={"code": "ACCESS_DENIED", "params": {}})
 
     bucket = get_bucket()
     for path_key in ("storage_path", "context_path"):

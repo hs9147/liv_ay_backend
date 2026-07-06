@@ -13,6 +13,8 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 from firebase_admin import auth
 
+from app.core.errors import AppError, AppPermissionError
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,7 +25,7 @@ WITHDRAW_HOLD_HOURS = 24
 ADULT_VERIFY_METHODS = {"pass", "card"}
 
 
-class NicknameTakenError(ValueError):
+class NicknameTakenError(AppError):
     """이미 사용 중인 닉네임"""
 
 
@@ -138,10 +140,10 @@ class UserService:
             return existing.to_dict()
 
         if self._nickname_taken(nickname):
-            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
+            raise NicknameTakenError("NICKNAME_ALREADY_TAKEN")
 
         if birth_date and _calc_age(birth_date, _now()) < MIN_SIGNUP_AGE:
-            raise AgeRestrictionError("만 14세 미만은 가입할 수 없습니다.")
+            raise AgeRestrictionError("Users under 14 cannot sign up.")
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService
@@ -212,11 +214,11 @@ class UserService:
         update: dict = {}
         if ui_language is not None:
             if ui_language not in valid:
-                raise ValueError(f"Invalid ui_language: {ui_language}")
+                raise AppError("INVALID_LANGUAGE_CODE", language=ui_language)
             update["ui_language"] = ui_language
         if game_language is not None:
             if game_language not in valid:
-                raise ValueError(f"Invalid game_language: {game_language}")
+                raise AppError("INVALID_LANGUAGE_CODE", language=game_language)
             update["game_language"] = game_language
         if not update:
             return
@@ -226,10 +228,10 @@ class UserService:
     def get_user_profile(self, uid: str) -> dict:
         doc = self._user_ref(uid).get()
         if not doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
         data = doc.to_dict()
         if data.get("is_withdrawn"):
-            raise ValueError("Withdrawn user")
+            raise AppError("WITHDRAWN_USER")
         return data
 
     def get_user_public(self, uid: str) -> dict:
@@ -305,7 +307,7 @@ class UserService:
         data = user_ref.get().to_dict() or {}
 
         if data.get("phone_number"):
-            raise ValueError("Phone number already registered")
+            raise AppError("PHONE_NUMBER_ALREADY_USED")
 
         # 전화번호 저장 전에 판별 (저장 후에는 본인도 카운트되므로)
         by_phone = self._is_first_account_by_phone(normalized)
@@ -336,24 +338,22 @@ class UserService:
         """닉네임 변경 (30일 1회 제한, 2~20자)"""
         nickname = new_nickname.strip()
         if len(nickname) < 2 or len(nickname) > 20:
-            raise ValueError("닉네임은 2~20자 이내여야 합니다.")
+            raise AppError("NICKNAME_LENGTH_INVALID", min_length=2, max_length=20)
 
         user_ref = self._user_ref(uid)
         data = user_ref.get().to_dict() or {}
 
         if nickname == data.get("nickname"):
-            raise ValueError("현재 닉네임과 동일합니다.")
+            raise AppError("NICKNAME_SAME_AS_CURRENT")
 
         if self._nickname_taken(nickname, exclude_uid=uid):
-            raise NicknameTakenError("이미 사용 중인 닉네임입니다.")
+            raise NicknameTakenError("NICKNAME_ALREADY_TAKEN")
 
         last_changed = data.get("nickname_changed_at")
         if last_changed and isinstance(last_changed, datetime):
             if (_now() - last_changed) < timedelta(days=30):
                 days_left = 30 - (_now() - last_changed).days
-                raise ValueError(
-                    f"닉네임은 30일에 1회만 변경 가능합니다. ({days_left}일 후 변경 가능)"
-                )
+                raise AppError("NICKNAME_CHANGE_COOLDOWN", days_left=days_left)
 
         user_ref.update({
             "nickname": nickname,
@@ -379,7 +379,7 @@ class UserService:
         실제 PASS/PG 연동 전까지는 placeholder URL을 반환하는 Mock 구현이다.
         """
         if method not in ADULT_VERIFY_METHODS:
-            raise ValueError("지원하지 않는 인증 방식입니다.")
+            raise AppError("UNSUPPORTED_AUTH_METHOD")
 
         verification_id = str(uuid.uuid4())
         now = _now()
@@ -402,27 +402,27 @@ class UserService:
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
         if not doc.exists:
-            raise ValueError("인증 요청을 찾을 수 없습니다.")
+            raise AppError("VERIFICATION_REQUEST_NOT_FOUND")
 
         data = doc.to_dict() or {}
         if data.get("uid") != uid:
-            raise PermissionError("본인의 인증 요청이 아닙니다.")
+            raise AppPermissionError("VERIFICATION_REQUEST_NOT_YOURS")
         if data.get("method") != method:
-            raise ValueError("인증 방식이 일치하지 않습니다.")
+            raise AppError("AUTH_METHOD_MISMATCH")
         if data.get("status") != "verified":
-            raise ValueError("인증이 완료되지 않았습니다.")
+            raise AppError("VERIFICATION_NOT_COMPLETE")
 
         self.mark_adult_verified(uid)
 
     def handle_adult_verification_callback(self, verification_id: str, status: str) -> None:
         """PASS/카드 인증 제공사의 콜백/웹훅을 수신하여 인증 결과를 기록한다."""
         if status not in ("verified", "failed"):
-            raise ValueError("Invalid status")
+            raise AppError("INVALID_STATUS")
 
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
         if not doc.exists:
-            raise ValueError("인증 요청을 찾을 수 없습니다.")
+            raise AppError("VERIFICATION_REQUEST_NOT_FOUND")
 
         ref.update({"status": status, "updated_at": _now()})
         logger.info(f"Adult verification callback: {verification_id} -> {status}")
@@ -434,9 +434,9 @@ class UserService:
         data = user_ref.get().to_dict() or {}
 
         if data.get("is_withdrawn"):
-            raise ValueError("Already withdrawn")
+            raise AppError("ALREADY_WITHDRAWN")
         if data.get("withdraw_requested_at"):
-            raise ValueError("Withdraw already requested")
+            raise AppError("WITHDRAW_ALREADY_REQUESTED")
 
         now = _now()
         scheduled_at = now + timedelta(hours=WITHDRAW_HOLD_HOURS)
@@ -455,10 +455,10 @@ class UserService:
 
         requested_at = data.get("withdraw_requested_at")
         if not requested_at:
-            raise ValueError("No withdraw request found")
+            raise AppError("NO_WITHDRAW_REQUEST")
         if isinstance(requested_at, datetime):
             if (_now() - requested_at) > timedelta(hours=WITHDRAW_HOLD_HOURS):
-                raise ValueError("Withdraw hold period expired")
+                raise AppError("WITHDRAW_HOLD_EXPIRED")
 
         user_ref.update({"withdraw_requested_at": None, "updated_at": _now()})
         logger.info(f"Withdraw cancelled: {uid}")
@@ -471,10 +471,10 @@ class UserService:
 
         requested_at = data.get("withdraw_requested_at")
         if not requested_at:
-            raise ValueError("No withdraw request")
+            raise AppError("NO_WITHDRAW_REQUEST")
         if isinstance(requested_at, datetime):
             if (_now() - requested_at) < timedelta(hours=WITHDRAW_HOLD_HOURS):
-                raise ValueError("Hold period not expired yet")
+                raise AppError("WITHDRAW_HOLD_NOT_EXPIRED")
 
         # 개인정보 익명화
         user_ref.update({

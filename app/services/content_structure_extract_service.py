@@ -243,9 +243,9 @@ class ContentStructureExtractService:
         try:
             data = json.loads(match.group())
         except json.JSONDecodeError as e:
-            raise ContentStructureExtractionError("AI 구조 추출 응답 JSON 파싱에 실패했습니다.") from e
+            raise ContentStructureExtractionError("Failed to parse AI structure extraction response as JSON.") from e
         if not isinstance(data, dict):
-            raise ContentStructureExtractionError("AI 구조 추출 응답이 객체 형식이 아닙니다.")
+            raise ContentStructureExtractionError("AI structure extraction response is not an object.")
         return data
 
     def _normalize(self, data: dict, max_characters: int, max_events: int, context_text: str = "") -> dict:

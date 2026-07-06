@@ -7,6 +7,7 @@ from typing import Optional
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.core.errors import AppError, AppPermissionError
 from app.services.report_service import assert_not_banned
 
 logger = logging.getLogger(__name__)
@@ -43,13 +44,13 @@ class ChatService:
         """플레이 중 채팅/DM을 실시간으로 이미 확인했을 때, 목록 재조회 없이
         읽음 시각만 갱신하기 위한 공개 엔드포인트용 래퍼."""
         if channel not in ("party", "dm"):
-            raise ValueError("channel must be 'party' or 'dm'")
+            raise AppError("INVALID_CHANNEL")
         self._mark_read(uid, instance_id, channel)
 
     def _get_room_data(self, instance_id: str) -> dict:
         doc = self._room_ref(instance_id).get()
         if not doc.exists:
-            raise ValueError("Room not found")
+            raise AppError("ROOM_NOT_FOUND")
         return doc.to_dict()
 
     # ── 파티 채팅 ─────────────────────────────────────────────
@@ -61,10 +62,10 @@ class ChatService:
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         members = parties[party_id].get("members", {})
         if uid not in members:
-            raise PermissionError("Not in this party")
+            raise AppPermissionError("NOT_IN_THIS_PARTY")
 
         room_players = room.get("room_players", {})
         nickname = room_players.get(uid, {}).get("nickname", uid[:8])
@@ -94,10 +95,10 @@ class ChatService:
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         members = parties[party_id].get("members", {})
         if uid not in members:
-            raise PermissionError("Not in this party")
+            raise AppPermissionError("NOT_IN_THIS_PARTY")
 
         query = (
             self._messages_ref(instance_id)
@@ -123,9 +124,9 @@ class ChatService:
         room = self._get_room_data(instance_id)
         room_players = room.get("room_players", {})
         if uid not in room_players:
-            raise PermissionError("Not in this room")
+            raise AppPermissionError("NOT_IN_THIS_ROOM")
         if target_uid not in room_players:
-            raise ValueError("Target not in this room")
+            raise AppError("TARGET_NOT_IN_ROOM")
 
         nickname = room_players.get(uid, {}).get("nickname", uid[:8])
 
@@ -160,7 +161,7 @@ class ChatService:
     ) -> list[dict]:
         room = self._get_room_data(instance_id)
         if uid not in room.get("room_players", {}):
-            raise PermissionError("Not in this room")
+            raise AppPermissionError("NOT_IN_THIS_ROOM")
 
         def _query(sender: str, receiver: str):
             q = (
@@ -194,10 +195,10 @@ class ChatService:
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         members = parties[party_id].get("members", {})
         if uid not in members:
-            raise PermissionError("Not in this party")
+            raise AppPermissionError("NOT_IN_THIS_PARTY")
 
         room_players = room.get("room_players", {})
         nickname = room_players.get(uid, {}).get("nickname", uid[:8])
@@ -224,10 +225,10 @@ class ChatService:
         room = self._get_room_data(instance_id)
         parties = room.get("parties", {})
         if party_id not in parties:
-            raise ValueError("Party not found")
+            raise AppError("PARTY_NOT_FOUND")
         members = parties[party_id].get("members", {})
         if uid not in members:
-            raise PermissionError("Not in this party")
+            raise AppPermissionError("NOT_IN_THIS_PARTY")
 
         # where + order_by 복합 인덱스 의존을 피하기 위해 필터만 쿼리하고 메모리에서 정렬한다.
         docs = [

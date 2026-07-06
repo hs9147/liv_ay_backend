@@ -13,6 +13,7 @@ from typing import Optional
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.core.errors import AppError, AppPermissionError
 from app.models.settlement import (
     RevenueRate, PLATFORM_FEE_RATE, PAYMENT_FEE_RATE, MIN_CASHOUT_CASH,
     CASHOUT_FEE_RATE, WithholdingRate, SettlementStatus, PRODUCT_MAP, PRODUCTS,
@@ -173,12 +174,12 @@ class SettlementService:
         """크리에이터 수익 요약"""
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
 
         user_data = user_doc.to_dict()
         plan = user_data.get("creator_grade", {}).get("grade", "player")
         if plan != "pro_creator":
-            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
+            raise AppPermissionError("PRO_CREATOR_ONLY")
 
         # 수익 기록 집계 (캐시 기반, 1캐시=1원)
         records = (
@@ -267,18 +268,18 @@ class SettlementService:
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
-            raise ValueError("User not found")
+            raise AppError("USER_NOT_FOUND")
 
         user_data = user_doc.to_dict()
         if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
-            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
+            raise AppPermissionError("PRO_CREATOR_ONLY")
 
         summary = self.get_revenue_summary(uid)
         if summary["cashable_cash"] < req.cash_amount:
-            raise ValueError(f"환금 가능 캐시가 부족합니다. 잔여: {summary['cashable_cash']:,}캐시")
+            raise AppError("CASHOUT_INSUFFICIENT_CASH", balance=summary["cashable_cash"])
 
         if req.cash_amount < MIN_CASHOUT_CASH:
-            raise ValueError(f"최소 환금액: {MIN_CASHOUT_CASH:,}캐시")
+            raise AppError("CASHOUT_BELOW_MINIMUM", min_cash=MIN_CASHOUT_CASH)
 
         # 캐시 = 원 (1:1), 원천징수 3.3%
         krw = req.cash_amount
@@ -293,7 +294,7 @@ class SettlementService:
                 tx_type=TransactionType.CREATOR_REVENUE,
             )
         except Exception as e:
-            raise ValueError(f"캐시 차감 실패: {e}")
+            raise AppError("CASH_DEDUCTION_FAILED", reason=str(e))
 
         cashout_id = str(uuid.uuid4())
         now = _now()
@@ -317,7 +318,7 @@ class SettlementService:
 
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount}캐시, net={net}원")
+        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW")
         return {
             "cashout_id": cashout_id,
             "cash_amount": req.cash_amount,
@@ -380,11 +381,11 @@ class SettlementService:
         """캐시 시세 및 예상 로열티 조회 (프로 크리에이터만)"""
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists or user_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
-            raise PermissionError("PRO 크리에이터만 이용 가능합니다.")
+            raise AppPermissionError("PRO_CREATOR_ONLY")
 
         rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
         if not rate_doc.exists:
-            raise ValueError("캐시 시세 정보가 아직 없습니다. 내일 다시 확인해 주세요.")
+            raise AppError("CASH_RATE_NOT_AVAILABLE")
 
         rate_data = rate_doc.to_dict()
         cash_rate_krw = rate_data.get("cash_rate_krw", 0.0)
