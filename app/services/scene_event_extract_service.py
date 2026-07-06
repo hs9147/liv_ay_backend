@@ -96,7 +96,7 @@ SCENE_SUMMARY_SYSTEM = """당신은 소설/시나리오 편집 보조 AI입니�
   - given_name: 이름만 (예: "민준") — full_name의 이름 부분이거나 이름만 확인된 경우
   - surname: 성씨만 (예: "김") — full_name 없이 성씨만 언급된 경우
   - alias: 별명·애칭 목록 — 특정 개인을 유일하게 지칭하는 고유명사만 (예: ["용이", "쭈니"]). 일반 명사 수식어·통칭(꽃미남, 막내 등)은 제외.
-  - title: 호칭 목록 — 본인의 이름·성씨를 포함한 형태로 한정. {이름} 단독, {성+이름}, {본인 이름 또는 성씨}+{일반 명사} 조합만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 국가별 호칭 관습에 따라 원문에서 성씨만으로 직접 부르거나 지칭한 경우 {성씨} 단독도 포함 (예: "Smith", "야마다"). 본인 이름을 포함하지 않는 호칭(선생님, 경비 대장 등 일반 명사 단독·조합), 다른 인물의 이름을 포함한 관계 표현("민준의 아들", "수진의 친구"), 인칭대명사(그, 그녀, 그분 등)는 제외.
+  - title: 호칭 목록 — 본인의 이름·성씨를 포함한 형태로 한정. {이름} 단독, {성+이름}, {본인 이름 또는 성씨}+{일반 명사} 조합만 포함 (미국 예: ["John", "John Smith", "Mr. Smith", "Uncle John"], 일본 예: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). 국가별 호칭 관습에 따라 다르게 처리한다: 영어·일본어는 원문에서 성씨만으로 직접 부르거나 지칭한 경우 {성씨} 단독도 포함하지만(예: "Smith", "야마다"), 한국어는 성씨를 단독으로 부르지 않고 "씨·군·양" 등의 호칭 접미사를 붙여 부르므로 {이름 또는 성씨}+{씨/군/양 등 접미사} 형태만 포함하고 접미사 없는 성씨 단독은 포함하지 않는다 (예: "민준씨", "김양", "철수군"). 본인 이름을 포함하지 않는 호칭(선생님, 경비 대장 등 일반 명사 단독·조합), 다른 인물의 이름을 포함한 관계 표현("민준의 아들", "수진의 친구"), 인칭대명사(그, 그녀, 그분 등)는 제외.
   캐릭터는 독립된 개인 단위로 추출한다. 같은 인물을 성씨, 이름, 실명, 별명, 호칭으로 다르게 부르더라도
   별도 인물로 나누지 말고 하나의 인물로 묶는다.
   character_static, character_behavioral의 키는 full_name → given_name → alias[0] → surname 순으로 사용.
@@ -1070,6 +1070,40 @@ class SceneEventExtractService:
             owner_titles = char_titles.setdefault(owner, set())
             owner_titles.update(char_titles.pop(name, set()))
             owner_titles.add(name)
+            owner_titles.discard(owner)
+            seen_ids = set()
+            deduped = []
+            for s in char_scenes[owner]:
+                if s["scene_id"] not in seen_ids:
+                    deduped.append(s)
+                    seen_ids.add(s["scene_id"])
+            char_scenes[owner] = deduped
+
+        # 실명 포함관계 기반 교차 병합: 짧은 이름(예: "민준")과 긴 실명(예: "김민준")이
+        # 같은 인물 표현 안에서 함께 관측되지 않아(예: 서로 다른 씬에서 각각 등장) 위의
+        # 별칭 인덱스로는 연결되지 않은 경우를 위한 보완 규칙. 짧은 이름이 정확히 하나의
+        # 긴 이름에만 포함되면(모호하지 않으면) 병합하며, 항상 더 긴(더 완전한) 실명을
+        # canonical로 둔다. 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
+        substring_owners: dict[str, set[str]] = {}
+        for shorter in char_scenes:
+            if len(shorter) < 2:
+                continue
+            for longer in char_scenes:
+                if len(longer) <= len(shorter):
+                    continue
+                if shorter in longer:
+                    substring_owners.setdefault(shorter, set()).add(longer)
+        for shorter, owners in substring_owners.items():
+            if len(owners) != 1:
+                continue
+            owner = next(iter(owners))
+            if shorter not in char_scenes or owner not in char_scenes:
+                continue
+            char_scenes[owner].extend(char_scenes.pop(shorter))
+            merged_name_aliases[shorter] = owner
+            owner_titles = char_titles.setdefault(owner, set())
+            owner_titles.update(char_titles.pop(shorter, set()))
+            owner_titles.add(shorter)
             owner_titles.discard(owner)
             seen_ids = set()
             deduped = []
