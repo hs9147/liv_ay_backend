@@ -143,7 +143,7 @@ class UserService:
             raise NicknameTakenError("NICKNAME_ALREADY_TAKEN")
 
         if birth_date and _calc_age(birth_date, _now()) < MIN_SIGNUP_AGE:
-            raise AgeRestrictionError("만 14세 미만은 가입할 수 없습니다.")
+            raise AgeRestrictionError("Users under 14 cannot sign up.")
 
         # 신뢰 점수 산출 (가입 허용 여부와 무관, 보상 자격만 결정)
         from app.services.trust_score_service import TrustScoreService

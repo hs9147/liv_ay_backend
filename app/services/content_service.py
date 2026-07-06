@@ -460,7 +460,7 @@ class ContentService:
             f"contents/{uid}/{content_id}/context.txt", context
         )
         if not context_url:
-            raise RuntimeError("컨텍스트 GCS 업로드에 실패했습니다.")
+            raise RuntimeError("Failed to upload context to GCS.")
 
         pub_fields: dict = {
             "content_id": content_id,
@@ -563,7 +563,7 @@ class ContentService:
                 f"contents/{uid}/{content_id}/context.txt", context
             )
         if not context_url:
-            raise RuntimeError("컨텍스트 GCS 업로드 실패로 저장을 중단합니다.")
+            raise RuntimeError("Aborting save due to context GCS upload failure.")
 
         # SceneExtractedEvent → 게임 호환 Event dict 변환
         def _to_event_dict(e: dict) -> dict:

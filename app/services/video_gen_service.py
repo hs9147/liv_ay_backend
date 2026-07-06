@@ -363,7 +363,7 @@ class VideoGenService:
 
         # 7. 에러 처리 및 최종 결과 반환
         if operation.error:
-            raise Exception(f"Veo 비디오 생성 실패: {operation.error}")
+            raise Exception(f"Veo video generation failed: {operation.error}")
 
         # 작업이 완료되면 operation.response 내부에 결과 데이터가 채워집니다.
         if operation.response and hasattr(operation.response, "generated_videos"):
@@ -372,7 +372,7 @@ class VideoGenService:
 
             return gs_video_url
         
-        raise Exception("비디오 작업은 완료되었으나, 결과 URI를 찾을 수 없습니다.")
+        raise Exception("Video job completed but no result URI was found.")
                         
     # ── Kling img2vid ─────────────────────────────────────────
 
