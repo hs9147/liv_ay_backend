@@ -10,6 +10,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import secrets
+import time
 import uuid
 import logging
 
@@ -24,6 +25,12 @@ from app.models.content import (
 from app.services.story_manager import build_name_to_id
 
 logger = logging.getLogger(__name__)
+
+# 홈 화면 목록 캐시 (인스턴스 메모리 TTL). 기대작/인기작은 1시간, 신작(그 외)은 10분.
+# search_q(키워드 검색)가 있으면 결과가 요청마다 달라지므로 캐시하지 않는다.
+_CONTENT_LIST_CACHE_TTL_FEATURED_TRENDING = 3600
+_CONTENT_LIST_CACHE_TTL_DEFAULT = 600
+_content_list_cache: dict[tuple, tuple[float, dict]] = {}
 
 
 def _download_context_from_storage(url: str) -> str:
@@ -989,6 +996,20 @@ class ContentService:
         play_mode: Optional[str] = None,
         lang: str = "ko",
     ) -> dict:
+        cache_key = None
+        if not search_q:
+            cache_key = (page, size, featured_only, trending_only, include_adult, category, play_mode, lang)
+            cached = _content_list_cache.get(cache_key)
+            if cached is not None:
+                cached_at, cached_result = cached
+                ttl = (
+                    _CONTENT_LIST_CACHE_TTL_FEATURED_TRENDING
+                    if (featured_only or trending_only)
+                    else _CONTENT_LIST_CACHE_TTL_DEFAULT
+                )
+                if time.time() - cached_at < ttl:
+                    return cached_result
+
         query = (
             self.db.collection("contents_public")
             .where(filter=FieldFilter("is_registered", "==", True))
@@ -1075,7 +1096,10 @@ class ContentService:
                 "created_at": d.get("created_at"),
             })
 
-        return {"items": items, "total": total, "page": page, "size": size}
+        result = {"items": items, "total": total, "page": page, "size": size}
+        if cache_key is not None:
+            _content_list_cache[cache_key] = (time.time(), result)
+        return result
 
     def get_content_detail(self, content_id: str, is_adult_verified: bool = False) -> dict:
         pub = self._pub_ref(content_id).get()
