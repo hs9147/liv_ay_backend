@@ -108,7 +108,7 @@ def _start_paid_extraction(
             tx_type=TransactionType.CONTENT_EXTRACT_STREAM,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="보석이 부족합니다. (2보석 필요)")
+        raise HTTPException(status_code=400, detail="Not enough gems. (2 gems required)")
 
     progress_queue: asyncio.Queue = asyncio.Queue()
 
@@ -351,7 +351,7 @@ async def generate_episode_stream(
             tx_type=TransactionType.EPISODE_GENERATE,
         )
     except ValueError:
-        raise HTTPException(status_code=400, detail="보석이 부족합니다. (1보석 필요)")
+        raise HTTPException(status_code=400, detail="Not enough gems. (1 gem required)")
 
     progress_queue: asyncio.Queue = asyncio.Queue()
 

@@ -148,7 +148,7 @@ async def phone_verify(
     - 중복 계정이면 인증만 처리, 보석 미지급
     """
     if not current_user.phone_number:
-        raise HTTPException(status_code=400, detail="전화번호 정보가 없습니다.")
+        raise HTTPException(status_code=400, detail="No phone number information.")
 
     svc = get_user_service()
     credit = get_credit_engine()
@@ -156,7 +156,7 @@ async def phone_verify(
     try:
         eligible = svc.register_phone(current_user.uid, current_user.phone_number)
     except ValueError:
-        raise HTTPException(status_code=409, detail="이미 사용 중인 전화번호입니다.")
+        raise HTTPException(status_code=409, detail="This phone number is already in use.")
 
     if eligible:
         try:
@@ -294,7 +294,7 @@ async def set_nsfw_filter(
     db = get_db()
     data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     if not data.get("is_adult_verified", False):
-        raise HTTPException(status_code=403, detail="성인 인증이 필요합니다.")
+        raise HTTPException(status_code=403, detail="Adult verification is required.")
     db.collection("users").document(current_user.uid).update({
         "nsfw_enabled": body.enabled,
         "updated_at": datetime.now(timezone.utc),
@@ -309,7 +309,7 @@ async def update_language(
 ):
     """UI 언어 및 게임 내 언어 설정 (ko / en / ja / zh)"""
     if body.ui_language is None and body.game_language is None:
-        raise HTTPException(status_code=400, detail="변경할 언어 설정이 없습니다.")
+        raise HTTPException(status_code=400, detail="No language setting to change.")
     svc = get_user_service()
     try:
         svc.update_language(current_user.uid, body.ui_language, body.game_language)
