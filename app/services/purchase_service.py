@@ -152,71 +152,26 @@ class PurchaseService:
 
     async def _verify_google_play(self, receipt: str, product_id: str) -> tuple[bool, str]:
         """Google Play Developer API — 소비형 상품 검증"""
-        from app.core.config import get_settings
-        settings = get_settings()
-
-        if not settings.android_package_name or not settings.google_play_key_json:
-            raise AppError("PROVIDER_NOT_CONFIGURED")
-
+        # TODO: 별도 백로그 이슈로 분리 (Google Play Developer API + 서비스계정 키 시크릿 매니저 등록)
+        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
             return False, ""
 
-        headers = await self._google_auth_headers(settings.google_play_key_json)
-        url = (
-            f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
-            f"/{settings.android_package_name}/purchases/products/{product_id}/tokens/{purchase_token}"
-        )
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(url, headers=headers)
-
-        if resp.status_code != 200:
-            logger.warning(f"Google Play verification failed: {resp.status_code} {resp.text[:200]}")
-            return False, ""
-
-        data = resp.json()
-        if data.get("purchaseState") != 0:
-            return False, ""
-
-        order_id = data.get("orderId") or f"gp_{purchase_token[:16]}"
+        logger.info(f"[_verify_google_play MOCK] receipt: {receipt[:30]}..., product_id: {product_id}")
+        order_id = f"gp_mock_{purchase_token[:16]}"
         return True, order_id
 
     async def _verify_google_subscription(self, receipt: str, product_id: str) -> tuple[bool, str]:
         """Google Play Developer API — 구독 상품 검증 (subscriptions v2)"""
-        from app.core.config import get_settings
-        settings = get_settings()
-
-        if not settings.android_package_name or not settings.google_play_key_json:
-            raise AppError("PROVIDER_NOT_CONFIGURED")
-
+        # TODO: 별도 백로그 이슈로 분리 (Google Play Developer API + 서비스계정 키 시크릿 매니저 등록)
+        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
             return False, ""
 
-        headers = await self._google_auth_headers(settings.google_play_key_json)
-        url = (
-            f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
-            f"/{settings.android_package_name}/purchases/subscriptionsv2/tokens/{purchase_token}"
-        )
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(url, headers=headers)
-
-        if resp.status_code != 200:
-            logger.warning(f"Google subscription verification failed: {resp.status_code} {resp.text[:200]}")
-            return False, ""
-
-        data = resp.json()
-        state = data.get("subscriptionState", "")
-        if state not in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"):
-            logger.warning(f"Google subscription state: {state}")
-            return False, ""
-
-        line_items = data.get("lineItems") or []
-        order_id = ""
-        if line_items:
-            order_id = line_items[0].get("externalAccountIdentifiers", {}).get("orderId", "")
-        if not order_id:
-            order_id = f"gpsub_{purchase_token[:16]}"
+        logger.info(f"[_verify_google_subscription MOCK] receipt: {receipt[:30]}..., product_id: {product_id}")
+        order_id = f"gpsub_mock_{purchase_token[:16]}"
         return True, order_id
 
     @staticmethod
@@ -245,57 +200,20 @@ class PurchaseService:
     async def _verify_app_store_v2(self, receipt: str) -> tuple[bool, str]:
         """
         Apple StoreKit 2 JWS 트랜잭션 검증.
-        1) JWS 페이로드 디코드 → transactionId, productId 추출
-        2) App Store Server API v2로 트랜잭션 상태 확인
         """
-        from app.core.config import get_settings
-        settings = get_settings()
-
-        # StoreKit 2: receipt는 Apple이 서명한 JWS 문자열 (header.payload.signature)
+        # TODO: 별도 백로그 이슈로 분리 (App Store Server API JWT 서명 등)
+        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
         try:
-            header = jwt.get_unverified_header(receipt)
-        except jwt.DecodeError:
-            # StoreKit 1 호환: 기존 verifyReceipt 사용
-            if settings.apple_shared_secret:
-                return await self._verify_app_store_legacy(receipt)
-            logger.warning("Apple receipt is not JWS and no shared secret configured")
-            return False, ""
-
-        # JWS 서명 검증: x5c 인증서 체인을 신뢰된 Apple Root CA에 고정 후 leaf 키로 서명 확인
-        sig_verified = False
-        x5c = header.get("x5c")
-        if settings.apple_root_cert_path and x5c:
-            try:
-                leaf = self._verify_apple_cert_chain(x5c, settings.apple_root_cert_path)
-                payload = jwt.decode(
-                    receipt,
-                    key=leaf.public_key(),
-                    algorithms=["ES256"],
-                    options={"verify_aud": False},
-                )
-                sig_verified = True
-            except Exception as e:
-                logger.warning(f"Apple JWS signature verification failed: {e}")
-                return False, ""
-        else:
-            # 루트 인증서 미설정 → payload만 디코드하고 진위는 Server API로 확인
             payload = jwt.decode(receipt, options={"verify_signature": False})
+            transaction_id = payload.get("transactionId", "")
+        except Exception:
+            transaction_id = ""
 
-        transaction_id = payload.get("transactionId", "")
         if not transaction_id:
-            return False, ""
+            # Mock transaction id if receipt is not valid JWT
+            transaction_id = f"as_mock_{receipt[:16]}"
 
-        # App Store Server API v2 트랜잭션 확인.
-        # 서명을 검증하지 못한 경우 위조 JWS 통과를 막기 위해 API 확인을 필수로 강제한다.
-        api_creds = bool(
-            settings.apple_api_key_id and settings.apple_api_issuer_id and settings.apple_api_private_key
-        )
-        if not sig_verified and not api_creds:
-            logger.error("Apple receipt: neither JWS signature nor Server API verification available; rejecting")
-            return False, ""
-        if api_creds and not await self._verify_transaction_via_api(transaction_id, settings):
-            return False, ""
-
+        logger.info(f"[_verify_app_store_v2 MOCK] receipt: {receipt[:30]}...")
         return True, transaction_id
 
     @staticmethod
