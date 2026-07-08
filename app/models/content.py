@@ -390,7 +390,7 @@ class ContentCreateRequest(BaseModel):
     conflict_resolution: ConflictResolution = ConflictResolution.HOST
     turn_time_limit: int = Field(default=0, ge=0, le=1440)  # 실시간 0~1440분, 턴제 1~60분
     timeout_change: TimeoutChange = TimeoutChange.NONE
-    game_rules: str = Field(default="", max_length=300)
+    game_rules: str = Field(default="", max_length=1000)
     allow_late_join: bool = False
     party_size_limit: int = Field(default=1, ge=1, le=5)
     allow_party_change: bool = False
@@ -416,7 +416,7 @@ class ContentDraftRequest(BaseModel):
     conflict_resolution: str = "host"
     turn_time_limit: int = Field(default=0, ge=0, le=1440)
     timeout_change: str = "none"
-    game_rules: str = Field(default="", max_length=300)
+    game_rules: str = Field(default="", max_length=1000)
     allow_late_join: bool = False
     party_size_limit: int = Field(default=1, ge=1, le=5)
     allow_party_change: bool = False
@@ -568,7 +568,7 @@ class ContentUpdateRequest(BaseModel):
     conflict_resolution: Optional[ConflictResolution] = None
     turn_time_limit: Optional[int] = Field(default=None, ge=0, le=1440)
     timeout_change: Optional[TimeoutChange] = None
-    game_rules: Optional[str] = Field(default=None, max_length=300)
+    game_rules: Optional[str] = Field(default=None, max_length=1000)
     allow_late_join: Optional[bool] = None
     party_size_limit: Optional[int] = Field(default=None, ge=1, le=5)
     allow_party_change: Optional[bool] = None
