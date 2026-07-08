@@ -1200,8 +1200,11 @@ class PartyService:
             result.append(entry)
             if not data.get("read", False):
                 unread_refs.append(doc.reference)
-        for r in unread_refs:
-            r.update({"read": True})
+        if unread_refs:
+            batch = self.db.batch()
+            for r in unread_refs:
+                batch.update(r, {"read": True})
+            batch.commit()
         return result
 
     def get_unread_counts(self, uid: str, instance_ids: list[str]) -> dict[str, int]:
