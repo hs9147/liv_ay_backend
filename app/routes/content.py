@@ -514,9 +514,10 @@ async def _cleanup_episode_rag(content_id: str, episode_id: str) -> None:
         from app.core.supabase_client import get_supabase
         sb = get_supabase()
         if sb:
-            sb.table("scene_embeddings").delete().eq(
-                "content_id", content_id
-            ).like("scene_id", f"{episode_id}_s%").execute()
+            sb.rpc(
+                "delete_episode_scene_embeddings",
+                {"p_content_id": content_id, "p_episode_id_prefix": f"{episode_id}_s%"}
+            ).execute()
     except Exception as e:
         import logging
         logging.getLogger(__name__).warning(f"Episode embedding cleanup failed: {e}")
