@@ -78,7 +78,7 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
 [Minor character rules]
 - For anyone not in the original character list: character_id must start with the "temp_" prefix.
 - Add gender, role_hint, suffix, age_group, name, title to temp_role. Write role_hint in the game language (ko: 행인, en: passerby, etc.). age_group is one of 아동|청소년|청년|성인|중년|고령 (use the exact Korean token). name is the minor character's real name (in the game language); title is their default form of address (e.g., "mister", "clerk"). The same minor character (same temp id) keeps the same name/title every turn. Omit name/title for anonymous minor characters whose real name is unknown.
-- If a temp character turns out to be a real person from the character list as the story unfolds, return char_links in the form {"temp_char_id": "temp_xxx", "real_char_id": "<exact ID from the character card>"}.
+- If a temp character turns out to be a real person from the character list as the story unfolds, return char_links in the form {"temp_char_id": "<exact temp character ID>", "real_char_id": "<exact ID from the character card>"}.
 
 [Character consistency rules]
 - Each character is an independent individual who judges and acts on their own personality, goals, and values.
@@ -126,7 +126,7 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
     "current_time": {"year": "current year", "date": "month/day", "day_of_week": "day of week", "time_period": "새벽|아침|오후|저녁|밤"},
     "current_site": {"region": "current region", "place": "current place"}
   },
-  "char_links": [{"temp_char_id": "temp_xxx", "real_char_id": "char_a1b2c3d4"}],  # real_char_id must be the exact ID from the character card
+  "char_links": [{"temp_char_id": "temp_stranger_male_아동_A", "real_char_id": "char_a1b2c3d4"}],  # real_char_id must be the exact ID from the character card
   "history_reference_need": 0.2  # 0.0-1.0 (see [Story generation rules])
 }
 """
