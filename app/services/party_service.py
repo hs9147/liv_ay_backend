@@ -25,6 +25,7 @@ from app.models.party import (
     MemberStatus, VoteType, VoteStatus, VoteResponse, InstanceStatus,
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
+from app.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
 from app.services.report_service import assert_not_banned
@@ -752,20 +753,6 @@ class PartyService:
             raise AppError("ROOM_NOT_FOUND")
         return MultiInstance.model_validate(doc.to_dict())
 
-    def _load_content(self, content_id: str) -> tuple[dict, dict]:
-        pub = self.db.collection("contents_public").document(content_id).get()
-        if not pub.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        pub_data = pub.to_dict()
-        if pub_data.get("is_deleted"):
-            raise AppError("CONTENT_HIDDEN")
-        priv = self.db.collection("contents_private").document(content_id).get()
-        if not priv.exists:
-            raise AppError("CONTENT_DATA_NOT_FOUND")
-        priv_data = priv.to_dict()
-        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
-        return pub_data, priv_data
-
     def _nickname_for(self, uid: str) -> str:
         user_doc = self.db.collection("users").document(uid).get()
         if user_doc.exists:
@@ -791,7 +778,7 @@ class PartyService:
 
     def create_room(self, uid: str, req: RoomCreateRequest) -> dict:
         assert_not_banned(self.db, uid)
-        pub_data, _ = self._load_content(req.content_id)
+        pub_data, _ = load_content(self.db, req.content_id)
 
         content_max = pub_data.get("max_players", 1)
         max_players = min(req.max_players, content_max)
@@ -1116,7 +1103,7 @@ class PartyService:
             turn = room.parties[party_id].turn_count if party_id and party_id in room.parties else 0
             if turn < _RATING_MIN_TURNS:
                 return False
-            pub_data, _ = self._load_content(room.content_id)
+            pub_data, _ = load_content(self.db, room.content_id)
             return _rating_eligible(self.db, room.content_id, uid, pub_data)
         except Exception:
             return False
@@ -1372,7 +1359,7 @@ class PartyService:
             if m.uid != uid and m.character_id == character_id:
                 raise AppError("CHARACTER_ALREADY_SELECTED")
 
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         character_name = character_id
         for c in priv_data.get("characters", []):
             if c.get("character_id") == character_id:
@@ -1399,7 +1386,7 @@ class PartyService:
                 if m.status == MemberStatus.ACTIVE and m.uid != uid and not m.is_ready:
                     raise AppError("NOT_ALL_PLAYERS_READY")
 
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
 
@@ -1911,7 +1898,7 @@ class PartyService:
         # 미응답 턴 누적 시 변화 힌트 추가 (콘텐츠 설정 기준)
         missed = refreshed_party.consecutive_no_response
         if missed > 0:
-            _, priv = self._load_content(room.content_id)
+            _, priv = load_content(self.db, room.content_id)
             content_timeout_change = priv.get("timeout_change", "none")
             if content_timeout_change != "none":
                 hint = f"[{missed}턴 경과: {content_timeout_change} 수준의 세계 변화 적용]"
@@ -1938,7 +1925,7 @@ class PartyService:
         코인 차감과 processing 상태 반영까지만 동기로 처리하고, 실제 AI 생성/커밋은
         백그라운드로 넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다.
         결과는 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로 전달된다."""
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
 
         # 호출부에서 제출 직후의 최신 room을 전달하므로 재조회 없이 사용한다.
@@ -2067,7 +2054,7 @@ class PartyService:
         party: "Party", room: "MultiInstance", req: ActionSubmitRequest,
     ) -> dict:
         """솔로 행동: 개별 씬 생성, char_states/사건 stage는 공유 world에 반영, 시간/장소는 solo actor_state에 반영"""
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
         choice_text = _resolve_choice_text(req, party.current_scene)
         # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
@@ -2237,7 +2224,7 @@ class PartyService:
             return {"waiting": True, "message": "다른 파티의 행동을 기다리는 중..."}
 
         async def _generate_and_commit() -> None:
-            pub_data, priv_data = self._load_content(room.content_id)
+            pub_data, priv_data = load_content(self.db, room.content_id)
             layer2_state = _load_layer2(self.db, instance_id, room)
 
             # 스냅샷 기준 모든 파티 씬 병렬 생성
@@ -2423,7 +2410,7 @@ class PartyService:
 
             missed = party.consecutive_no_response
             if missed > 0:
-                _, priv2 = self._load_content(room.content_id)
+                _, priv2 = load_content(self.db, room.content_id)
                 tc = priv2.get("timeout_change", "none")
                 if tc != "none":
                     hint = f"[{missed}턴 경과: {tc} 수준의 세계 변화 적용]"
@@ -2439,7 +2426,7 @@ class PartyService:
 
         # 전원 미응답 — 카운트 증가, 임계값 도달 시 일시정지
         new_count = party.consecutive_no_response + 1
-        _, priv = self._load_content(room.content_id)
+        _, priv = load_content(self.db, room.content_id)
         content_tc = priv.get("timeout_change", "none")
         pause_threshold = {"none": 0, "minor": 1, "moderate": 2, "drastic": 3}.get(content_tc, 0)
 

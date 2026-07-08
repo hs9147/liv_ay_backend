@@ -19,6 +19,7 @@ import logging
 
 from google.cloud.firestore import Client, Increment
 
+from app.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import (
     GameStartRequest, GameNextRequest,
@@ -560,7 +561,7 @@ class GameService:
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
         assert_not_banned(self.db, uid)
         content_id = req.content_id
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
@@ -725,7 +726,7 @@ class GameService:
             raise AppError("FIRST_SCENE_NOT_READY")
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         characters = priv_data.get("characters", [])
         protagonist = next((c for c in characters if c.get("is_protagonist")), None)
         protagonist_id = protagonist.get("character_id", "") if protagonist else ""
@@ -839,7 +840,7 @@ class GameService:
             raise AppError("MIN_PLAYERS_REQUIRED", min_players=2)
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
 
         session_ref.update({
             "lobby_status": "playing",
@@ -939,7 +940,7 @@ class GameService:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
             display_scene = session_data.get("display_scene") or current_scene
-            _, priv_data = self._load_content(content_id)
+            _, priv_data = load_content(self.db, content_id)
             return {
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
@@ -977,7 +978,7 @@ class GameService:
                 "coin_balance": self._get_coin_balance(uid),
             }
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         choice_text = None
@@ -1255,7 +1256,7 @@ class GameService:
             content_id=content_id,
         )
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -1319,7 +1320,7 @@ class GameService:
             raise AppPermissionError("NOT_YOUR_SESSION")
         content_id = session_data["content_id"]
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -1372,21 +1373,6 @@ class GameService:
             return "모든 이벤트가 완료되었습니다. 축하합니다!"
 
     # ── 내부 헬퍼 ────────────────────────────────────────────
-    def _load_content(self, content_id: str) -> tuple[dict, dict]:
-        pub = self._content_pub_ref(content_id).get()
-        if not pub.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        pub_data = pub.to_dict()
-        if pub_data.get("is_deleted"):
-            raise AppError("CONTENT_HIDDEN")
-        priv = self._content_priv_ref(content_id).get()
-        if not priv.exists:
-            raise AppError("CONTENT_DATA_NOT_FOUND")
-        priv_data = priv.to_dict()
-        from app.services.content_service import _download_context_cached
-        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
-        return pub_data, priv_data
-
     @staticmethod
     def _collect_stage_summaries(layer2_state: dict) -> str:
         world_state = layer2_state.get("world_state", {})
