@@ -580,54 +580,63 @@ class VideoGenService:
             resp.raise_for_status()
             video_bytes = resp.content
 
-        loop = asyncio.get_event_loop()
-        output_bytes = await loop.run_in_executor(
-            None, self._run_ffmpeg_mux, video_bytes, audio_wav,
-        )
+        output_bytes = await self._run_ffmpeg_mux(video_bytes, audio_wav)
         return await self._upload_to_storage(output_bytes, "video/mp4", storage_path)
 
     @staticmethod
-    def _run_ffmpeg_mux(video_bytes: bytes, audio_wav: bytes) -> bytes:
+    async def _run_ffmpeg_mux(video_bytes: bytes, audio_wav: bytes) -> bytes:
         import imageio_ffmpeg
 
         with tempfile.TemporaryDirectory() as tmpdir:
             video_path = os.path.join(tmpdir, "input.mp4")
             audio_path = os.path.join(tmpdir, "input.wav")
             output_path = os.path.join(tmpdir, "output.mp4")
-            with open(video_path, "wb") as f:
-                f.write(video_bytes)
-            with open(audio_path, "wb") as f:
-                f.write(audio_wav)
+
+            def _write_files():
+                with open(video_path, "wb") as f:
+                    f.write(video_bytes)
+                with open(audio_path, "wb") as f:
+                    f.write(audio_wav)
+
+            await asyncio.to_thread(_write_files)
 
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-            duration = VideoGenService._probe_duration(ffmpeg_exe, video_path)
+            duration = await VideoGenService._probe_duration(ffmpeg_exe, video_path)
 
-            result = subprocess.run(
-                [
-                    ffmpeg_exe, "-y",
-                    "-i", video_path,
-                    "-i", audio_path,
-                    "-filter_complex", "[1:a]apad[a]",
-                    "-map", "0:v", "-map", "[a]",
-                    "-c:v", "copy", "-c:a", "aac",
-                    "-t", f"{duration:.3f}",
-                    output_path,
-                ],
-                capture_output=True,
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", audio_path,
+                "-filter_complex", "[1:a]apad[a]",
+                "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac",
+                "-t", f"{duration:.3f}",
+                output_path,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-            if result.returncode != 0:
-                raise ValueError(f"ffmpeg mux failed: {result.stderr.decode(errors='ignore')[:500]}")
+            _, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                raise ValueError(f"ffmpeg mux failed: {stderr.decode(errors='ignore')[:500]}")
 
-            with open(output_path, "rb") as f:
-                return f.read()
+            def _read_file():
+                with open(output_path, "rb") as f:
+                    return f.read()
+
+            return await asyncio.to_thread(_read_file)
 
     @staticmethod
-    def _probe_duration(ffmpeg_exe: str, video_path: str) -> float:
+    async def _probe_duration(ffmpeg_exe: str, video_path: str) -> float:
         """ffmpeg -i 출력의 "Duration: HH:MM:SS.ss" 라인을 파싱해 영상 길이(초)를 반환."""
-        result = subprocess.run(
-            [ffmpeg_exe, "-i", video_path], capture_output=True, text=True,
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg_exe, "-i", video_path,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
+        _, stderr = await proc.communicate()
+        stderr_text = stderr.decode(errors='ignore')
+
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_text)
         if not m:
             raise AppError("GENERATION_FAILED")
         h, mi, s = m.groups()
