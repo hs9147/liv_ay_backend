@@ -199,6 +199,198 @@ def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) ->
 
 
 
+
+def _to_extracted_event_dict(e: dict) -> dict:
+    socc = e.get("second_occurrence_condition") or {}
+    focc = e.get("first_occurrence_condition") or {}
+    return {
+        "event_id": e["event_id"],
+        "name": e["name"],
+        "description": e.get("summary", ""),
+        "priority": e.get("priority", 1),
+        "allow_repeat": False,
+        "scene_ids": e.get("scene_ids", []),
+        "stage_range": e.get("stage_range", []),
+        "scene_stages": e.get("scene_stages", {}),
+        "first_occurrence_condition": focc or None,
+        "triggers": {
+            "current_time": focc.get("time") or None,
+            "event_stages": socc.get("event_stages", []),
+            "event_results": socc.get("event_results", []),
+            "required_characters": e.get("trigger_required_characters") or e.get("required_characters") or [],
+            "forbidden_characters": e.get("forbidden_characters", []),
+            "character_locations": e.get("character_locations", []),
+            "character_states": e.get("character_states", []),
+            "character_relations": e.get("character_relations", []),
+        },
+        "world_state": e.get("world_state") or {},
+        "completion_effects": e.get("completion_effects") or {},
+    }
+
+def _to_extracted_character_dict(c: dict, existing_chars_by_name: dict[str, dict]) -> dict:
+    s = c.get("static") or {}
+    b = c.get("behavioral") or {}
+    name = c.get("name", "") or s.get("name", "")
+    existing = existing_chars_by_name.get(name)
+    char_id = (existing or {}).get("character_id") or _new_char_id()
+    existing_static = (existing or {}).get("static") or {}
+    return {
+        "character_id": char_id,
+        "static": {
+            "name": name,
+            "intro": s.get("intro") or "",
+            "titles": c.get("titles", []),
+            "gender": s.get("gender") or "unknown",
+            "age": s.get("age"),
+            "age_group": s.get("age_group"),
+            "voice_profile": {"tone": s["voice_tone"], "pitch": 0.0, "speed": 1.0} if s.get("voice_tone") else None,
+            "personality": s.get("personality", ""),
+            "job": s.get("job", ""),
+            "appearance": s.get("appearance", ""),
+            "face": s.get("face", ""),
+            "body_type": s.get("body_type", ""),
+            "skin_tone": s.get("skin_tone", ""),
+            "atmosphere": s.get("atmosphere", ""),
+            "speech_style": s.get("speech_style", ""),
+            "talent": s.get("talent", ""),
+            "secret": s.get("secret", ""),
+            "hidden": s.get("hidden", ""),
+            "forbidden": s.get("forbidden", ""),
+            "race": s.get("race", ""),
+            "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
+            "closeup_image_url": s.get("closeup_image_url") or existing_static.get("closeup_image_url"),
+            "required_appearance": False,
+            "is_playable": True,
+        },
+        "behavioral": {
+            "background": b.get("background", ""),
+            "values": b.get("values", ""),
+            "restrictions": b.get("restrictions", ""),
+            "desires": b.get("desires", ""),
+            "abilities": b.get("abilities", ""),
+            "trauma": b.get("trauma", ""),
+        },
+        "initial_state": {
+            "region": s.get("initial_region") or "",
+            "place": s.get("initial_place") or "",
+        },
+        "is_protagonist": bool(c.get("is_protagonist", False)),
+    }
+
+def _build_extracted_scenes_meta(raw_scenes: list) -> list[dict]:
+    return [
+        {
+            "scene_id": s.scene_id if hasattr(s, "scene_id") else s.get("scene_id"),
+            "event_id": s.event_id if hasattr(s, "event_id") else s.get("event_id"),
+            "event_stage": s.event_stage if hasattr(s, "event_stage") else s.get("event_stage", 0.0),
+            "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
+            "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
+            "canonical_characters": s.canonical_characters if hasattr(s, "canonical_characters") else s.get("canonical_characters", []),
+            "character_titles": s.character_titles if hasattr(s, "character_titles") else s.get("character_titles", {}),
+            "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
+            "size": s.size if hasattr(s, "size") else s.get("size", 0),
+        }
+        for s in raw_scenes
+    ]
+
+def _normalize_extracted_event_triggers(events: list[dict], scenes_meta: list[dict], characters: list[dict]) -> None:
+    # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
+    # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
+    # _resolve()로 정규화된 실명으로 통일한다. (active_chars 등 이름 기반
+    # 컨텍스트와 일관성을 유지하기 위해 id로는 변환하지 않음)
+
+    # 이름 → char_id (충돌 없는 이름만 포함)
+    _name_to_id = build_name_to_id(characters)
+    _id_to_name = {c["character_id"]: (c.get("static") or {}).get("name", "") for c in characters}
+
+    # (alias, scene_id) → char_id 통합 인덱스 구성
+    _title_scene_to_id: dict[tuple[str, str], str] = {}
+    _scene_char_ids: dict[str, set[str]] = {}
+
+    for scene in scenes_meta:
+        sid = scene["scene_id"]
+        ids_in_scene: set[str] = set()
+
+        # canonical_characters 등록
+        for cname in (scene.get("canonical_characters") or []):
+            cid = _name_to_id.get(cname) or None
+            if cid:
+                _title_scene_to_id[(cname, sid)] = cid
+                ids_in_scene.add(cid)
+
+        # character_titles 등록 (호칭 → char_id)
+        for cname, titles in (scene.get("character_titles") or {}).items():
+            cid = _name_to_id.get(cname) or None
+            if cid:
+                for title in (titles or []):
+                    _title_scene_to_id[(title, sid)] = cid
+
+        _scene_char_ids[sid] = ids_in_scene
+
+    # alias → char_id 해소 함수
+    # 우선순위: ① 두 캐릭터 모두 등장한 씬 → ② 이벤트 씬 순회
+    def _resolve(alias: str, event_scene_ids: list, other_id: str | None) -> str | None:
+        if other_id:
+            for sid in event_scene_ids:
+                if other_id in _scene_char_ids.get(sid, set()):
+                    cid = _title_scene_to_id.get((alias, sid))
+                    if cid:
+                        return cid
+        for sid in event_scene_ids:
+            cid = _title_scene_to_id.get((alias, sid))
+            if cid:
+                return cid
+        return None
+
+    def _canonical(alias: str, event_scene_ids: list, other_id: str | None) -> tuple[str, str | None]:
+        """alias를 정규화된 실명으로 변환. 해소 실패(또는 실명 없음) 시 원본 alias를 유지한다."""
+        cid = _resolve(alias, event_scene_ids, other_id)
+        return (_id_to_name.get(cid) or alias, cid) if cid else (alias, None)
+
+    for ev in events:
+        ev_scene_ids: list[str] = ev.get("scene_ids", [])
+        triggers = ev.get("triggers") or {}
+
+        new_states = []
+        for cond in triggers.get("character_states", []):
+            alias = cond.get("character_name", "")
+            if not alias:
+                new_states.append(cond)
+                continue
+            _, cid = _canonical(alias, ev_scene_ids, None)
+            cid = cid or _name_to_id.get(alias)
+            if cid:
+                cond["character_name"] = cid
+                new_states.append(cond)
+        triggers["character_states"] = new_states
+
+        new_relations = []
+        for rel in triggers.get("character_relations", []):
+            ca_alias = rel.get("char_a", "")
+            cb_alias = rel.get("char_b", "")
+            if not (ca_alias and cb_alias):
+                new_relations.append(rel)
+                continue
+            _, a_id = _canonical(ca_alias, ev_scene_ids, None)
+            _, b_id = _canonical(cb_alias, ev_scene_ids, a_id)
+            if not a_id and b_id:
+                _, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
+            a_id = a_id or _name_to_id.get(ca_alias)
+            b_id = b_id or _name_to_id.get(cb_alias)
+            if a_id and b_id:
+                rel["char_a"], rel["char_b"] = a_id, b_id
+                new_relations.append(rel)
+        triggers["character_relations"] = new_relations
+
+        for key in ("required_characters", "forbidden_characters"):
+            ids = []
+            for alias in triggers.get(key, []):
+                cid = _resolve(alias, ev_scene_ids, None) or _name_to_id.get(alias)
+                if cid:
+                    ids.append(cid)
+            triggers[key] = ids
+
+
 class ContentService:
     def __init__(self, db: Client):
         self.db = db
@@ -572,37 +764,9 @@ class ContentService:
         if not context_url:
             raise RuntimeError("Aborting save due to context GCS upload failure.")
 
-        # SceneExtractedEvent → 게임 호환 Event dict 변환
-        def _to_event_dict(e: dict) -> dict:
-            socc = e.get("second_occurrence_condition") or {}
-            focc = e.get("first_occurrence_condition") or {}
-            return {
-                "event_id": e["event_id"],
-                "name": e["name"],
-                "description": e.get("summary", ""),
-                "priority": e.get("priority", 1),
-                "allow_repeat": False,
-                "scene_ids": e.get("scene_ids", []),
-                "stage_range": e.get("stage_range", []),
-                "scene_stages": e.get("scene_stages", {}),
-                "first_occurrence_condition": focc or None,
-                "triggers": {
-                    "current_time": focc.get("time") or None,
-                    "event_stages": socc.get("event_stages", []),
-                    "event_results": socc.get("event_results", []),
-                    "required_characters": e.get("trigger_required_characters") or e.get("required_characters") or [],
-                    "forbidden_characters": e.get("forbidden_characters", []),
-                    "character_locations": e.get("character_locations", []),
-                    "character_states": e.get("character_states", []),
-                    "character_relations": e.get("character_relations", []),
-                },
-                "world_state": e.get("world_state") or {},
-                "completion_effects": e.get("completion_effects") or {},
-            }
-
         raw_events = extraction_result.get("events", [])
         events = [
-            _to_event_dict(e.model_dump() if hasattr(e, "model_dump") else e)
+            _to_extracted_event_dict(e.model_dump() if hasattr(e, "model_dump") else e)
             for e in raw_events
         ]
         raw_chars = extraction_result.get("characters", [])
@@ -611,73 +775,10 @@ class ContentService:
             for c in raw_chars
         ]
 
-        def _to_character_dict(c: dict) -> dict:
-            s = c.get("static") or {}
-            b = c.get("behavioral") or {}
-            name = c.get("name", "") or s.get("name", "")
-            existing = existing_chars_by_name.get(name)
-            char_id = (existing or {}).get("character_id") or _new_char_id()
-            existing_static = (existing or {}).get("static") or {}
-            return {
-                "character_id": char_id,
-                "static": {
-                    "name": name,
-                    "intro": s.get("intro") or "",
-                    "titles": c.get("titles", []),
-                    "gender": s.get("gender") or "unknown",
-                    "age": s.get("age"),
-                    "age_group": s.get("age_group"),
-                    "voice_profile": {"tone": s["voice_tone"], "pitch": 0.0, "speed": 1.0} if s.get("voice_tone") else None,
-                    "personality": s.get("personality", ""),
-                    "job": s.get("job", ""),
-                    "appearance": s.get("appearance", ""),
-                    "face": s.get("face", ""),
-                    "body_type": s.get("body_type", ""),
-                    "skin_tone": s.get("skin_tone", ""),
-                    "atmosphere": s.get("atmosphere", ""),
-                    "speech_style": s.get("speech_style", ""),
-                    "talent": s.get("talent", ""),
-                    "secret": s.get("secret", ""),
-                    "hidden": s.get("hidden", ""),
-                    "forbidden": s.get("forbidden", ""),
-                    "race": s.get("race", ""),
-                    "base_image_url": s.get("base_image_url") or existing_static.get("base_image_url"),
-                    "closeup_image_url": s.get("closeup_image_url") or existing_static.get("closeup_image_url"),
-                    "required_appearance": False,
-                    "is_playable": True,
-                },
-                "behavioral": {
-                    "background": b.get("background", ""),
-                    "values": b.get("values", ""),
-                    "restrictions": b.get("restrictions", ""),
-                    "desires": b.get("desires", ""),
-                    "abilities": b.get("abilities", ""),
-                    "trauma": b.get("trauma", ""),
-                },
-                "initial_state": {
-                    "region": s.get("initial_region") or "",
-                    "place": s.get("initial_place") or "",
-                },
-                "is_protagonist": bool(c.get("is_protagonist", False)),
-            }
-
-        characters = [_to_character_dict(c) for c in extracted_characters]
+        characters = [_to_extracted_character_dict(c, existing_chars_by_name) for c in extracted_characters]
 
         raw_scenes = extraction_result.get("scenes", [])
-        scenes_meta = [
-            {
-                "scene_id": s.scene_id if hasattr(s, "scene_id") else s.get("scene_id"),
-                "event_id": s.event_id if hasattr(s, "event_id") else s.get("event_id"),
-                "event_stage": s.event_stage if hasattr(s, "event_stage") else s.get("event_stage", 0.0),
-                "summary": s.summary if hasattr(s, "summary") else s.get("summary", ""),
-                "characters": s.characters if hasattr(s, "characters") else s.get("characters", []),
-                "canonical_characters": s.canonical_characters if hasattr(s, "canonical_characters") else s.get("canonical_characters", []),
-                "character_titles": s.character_titles if hasattr(s, "character_titles") else s.get("character_titles", {}),
-                "offset": s.offset if hasattr(s, "offset") else s.get("offset", 0),
-                "size": s.size if hasattr(s, "size") else s.get("size", 0),
-            }
-            for s in raw_scenes
-        ]
+        scenes_meta = _build_extracted_scenes_meta(raw_scenes)
 
         title_i18n = extraction_result.get("title_i18n") or {}
         synopsis_i18n = extraction_result.get("synopsis_i18n") or {}
@@ -709,101 +810,8 @@ class ContentService:
         }
         if is_adult is not None:
             pub_data["is_adult"] = is_adult
-        # ── 트리거 캐릭터 참조 정규화 ────────────────────────────────────────
-        # 트리거의 character_name/char_a/char_b는 호칭(alias)일 수 있으므로
-        # _resolve()로 정규화된 실명으로 통일한다. (active_chars 등 이름 기반
-        # 컨텍스트와 일관성을 유지하기 위해 id로는 변환하지 않음)
 
-        # 이름 → char_id (충돌 없는 이름만 포함)
-        _name_to_id = build_name_to_id(characters)
-        _id_to_name = {c["character_id"]: (c.get("static") or {}).get("name", "") for c in characters}
-
-        # (alias, scene_id) → char_id 통합 인덱스 구성
-        _title_scene_to_id: dict[tuple[str, str], str] = {}
-        _scene_char_ids: dict[str, set[str]] = {}
-
-        for scene in scenes_meta:
-            sid = scene["scene_id"]
-            ids_in_scene: set[str] = set()
-
-            # canonical_characters 등록
-            for cname in (scene.get("canonical_characters") or []):
-                cid = _name_to_id.get(cname) or None
-                if cid:
-                    _title_scene_to_id[(cname, sid)] = cid
-                    ids_in_scene.add(cid)
-
-            # character_titles 등록 (호칭 → char_id)
-            for cname, titles in (scene.get("character_titles") or {}).items():
-                cid = _name_to_id.get(cname) or None
-                if cid:
-                    for title in (titles or []):
-                        _title_scene_to_id[(title, sid)] = cid
-
-            _scene_char_ids[sid] = ids_in_scene
-
-        # alias → char_id 해소 함수
-        # 우선순위: ① 두 캐릭터 모두 등장한 씬 → ② 이벤트 씬 순회
-        def _resolve(alias: str, event_scene_ids: list, other_id: str | None) -> str | None:
-            if other_id:
-                for sid in event_scene_ids:
-                    if other_id in _scene_char_ids.get(sid, set()):
-                        cid = _title_scene_to_id.get((alias, sid))
-                        if cid:
-                            return cid
-            for sid in event_scene_ids:
-                cid = _title_scene_to_id.get((alias, sid))
-                if cid:
-                    return cid
-            return None
-
-        def _canonical(alias: str, event_scene_ids: list, other_id: str | None) -> tuple[str, str | None]:
-            """alias를 정규화된 실명으로 변환. 해소 실패(또는 실명 없음) 시 원본 alias를 유지한다."""
-            cid = _resolve(alias, event_scene_ids, other_id)
-            return (_id_to_name.get(cid) or alias, cid) if cid else (alias, None)
-
-        for ev in events:
-            ev_scene_ids: list[str] = ev.get("scene_ids", [])
-            triggers = ev.get("triggers") or {}
-
-            new_states = []
-            for cond in triggers.get("character_states", []):
-                alias = cond.get("character_name", "")
-                if not alias:
-                    new_states.append(cond)
-                    continue
-                _, cid = _canonical(alias, ev_scene_ids, None)
-                cid = cid or _name_to_id.get(alias)
-                if cid:
-                    cond["character_name"] = cid
-                    new_states.append(cond)
-            triggers["character_states"] = new_states
-
-            new_relations = []
-            for rel in triggers.get("character_relations", []):
-                ca_alias = rel.get("char_a", "")
-                cb_alias = rel.get("char_b", "")
-                if not (ca_alias and cb_alias):
-                    new_relations.append(rel)
-                    continue
-                _, a_id = _canonical(ca_alias, ev_scene_ids, None)
-                _, b_id = _canonical(cb_alias, ev_scene_ids, a_id)
-                if not a_id and b_id:
-                    _, a_id = _canonical(ca_alias, ev_scene_ids, b_id)
-                a_id = a_id or _name_to_id.get(ca_alias)
-                b_id = b_id or _name_to_id.get(cb_alias)
-                if a_id and b_id:
-                    rel["char_a"], rel["char_b"] = a_id, b_id
-                    new_relations.append(rel)
-            triggers["character_relations"] = new_relations
-
-            for key in ("required_characters", "forbidden_characters"):
-                ids = []
-                for alias in triggers.get(key, []):
-                    cid = _resolve(alias, ev_scene_ids, None) or _name_to_id.get(alias)
-                    if cid:
-                        ids.append(cid)
-                triggers[key] = ids
+        _normalize_extracted_event_triggers(events, scenes_meta, characters)
 
         initial_relations = _filter_nonzero_relations(
             extraction_result.get("initial_relations") or []
