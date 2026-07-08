@@ -406,15 +406,21 @@ class GameService:
 
     def _delete_multi_instance(self, instance_id: str) -> None:
         ref = self.db.collection("multiInstances").document(instance_id)
-        for msg_doc in ref.collection("messages").list_documents():
-            msg_doc.delete()
-        for noti_doc in ref.collection("notifications").list_documents():
-            noti_doc.delete()
-        for hist_doc in ref.collection("turn_history").list_documents():
-            hist_doc.delete()
-        for ds_doc in ref.collection("display_scenes").list_documents():
-            ds_doc.delete()
-        ref.delete()
+        batch = self.db.batch()
+        count = 0
+
+        collections_to_delete = ["messages", "notifications", "turn_history", "display_scenes"]
+        for col_name in collections_to_delete:
+            for doc in ref.collection(col_name).list_documents():
+                batch.delete(doc)
+                count += 1
+                if count == 500:
+                    batch.commit()
+                    batch = self.db.batch()
+                    count = 0
+
+        batch.delete(ref)
+        batch.commit()
 
     def _content_priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
