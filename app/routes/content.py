@@ -75,6 +75,8 @@ async def extract_content_structure(
             context=body.context,
             title=body.title,
             synopsis=body.synopsis,
+            genre=body.genre,
+            era=body.era,
             max_characters=max_chars,
             max_events=max_events_allowed,
             source_language=body.source_language,
@@ -90,6 +92,7 @@ async def extract_content_structure(
             content_id=content_id,
             context_url=context_url,
             era=body.era,
+            genre=body.genre,
             background_description=body.background_description,
             is_adult=body.is_adult,
         )
