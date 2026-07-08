@@ -1,17 +1,7 @@
 """
 TTS 합성 서비스 - 멀티 provider (TTS_PROVIDER 환경변수로 선택)
-  - kokoro:     Kokoro-82M ONNX (로컬, 한국어 최적화) — 현재 비활성화(아래 주석 참조)
   - chirp3:     Google Cloud Text-to-Speech Chirp 3 HD
   - elevenlabs: ElevenLabs API
-
-kokoro는 onnxruntime 하위 의존성이 ARM(armv7 등) wheel을 제공하지 않아
-로컬/일부 환경에서 빌드가 실패하고, 운영은 chirp3를 사용 중이라 코드/의존성을
-주석 처리해 비활성화했다. 재활성화하려면 requirements.txt의 kokoro-onnx/
-huggingface-hub 주석과 아래 kokoro 관련 코드 블록의 주석을 해제하면 된다.
-
-(비활성화 전 참고) Kokoro 모델 파일은 첫 호출 시 HuggingFace Hub에서 자동 다운로드됨:
-  - hexgrad/Kokoro-82M / kokoro-v1.0.onnx  (~300 MB)
-  - hexgrad/Kokoro-82M / voices-v1.0.bin   (~100 MB)
 """
 import asyncio
 import hashlib
@@ -51,21 +41,6 @@ _AGE_PITCH: dict[str, float] = {
 _DEFAULT_AGE_GROUP = "성인"
 
 # ── 성별 → 보이스 매핑 (provider별, 기본값: female) ─────────────
-# kokoro 비활성화(위 모듈 docstring 참조)로 아래 kokoro 보이스 매핑도 함께 주석 처리
-# # Kokoro 한국어 보이스 (로컬 ONNX)
-# _KOKORO_VOICE: dict[str, str] = {"male": "km_jun", "female": "kf_bella"}
-#
-# # fal.ai Kokoro 보이스 (언어별 모델, 한국어는 미지원이라 로컬 ONNX 유지)
-# _KOKORO_FAL_MODEL: dict[str, str] = {
-#     "en": "fal-ai/kokoro/american-english",
-#     "ja": "fal-ai/kokoro/japanese",
-#     "zh": "fal-ai/kokoro/mandarin-chinese",
-# }
-# _KOKORO_FAL_VOICE: dict[str, dict[str, str]] = {
-#     "en": {"male": "am_adam", "female": "af_bella"},
-#     "ja": {"male": "jm_kumo", "female": "jf_alpha"},
-#     "zh": {"male": "zm_yunjian", "female": "zf_xiaobei"},
-# }
 
 # Google Cloud TTS Chirp 3 HD 보이스
 _CHIRP3_VOICE: dict[str, str] = {"male": "Charon", "female": "Aoede"}
@@ -97,9 +72,6 @@ _CHIRP3_LANG_MAP: dict[str, str] = {
 }
 
 # ── 모델/클라이언트 싱글톤 (스레드 안전) ───────────────────────
-# kokoro 비활성화로 관련 싱글톤도 주석 처리
-# _kokoro_model = None
-# _kokoro_lock = threading.Lock()
 _chirp3_client = None
 _chirp3_lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts")
@@ -107,24 +79,6 @@ _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts")
 # ── 인메모리 캐시 (프론트 수신 실패 시 재시도 대비) ──────────────
 _cache: dict[str, bytes] = {}
 _CACHE_MAX = 256
-
-
-# kokoro 비활성화로 모델 로더도 주석 처리
-# def _get_kokoro_model():
-#     global _kokoro_model
-#     if _kokoro_model is not None:
-#         return _kokoro_model
-#     with _kokoro_lock:
-#         if _kokoro_model is not None:
-#             return _kokoro_model
-#         from kokoro_onnx import Kokoro
-#         from huggingface_hub import hf_hub_download
-#         logger.info("Downloading/loading Kokoro TTS model...")
-#         onnx_path = hf_hub_download("hexgrad/Kokoro-82M", "kokoro-v1.0.onnx")
-#         voices_path = hf_hub_download("hexgrad/Kokoro-82M", "voices-v1.0.bin")
-#         _kokoro_model = Kokoro(onnx_path, voices_path)
-#         logger.info("Kokoro TTS model loaded")
-#     return _kokoro_model
 
 
 def _get_chirp3_client():
@@ -158,44 +112,6 @@ def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
 
 
 # ── Provider별 합성 함수 ──────────────────────────────────────
-
-# kokoro 비활성화로 합성 함수도 주석 처리
-# def _synthesize_kokoro_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
-#     tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
-#     effective_speed = tone_speed * float(speed)
-#
-#     fal_model = _KOKORO_FAL_MODEL.get(lang)
-#     if fal_model:
-#         from app.core.config import get_settings
-#         settings = get_settings()
-#         if settings.fal_api_key:
-#             return _synthesize_kokoro_fal_sync(text, effective_speed, pitch, lang, gender, voice, fal_model, settings.fal_api_key)
-#
-#     kokoro_lang = _LANG_MAP.get(lang, "ko")
-#     voice = voice or _KOKORO_VOICE.get(gender, _KOKORO_VOICE["female"])
-#
-#     model = _get_kokoro_model()
-#     samples, sr = model.create(text, voice=voice, speed=effective_speed, lang=kokoro_lang)
-#     return _finalize_wav(samples, sr, pitch)
-#
-#
-# def _synthesize_kokoro_fal_sync(text: str, effective_speed: float, pitch: float, lang: str, gender: str, voice: str | None, fal_model: str, fal_api_key: str) -> bytes:
-#     import httpx
-#
-#     voice_name = voice or _KOKORO_FAL_VOICE[lang].get(gender, _KOKORO_FAL_VOICE[lang]["female"])
-#     response = httpx.post(
-#         f"https://fal.run/{fal_model}",
-#         headers={"Authorization": f"Key {fal_api_key}"},
-#         json={"prompt": text, "voice": voice_name, "speed": effective_speed},
-#         timeout=60.0,
-#     )
-#     response.raise_for_status()
-#     audio_url = response.json()["audio"]["url"]
-#     audio_resp = httpx.get(audio_url, timeout=30.0)
-#     audio_resp.raise_for_status()
-#     samples, sr = sf.read(io.BytesIO(audio_resp.content), dtype="float32")
-#     return _finalize_wav(samples, sr, pitch)
-
 
 def _synthesize_chirp3_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
     from google.cloud import texttospeech
@@ -270,7 +186,6 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
 
 
 _PROVIDERS = {
-    # "kokoro": _synthesize_kokoro_sync,  # 비활성화 (위 주석 참조) — 미지정/알 수 없는 provider와 동일하게 chirp3로 폴백됨
     "chirp3": _synthesize_chirp3_sync,
     "elevenlabs": _synthesize_elevenlabs_sync,
 }
