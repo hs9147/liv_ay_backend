@@ -104,3 +104,18 @@ def test_workflow():
 
 if __name__ == "__main__":
     test_workflow()
+def test_update_nickname():
+    token = get_firebase_token()
+    if not token: return
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+
+    # valid
+    res = requests.patch(f"{BASE_URL}api/v1/auth/nickname", headers=headers, json={"nickname": "newnick"})
+    print("valid: ", res.status_code)
+
+    # invalid length -> 429
+    res = requests.patch(f"{BASE_URL}api/v1/auth/nickname", headers=headers, json={"nickname": "a"})
+    print("invalid length: ", res.status_code, res.text)
