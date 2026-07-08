@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import re
-from functools import partial
 from typing import Any
 
 from google.genai import types
