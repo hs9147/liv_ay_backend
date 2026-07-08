@@ -11,6 +11,7 @@
 import io
 import uuid
 import logging
+import asyncio
 import httpx
 import base64
 from datetime import datetime, timezone, timedelta
@@ -43,6 +44,14 @@ import replicate
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
+
+def _sync_write_file(file_path: str, data: bytes) -> None:
+    with open(file_path, "wb") as f:
+        f.write(data)
+
+def _sync_read_file(file_path: str) -> bytes:
+    with open(file_path, "rb") as f:
+        return f.read()
 
 IMAGE_GEM_COST = 1
 CHARACTER_CLOSEUP_GEM_COST = 1
@@ -892,7 +901,7 @@ class ImageGenService:
             resp.raise_for_status()
             image_base64 = resp.json()["images"][0]
             file_name = f"{uuid.uuid4()}.png"
-            (upload_dir / file_name).write_bytes(base64.b64decode(image_base64))
+            await asyncio.to_thread(_sync_write_file, str(upload_dir / file_name), base64.b64decode(image_base64))
             return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
@@ -1079,8 +1088,7 @@ class ImageGenService:
             file_name = f"{uuid.uuid4()}.png"
             file_path = f"static/generated/{file_name}"
             Path("static/generated").mkdir(parents=True, exist_ok=True)
-            with open(file_path, "wb") as f:
-                f.write(base64.b64decode(image_base64))
+            await asyncio.to_thread(_sync_write_file, file_path, base64.b64decode(image_base64))
             return f"{settings.base_path}/{file_path}"
 
     async def _call_replicate(
@@ -1293,8 +1301,7 @@ class ImageGenService:
         file_name = f"{uuid.uuid4()}.png"
         file_path = f"static/generated/{file_name}"
         Path("static/generated").mkdir(parents=True, exist_ok=True)
-        with open(file_path, "wb") as f:
-            f.write(img_bytes)
+        await asyncio.to_thread(_sync_write_file, file_path, img_bytes)
             
         return f"{settings.base_path}/{file_path}"
 
@@ -1322,8 +1329,7 @@ class ImageGenService:
         """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
         if raw_url.startswith("file://"):
             local_path = raw_url[7:]
-            with open(local_path, "rb") as f:
-                image_bytes = f.read()
+            image_bytes = await asyncio.to_thread(_sync_read_file, local_path)
         else:
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(raw_url)
