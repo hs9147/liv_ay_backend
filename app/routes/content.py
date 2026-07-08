@@ -94,7 +94,11 @@ async def extract_content_structure(
             is_adult=body.is_adult,
         )
 
-        return {"content_id": content_id}
+        return {
+            "content_id": content_id,
+            "title_i18n": result.get("title_i18n", {}),
+            "synopsis_i18n": result.get("synopsis_i18n", {})
+        }
     except ContentStructureExtractionError as e:
         svc.set_extracting_flag(content_id, False)
         raise HTTPException(status_code=502, detail=error_detail(e))

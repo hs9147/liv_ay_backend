@@ -158,6 +158,8 @@ def _start_paid_extraction(
                 "scene_count": result.get("scene_count", 0),
                 "event_count": result.get("event_count", 0),
                 "character_count": result.get("character_count", 0),
+                "title_i18n": result.get("title_i18n", {}),
+                "synopsis_i18n": result.get("synopsis_i18n", {}),
             })
             success = True
 
