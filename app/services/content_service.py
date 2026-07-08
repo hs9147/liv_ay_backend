@@ -1593,6 +1593,7 @@ class ContentService:
         author_uid: str,
         char_a_id: str,
         char_b_id: str,
+        auto_name_priority: bool = False,
     ) -> None:
         """캐릭터 A를 캐릭터 B에 병합. A는 제거되고 B가 존재 유지.
 
@@ -1625,7 +1626,7 @@ class ContentService:
 
         name_a = (char_a.get("static") or {}).get("name", "")
         name_b = (char_b.get("static") or {}).get("name", "")
-        merged_name = name_a if len(name_a) > len(name_b) else name_b
+        merged_name = (name_a if len(name_a) > len(name_b) else name_b) if auto_name_priority else name_b
 
         # ── static 병합 (B에 없는 정보를 A에서 보완)
         static_a: dict = dict(char_a.get("static") or {})
