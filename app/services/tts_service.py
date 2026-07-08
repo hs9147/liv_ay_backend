@@ -1,17 +1,7 @@
 """
 TTS 합성 서비스 - 멀티 provider (TTS_PROVIDER 환경변수로 선택)
-  - kokoro:     Kokoro-82M ONNX (로컬, 한국어 최적화) — 현재 비활성화(아래 주석 참조)
   - chirp3:     Google Cloud Text-to-Speech Chirp 3 HD
   - elevenlabs: ElevenLabs API
-
-kokoro는 onnxruntime 하위 의존성이 ARM(armv7 등) wheel을 제공하지 않아
-로컬/일부 환경에서 빌드가 실패하고, 운영은 chirp3를 사용 중이라 코드/의존성을
-주석 처리해 비활성화했다. 재활성화하려면 requirements.txt의 kokoro-onnx/
-huggingface-hub 주석과 아래 kokoro 관련 코드 블록의 주석을 해제하면 된다.
-
-(비활성화 전 참고) Kokoro 모델 파일은 첫 호출 시 HuggingFace Hub에서 자동 다운로드됨:
-  - hexgrad/Kokoro-82M / kokoro-v1.0.onnx  (~300 MB)
-  - hexgrad/Kokoro-82M / voices-v1.0.bin   (~100 MB)
 """
 import asyncio
 import hashlib
