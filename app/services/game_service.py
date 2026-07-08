@@ -42,6 +42,7 @@ from app.services.settlement_service import SettlementService
 from app.models.settlement import GEM_TO_COIN_RATE
 from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
+from app.utils.state_utils import collect_stage_summaries
 
 logger = logging.getLogger(__name__)
 
@@ -1372,20 +1373,20 @@ class GameService:
             return "모든 이벤트가 완료되었습니다. 축하합니다!"
 
     # ── 내부 헬퍼 ────────────────────────────────────────────
-    @staticmethod
-    def _collect_stage_summaries(layer2_state: dict) -> str:
-        world_state = layer2_state.get("world_state", {})
-        events_state = world_state.get("events", {})
-        active_ids = world_state.get("active_event_ids", [])
-        if not active_ids:
-            return ""
-        parts: list[str] = []
-        for eid in active_ids:
-            ev = events_state.get(eid, {})
-            summary = ev.get("stage_summary", "")
-            if summary:
-                parts.append(f"{eid}: {summary}")
-        return "\n".join(parts)
+    def _load_content(self, content_id: str) -> tuple[dict, dict]:
+        pub = self._content_pub_ref(content_id).get()
+        if not pub.exists:
+            raise AppError("CONTENT_NOT_FOUND")
+        pub_data = pub.to_dict()
+        if pub_data.get("is_deleted"):
+            raise AppError("CONTENT_HIDDEN")
+        priv = self._content_priv_ref(content_id).get()
+        if not priv.exists:
+            raise AppError("CONTENT_DATA_NOT_FOUND")
+        priv_data = priv.to_dict()
+        from app.services.content_service import _download_context_cached
+        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
+        return pub_data, priv_data
 
     async def _process_stage_advances(
         self,
@@ -1941,7 +1942,7 @@ class GameService:
 
         stage_summary: Optional[str] = None
         if turn_count > 0:
-            s = self._collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(layer2_state)
             if s:
                 stage_summary = s
 

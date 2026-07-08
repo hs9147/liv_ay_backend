@@ -37,6 +37,7 @@ from app.services.game_service import (
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
     _merge_char_link_state, _update_char_goals_impl,
 )
+from app.utils.state_utils import collect_stage_summaries
 
 _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
 
@@ -48,19 +49,6 @@ _BG_TASKS: set = set()
 _COLLECTION = "multiInstances"
 
 
-def _collect_stage_summaries(layer2_state: dict) -> str:
-    world_state = layer2_state.get("world_state", {})
-    events_state = world_state.get("events", {})
-    active_ids = world_state.get("active_event_ids", [])
-    if not active_ids:
-        return ""
-    parts: list[str] = []
-    for eid in active_ids:
-        ev = events_state.get(eid, {})
-        summary = ev.get("stage_summary", "")
-        if summary:
-            parts.append(f"{eid}: {summary}")
-    return "\n".join(parts)
 
 
 _CHAT_COLLECTION = "instanceChats"
@@ -1632,7 +1620,7 @@ class PartyService:
 
         stage_summary: str | None = None
         if not is_first:
-            s = _collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(layer2_state)
             if s:
                 stage_summary = s
 
@@ -2099,7 +2087,7 @@ class PartyService:
                 events=priv_data.get("events", []),
                 choice_text=choice_text,
                 scene_chunks=scene_chunks,
-                stage_summary=_collect_stage_summaries(layer2_state),
+                stage_summary=collect_stage_summaries(layer2_state),
                 game_rules=priv_data.get("game_rules", ""),
                 scenes_meta=priv_data.get("scenes", []),
                 game_language=room.game_language or "ko",
