@@ -1224,48 +1224,51 @@ class PartyService:
             )
 
             room_doc = room_ref.get()
-            if room_doc.exists:
-                room = room_doc.to_dict() or {}
-                read_doc = room_ref.collection("read_state").document(uid).get()
-                read_state = (read_doc.to_dict() or {}) if read_doc.exists else {}
-                party_id = (room.get("room_players") or {}).get(uid, {}).get("party_id")
+            if not room_doc.exists:
+                counts[iid] = total
+                continue
 
-                # 내가 속한 파티의 미확인 채팅 + 공유 미디어
-                # 마지막으로 읽은 시각 이후 항목만 조회해 매번 파티 채팅/미디어 전체를 훑지 않도록 한다.
-                if party_id:
-                    read_party = read_state.get("party")
-                    party_msgs = room_ref.collection("messages").where(
-                        filter=FieldFilter("party_id", "==", party_id)
-                    )
-                    if read_party is not None:
-                        party_msgs = party_msgs.where(filter=FieldFilter("sent_at", ">", read_party))
-                    for d in party_msgs.get():
-                        m = d.to_dict()
-                        if m.get("type") == "party" and m.get("sender_uid") != uid:
-                            total += 1
+            room = room_doc.to_dict() or {}
+            read_doc = room_ref.collection("read_state").document(uid).get()
+            read_state = (read_doc.to_dict() or {}) if read_doc.exists else {}
+            party_id = (room.get("room_players") or {}).get(uid, {}).get("party_id")
 
-                    read_media = read_state.get("media")
-                    media_query = room_ref.collection("party_media").where(
-                        filter=FieldFilter("party_id", "==", party_id)
-                    )
-                    if read_media is not None:
-                        media_query = media_query.where(filter=FieldFilter("shared_at", ">", read_media))
-                    for d in media_query.get():
-                        m = d.to_dict()
-                        if m.get("shared_by_uid") != uid:
-                            total += 1
-
-                # 나에게 온 미확인 DM
-                read_dm = read_state.get("dm")
-                dm_query = room_ref.collection("messages").where(
-                    filter=FieldFilter("target_uid", "==", uid)
+            # 내가 속한 파티의 미확인 채팅 + 공유 미디어
+            # 마지막으로 읽은 시각 이후 항목만 조회해 매번 파티 채팅/미디어 전체를 훑지 않도록 한다.
+            if party_id:
+                read_party = read_state.get("party")
+                party_msgs = room_ref.collection("messages").where(
+                    filter=FieldFilter("party_id", "==", party_id)
                 )
-                if read_dm is not None:
-                    dm_query = dm_query.where(filter=FieldFilter("sent_at", ">", read_dm))
-                for d in dm_query.get():
+                if read_party is not None:
+                    party_msgs = party_msgs.where(filter=FieldFilter("sent_at", ">", read_party))
+                for d in party_msgs.get():
                     m = d.to_dict()
-                    if m.get("type") == "dm":
+                    if m.get("type") == "party" and m.get("sender_uid") != uid:
                         total += 1
+
+                read_media = read_state.get("media")
+                media_query = room_ref.collection("party_media").where(
+                    filter=FieldFilter("party_id", "==", party_id)
+                )
+                if read_media is not None:
+                    media_query = media_query.where(filter=FieldFilter("shared_at", ">", read_media))
+                for d in media_query.get():
+                    m = d.to_dict()
+                    if m.get("shared_by_uid") != uid:
+                        total += 1
+
+            # 나에게 온 미확인 DM
+            read_dm = read_state.get("dm")
+            dm_query = room_ref.collection("messages").where(
+                filter=FieldFilter("target_uid", "==", uid)
+            )
+            if read_dm is not None:
+                dm_query = dm_query.where(filter=FieldFilter("sent_at", ">", read_dm))
+            for d in dm_query.get():
+                m = d.to_dict()
+                if m.get("type") == "dm":
+                    total += 1
 
             counts[iid] = total
         return counts
