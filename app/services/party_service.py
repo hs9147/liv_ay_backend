@@ -1191,11 +1191,13 @@ class PartyService:
             room_ref = self._room_ref(iid)
 
             # 미확인 알림
-            total = len(
+            total = (
                 room_ref.collection("notifications")
                 .where(filter=FieldFilter("uid", "==", uid))
                 .where(filter=FieldFilter("read", "==", False))
-                .get()
+                .count()
+                .get()[0][0]
+                .value
             )
 
             room_doc = room_ref.get()
