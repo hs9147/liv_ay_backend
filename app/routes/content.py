@@ -514,9 +514,10 @@ async def _cleanup_episode_rag(content_id: str, episode_id: str) -> None:
         from app.core.supabase_client import get_supabase
         sb = get_supabase()
         if sb:
-            sb.table("scene_embeddings").delete().eq(
-                "content_id", content_id
-            ).like("scene_id", f"{episode_id}_s%").execute()
+            sb.rpc(
+                "delete_episode_scene_embeddings",
+                {"p_content_id": content_id, "p_episode_id_prefix": f"{episode_id}_s%"}
+            ).execute()
     except Exception as e:
         import logging
         logging.getLogger(__name__).warning(f"Episode embedding cleanup failed: {e}")
@@ -585,15 +586,15 @@ async def register_content(
         raise HTTPException(status_code=400, detail=error_detail(e))
 
 
-@router.post("/{content_id}/publish")
+@router.post("/{id}/publish")
 async def publish_content(
-    content_id: str,
+    id: str,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
     svc = get_content_service()
     try:
-        return svc.publish_content(content_id, current_user.uid)
+        return svc.publish_content(id, current_user.uid)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:

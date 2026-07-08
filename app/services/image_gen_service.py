@@ -11,6 +11,7 @@
 import io
 import uuid
 import logging
+import asyncio
 import httpx
 import base64
 from datetime import datetime, timezone, timedelta
@@ -25,6 +26,7 @@ import urllib.parse
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.utils.scene import fetch_session_scene, fetch_multi_instance_scene
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
     STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
@@ -43,6 +45,14 @@ import replicate
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
+
+def _sync_write_file(file_path: str, data: bytes) -> None:
+    with open(file_path, "wb") as f:
+        f.write(data)
+
+def _sync_read_file(file_path: str) -> bytes:
+    with open(file_path, "rb") as f:
+        return f.read()
 
 IMAGE_GEM_COST = 1
 CHARACTER_CLOSEUP_GEM_COST = 1
@@ -358,9 +368,11 @@ class ImageGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state, game_language = self._fetch_multi_scene(instance_id, party_id, uid=uid)
+            scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
         else:
-            scene_data, content_id, layer2_state, game_language = self._fetch_scene(session_id)
+            scene_data, content_id, layer2_state, session_data = fetch_session_scene(self.db, session_id)
+
+        game_language = session_data.get("game_language") or "ko"
 
         tx = self.credit.apply_gem(
             uid=uid,
@@ -492,28 +504,6 @@ class ImageGenService:
             # 생성 중 플래그 해제 → 다음 시도가 막히지 않도록
             self.bg_pool.clear_generating(era, location, style, time_period)
             return None
-
-    # ── 장면 컨텍스트 조회 ────────────────────────────────
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, str]:
-        doc = self.db.collection("gameSessions").document(session_id).get()
-        if not doc.exists:
-            raise AppError("SESSION_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        scene = data.get("display_scene") or data.get("current_scene") or {}
-        return scene, content_id, (data.get("layer2_state") or {}), data.get("game_language") or "ko"
-
-    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, str]:
-        from app.services.party_service import _load_display_scene
-        doc = self.db.collection("multiInstances").document(instance_id).get()
-        if not doc.exists:
-            raise AppError("ROOM_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        layer2_state = data.get("layer2_state") or {}
-        party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = (_load_display_scene(self.db, instance_id, uid) if uid else None) or party.get("current_scene") or {}
-        return scene_data, content_id, layer2_state, data.get("game_language") or "ko"
 
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
@@ -892,7 +882,7 @@ class ImageGenService:
             resp.raise_for_status()
             image_base64 = resp.json()["images"][0]
             file_name = f"{uuid.uuid4()}.png"
-            (upload_dir / file_name).write_bytes(base64.b64decode(image_base64))
+            await asyncio.to_thread(_sync_write_file, str(upload_dir / file_name), base64.b64decode(image_base64))
             return f"{settings.base_path}/static/generated/{file_name}"
 
     async def _call_replicate_img2img(
@@ -1079,8 +1069,7 @@ class ImageGenService:
             file_name = f"{uuid.uuid4()}.png"
             file_path = f"static/generated/{file_name}"
             Path("static/generated").mkdir(parents=True, exist_ok=True)
-            with open(file_path, "wb") as f:
-                f.write(base64.b64decode(image_base64))
+            await asyncio.to_thread(_sync_write_file, file_path, base64.b64decode(image_base64))
             return f"{settings.base_path}/{file_path}"
 
     async def _call_replicate(
@@ -1293,8 +1282,7 @@ class ImageGenService:
         file_name = f"{uuid.uuid4()}.png"
         file_path = f"static/generated/{file_name}"
         Path("static/generated").mkdir(parents=True, exist_ok=True)
-        with open(file_path, "wb") as f:
-            f.write(img_bytes)
+        await asyncio.to_thread(_sync_write_file, file_path, img_bytes)
             
         return f"{settings.base_path}/{file_path}"
 
@@ -1322,8 +1310,7 @@ class ImageGenService:
         """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
         if raw_url.startswith("file://"):
             local_path = raw_url[7:]
-            with open(local_path, "rb") as f:
-                image_bytes = f.read()
+            image_bytes = await asyncio.to_thread(_sync_read_file, local_path)
         else:
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(raw_url)

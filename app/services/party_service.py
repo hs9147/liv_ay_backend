@@ -25,6 +25,7 @@ from app.models.party import (
     MemberStatus, VoteType, VoteStatus, VoteResponse, InstanceStatus,
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
+from app.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
 from app.services.report_service import assert_not_banned
@@ -36,6 +37,7 @@ from app.services.game_service import (
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
     _merge_char_link_state, _update_char_goals_impl,
 )
+from app.utils.state_utils import collect_stage_summaries
 
 _RATING_MIN_TURNS = 10  # 멀티 종료/퇴장 시 별점 요청 최소 진행 턴 (싱글 종료와 동일)
 
@@ -47,19 +49,6 @@ _BG_TASKS: set = set()
 _COLLECTION = "multiInstances"
 
 
-def _collect_stage_summaries(layer2_state: dict) -> str:
-    world_state = layer2_state.get("world_state", {})
-    events_state = world_state.get("events", {})
-    active_ids = world_state.get("active_event_ids", [])
-    if not active_ids:
-        return ""
-    parts: list[str] = []
-    for eid in active_ids:
-        ev = events_state.get(eid, {})
-        summary = ev.get("stage_summary", "")
-        if summary:
-            parts.append(f"{eid}: {summary}")
-    return "\n".join(parts)
 
 
 _CHAT_COLLECTION = "instanceChats"
@@ -752,20 +741,6 @@ class PartyService:
             raise AppError("ROOM_NOT_FOUND")
         return MultiInstance.model_validate(doc.to_dict())
 
-    def _load_content(self, content_id: str) -> tuple[dict, dict]:
-        pub = self.db.collection("contents_public").document(content_id).get()
-        if not pub.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        pub_data = pub.to_dict()
-        if pub_data.get("is_deleted"):
-            raise AppError("CONTENT_HIDDEN")
-        priv = self.db.collection("contents_private").document(content_id).get()
-        if not priv.exists:
-            raise AppError("CONTENT_DATA_NOT_FOUND")
-        priv_data = priv.to_dict()
-        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
-        return pub_data, priv_data
-
     def _nickname_for(self, uid: str) -> str:
         user_doc = self.db.collection("users").document(uid).get()
         if user_doc.exists:
@@ -791,7 +766,7 @@ class PartyService:
 
     def create_room(self, uid: str, req: RoomCreateRequest) -> dict:
         assert_not_banned(self.db, uid)
-        pub_data, _ = self._load_content(req.content_id)
+        pub_data, _ = load_content(self.db, req.content_id)
 
         content_max = pub_data.get("max_players", 1)
         max_players = min(req.max_players, content_max)
@@ -1116,7 +1091,7 @@ class PartyService:
             turn = room.parties[party_id].turn_count if party_id and party_id in room.parties else 0
             if turn < _RATING_MIN_TURNS:
                 return False
-            pub_data, _ = self._load_content(room.content_id)
+            pub_data, _ = load_content(self.db, room.content_id)
             return _rating_eligible(self.db, room.content_id, uid, pub_data)
         except Exception:
             return False
@@ -1165,17 +1140,19 @@ class PartyService:
 
     def _delete_room(self, instance_id: str) -> None:
         ref = self._room_ref(instance_id)
+        bulk = self.db.bulk_writer()
         for msg_doc in ref.collection("messages").list_documents():
-            msg_doc.delete()
+            bulk.delete(msg_doc)
         for noti_doc in ref.collection("notifications").list_documents():
-            noti_doc.delete()
+            bulk.delete(noti_doc)
         for rs_doc in ref.collection("read_state").list_documents():
-            rs_doc.delete()
+            bulk.delete(rs_doc)
         for hist_doc in ref.collection("turn_history").list_documents():
-            hist_doc.delete()
+            bulk.delete(hist_doc)
         for ds_doc in ref.collection("display_scenes").list_documents():
-            ds_doc.delete()
-        ref.delete()
+            bulk.delete(ds_doc)
+        bulk.delete(ref)
+        bulk.close()
 
     def get_notifications(self, uid: str, instance_id: str) -> list[dict]:
         ref = self._room_ref(instance_id).collection("notifications")
@@ -1200,8 +1177,11 @@ class PartyService:
             result.append(entry)
             if not data.get("read", False):
                 unread_refs.append(doc.reference)
-        for r in unread_refs:
-            r.update({"read": True})
+        if unread_refs:
+            batch = self.db.batch()
+            for r in unread_refs:
+                batch.update(r, {"read": True})
+            batch.commit()
         return result
 
     def get_unread_counts(self, uid: str, instance_ids: list[str]) -> dict[str, int]:
@@ -1211,56 +1191,61 @@ class PartyService:
             room_ref = self._room_ref(iid)
 
             # 미확인 알림
-            total = len(
+            total = (
                 room_ref.collection("notifications")
                 .where(filter=FieldFilter("uid", "==", uid))
                 .where(filter=FieldFilter("read", "==", False))
-                .get()
+                .count()
+                .get()[0][0]
+                .value
             )
 
             room_doc = room_ref.get()
-            if room_doc.exists:
-                room = room_doc.to_dict() or {}
-                read_doc = room_ref.collection("read_state").document(uid).get()
-                read_state = (read_doc.to_dict() or {}) if read_doc.exists else {}
-                party_id = (room.get("room_players") or {}).get(uid, {}).get("party_id")
+            if not room_doc.exists:
+                counts[iid] = total
+                continue
 
-                # 내가 속한 파티의 미확인 채팅 + 공유 미디어
-                # 마지막으로 읽은 시각 이후 항목만 조회해 매번 파티 채팅/미디어 전체를 훑지 않도록 한다.
-                if party_id:
-                    read_party = read_state.get("party")
-                    party_msgs = room_ref.collection("messages").where(
-                        filter=FieldFilter("party_id", "==", party_id)
-                    )
-                    if read_party is not None:
-                        party_msgs = party_msgs.where(filter=FieldFilter("sent_at", ">", read_party))
-                    for d in party_msgs.get():
-                        m = d.to_dict()
-                        if m.get("type") == "party" and m.get("sender_uid") != uid:
-                            total += 1
+            room = room_doc.to_dict() or {}
+            read_doc = room_ref.collection("read_state").document(uid).get()
+            read_state = (read_doc.to_dict() or {}) if read_doc.exists else {}
+            party_id = (room.get("room_players") or {}).get(uid, {}).get("party_id")
 
-                    read_media = read_state.get("media")
-                    media_query = room_ref.collection("party_media").where(
-                        filter=FieldFilter("party_id", "==", party_id)
-                    )
-                    if read_media is not None:
-                        media_query = media_query.where(filter=FieldFilter("shared_at", ">", read_media))
-                    for d in media_query.get():
-                        m = d.to_dict()
-                        if m.get("shared_by_uid") != uid:
-                            total += 1
-
-                # 나에게 온 미확인 DM
-                read_dm = read_state.get("dm")
-                dm_query = room_ref.collection("messages").where(
-                    filter=FieldFilter("target_uid", "==", uid)
+            # 내가 속한 파티의 미확인 채팅 + 공유 미디어
+            # 마지막으로 읽은 시각 이후 항목만 조회해 매번 파티 채팅/미디어 전체를 훑지 않도록 한다.
+            if party_id:
+                read_party = read_state.get("party")
+                party_msgs = room_ref.collection("messages").where(
+                    filter=FieldFilter("party_id", "==", party_id)
                 )
-                if read_dm is not None:
-                    dm_query = dm_query.where(filter=FieldFilter("sent_at", ">", read_dm))
-                for d in dm_query.get():
+                if read_party is not None:
+                    party_msgs = party_msgs.where(filter=FieldFilter("sent_at", ">", read_party))
+                for d in party_msgs.get():
                     m = d.to_dict()
-                    if m.get("type") == "dm":
+                    if m.get("type") == "party" and m.get("sender_uid") != uid:
                         total += 1
+
+                read_media = read_state.get("media")
+                media_query = room_ref.collection("party_media").where(
+                    filter=FieldFilter("party_id", "==", party_id)
+                )
+                if read_media is not None:
+                    media_query = media_query.where(filter=FieldFilter("shared_at", ">", read_media))
+                for d in media_query.get():
+                    m = d.to_dict()
+                    if m.get("shared_by_uid") != uid:
+                        total += 1
+
+            # 나에게 온 미확인 DM
+            read_dm = read_state.get("dm")
+            dm_query = room_ref.collection("messages").where(
+                filter=FieldFilter("target_uid", "==", uid)
+            )
+            if read_dm is not None:
+                dm_query = dm_query.where(filter=FieldFilter("sent_at", ">", read_dm))
+            for d in dm_query.get():
+                m = d.to_dict()
+                if m.get("type") == "dm":
+                    total += 1
 
             counts[iid] = total
         return counts
@@ -1372,7 +1357,7 @@ class PartyService:
             if m.uid != uid and m.character_id == character_id:
                 raise AppError("CHARACTER_ALREADY_SELECTED")
 
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         character_name = character_id
         for c in priv_data.get("characters", []):
             if c.get("character_id") == character_id:
@@ -1399,7 +1384,7 @@ class PartyService:
                 if m.status == MemberStatus.ACTIVE and m.uid != uid and not m.is_ready:
                     raise AppError("NOT_ALL_PLAYERS_READY")
 
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         characters = priv_data.get("characters", [])
         events = priv_data.get("events", [])
 
@@ -1637,7 +1622,7 @@ class PartyService:
 
         stage_summary: str | None = None
         if not is_first:
-            s = _collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(layer2_state)
             if s:
                 stage_summary = s
 
@@ -1911,7 +1896,7 @@ class PartyService:
         # 미응답 턴 누적 시 변화 힌트 추가 (콘텐츠 설정 기준)
         missed = refreshed_party.consecutive_no_response
         if missed > 0:
-            _, priv = self._load_content(room.content_id)
+            _, priv = load_content(self.db, room.content_id)
             content_timeout_change = priv.get("timeout_change", "none")
             if content_timeout_change != "none":
                 hint = f"[{missed}턴 경과: {content_timeout_change} 수준의 세계 변화 적용]"
@@ -1938,7 +1923,7 @@ class PartyService:
         코인 차감과 processing 상태 반영까지만 동기로 처리하고, 실제 AI 생성/커밋은
         백그라운드로 넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다.
         결과는 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로 전달된다."""
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
 
         # 호출부에서 제출 직후의 최신 room을 전달하므로 재조회 없이 사용한다.
@@ -2067,7 +2052,7 @@ class PartyService:
         party: "Party", room: "MultiInstance", req: ActionSubmitRequest,
     ) -> dict:
         """솔로 행동: 개별 씬 생성, char_states/사건 stage는 공유 world에 반영, 시간/장소는 solo actor_state에 반영"""
-        pub_data, priv_data = self._load_content(room.content_id)
+        pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
         choice_text = _resolve_choice_text(req, party.current_scene)
         # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
@@ -2104,7 +2089,7 @@ class PartyService:
                 events=priv_data.get("events", []),
                 choice_text=choice_text,
                 scene_chunks=scene_chunks,
-                stage_summary=_collect_stage_summaries(layer2_state),
+                stage_summary=collect_stage_summaries(layer2_state),
                 game_rules=priv_data.get("game_rules", ""),
                 scenes_meta=priv_data.get("scenes", []),
                 game_language=room.game_language or "ko",
@@ -2237,7 +2222,7 @@ class PartyService:
             return {"waiting": True, "message": "다른 파티의 행동을 기다리는 중..."}
 
         async def _generate_and_commit() -> None:
-            pub_data, priv_data = self._load_content(room.content_id)
+            pub_data, priv_data = load_content(self.db, room.content_id)
             layer2_state = _load_layer2(self.db, instance_id, room)
 
             # 스냅샷 기준 모든 파티 씬 병렬 생성
@@ -2423,7 +2408,7 @@ class PartyService:
 
             missed = party.consecutive_no_response
             if missed > 0:
-                _, priv2 = self._load_content(room.content_id)
+                _, priv2 = load_content(self.db, room.content_id)
                 tc = priv2.get("timeout_change", "none")
                 if tc != "none":
                     hint = f"[{missed}턴 경과: {tc} 수준의 세계 변화 적용]"
@@ -2439,7 +2424,7 @@ class PartyService:
 
         # 전원 미응답 — 카운트 증가, 임계값 도달 시 일시정지
         new_count = party.consecutive_no_response + 1
-        _, priv = self._load_content(room.content_id)
+        _, priv = load_content(self.db, room.content_id)
         content_tc = priv.get("timeout_change", "none")
         pause_threshold = {"none": 0, "minor": 1, "moderate": 2, "drastic": 3}.get(content_tc, 0)
 

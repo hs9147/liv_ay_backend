@@ -18,9 +18,9 @@ import re
 import subprocess
 import tempfile
 import time
-import urllib.parse
 import uuid
 from typing import Optional
+from urllib.parse import quote, unquote
 
 import httpx
 import numpy as np
@@ -31,6 +31,7 @@ from google.cloud.firestore import Client
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.utils.scene import fetch_session_scene, fetch_multi_instance_scene
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -87,9 +88,9 @@ class VideoGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state, session_data = self._fetch_multi_scene(instance_id, party_id, uid=uid)
+            scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
         else:
-            scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
+            scene_data, content_id, layer2_state, session_data = fetch_session_scene(self.db, session_id)
         if not scene_data:
             raise AppError("SCENE_DATA_EMPTY")
         
@@ -235,7 +236,7 @@ class VideoGenService:
         # https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{encoded_path}?...
         try:
             path_part = firebase_url.split("/o/")[1].split("?")[0]
-            decoded = urllib.parse.unquote(path_part)
+            decoded = unquote(path_part)
             bucket = firebase_url.split("/b/")[1].split("/o/")[0]
             return f"gs://{bucket}/{decoded}"
         except (IndexError, ValueError):
@@ -579,80 +580,69 @@ class VideoGenService:
             resp.raise_for_status()
             video_bytes = resp.content
 
-        loop = asyncio.get_event_loop()
-        output_bytes = await loop.run_in_executor(
-            None, self._run_ffmpeg_mux, video_bytes, audio_wav,
-        )
+        output_bytes = await self._run_ffmpeg_mux(video_bytes, audio_wav)
         return await self._upload_to_storage(output_bytes, "video/mp4", storage_path)
 
     @staticmethod
-    def _run_ffmpeg_mux(video_bytes: bytes, audio_wav: bytes) -> bytes:
+    async def _run_ffmpeg_mux(video_bytes: bytes, audio_wav: bytes) -> bytes:
         import imageio_ffmpeg
 
         with tempfile.TemporaryDirectory() as tmpdir:
             video_path = os.path.join(tmpdir, "input.mp4")
             audio_path = os.path.join(tmpdir, "input.wav")
             output_path = os.path.join(tmpdir, "output.mp4")
-            with open(video_path, "wb") as f:
-                f.write(video_bytes)
-            with open(audio_path, "wb") as f:
-                f.write(audio_wav)
+
+            def _write_files():
+                with open(video_path, "wb") as f:
+                    f.write(video_bytes)
+                with open(audio_path, "wb") as f:
+                    f.write(audio_wav)
+
+            await asyncio.to_thread(_write_files)
 
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-            duration = VideoGenService._probe_duration(ffmpeg_exe, video_path)
+            duration = await VideoGenService._probe_duration(ffmpeg_exe, video_path)
 
-            result = subprocess.run(
-                [
-                    ffmpeg_exe, "-y",
-                    "-i", video_path,
-                    "-i", audio_path,
-                    "-filter_complex", "[1:a]apad[a]",
-                    "-map", "0:v", "-map", "[a]",
-                    "-c:v", "copy", "-c:a", "aac",
-                    "-t", f"{duration:.3f}",
-                    output_path,
-                ],
-                capture_output=True,
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", audio_path,
+                "-filter_complex", "[1:a]apad[a]",
+                "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac",
+                "-t", f"{duration:.3f}",
+                output_path,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-            if result.returncode != 0:
-                raise ValueError(f"ffmpeg mux failed: {result.stderr.decode(errors='ignore')[:500]}")
+            _, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                raise ValueError(f"ffmpeg mux failed: {stderr.decode(errors='ignore')[:500]}")
 
-            with open(output_path, "rb") as f:
-                return f.read()
+            def _read_file():
+                with open(output_path, "rb") as f:
+                    return f.read()
+
+            return await asyncio.to_thread(_read_file)
 
     @staticmethod
-    def _probe_duration(ffmpeg_exe: str, video_path: str) -> float:
+    async def _probe_duration(ffmpeg_exe: str, video_path: str) -> float:
         """ffmpeg -i 출력의 "Duration: HH:MM:SS.ss" 라인을 파싱해 영상 길이(초)를 반환."""
-        result = subprocess.run(
-            [ffmpeg_exe, "-i", video_path], capture_output=True, text=True,
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg_exe, "-i", video_path,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
+        _, stderr = await proc.communicate()
+        stderr_text = stderr.decode(errors='ignore')
+
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_text)
         if not m:
             raise AppError("GENERATION_FAILED")
         h, mi, s = m.groups()
         return int(h) * 3600 + int(mi) * 60 + float(s)
 
     # ── 유틸리티 ──────────────────────────────────────────────
-
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, dict]:
-        doc = self.db.collection("gameSessions").document(session_id).get()
-        if not doc.exists:
-            raise AppError("SESSION_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {}), data
-
-    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, dict]:
-        from app.services.party_service import _load_display_scene
-        doc = self.db.collection("multiInstances").document(instance_id).get()
-        if not doc.exists:
-            raise AppError("ROOM_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        layer2_state = data.get("layer2_state") or {}
-        party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = (_load_display_scene(self.db, instance_id, uid) if uid else None) or party.get("current_scene") or {}
-        return scene_data, content_id, layer2_state, data
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
@@ -669,7 +659,7 @@ class VideoGenService:
         video_token = str(uuid.uuid4())
         blob.metadata = {"firebaseStorageDownloadTokens": video_token}
         blob.upload_from_string(data, content_type=content_type)
-        encoded_path = urllib.parse.quote(path, safe="")
+        encoded_path = quote(path, safe="")
         return (
             f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
             f"{encoded_path}?alt=media&token={video_token}"

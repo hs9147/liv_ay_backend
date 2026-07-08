@@ -48,11 +48,6 @@ class AdultVerifyStartRequest(BaseModel):
     method: str  # "pass" | "card"
 
 
-class AdultVerifyRequest(BaseModel):
-    method: str  # "pass" | "card"
-    verification_id: str
-
-
 class AdultVerifyCallbackRequest(BaseModel):
     verification_id: str
     status: str  # "verified" | "failed"
@@ -254,21 +249,16 @@ async def start_adult_verify(
 
 @router.post("/adult-verify")
 async def adult_verify(
-    body: AdultVerifyRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
     성인 인증 완료 처리
-    - /adult-verify/start로 발급받은 verification_id와 method를 전달
-    - 인증 제공사 콜백(/adult-verify/callback)으로 status가 "verified"가 된 경우에만 완료 처리
+    - 외부 PASS/NICE 인증 SDK 완료 후 앱에서 호출
+    - 현재는 플래그만 업데이트 (실제 외부 검증은 P2 백로그)
+    - 이미 인증된 경우 멱등 처리 (200)
     """
     svc = get_user_service()
-    try:
-        svc.confirm_adult_verification(current_user.uid, body.verification_id, body.method)
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
+    svc.mark_adult_verified(current_user.uid)
     return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
 
 
