@@ -192,6 +192,7 @@ class AudioSettings(BaseModel):
 class CharacterStatic(BaseModel):
     """캐릭터 고정정보: 이름, 나이, 성격, 말투, 종족, 외모(얼굴, 체형, 피부색, 분위기), 기본 이미지"""
     name: str
+    name_i18n: dict[str, str] = Field(default_factory=dict)
     intro: str = ""         # 소개: 캐릭터를 소개하는 100자 이내 요약
     titles: list[str] = Field(default_factory=list)  # 호칭/별칭 목록 (정규화 시 추출)
     gender: Gender
@@ -296,6 +297,8 @@ class ContentPublic(BaseModel):
     author_uid: str
     title: str
     title_i18n: dict[str, str] = Field(default_factory=dict)
+    genre_i18n: dict[str, str] = Field(default_factory=dict)
+    era_i18n: dict[str, str] = Field(default_factory=dict)
     synopsis: str
     synopsis_i18n: dict[str, str] = Field(default_factory=dict)
     status: ContentStatus = ContentStatus.SAVED
@@ -432,6 +435,7 @@ class ContentStructureExtractRequest(BaseModel):
     max_events: int = Field(default=9, ge=1, le=100)
     content_id: Optional[str] = None
     era: str = Field(default="현대", max_length=100)
+    genre: str = Field(default="", max_length=100)
     background_description: str = Field(default="", max_length=500)
     is_adult: bool = False
 
@@ -452,6 +456,7 @@ class EpisodeGenerateRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=45)
     synopsis: str = Field(..., min_length=10, max_length=500)
     era: str = Field(default="현대", max_length=100)
+    genre: str = Field(default="", max_length=100)
     background_description: str = Field(default="", max_length=500)
     episode_number: int = Field(default=1, ge=1)
     user_direction: str = Field(default="", max_length=500)

@@ -238,6 +238,7 @@ def _to_extracted_character_dict(c: dict, existing_chars_by_name: dict[str, dict
         "character_id": char_id,
         "static": {
             "name": name,
+            "name_i18n": s.get("name_i18n", {}) or c.get("name_i18n", {}),
             "intro": s.get("intro") or "",
             "titles": c.get("titles", []),
             "gender": s.get("gender") or "unknown",
@@ -727,6 +728,7 @@ class ContentService:
         content_id: str,
         context_url: Optional[str] = None,
         era: Optional[str] = None,
+        genre: Optional[str] = None,
         background_description: Optional[str] = None,
         is_adult: Optional[bool] = None,
     ) -> str:
@@ -782,6 +784,8 @@ class ContentService:
 
         title_i18n = extraction_result.get("title_i18n") or {}
         synopsis_i18n = extraction_result.get("synopsis_i18n") or {}
+        genre_i18n = extraction_result.get("genre_i18n") or {}
+        era_i18n = extraction_result.get("era_i18n") or {}
 
         protagonist_gender = "unknown"
         for c in characters:
@@ -796,6 +800,8 @@ class ContentService:
             "title_i18n": title_i18n,
             "synopsis": synopsis or "",
             "synopsis_i18n": synopsis_i18n,
+            "genre_i18n": genre_i18n,
+            "era_i18n": era_i18n,
             "background_description": (
                 background_description if background_description is not None
                 else existing_pub_data.get("background_description", "")
@@ -828,10 +834,11 @@ class ContentService:
             "episodes": [],
             "updated_at": now,
         }
-        if era is not None or background_description is not None:
+        if era is not None or genre is not None or background_description is not None:
             priv_data["background"] = {
                 **((priv.to_dict() or {}).get("background") or {}),
                 **({"era": era} if era is not None else {}),
+                **({"genre": genre} if genre is not None else {}),
                 **({"description": background_description} if background_description is not None else {}),
             }
 

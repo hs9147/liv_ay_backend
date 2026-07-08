@@ -170,6 +170,8 @@ class ContentStructureExtractService:
         context: str,
         title: str | None = None,
         synopsis: str | None = None,
+        genre: str | None = None,
+        era: str | None = None,
         max_characters: int = 3,
         max_events: int = 9,
         source_language: str = "ko",

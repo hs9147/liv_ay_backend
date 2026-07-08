@@ -232,19 +232,22 @@ Rules:
   - Use an empty object {} for events that occur independently.
 
 
-Additional task — title/synopsis translation:
-- If the input contains a "Translation source" section, translate the title and synopsis into the other three languages of ko/en/ja/zh (excluding source_language) and include them in title_i18n and synopsis_i18n.
+Additional task — metadata translation:
+- If the input contains a "Translation source" section, translate the title, synopsis, genre, and era into the other three languages of ko/en/ja/zh (excluding source_language) and include them in title_i18n, synopsis_i18n, genre_i18n, and era_i18n.
+- For each character in character_static, translate their name into ko/en/ja/zh and include it as "name_i18n": {"ko": string, "en": string, "ja": string, "zh": string} inside the character's object.
 - Also include the original source_language text unchanged.
 - Translate naturally, matching the tone of a game/novel.
 
 Return JSON only.
 JSON Schema:
 {
-    "character_static": {string: object},
+    "character_static": {string: {"name_i18n": {"ko": string, "en": string, "ja": string, "zh": string}, ...}},
     "character_behavioral": {string: {"background": string, "values": string, "restrictions": string, "desires": string, "abilities": string, "trauma": string, "secret": string, "hidden": string, "forbidden": string}},
     "event_dependencies": {string: {"event_stages": [...], "event_results": [...]}},
     "title_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
-    "synopsis_i18n": {"ko": string, "en": string, "ja": string, "zh": string}
+    "synopsis_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
+    "genre_i18n": {"ko": string, "en": string, "ja": string, "zh": string},
+    "era_i18n": {"ko": string, "en": string, "ja": string, "zh": string}
 }
 """
 
@@ -504,6 +507,8 @@ class SceneEventExtractService:
         context: str,
         title: str = "",
         synopsis: str = "",
+        genre: str = "",
+        era: str = "",
         max_characters: int = 3,
         max_events: int = 9,
         progress_queue: asyncio.Queue | None = None,
@@ -564,18 +569,15 @@ class SceneEventExtractService:
 
     # 💡 수정: _second_pass에서 반환되는 튜플의 값을 명시적으로 받고, relations가 None일 경우 기본값으로 빈 리스트를 할당합니다.
         try:
-            events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
+            events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n, genre_i18n, era_i18n = await self._second_pass(
                 events_raw, summarized,
-                title=title, synopsis=synopsis, source_language=source_language,
+                title=title, synopsis=synopsis, genre=genre, era=era, source_language=source_language,
             )
-        except TypeError:
-            # _second_pass 반환 값의 개수가 맞지 않을 경우 (예: relations가 누락)
-            # relations에 기본값을 할당하여 오류를 방지합니다.
-            events, characters, scene_canonical_map, scene_character_titles, title_i18n, synopsis_i18n = await self._second_pass(
+        except (TypeError, ValueError):
+            events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n, genre_i18n, era_i18n = await self._second_pass(
                 events_raw, summarized,
-                title=title, synopsis=synopsis, source_language=source_language,
+                title=title, synopsis=synopsis, genre=genre, era=era, source_language=source_language,
             )
-            relations = []
 
         # relations가 None일 경우를 대비
         if relations is None:
@@ -595,6 +597,8 @@ class SceneEventExtractService:
             "initial_relations": relations,
             "title_i18n": title_i18n,
             "synopsis_i18n": synopsis_i18n,
+            "genre_i18n": genre_i18n,
+            "era_i18n": era_i18n,
             "scene_count": total_scenes,
             "event_count": len(events),
             "character_count": len(characters),
@@ -944,8 +948,10 @@ class SceneEventExtractService:
         scenes: list[dict],
         title: str = "",
         synopsis: str = "",
+        genre: str = "",
+        era: str = "",
         source_language: str = "ko",
-    ) -> tuple[list, list, dict, list[dict], dict]:
+    ) -> tuple:
         """2차 분석: 사건 관계 + 캐릭터 행동정보 + 캐릭터 고정정보 추출."""
         from app.models.content import (
             SceneExtractedEvent, SceneExtractedCharacter,
@@ -1205,8 +1211,8 @@ class SceneEventExtractService:
         event_block = f"Event list:\n{events_summary}"
 
         translate_block = ""
-        if title or synopsis:
-            translate_block = f"\n\nTranslation source (source_language={source_language}):\ntitle: {title}\nsynopsis: {synopsis}"
+        if title or synopsis or genre or era:
+            translate_block = f"\n\nTranslation source (source_language={source_language}):\ntitle: {title}\nsynopsis: {synopsis}\ngenre: {genre}\nera: {era}"
 
         combined_user = f"{char_block}\n\n{event_block}" if char_block else event_block
         combined_user += translate_block
@@ -1237,6 +1243,8 @@ class SceneEventExtractService:
                     "event_dependencies": event_data.get("event_dependencies") or {},
                     "title_i18n": char_data.get("title_i18n") or {},
                     "synopsis_i18n": char_data.get("synopsis_i18n") or {},
+                    "genre_i18n": char_data.get("genre_i18n") or {},
+                    "era_i18n": char_data.get("era_i18n") or {},
                 }
             else:
                 logger.debug("[DEBUG] single second pass system")
@@ -1435,8 +1443,10 @@ class SceneEventExtractService:
 
         title_i18n = data.get("title_i18n") or {}
         synopsis_i18n = data.get("synopsis_i18n") or {}
+        genre_i18n = data.get("genre_i18n") or {}
+        era_i18n = data.get("era_i18n") or {}
 
-        return events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n
+        return events, characters, scene_canonical_map, relations, scene_character_titles, title_i18n, synopsis_i18n, genre_i18n, era_i18n
 
     # ── 씬 최종 조립 ──────────────────────────────────────────
 

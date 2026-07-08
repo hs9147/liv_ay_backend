@@ -123,6 +123,8 @@ def _start_paid_extraction(
                 context=body.context,
                 title=body.title or "",
                 synopsis=body.synopsis or "",
+                genre=body.genre or "",
+                era=body.era or "",
                 max_characters=max_characters,
                 max_events=max_events,
                 progress_queue=progress_queue,
@@ -141,6 +143,7 @@ def _start_paid_extraction(
                 content_id=content_id,
                 context_url=context_url,
                 era=body.era,
+                genre=body.genre,
                 background_description=body.background_description,
                 is_adult=body.is_adult,
             )
