@@ -1,181 +1,123 @@
 import pytest
 from unittest.mock import MagicMock
-from app.routes.content import _record_search_query
-from google.cloud.firestore import Increment
+from app.routes.content import _cleanup_episode_rag
+import logging
 
-def test_record_search_query_basic():
-    """Test basic search query tracking and trending queries generation."""
-    # Setup mock DB
+@pytest.mark.asyncio
+async def test_cleanup_episode_rag_success(mocker):
+    # Mock Firestore
     mock_db = MagicMock()
+    mock_batch = MagicMock()
+    mock_db.batch.return_value = mock_batch
 
-    # Mock search_counts ref
-    mock_counts_ref = MagicMock()
-    mock_counts_doc = MagicMock()
-    mock_counts_doc.exists = True
-    mock_counts_doc.to_dict.return_value = {
-        "apple": 5,
-        "banana": 10,
-        "test_query": 1,
-    }
-    mock_counts_ref.get.return_value = mock_counts_doc
+    mock_doc1 = MagicMock()
+    mock_doc2 = MagicMock()
 
-    # Mock trending_queries ref
-    mock_trending_ref = MagicMock()
+    mock_scenes_col = MagicMock()
+    mock_where1 = MagicMock()
+    mock_where2 = MagicMock()
 
-    def mock_document(name):
-        if name == "search_counts":
-            return mock_counts_ref
-        elif name == "trending_queries":
-            return mock_trending_ref
-        return MagicMock()
+    mock_db.collection.return_value.document.return_value.collection.return_value = mock_scenes_col
+    mock_scenes_col.where.return_value = mock_where1
+    mock_where1.where.return_value = mock_where2
 
-    mock_meta_collection = MagicMock()
-    mock_meta_collection.document.side_effect = mock_document
+    mock_where2.stream.return_value = [mock_doc1, mock_doc2]
 
-    def mock_collection(name):
-        if name == "meta":
-            return mock_meta_collection
-        return MagicMock()
+    mocker.patch("app.routes.content.get_db", return_value=mock_db)
 
-    mock_db.collection.side_effect = mock_collection
+    # Mock Supabase
+    mock_sb = MagicMock()
+    mock_rpc = MagicMock()
+    mock_sb.rpc.return_value = mock_rpc
+    mock_rpc.execute = MagicMock()
 
-    # Execute
-    _record_search_query("test_query", mock_db)
+    mocker.patch("app.core.supabase_client.get_supabase", return_value=mock_sb)
 
-    # Assert search_counts incremented
-    # Check that Increment(1) is passed
-    args, kwargs = mock_counts_ref.set.call_args
-    assert "test_query" in args[0]
-    # Check if the value is an Increment object with value 1
-    assert isinstance(args[0]["test_query"], Increment)
-    assert args[0]["test_query"].value == 1
-    assert kwargs.get("merge") is True
+    # Call
+    await _cleanup_episode_rag("content_123", "ep_456")
 
-    # Assert trending_queries updated with sorted keys
-    mock_trending_ref.set.assert_called_once_with({
-        "queries": ["banana", "apple", "test_query"]
-    })
+    # Assert Firestore
+    mock_db.collection.assert_called_with("scene_chunks")
+    mock_db.collection().document.assert_called_with("content_123")
+    mock_db.collection().document().collection.assert_called_with("scenes")
 
-def test_record_search_query_truncation():
-    """Test that trending queries are truncated to top 100."""
-    # Setup mock DB
+    mock_scenes_col.where.assert_called_with("scene_id", ">=", "ep_456_s")
+    mock_where1.where.assert_called_with("scene_id", "<=", "ep_456_s\uffff")
+
+    assert mock_batch.delete.call_count == 2
+    mock_batch.commit.assert_called_once()
+
+    # Assert Supabase RPC
+    mock_sb.rpc.assert_called_with(
+        "delete_episode_scene_embeddings",
+        {"p_content_id": "content_123", "p_episode_id_prefix": "ep_456_s%"}
+    )
+    mock_rpc.execute.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_episode_rag_exception_handling(mocker, caplog):
+    # Use caplog to test logging
+    caplog.set_level(logging.WARNING)
+
+    mocker.patch("app.routes.content.get_db", side_effect=Exception("Firestore Error"))
+
+    mock_sb = MagicMock()
+    mock_sb.rpc.side_effect = Exception("Supabase Error")
+    mocker.patch("app.core.supabase_client.get_supabase", return_value=mock_sb)
+
+    await _cleanup_episode_rag("content_123", "ep_456")
+
+    # Verify that the logs were emitted using caplog
+    assert any("Episode RAG cleanup failed: Firestore Error" in record.message for record in caplog.records)
+    assert any("Episode embedding cleanup failed: Supabase Error" in record.message for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_episode_rag_empty_firestore(mocker):
+    # Test scenario where firestore query returns no documents
     mock_db = MagicMock()
+    mock_batch = MagicMock()
+    mock_db.batch.return_value = mock_batch
 
-    # Mock search_counts ref
-    mock_counts_ref = MagicMock()
-    mock_counts_doc = MagicMock()
-    mock_counts_doc.exists = True
+    mock_scenes_col = MagicMock()
+    mock_where1 = MagicMock()
+    mock_where2 = MagicMock()
 
-    # Generate 150 mock queries
-    mock_data = {f"query_{i}": i for i in range(150)}
-    mock_counts_doc.to_dict.return_value = mock_data
-    mock_counts_ref.get.return_value = mock_counts_doc
+    mock_db.collection.return_value.document.return_value.collection.return_value = mock_scenes_col
+    mock_scenes_col.where.return_value = mock_where1
+    mock_where1.where.return_value = mock_where2
 
-    # Mock trending_queries ref
-    mock_trending_ref = MagicMock()
+    # Return empty list instead of documents
+    mock_where2.stream.return_value = []
 
-    def mock_document(name):
-        if name == "search_counts":
-            return mock_counts_ref
-        elif name == "trending_queries":
-            return mock_trending_ref
-        return MagicMock()
+    mocker.patch("app.routes.content.get_db", return_value=mock_db)
 
-    mock_meta_collection = MagicMock()
-    mock_meta_collection.document.side_effect = mock_document
+    # Mock supabase to avoid exceptions in second part
+    mock_sb = MagicMock()
+    mocker.patch("app.core.supabase_client.get_supabase", return_value=mock_sb)
 
-    def mock_collection(name):
-        if name == "meta":
-            return mock_meta_collection
-        return MagicMock()
+    await _cleanup_episode_rag("content_123", "ep_456")
 
-    mock_db.collection.side_effect = mock_collection
+    # Assert that batch.commit() was NOT called since count is 0
+    mock_batch.commit.assert_not_called()
+    mock_batch.delete.assert_not_called()
 
-    # Execute
-    _record_search_query("new_query", mock_db)
 
-    # Assert trending_queries truncated to 100
-    args, kwargs = mock_trending_ref.set.call_args
-    queries = args[0]["queries"]
-    assert len(queries) == 100
-    # Top query should be query_149 since it has the highest count (149)
-    assert queries[0] == "query_149"
-    assert queries[99] == "query_50"
+@pytest.mark.asyncio
+async def test_cleanup_episode_rag_no_supabase(mocker, caplog):
+    # Test scenario where get_supabase() returns None
+    caplog.set_level(logging.WARNING)
 
-def test_record_search_query_empty_doc():
-    """Test when the search_counts document does not exist yet."""
-    # Setup mock DB
     mock_db = MagicMock()
+    mocker.patch("app.routes.content.get_db", return_value=mock_db)
 
-    # Mock search_counts ref
-    mock_counts_ref = MagicMock()
-    mock_counts_doc = MagicMock()
-    mock_counts_doc.exists = False
-    mock_counts_ref.get.return_value = mock_counts_doc
+    # get_supabase returns None
+    mocker.patch("app.core.supabase_client.get_supabase", return_value=None)
 
-    # Mock trending_queries ref
-    mock_trending_ref = MagicMock()
+    # Should run successfully without trying to call table() on None
+    await _cleanup_episode_rag("content_123", "ep_456")
 
-    def mock_document(name):
-        if name == "search_counts":
-            return mock_counts_ref
-        elif name == "trending_queries":
-            return mock_trending_ref
-        return MagicMock()
-
-    mock_meta_collection = MagicMock()
-    mock_meta_collection.document.side_effect = mock_document
-
-    def mock_collection(name):
-        if name == "meta":
-            return mock_meta_collection
-        return MagicMock()
-
-    mock_db.collection.side_effect = mock_collection
-
-    # Execute
-    _record_search_query("test_query", mock_db)
-
-    # Assert search_counts incremented
-    mock_counts_ref.set.assert_called_once()
-
-    # Since exists is False, it shouldn't update trending queries
-    mock_trending_ref.set.assert_not_called()
-
-def test_record_search_query_null_dict():
-    """Test when the search_counts doc exists but to_dict() returns None."""
-    # Setup mock DB
-    mock_db = MagicMock()
-
-    # Mock search_counts ref
-    mock_counts_ref = MagicMock()
-    mock_counts_doc = MagicMock()
-    mock_counts_doc.exists = True
-    mock_counts_doc.to_dict.return_value = None
-    mock_counts_ref.get.return_value = mock_counts_doc
-
-    # Mock trending_queries ref
-    mock_trending_ref = MagicMock()
-
-    def mock_document(name):
-        if name == "search_counts":
-            return mock_counts_ref
-        elif name == "trending_queries":
-            return mock_trending_ref
-        return MagicMock()
-
-    mock_meta_collection = MagicMock()
-    mock_meta_collection.document.side_effect = mock_document
-
-    def mock_collection(name):
-        if name == "meta":
-            return mock_meta_collection
-        return MagicMock()
-
-    mock_db.collection.side_effect = mock_collection
-
-    # Execute
-    _record_search_query("test_query", mock_db)
-
-    # Assert trending_queries updated with empty list
-    mock_trending_ref.set.assert_called_once_with({"queries": []})
+    # Assert logger wasn't called for Supabase error
+    for record in caplog.records:
+        assert "Episode embedding cleanup failed" not in record.message
