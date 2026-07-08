@@ -18,9 +18,9 @@ import re
 import subprocess
 import tempfile
 import time
-import urllib.parse
 import uuid
 from typing import Optional
+from urllib.parse import quote, unquote
 
 import httpx
 import numpy as np
@@ -235,7 +235,7 @@ class VideoGenService:
         # https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{encoded_path}?...
         try:
             path_part = firebase_url.split("/o/")[1].split("?")[0]
-            decoded = urllib.parse.unquote(path_part)
+            decoded = unquote(path_part)
             bucket = firebase_url.split("/b/")[1].split("/o/")[0]
             return f"gs://{bucket}/{decoded}"
         except (IndexError, ValueError):
@@ -669,7 +669,7 @@ class VideoGenService:
         video_token = str(uuid.uuid4())
         blob.metadata = {"firebaseStorageDownloadTokens": video_token}
         blob.upload_from_string(data, content_type=content_type)
-        encoded_path = urllib.parse.quote(path, safe="")
+        encoded_path = quote(path, safe="")
         return (
             f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
             f"{encoded_path}?alt=media&token={video_token}"

@@ -2,11 +2,9 @@
 삽작 Context 구조 추출 서비스
 - 긴 설정문에서 캐릭터 / 인물관계 / 사건을 ContentCreateRequest 호환 구조로 추출
 """
-import asyncio
 import json
 import logging
 import re
-from functools import partial
 from typing import Any
 
 from google.genai import types
