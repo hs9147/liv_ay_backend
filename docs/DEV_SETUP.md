@@ -114,7 +114,7 @@ DEBUG=true
 
 # 이메일 인증 (선택 — 미설정 시 이메일 미발송, Firestore에 코드만 저장)
 # chofam 메일 발송 API 키 발급: chofam 저장소 functions/API_KEYS.md 참고 (source: liv-ay)
-# MAIL_API_URL=https://chofam-home.web.app/api/mail/send
+# MAIL_API_URL=https://cho-fam.web.app/api/mail/send
 # MAIL_API_KEY=your-chofam-mail-api-key
 # MAIL_TEMPLATE_ID_VERIFY=d-xxxxxxxx
 ```
