@@ -1165,17 +1165,19 @@ class PartyService:
 
     def _delete_room(self, instance_id: str) -> None:
         ref = self._room_ref(instance_id)
+        bulk = self.db.bulk_writer()
         for msg_doc in ref.collection("messages").list_documents():
-            msg_doc.delete()
+            bulk.delete(msg_doc)
         for noti_doc in ref.collection("notifications").list_documents():
-            noti_doc.delete()
+            bulk.delete(noti_doc)
         for rs_doc in ref.collection("read_state").list_documents():
-            rs_doc.delete()
+            bulk.delete(rs_doc)
         for hist_doc in ref.collection("turn_history").list_documents():
-            hist_doc.delete()
+            bulk.delete(hist_doc)
         for ds_doc in ref.collection("display_scenes").list_documents():
-            ds_doc.delete()
-        ref.delete()
+            bulk.delete(ds_doc)
+        bulk.delete(ref)
+        bulk.close()
 
     def get_notifications(self, uid: str, instance_id: str) -> list[dict]:
         ref = self._room_ref(instance_id).collection("notifications")
