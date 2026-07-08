@@ -493,10 +493,9 @@ class GameService:
         lang = user_data.get("game_language") or "ko"
 
         content_ids = [d["content_id"] for d in session_list] + [r["content_id"] for r in room_list]
-        pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
-        pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
-
         unique_cids = set(content_ids)
+        pub_refs = [self._content_pub_ref(cid) for cid in unique_cids]
+        pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists} if pub_refs else {}
         review_refs = [
             self.db.collection("ratings").document(cid).collection("reviews").document(uid)
             for cid in unique_cids
