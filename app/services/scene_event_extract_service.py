@@ -220,7 +220,7 @@ Rules:
   - voice_tone: "활발" | "냉정" | "다정" | "병약" | "차분" | "거침" | "고상" | "신비" (lively | cold | affectionate | frail | calm | rough | refined | mysterious — always output the exact Korean token)
   - race: species (only for non-humans, e.g., elf, demon, dwarf, vampire, beastfolk; omit for humans or when unspecified)
   - personality, job, appearance, atmosphere, speech_style, talent: strings
-- character_behavioral: consolidated behavioral info and secrets per character, synthesized the same way (exclude goals/plans/todos). Merge fragmentary, duplicated, or contradictory pieces into one coherent value.
+- character_behavioral: consolidated behavioral info and secrets per character, synthesized the same way (exclude goals/plans/tasks). Merge fragmentary, duplicated, or contradictory pieces into one coherent value.
   - behavioral info: background (personal history from before the story begins), values, restrictions, desires, abilities, trauma
   - secret: a secret that may be revealed during play (empty string if none)
   - hidden: internal information known only to the AI (empty string if none)

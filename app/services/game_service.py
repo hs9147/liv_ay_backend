@@ -19,6 +19,7 @@ import logging
 
 from google.cloud.firestore import Client, Increment
 
+from app.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import (
     GameStartRequest, GameNextRequest,
@@ -41,6 +42,7 @@ from app.services.settlement_service import SettlementService
 from app.models.settlement import GEM_TO_COIN_RATE
 from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
+from app.utils.state_utils import collect_stage_summaries
 
 logger = logging.getLogger(__name__)
 
@@ -404,15 +406,21 @@ class GameService:
 
     def _delete_multi_instance(self, instance_id: str) -> None:
         ref = self.db.collection("multiInstances").document(instance_id)
-        for msg_doc in ref.collection("messages").list_documents():
-            msg_doc.delete()
-        for noti_doc in ref.collection("notifications").list_documents():
-            noti_doc.delete()
-        for hist_doc in ref.collection("turn_history").list_documents():
-            hist_doc.delete()
-        for ds_doc in ref.collection("display_scenes").list_documents():
-            ds_doc.delete()
-        ref.delete()
+        batch = self.db.batch()
+        count = 0
+
+        collections_to_delete = ["messages", "notifications", "turn_history", "display_scenes"]
+        for col_name in collections_to_delete:
+            for doc in ref.collection(col_name).list_documents():
+                batch.delete(doc)
+                count += 1
+                if count == 500:
+                    batch.commit()
+                    batch = self.db.batch()
+                    count = 0
+
+        batch.delete(ref)
+        batch.commit()
 
     def _content_priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
@@ -493,10 +501,9 @@ class GameService:
         lang = user_data.get("game_language") or "ko"
 
         content_ids = [d["content_id"] for d in session_list] + [r["content_id"] for r in room_list]
-        pub_refs = [self._content_pub_ref(cid) for cid in content_ids]
-        pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists}
-
         unique_cids = set(content_ids)
+        pub_refs = [self._content_pub_ref(cid) for cid in unique_cids]
+        pub_docs = {d.id: d.to_dict() for d in self.db.get_all(pub_refs) if d.exists} if pub_refs else {}
         review_refs = [
             self.db.collection("ratings").document(cid).collection("reviews").document(uid)
             for cid in unique_cids
@@ -560,7 +567,7 @@ class GameService:
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
         assert_not_banned(self.db, uid)
         content_id = req.content_id
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
@@ -725,7 +732,7 @@ class GameService:
             raise AppError("FIRST_SCENE_NOT_READY")
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         characters = priv_data.get("characters", [])
         protagonist = next((c for c in characters if c.get("is_protagonist")), None)
         protagonist_id = protagonist.get("character_id", "") if protagonist else ""
@@ -839,7 +846,7 @@ class GameService:
             raise AppError("MIN_PLAYERS_REQUIRED", min_players=2)
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
 
         session_ref.update({
             "lobby_status": "playing",
@@ -939,7 +946,7 @@ class GameService:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
             display_scene = session_data.get("display_scene") or current_scene
-            _, priv_data = self._load_content(content_id)
+            _, priv_data = load_content(self.db, content_id)
             return {
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
@@ -977,7 +984,7 @@ class GameService:
                 "coin_balance": self._get_coin_balance(uid),
             }
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         choice_text = None
@@ -1255,7 +1262,7 @@ class GameService:
             content_id=content_id,
         )
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -1319,7 +1326,7 @@ class GameService:
             raise AppPermissionError("NOT_YOUR_SESSION")
         content_id = session_data["content_id"]
 
-        pub_data, priv_data = self._load_content(content_id)
+        pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -1386,21 +1393,6 @@ class GameService:
         from app.services.content_service import _download_context_cached
         priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
-
-    @staticmethod
-    def _collect_stage_summaries(layer2_state: dict) -> str:
-        world_state = layer2_state.get("world_state", {})
-        events_state = world_state.get("events", {})
-        active_ids = world_state.get("active_event_ids", [])
-        if not active_ids:
-            return ""
-        parts: list[str] = []
-        for eid in active_ids:
-            ev = events_state.get(eid, {})
-            summary = ev.get("stage_summary", "")
-            if summary:
-                parts.append(f"{eid}: {summary}")
-        return "\n".join(parts)
 
     async def _process_stage_advances(
         self,
@@ -1956,7 +1948,7 @@ class GameService:
 
         stage_summary: Optional[str] = None
         if turn_count > 0:
-            s = self._collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(layer2_state)
             if s:
                 stage_summary = s
 

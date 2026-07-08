@@ -520,73 +520,8 @@ class StoryManager:
 
     # ── 상태 변화 적용 ────────────────────────────
 
-    def apply_state_changes(
-        self,
-        layer2: dict,
-        state_changes: dict,
-        events: list[dict] | None = None,
-        characters: list[dict] | None = None,
-        estimated_change: int = 10,
-        estimated_risk: int = 10,
-        actor_id: str | None = None,
-        characters_on_scene: list[dict] | None = None,
-        player_character_ids: list[str] | None = None,
-    ) -> list[tuple[str, int, int]]:
-        """
-        AI가 반환한 state_changes를 Layer2State에 반영.
-        반환: [(event_id, prev_stage, new_stage)] — 단계가 오른 사건 목록 (stage summary 생성용)
 
-        state_changes 형식:
-        {
-          "char_states": {
-            "character_id": {
-              "emotion_delta": {...},
-              "relationship_delta": {"target_character_id": {...}},
-              ...
-            }
-          },
-          "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
-          "current_place": "..."
-        }
-        가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
-        stage_delta가 있는 경우 events 파라미터로 재계산됨.
-
-        characters: AI 응답의 character_id 키를 char_states 이름 키로 변환하는 데 사용.
-        characters_on_scene: 이번 장면의 등장인물 목록(scene_data["characters_on_scene"]).
-        required/forbidden_characters 판정에 사용.
-        """
-
-        if state_changes is None:
-            state_changes = {}
-
-        scene_active_char_ids: set[str] = {
-            c.get("character_id", "") for c in (characters_on_scene or []) if c.get("character_id")
-        }
-        # 호칭 업데이트 허용 대상: protagonist(싱글) 또는 전달된 player 캐릭터(멀티)
-        protagonist_ids: set[str] = {
-            c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")
-        }
-        player_char_ids: set[str] = protagonist_ids if protagonist_ids else set(player_character_ids or [])
-
-        char_states = layer2.get("char_states", {})
-        world_state = layer2.get("world_state", {
-            "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
-            "current_site": {"region": "", "place": ""},
-            "events": {},
-            "active_event_ids": [],
-            "finished_event_ids": [],
-            "possible_event_ids": [],
-        })
-
-        # ── 선택 강도 보정 ──────────────────────────────────────
-        _party_consecutive = (
-            layer2.get("party_states", {}).get(actor_id, {}).get("consecutive", {})
-            if actor_id else {}
-        )
-        change_modifier = _party_consecutive.get("change_modifier", 1.0)
-        multiplier = (estimated_change / 100.0) * change_modifier
-
-        # ── 캐릭터 상태 (AI는 char_states 배열로 반환) ─────────
+    def _update_character_states(self, state_changes: dict, char_states: dict, multiplier: float, player_char_ids: set[str]) -> None:
         for changes in state_changes.get("char_states", []):
             cid = changes.get("character_id")
             if not cid:
@@ -643,19 +578,13 @@ class StoryManager:
                 if secret not in state["revealed_secrets"]:
                     state["revealed_secrets"].append(secret)
 
-        # ── 사건 단계 ───────────────────────────────────────────
-        # individual_activity_allowed 환경에서 actor_id가 있으면 actor별 event 목록 사용
-        # (party_states[actor_id]에 current_time 등 individual_activity 전용 키가 있을 때만 actor별 상태로 취급 —
-        #  단일 플레이어 세션은 party_states[uid]에 consecutive만 있으므로 world_state를 그대로 사용)
-        _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
-        if _actor_state is not None and "current_time" not in _actor_state:
-            _actor_state = None
-        events_state = world_state.get("events", {})  # stage는 항상 공유
-        # if _actor_state is not None:
-        #     active_event_ids: list = list(_actor_state.get("active_event_ids", []))
-        #     finished_event_ids: list = world_state.get("finished_event_ids", [])
-        #     possible_event_ids: list = list(_actor_state.get("possible_event_ids", []))
-        # else:
+    def _update_event_stages(
+        self,
+        world_state: dict,
+        events: list[dict] | None,
+        estimated_risk: int,
+    ) -> list[tuple[str, int, int]]:
+        events_state = world_state.get("events", {})
         active_event_ids = world_state.get("active_event_ids", [])
         finished_event_ids = world_state.get("finished_event_ids", [])
         possible_event_ids = world_state.get("possible_event_ids", [])
@@ -663,9 +592,8 @@ class StoryManager:
         stage_advances: list[tuple[str, int, int]] = []
         event_map = {e.get("event_id", ""): e for e in (events or [])}
 
-        # ── 사건 단계 진행: primary 사건을 estimated_risk만큼 진행 ──
         stage_inc = estimated_risk / 100.0
-        
+
         primary_id = min(
             enumerate(active_event_ids),
             key=lambda idx_eid: (
@@ -702,42 +630,125 @@ class StoryManager:
                             if primary_id not in finished_event_ids:
                                 finished_event_ids.append(primary_id)
             else:
-                # [ERROR] active 목록에는 있지만 상태 구조체가 누락된 심각한 상황
                 logger.error("  missing_state: active primary_id='%s' is not in events_state", primary_id)
 
+        # Update lists back to world_state in case they are re-assigned or removed (though they are mutated in place)
+        # It's cleaner to ensure they are set.
+        world_state["active_event_ids"] = active_event_ids
+        world_state["finished_event_ids"] = finished_event_ids
+        world_state["possible_event_ids"] = possible_event_ids
+        world_state["events"] = events_state
+
+        return stage_advances
+
+    def _update_time_and_place(self, time_target: dict, state_changes: dict) -> None:
+        ct = state_changes.get("current_time")
+        if ct:
+            if isinstance(ct, dict):
+                cur = time_target.get("current_time", {})
+                time_target["current_time"] = _merge_time(
+                    cur if isinstance(cur, dict) else {}, ct
+                )
+            elif isinstance(ct, str):
+                time_target["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
+
+        cs = state_changes.get("current_site")
+        if isinstance(cs, dict):
+            time_target["current_site"] = _merge_site(
+                time_target.get("current_site") or {}, cs
+            )
+    def apply_state_changes(
+        self,
+        layer2: dict,
+        state_changes: dict,
+        events: list[dict] | None = None,
+        characters: list[dict] | None = None,
+        estimated_change: int = 10,
+        estimated_risk: int = 10,
+        actor_id: str | None = None,
+        characters_on_scene: list[dict] | None = None,
+        player_character_ids: list[str] | None = None,
+    ) -> list[tuple[str, int, int]]:
+        """
+        AI가 반환한 state_changes를 Layer2State에 반영.
+        반환: [(event_id, prev_stage, new_stage)] — 단계가 오른 사건 목록 (stage summary 생성용)
+
+        state_changes 형식:
+        {
+          "char_states": {
+            "character_id": {
+              "emotion_delta": {...},
+              "relationship_delta": {"target_character_id": {...}},
+              ...
+            }
+          },
+          "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
+          "current_place": "..."
+        }
+        가능한 사건 목록(possible_event_ids)은 서버 사이드에서 자동 계산됨.
+        stage_delta가 있는 경우 events 파라미터로 재계산됨.
+
+        characters: AI 응답의 character_id 키를 char_states 이름 키로 변환하는 데 사용.
+        characters_on_scene: 이번 장면의 등장인물 목록(scene_data["characters_on_scene"]).
+        required/forbidden_characters 판정에 사용.
+        """
+        if state_changes is None:
+            state_changes = {}
+
+        scene_active_char_ids: set[str] = {
+            c.get("character_id", "") for c in (characters_on_scene or []) if c.get("character_id")
+        }
+        protagonist_ids: set[str] = {
+            c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")
+        }
+        player_char_ids: set[str] = protagonist_ids if protagonist_ids else set(player_character_ids or [])
+
+        char_states = layer2.get("char_states", {})
+        world_state = layer2.get("world_state", {
+            "current_time": {"year": "", "date": "", "day_of_week": "", "time_period": ""},
+            "current_site": {"region": "", "place": ""},
+            "events": {},
+            "active_event_ids": [],
+            "finished_event_ids": [],
+            "possible_event_ids": [],
+        })
+
+        # ── 선택 강도 보정 ──────────────────────────────────────
+        _party_consecutive = (
+            layer2.get("party_states", {}).get(actor_id, {}).get("consecutive", {})
+            if actor_id else {}
+        )
+        change_modifier = _party_consecutive.get("change_modifier", 1.0)
+        multiplier = (estimated_change / 100.0) * change_modifier
+
+        # ── 캐릭터 상태 ─────────────────────────────────────────
+        self._update_character_states(state_changes, char_states, multiplier, player_char_ids)
+
+        # ── 사건 단계 ───────────────────────────────────────────
+        _actor_state = layer2.get("party_states", {}).get(actor_id) if actor_id else None
+        if _actor_state is not None and "current_time" not in _actor_state:
+            _actor_state = None
+
+        # stage_advances
+        stage_advances = self._update_event_stages(world_state, events, estimated_risk)
+
         # ── 시간/장소 ────────────────────────────────────────────
-        # individual_activity_allowed 환경에서만 actor 전용 상태에 반영
         _time_target = world_state
         if _actor_state is not None:
             _time_target = _actor_state
 
-        ct = state_changes.get("current_time")
-        if ct:
-            if isinstance(ct, dict):
-                cur = _time_target.get("current_time", {})
-                _time_target["current_time"] = _merge_time(
-                    cur if isinstance(cur, dict) else {}, ct
-                )
-            elif isinstance(ct, str):
-                _time_target["current_time"] = {"year": "", "date": "", "day_of_week": "", "time_period": ct}
+        self._update_time_and_place(_time_target, state_changes)
 
-        cs = state_changes.get("current_site")
-        if isinstance(cs, dict):
-            _time_target["current_site"] = _merge_site(
-                _time_target.get("current_site") or {}, cs
-            )
+        # ── possible_event_ids 재계산 ────────────────────────────
+        active_event_ids = world_state.get("active_event_ids", [])
+        possible_event_ids = world_state.get("possible_event_ids", [])
 
-        world_state["events"] = events_state
-        world_state["finished_event_ids"] = finished_event_ids
-
-        # stage 전환 또는 시간/장소 변경 시, 혹은 진행 중인 사건이 없을 때 possible_event_ids 재계산
         if events is not None and (stage_advances or not active_event_ids):
             possible_event_ids = self.compute_possible_events(
                 events, world_state, char_states, active_char_ids=scene_active_char_ids,
             )
 
         if _actor_state is not None:
-            # individual_activity_allowed: actor별 active/possible 업데이트
             _actor_state["active_event_ids"] = active_event_ids
             _actor_state["possible_event_ids"] = possible_event_ids
         else:

@@ -86,3 +86,4 @@ class UserPublic(BaseModel):
     coin: int
     gem: int
     is_adult_verified: bool
+    ad_no_expiry: Optional[datetime] = None
