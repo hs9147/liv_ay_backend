@@ -31,6 +31,7 @@ from google.cloud.firestore import Client
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.utils.scene import fetch_session_scene, fetch_multi_instance_scene
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
@@ -87,9 +88,9 @@ class VideoGenService:
         party_id: str | None = None,
     ) -> dict:
         if instance_id and party_id:
-            scene_data, content_id, layer2_state, session_data = self._fetch_multi_scene(instance_id, party_id, uid=uid)
+            scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
         else:
-            scene_data, content_id, layer2_state, session_data = self._fetch_scene(session_id)
+            scene_data, content_id, layer2_state, session_data = fetch_session_scene(self.db, session_id)
         if not scene_data:
             raise AppError("SCENE_DATA_EMPTY")
         
@@ -633,26 +634,6 @@ class VideoGenService:
         return int(h) * 3600 + int(mi) * 60 + float(s)
 
     # ── 유틸리티 ──────────────────────────────────────────────
-
-    def _fetch_scene(self, session_id: str) -> tuple[dict, str, dict, dict]:
-        doc = self.db.collection("gameSessions").document(session_id).get()
-        if not doc.exists:
-            raise AppError("SESSION_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        return (data.get("current_scene") or {}), content_id, (data.get("layer2_state") or {}), data
-
-    def _fetch_multi_scene(self, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, dict]:
-        from app.services.party_service import _load_display_scene
-        doc = self.db.collection("multiInstances").document(instance_id).get()
-        if not doc.exists:
-            raise AppError("ROOM_NOT_FOUND")
-        data = doc.to_dict() or {}
-        content_id = data.get("content_id", "")
-        layer2_state = data.get("layer2_state") or {}
-        party = (data.get("parties") or {}).get(party_id) or {}
-        scene_data = (_load_display_scene(self.db, instance_id, uid) if uid else None) or party.get("current_scene") or {}
-        return scene_data, content_id, layer2_state, data
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()
