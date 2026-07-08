@@ -41,6 +41,7 @@ from app.services.settlement_service import SettlementService
 from app.models.settlement import GEM_TO_COIN_RATE
 from app.services.scene_event_extract_service import _parse_json
 from app.models.monitor import RequestType
+from app.utils.state_utils import collect_stage_summaries
 
 logger = logging.getLogger(__name__)
 
@@ -1387,21 +1388,6 @@ class GameService:
         priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
         return pub_data, priv_data
 
-    @staticmethod
-    def _collect_stage_summaries(layer2_state: dict) -> str:
-        world_state = layer2_state.get("world_state", {})
-        events_state = world_state.get("events", {})
-        active_ids = world_state.get("active_event_ids", [])
-        if not active_ids:
-            return ""
-        parts: list[str] = []
-        for eid in active_ids:
-            ev = events_state.get(eid, {})
-            summary = ev.get("stage_summary", "")
-            if summary:
-                parts.append(f"{eid}: {summary}")
-        return "\n".join(parts)
-
     async def _process_stage_advances(
         self,
         layer2: dict,
@@ -1956,7 +1942,7 @@ class GameService:
 
         stage_summary: Optional[str] = None
         if turn_count > 0:
-            s = self._collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(layer2_state)
             if s:
                 stage_summary = s
 
