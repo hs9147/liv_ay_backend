@@ -242,6 +242,21 @@ class UserService:
         grade = data.get("creator_grade", {}) or {}
         daily = data.get("daily_status", {}) or {}
         ad_no_expiry = credits.get("ad_no_expiry")
+
+        # 90점 달성 여부 플래그 조회 및 Lazy Migration 적용
+        reward_flags = data.get("reward_flags", {}) or {}
+        has_achieved_90_score = reward_flags.get("has_achieved_90_score")
+        if has_achieved_90_score is None:
+            # 기존 유저들을 위해 1회 쿼리 수행 후 캐싱 기록 (Lazy Migration)
+            contents_ref = self.db.collection("contents_private")
+            query = contents_ref.where(filter=FieldFilter("author_uid", "==", uid))\
+                                .where(filter=FieldFilter("viral_reward_granted", "==", True))\
+                                .limit(1).get()
+            has_achieved_90_score = len(query) > 0
+            
+            # DB의 유저 문서에 저장하여 다음 조회부터는 쿼리를 생략하도록 캐싱
+            self._user_ref(uid).update({"reward_flags.has_achieved_90_score": has_achieved_90_score})
+
         return {
             "uid": data["uid"],
             "nickname": data.get("nickname"),
@@ -262,7 +277,7 @@ class UserService:
             "ui_language": data.get("ui_language", "ko"),
             "game_language": data.get("game_language", "ko"),
             "is_reward_eligible": data.get("is_reward_eligible", False),
-            "first_content_posted": data.get("reward_flags", {}).get("first_content_posted", False),
+            "first_content_posted": reward_flags.get("first_content_posted", False),
             "withdraw_requested_at": data.get("withdraw_requested_at").isoformat()
                 if isinstance(data.get("withdraw_requested_at"), datetime) else None,
             "nickname_changed_at": data.get("nickname_changed_at").isoformat()
@@ -270,6 +285,9 @@ class UserService:
             "notifications_enabled": data.get("notifications_enabled", False),
             "preferred_category": data.get("preferred_category", "all"),
             "preferred_play_mode": data.get("preferred_play_mode", "all"),
+            "last_attendance_at": daily.get("last_daily_coin").isoformat()
+                if isinstance(daily.get("last_daily_coin"), datetime) else None,
+            "has_achieved_90_score": has_achieved_90_score,
         }
 
     # ── 전화번호 정규화 ───────────────────────────────────

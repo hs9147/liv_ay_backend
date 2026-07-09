@@ -338,6 +338,7 @@ class CreditEngine:
             transaction.update(content_ref, {"viral_reward_granted": True})
             transaction.update(user_ref, {
                 "credits.coin": new_balance,
+                "reward_flags.has_achieved_90_score": True,
                 "updated_at": now,
             })
             tx_data = {

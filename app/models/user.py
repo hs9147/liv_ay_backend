@@ -35,7 +35,7 @@ class RewardFlags(BaseModel):
     """보상 수령 여부 플래그"""
     phone_verified: bool = False         # 전화번호 인증 50코인
     first_content_posted: bool = False   # 첫 콘텐츠 게시 100코인
-    # 흥행 기대치 90점 이상 200코인은 콘텐츠별로 별도 관리
+    has_achieved_90_score: bool = False  # 흥행 기대치 90점 이상 200코인 수령 여부
 
 
 class DailyStatus(BaseModel):
@@ -87,3 +87,5 @@ class UserPublic(BaseModel):
     gem: int
     is_adult_verified: bool
     ad_no_expiry: Optional[datetime] = None
+    last_attendance_at: Optional[datetime] = None
+    has_achieved_90_score: bool = False
