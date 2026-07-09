@@ -55,6 +55,7 @@ class AdultVerifyCallbackRequest(BaseModel):
 
 class EmailVerifySendRequest(BaseModel):
     email: str
+    language: Optional[str] = "ko"
 
 
 class EmailVerifyConfirmRequest(BaseModel):
@@ -468,13 +469,17 @@ async def email_verify_send(
     if not _EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail={"code": "INVALID_EMAIL_FORMAT", "params": {}})
 
+    language = body.language.lower().strip() if body.language else "ko"
+    if language not in ["ko", "en", "ja", "zh"]:
+        language = "ko"
+
     svc = get_email_verify_service()
     try:
         code = svc.send_code(email, client_ip=_extract_ip(request))
     except RateLimitError:
         raise HTTPException(status_code=429, detail={"code": "TOO_MANY_REQUESTS", "params": {}})
 
-    background_tasks.add_task(svc.send_email, email, code)
+    background_tasks.add_task(svc.send_email, email, code, language)
     return {"message": "인증 코드가 발송되었습니다.", "expires_in": 300}
 
 
