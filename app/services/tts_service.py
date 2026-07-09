@@ -74,11 +74,15 @@ _CHIRP3_LANG_MAP: dict[str, str] = {
 # ── 모델/클라이언트 싱글톤 (스레드 안전) ───────────────────────
 _chirp3_client = None
 _chirp3_lock = threading.Lock()
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts")
+_executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="tts")
 
 # ── 인메모리 캐시 (프론트 수신 실패 시 재시도 대비) ──────────────
 _cache: dict[str, bytes] = {}
 _CACHE_MAX = 256
+
+# ── 키별 비동기 락 ──────────────────────────────────────────────
+_locks: dict[str, asyncio.Lock] = {}
+_locks_lock = asyncio.Lock()
 
 
 def _get_chirp3_client():
@@ -218,6 +222,35 @@ class TTSService:
         return provider, gender, pitch, voice, key
 
     @staticmethod
+    def get_cache_key(
+        text: str,
+        tone: str = "차분",
+        pitch: float = 0.0,
+        speed: float = 1.0,
+        language: str = "ko",
+        gender: str = "female",
+        age_group: str = _DEFAULT_AGE_GROUP,
+    ) -> str:
+        """외부에서 캐시 키를 조회할 수 있도록 노출."""
+        _, _, _, _, key = TTSService._resolve_params(
+            text, tone, pitch, speed, language, gender, age_group
+        )
+        return key
+
+    @staticmethod
+    def is_cached_by_key(key: str) -> bool:
+        """캐시 키를 통해 캐싱 여부 확인."""
+        return key in _cache
+
+    @staticmethod
+    async def get_lock(key: str) -> asyncio.Lock:
+        """캐시 키별 비동기 락을 조회하거나 생성."""
+        async with _locks_lock:
+            if key not in _locks:
+                _locks[key] = asyncio.Lock()
+            return _locks[key]
+
+    @staticmethod
     def is_cached(
         text: str,
         tone: str = "차분",
@@ -231,8 +264,9 @@ class TTSService:
         _, _, _, _, key = TTSService._resolve_params(text, tone, pitch, speed, language, gender, age_group)
         return key in _cache
 
-    async def synthesize(
+    async def synthesize_by_key(
         self,
+        key: str,
         text: str,
         tone: str = "차분",
         pitch: float = 0.0,
@@ -241,12 +275,13 @@ class TTSService:
         gender: str = "female",
         age_group: str = _DEFAULT_AGE_GROUP,
     ) -> bytes:
-        """WAV 바이트를 반환. 캐시 히트 시 즉시 반환."""
-        provider, gender, pitch, voice, key = self._resolve_params(
-            text, tone, pitch, speed, language, gender, age_group,
-        )
+        """이미 계산된 캐시 키를 활용해 합성을 수행 (이미 락 안에서 호출됨을 가정)."""
         if key in _cache:
             return _cache[key]
+
+        provider, gender, pitch, voice, _ = self._resolve_params(
+            text, tone, pitch, speed, language, gender, age_group,
+        )
 
         sync_fn = _PROVIDERS.get(provider, _synthesize_chirp3_sync)
         loop = asyncio.get_event_loop()
@@ -259,3 +294,20 @@ class TTSService:
             del _cache[next(iter(_cache))]
         _cache[key] = wav
         return wav
+
+    async def synthesize(
+        self,
+        text: str,
+        tone: str = "차분",
+        pitch: float = 0.0,
+        speed: float = 1.0,
+        language: str = "ko",
+        gender: str = "female",
+        age_group: str = _DEFAULT_AGE_GROUP,
+    ) -> bytes:
+        """WAV 바이트를 반환. 캐시 히트 시 즉시 반환."""
+        key = self.get_cache_key(text, tone, pitch, speed, language, gender, age_group)
+        async with await self.get_lock(key):
+            return await self.synthesize_by_key(
+                key, text, tone, pitch, speed, language, gender, age_group
+            )
