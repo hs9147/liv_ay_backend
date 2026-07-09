@@ -161,6 +161,8 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         )
         response.raise_for_status()
         pcm_bytes = response.content
+        if len(pcm_bytes) % 2 != 0:
+            pcm_bytes = pcm_bytes[:-1]
         samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
         return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
@@ -179,7 +181,10 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         audio_url = response.json()["audio"]["url"]
         audio_resp = httpx.get(audio_url, timeout=30.0)
         audio_resp.raise_for_status()
-        samples = np.frombuffer(audio_resp.content, dtype=np.int16).astype(np.float32) / 32768.0
+        pcm_bytes = audio_resp.content
+        if len(pcm_bytes) % 2 != 0:
+            pcm_bytes = pcm_bytes[:-1]
+        samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
         return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
 
     raise ValueError("ELEVENLABS_API_KEY or FAL_API_KEY is not configured")
