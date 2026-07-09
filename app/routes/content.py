@@ -14,7 +14,7 @@ from app.models.content import (
 )
 from app.services.content_service import (
     ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
-    _is_extraction_stale, _localized_title,
+    _is_extraction_stale, _localized_title, _localized_genre, _localized_era,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -255,7 +255,8 @@ async def my_contents(
             "title": _localized_title(d, game_language),
             "synopsis": d.get("synopsis", ""),
             "background_description": d.get("background_description", ""),
-            "era": d.get("era", ""),
+            "era": _localized_era(d, game_language),
+            "genre": _localized_genre(d, game_language),
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),

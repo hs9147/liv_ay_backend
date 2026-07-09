@@ -96,6 +96,20 @@ def _localized_title(pub_data: dict, lang: str) -> str:
     return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
 
 
+def _localized_genre(pub_data: dict, lang: str) -> str:
+    """genre_i18n에 lang 번역이 있으면 사용, 없으면 첫 번째 값 또는 빈 문자열로 폴백."""
+    g_map = pub_data.get("genre_i18n") or {}
+    if not g_map:
+        return ""
+    return g_map.get(lang) or g_map.get("ko") or g_map.get("en") or next(iter(g_map.values()), "")
+
+
+def _localized_era(pub_data: dict, lang: str) -> str:
+    """era_i18n에 lang 번역이 있으면 사용, 없으면 원본 era로 폴백."""
+    e_map = pub_data.get("era_i18n") or {}
+    return e_map.get(lang) or pub_data.get("era", "")
+
+
 def _get_tier_limits(user_data: dict) -> dict:
     plan = user_data.get("subscription_plan", "free")
     grade = user_data.get("creator_grade", {})
@@ -1095,7 +1109,8 @@ class ContentService:
                 "title": _localized_title(d, lang),
                 "synopsis": d["synopsis"],
                 "background_description": d.get("background_description", ""),
-                "era": d.get("era", ""),
+                "era": _localized_era(d, lang),
+                "genre": _localized_genre(d, lang),
                 "status": d.get("status", ContentStatus.PUBLISHED.value if d.get("is_published") else ContentStatus.SAVED.value),
                 "thumbnail_url": d.get("thumbnail_url"),
                 "eval_score": d.get("eval_score", 0),

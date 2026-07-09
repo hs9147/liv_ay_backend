@@ -1719,7 +1719,9 @@ class GameService:
         honorific = (rel.get("호칭") or "").strip()
         if honorific and honorific != "미설정":
             return honorific
-        return static.get("name") or (
+        name_i18n = static.get("name_i18n") or {}
+        name = name_i18n.get(game_language) or static.get("name")
+        return name or (
             default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
         )
 

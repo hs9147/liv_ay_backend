@@ -71,7 +71,9 @@ def _npc_static_label(char: dict, game_language: str = "ko") -> str:
     """NPC 표시 이름: 실명(static.name) 우선, 없으면 그/그녀."""
     static = char.get("static") or {}
     default_terms = _DEFAULT_ADDRESS_TERM.get(game_language, _DEFAULT_ADDRESS_TERM["ko"])
-    return static.get("name") or (
+    name_i18n = static.get("name_i18n") or {}
+    name = name_i18n.get(game_language) or static.get("name")
+    return name or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
 
@@ -86,7 +88,9 @@ def _npc_honorific_label(char: dict, char_states: dict, viewer_id: str | None, g
         honorific = (rel.get("호칭") or "").strip()
         if honorific:
             return honorific
-    return static.get("name") or (
+    name_i18n = static.get("name_i18n") or {}
+    name = name_i18n.get(game_language) or static.get("name")
+    return name or (
         default_terms["female"] if static.get("gender") == "female" else default_terms["male"]
     )
 
@@ -360,16 +364,20 @@ def _resolve_choice_text(req: "ActionSubmitRequest", current_scene: dict | None)
 def _merge_known_characters(
     existing: list[dict] | None, scene_data: dict,
     characters: list[dict], player_char_ids: set[str],
+    game_language: str = "ko",
 ) -> list[dict]:
     """씬 등장 NPC/단역을 기존 known 목록에 누적(character_id 기준 중복 제거).
     player 캐릭터는 제외. 콘텐츠 캐릭터는 실명을 쓴다.
     단역(temp_*)은 실명(temp_role.name)이 있는 '유효 단역'만 등록하고, 같은 실명은
     한 번만 등록한다(canonical_id 드리프트로 한 인물이 여러 이름으로 보이는 현상 방지).
     익명 군중(name 없음)은 본문에만 표시되고 연락처에는 누적하지 않는다."""
-    name_by_id = {
-        c.get("character_id", ""): (c.get("static") or {}).get("name", "")
-        for c in characters
-    }
+    name_by_id = {}
+    for c in characters:
+        cid = c.get("character_id", "")
+        if cid:
+            static = c.get("static") or {}
+            name_i18n = static.get("name_i18n") or {}
+            name_by_id[cid] = name_i18n.get(game_language) or static.get("name", "")
     known: dict[str, dict] = {
         k["character_id"]: k for k in (existing or []) if k.get("character_id")
     }
@@ -1361,7 +1369,9 @@ class PartyService:
         character_name = character_id
         for c in priv_data.get("characters", []):
             if c.get("character_id") == character_id:
-                character_name = c.get("static", {}).get("name", character_id)
+                static = c.get("static") or {}
+                name_i18n = static.get("name_i18n") or {}
+                character_name = name_i18n.get(room.game_language) or static.get("name", character_id)
                 break
 
         self._room_ref(instance_id).update({
@@ -1451,7 +1461,9 @@ class PartyService:
                     char_name = char_id
                     for c in characters:
                         if c.get("character_id") == char_id:
-                            char_name = c.get("static", {}).get("name", char_id)
+                            static = c.get("static") or {}
+                            name_i18n = static.get("name_i18n") or {}
+                            char_name = name_i18n.get(room.game_language) or static.get("name", char_id)
                             break
                     party_updates[f"parties.{party_id}.members.{member_uid}.character_id"] = char_id
                     party_updates[f"parties.{party_id}.members.{member_uid}.character_name"] = char_name
@@ -1723,6 +1735,7 @@ class PartyService:
         known_characters = _merge_known_characters(
             party.known_characters if party else [],
             scene_data, priv_data.get("characters", []), set(player_character_ids),
+            room.game_language,
         )
 
         update_payload: dict = {
@@ -2185,6 +2198,7 @@ class PartyService:
         known_characters = _merge_known_characters(
             party.known_characters, scene_data, priv_data.get("characters", []),
             {member.character_id} if member.character_id else set(),
+            room.game_language,
         )
         self._room_ref(instance_id).update({
             f"parties.{party_id}.known_characters": known_characters,

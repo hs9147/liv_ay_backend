@@ -634,6 +634,25 @@ class ImageGenService:
                 raise AppError("CHARACTER_NOT_FOUND")
             self.db.collection("contents_private").document(eff_content).update({"characters": characters})
 
+        elif eff_type == "character_closeup":
+            if not eff_char:
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
+            self._expire_previous_in_use(uid, "character_closeup", eff_content, eff_char)
+            priv_doc = self.db.collection("contents_private").document(eff_content).get()
+            if not priv_doc.exists:
+                raise AppError("CONTENT_NOT_FOUND")
+            characters = (priv_doc.to_dict() or {}).get("characters", [])
+            updated = False
+            for char in characters:
+                if char.get("character_id") == eff_char:
+                    static = char.setdefault("static", {})
+                    static["closeup_image_url"] = url
+                    updated = True
+                    break
+            if not updated:
+                raise AppError("CHARACTER_NOT_FOUND")
+            self.db.collection("contents_private").document(eff_content).update({"characters": characters})
+
         else:
             raise AppError("UNSUPPORTED_MEDIA_TYPE", media_type=eff_type)
 
@@ -641,7 +660,7 @@ class ImageGenService:
         same_target = (
             eff_type == src_type
             and eff_content == data.get("content_id", "")
-            and eff_char == ((data.get("character_id", "") if eff_type == "character" else ""))
+            and eff_char == ((data.get("character_id", "") if eff_type in ("character", "character_closeup") else ""))
         )
         if same_target:
             doc_ref.update({"expires_at": None})
@@ -688,6 +707,25 @@ class ImageGenService:
                     static = char.setdefault("static", {})
                     static["base_image_url"] = ""
                     static["closeup_image_url"] = ""  # 전신 이미지가 없어지면 클로즈업도 함께 무효화
+                    updated = True
+                    break
+            if not updated:
+                raise AppError("CHARACTER_NOT_FOUND")
+            self.db.collection("contents_private").document(content_id).update({"characters": characters})
+
+        elif target == "character_closeup":
+            if not character_id:
+                raise AppError("MEDIA_CHARACTER_ID_MISSING")
+            self._expire_previous_in_use(uid, "character_closeup", content_id, character_id)
+            priv_doc = self.db.collection("contents_private").document(content_id).get()
+            if not priv_doc.exists:
+                raise AppError("CONTENT_NOT_FOUND")
+            characters = (priv_doc.to_dict() or {}).get("characters", [])
+            updated = False
+            for char in characters:
+                if char.get("character_id") == character_id:
+                    static = char.setdefault("static", {})
+                    static["closeup_image_url"] = ""
                     updated = True
                     break
             if not updated:
