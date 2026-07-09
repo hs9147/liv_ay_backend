@@ -1035,9 +1035,19 @@ class SceneEventExtractService:
         }
         merged_name_aliases: dict[str, str] = {}
         for name in list(char_scenes.keys()):
+            if name not in char_scenes:
+                continue
+            # Find the actual current owner tracking from merged_name_aliases
             owner = name_alias_owner.get(name)
+            while owner in merged_name_aliases:
+                owner = merged_name_aliases[owner]
+
             if not owner or owner == name or owner not in char_scenes:
                 continue
+
+            if len(name) > len(owner):
+                name, owner = owner, name
+
             char_scenes[owner].extend(char_scenes.pop(name))
             merged_name_aliases[name] = owner
             # 병합 대상의 호칭/별칭도 owner로 이전 (N 자체는 owner의 호칭이 됨)
@@ -1065,12 +1075,22 @@ class SceneEventExtractService:
                 if t != owner:
                     title_owners.setdefault(t, set()).add(owner)
         for name in list(char_scenes.keys()):
+            if name not in char_scenes:
+                continue
             owners = title_owners.get(name)
             if not owners or len(owners) != 1:
                 continue
             owner = next(iter(owners))
+
+            while owner in merged_name_aliases:
+                owner = merged_name_aliases[owner]
+
             if owner == name or owner not in char_scenes:
                 continue
+
+            if len(name) > len(owner):
+                name, owner = owner, name
+
             char_scenes[owner].extend(char_scenes.pop(name))
             merged_name_aliases[name] = owner
             owner_titles = char_titles.setdefault(owner, set())
@@ -1100,9 +1120,15 @@ class SceneEventExtractService:
                 if shorter in longer:
                     substring_owners.setdefault(shorter, set()).add(longer)
         for shorter, owners in substring_owners.items():
+            if shorter not in char_scenes:
+                continue
             if len(owners) != 1:
                 continue
             owner = next(iter(owners))
+
+            while owner in merged_name_aliases:
+                owner = merged_name_aliases[owner]
+
             if shorter not in char_scenes or owner not in char_scenes:
                 continue
             char_scenes[owner].extend(char_scenes.pop(shorter))

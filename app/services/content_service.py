@@ -1593,6 +1593,7 @@ class ContentService:
         author_uid: str,
         char_a_id: str,
         char_b_id: str,
+        auto_name_priority: bool = False,
     ) -> None:
         """캐릭터 A를 캐릭터 B에 병합. A는 제거되고 B가 존재 유지.
 
@@ -1625,14 +1626,22 @@ class ContentService:
 
         name_a = (char_a.get("static") or {}).get("name", "")
         name_b = (char_b.get("static") or {}).get("name", "")
+        merged_name = (name_a if len(name_a) > len(name_b) else name_b) if auto_name_priority else name_b
 
         # ── static 병합 (B에 없는 정보를 A에서 보완)
         static_a: dict = dict(char_a.get("static") or {})
         static_b: dict = dict(char_b.get("static") or {})
+        static_b["name"] = merged_name
 
         titles_b: list[str] = list(static_b.get("titles") or [])
-        for t in (static_a.get("titles") or []) + ([name_a] if name_a and name_a != name_b else []):
-            if t and t not in titles_b and t != name_b:
+        names_to_add = []
+        if name_a and name_a != merged_name:
+            names_to_add.append(name_a)
+        if name_b and name_b != merged_name:
+            names_to_add.append(name_b)
+
+        for t in (static_a.get("titles") or []) + names_to_add:
+            if t and t not in titles_b and t != merged_name:
                 titles_b.append(t)
         static_b["titles"] = titles_b
 
@@ -1690,7 +1699,7 @@ class ContentService:
         def _rename_list(lst: list[str]) -> list[str]:
             result: list[str] = []
             for item in lst:
-                target = name_b if item == name_a else item
+                target = merged_name if item in (name_a, name_b) else item
                 if target not in result:
                     result.append(target)
             return result
@@ -1717,8 +1726,8 @@ class ContentService:
                 if cr.get("char_b") == char_a_id:
                     cr["char_b"] = char_b_id
             for cl in (triggers.get("character_locations") or []):
-                if cl.get("character_name") == name_a:
-                    cl["character_name"] = name_b
+                if cl.get("character_name") in (name_a, name_b):
+                    cl["character_name"] = merged_name
             if triggers:
                 event["triggers"] = triggers
 
@@ -1727,8 +1736,12 @@ class ContentService:
                 cc: dict = dict(focc.get("character_changes") or {})
                 if name_a in cc:
                     val = cc.pop(name_a)
-                    if name_b not in cc:
-                        cc[name_b] = val
+                    if merged_name not in cc:
+                        cc[merged_name] = val
+                if name_b in cc and name_b != merged_name:
+                    val = cc.pop(name_b)
+                    if merged_name not in cc:
+                        cc[merged_name] = val
                     focc = {**focc, "character_changes": cc}
                     event["first_occurrence_condition"] = focc
 
@@ -1736,8 +1749,8 @@ class ContentService:
         updated_rels: list[dict] = []
         seen_pairs: set[tuple] = set()
         for rel in initial_relations:
-            a = name_b if rel.get("char_a") == name_a else rel.get("char_a")
-            b = name_b if rel.get("char_b") == name_a else rel.get("char_b")
+            a = merged_name if rel.get("char_a") in (name_a, name_b) else rel.get("char_a")
+            b = merged_name if rel.get("char_b") in (name_a, name_b) else rel.get("char_b")
             if a == b:
                 continue
             pair = (a, b)
