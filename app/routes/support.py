@@ -1,8 +1,9 @@
 """고객센터 — 문의하기 / 신고하기 접수."""
 import uuid
 from datetime import datetime, timezone
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.firebase import get_db
@@ -44,3 +45,101 @@ async def create_inquiry(
         "status": "open",
     })
     return {"inquiry_id": inquiry_id, "status": "open"}
+
+
+@router.get("/notices")
+async def get_notices(
+    limit: int = Query(default=20, le=100),
+    offset: int = Query(default=0),
+):
+    """공지사항 목록 조회 (is_pinned 내림차순, created_at 내림차순 정렬)"""
+    db = get_db()
+    docs = list(db.collection("notices").stream())
+    
+    # Python 메모리 정렬 (is_pinned가 True이면 0, False이면 1로 하여 오름차순 => Pinned가 상단)
+    # 그 후 created_at 내림차순으로 정렬
+    def sort_key(doc):
+        data = doc.to_dict() or {}
+        is_pinned = data.get("is_pinned", False)
+        created_at = data.get("created_at")
+        ts = created_at.timestamp() if isinstance(created_at, datetime) else 0
+        return (0 if is_pinned else 1, -ts)
+        
+    docs.sort(key=sort_key)
+    
+    # 페이지네이션 슬라이스
+    sliced_docs = docs[offset:offset+limit]
+    
+    items = []
+    for doc in sliced_docs:
+        data = doc.to_dict() or {}
+        created_at = data.get("created_at")
+        updated_at = data.get("updated_at")
+        items.append({
+            "notice_id": data.get("notice_id"),
+            "title": data.get("title"),
+            "content": data.get("content"),
+            "thumbnail_url": data.get("thumbnail_url"),
+            "is_pinned": data.get("is_pinned", False),
+            "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
+            "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else None,
+        })
+        
+    return {"items": items, "total": len(docs)}
+
+
+@router.get("/notices/latest")
+async def get_latest_notice():
+    """최신 공지사항 1개 조회 (홈 화면 노출용)"""
+    db = get_db()
+    docs = list(db.collection("notices").stream())
+    if not docs:
+        return {"notice": None}
+        
+    def sort_key(doc):
+        data = doc.to_dict() or {}
+        is_pinned = data.get("is_pinned", False)
+        created_at = data.get("created_at")
+        ts = created_at.timestamp() if isinstance(created_at, datetime) else 0
+        return (0 if is_pinned else 1, -ts)
+        
+    docs.sort(key=sort_key)
+    latest_doc = docs[0].to_dict()
+    
+    created_at = latest_doc.get("created_at")
+    updated_at = latest_doc.get("updated_at")
+    
+    return {
+        "notice": {
+            "notice_id": latest_doc.get("notice_id"),
+            "title": latest_doc.get("title"),
+            "content": latest_doc.get("content"),
+            "thumbnail_url": latest_doc.get("thumbnail_url"),
+            "is_pinned": latest_doc.get("is_pinned", False),
+            "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
+            "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else None,
+        }
+    }
+
+
+@router.get("/notices/{notice_id}")
+async def get_notice_detail(notice_id: str):
+    """공지사항 상세 조회"""
+    db = get_db()
+    doc = db.collection("notices").document(notice_id).get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Notice not found")
+        
+    data = doc.to_dict() or {}
+    created_at = data.get("created_at")
+    updated_at = data.get("updated_at")
+    
+    return {
+        "notice_id": data.get("notice_id"),
+        "title": data.get("title"),
+        "content": data.get("content"),
+        "thumbnail_url": data.get("thumbnail_url"),
+        "is_pinned": data.get("is_pinned", False),
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
+        "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else None,
+    }

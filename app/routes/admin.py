@@ -8,21 +8,23 @@
 - 일일 통계 롤오버 + 트렌딩 갱신 (Cloud Scheduler)
 """
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from typing import Optional
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
 from app.core.dependencies import get_admin_user, AuthenticatedUser
-from app.core.firebase import get_db
+from app.core.firebase import get_db, get_bucket
 from google.cloud.firestore_v1.base_query import FieldFilter
 from app.services.monitor_service import MonitorService
 from app.services.trust_score_service import TrustScoreService
 from app.services.user_service import UserService
 from app.services.content_service import ContentService
+from app.models.notice import NoticeCreateRequest, NoticeUpdateRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -203,3 +205,94 @@ async def rotate_daily_stats(
     except Exception as e:
         logger.error(f"rotate_daily_stats failed: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/upload-image")
+async def upload_admin_image(
+    file: UploadFile = File(...),
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """공지사항용 사진 업로드 API"""
+    if not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Only image files are allowed")
+    
+    bucket = get_bucket()
+    ext = file.filename.split(".")[-1] if "." in file.filename else "png"
+    blob_path = f"notices/{uuid.uuid4()}.{ext}"
+    blob = bucket.blob(blob_path)
+    
+    # GCS 업로드
+    blob.upload_from_file(file.file, content_type=file.content_type)
+    # Public URL 생성
+    blob.make_public()
+    return {"url": blob.public_url}
+
+
+@router.post("/notices")
+async def create_notice(
+    req: NoticeCreateRequest,
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """신규 공지사항 등록"""
+    db = get_db()
+    notice_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    
+    doc_data = {
+        "notice_id": notice_id,
+        "title": req.title,
+        "content": req.content,
+        "thumbnail_url": req.thumbnail_url,
+        "is_pinned": req.is_pinned,
+        "created_at": now,
+        "updated_at": now,
+    }
+    db.collection("notices").document(notice_id).set(doc_data)
+    return doc_data
+
+
+@router.put("/notices/{notice_id}")
+async def update_notice(
+    notice_id: str,
+    req: NoticeUpdateRequest,
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """공지사항 수정"""
+    db = get_db()
+    doc_ref = db.collection("notices").document(notice_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Notice not found")
+        
+    update_data = {}
+    if req.title is not None:
+        update_data["title"] = req.title
+    if req.content is not None:
+        update_data["content"] = req.content
+    if req.thumbnail_url is not None:
+        update_data["thumbnail_url"] = req.thumbnail_url
+    if req.is_pinned is not None:
+        update_data["is_pinned"] = req.is_pinned
+        
+    if update_data:
+        update_data["updated_at"] = datetime.now(timezone.utc)
+        doc_ref.update(update_data)
+        
+    updated_doc = doc_ref.get().to_dict()
+    return updated_doc
+
+
+@router.delete("/notices/{notice_id}")
+async def delete_notice(
+    notice_id: str,
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """공지사항 삭제"""
+    db = get_db()
+    doc_ref = db.collection("notices").document(notice_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Notice not found")
+        
+    doc_ref.delete()
+    return {"message": f"Notice {notice_id} deleted"}
