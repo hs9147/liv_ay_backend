@@ -600,7 +600,7 @@ class ImageGenService:
         src_type = data.get("type")
         eff_type = target or src_type
         eff_content = content_id or data.get("content_id", "")
-        eff_char = (character_id or "") if eff_type == "character" else ""
+        eff_char = (character_id or "") if eff_type in ("character", "character_closeup") else ""
         if not eff_content:
             raise AppError("CONTENT_ID_MISSING")
 

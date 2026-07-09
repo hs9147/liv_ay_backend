@@ -212,8 +212,25 @@ async def list_contents(
     )
 
 
+def _is_complete_hangul_query(q: str) -> bool:
+    """한글 자모(초성/중성/종성/호환 자모) 등 미완성 문자가 포함되어 있는지 검사."""
+    for char in q:
+        code = ord(char)
+        # Hangul Jamo (0x1100-0x11FF), Hangul Compatibility Jamo (0x3130-0x318F),
+        # Hangul Jamo Extended-A (0xA960-0xA97F), Hangul Jamo Extended-B (0xD7B0-0xD7FF)
+        if (0x1100 <= code <= 0x11FF) or \
+           (0x3130 <= code <= 0x318F) or \
+           (0xA960 <= code <= 0xA97F) or \
+           (0xD7B0 <= code <= 0xD7FF):
+            return False
+    return True
+
+
 def _record_search_query(query: str, db) -> None:
     """검색어 카운트 증가 + 상위 100개를 trending_queries에 반영."""
+    if not _is_complete_hangul_query(query):
+        return
+
     from google.cloud.firestore import Increment
     counts_ref = db.collection("meta").document("search_counts")
     counts_ref.set({query: Increment(1)}, merge=True)
