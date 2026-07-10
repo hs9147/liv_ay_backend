@@ -129,3 +129,146 @@ async def get_audio_catalog(
         item["shop_item_id"] = catalog_to_shop.get(item_id)
 
     return {"items": items}
+
+
+# ── BGM Generation Endpoints ──────────────────────────────
+
+class ThemeBgmPromptRequest(BaseModel):
+    content_id: str
+
+
+class CharacterBgmPromptRequest(BaseModel):
+    content_id: str
+    character_id: str
+    emotion: str  # '희' | '노' | '애' | '락'
+
+
+class BgmGenerateRequest(BaseModel):
+    content_id: str
+    bgm_type: str  # "theme" or "character"
+    prompt: str
+    character_id: str | None = None
+    emotion: str | None = None
+
+
+@router.post("/bgm/prompt/theme")
+async def get_theme_bgm_prompt(
+    body: ThemeBgmPromptRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+    pub_doc = db.collection("contents_public").document(body.content_id).get()
+    if not pub_doc.exists:
+        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
+    pub_data = pub_doc.to_dict() or {}
+    if pub_data.get("author_uid") != current_user.uid:
+        raise HTTPException(status_code=403, detail="ACCESS_DENIED")
+
+    priv_doc = db.collection("contents_private").document(body.content_id).get()
+    if not priv_doc.exists:
+        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
+    priv_data = priv_doc.to_dict() or {}
+
+    background = priv_data.get("background") or {}
+    era = background.get("era", "")
+
+    title = (pub_data.get("title_i18n") or {}).get("ko") or pub_data.get("title", "")
+    synopsis = (pub_data.get("synopsis_i18n") or {}).get("ko") or pub_data.get("synopsis", "")
+    genre = (pub_data.get("genre_i18n") or {}).get("ko") or "fantasy"
+
+    from app.services.prompt_gen_service import PromptGenService
+    prompt_gen = PromptGenService()
+    try:
+        result = await prompt_gen.theme_bgm_prompt(
+            title=title,
+            synopsis=synopsis,
+            era=era,
+            genre=genre,
+            is_adult=bool(pub_data.get("is_adult", False)),
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Failed to generate theme BGM prompt: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/bgm/prompt/character")
+async def get_character_bgm_prompt(
+    body: CharacterBgmPromptRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    db = get_db()
+    pub_doc = db.collection("contents_public").document(body.content_id).get()
+    if not pub_doc.exists:
+        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
+    pub_data = pub_doc.to_dict() or {}
+    if pub_data.get("author_uid") != current_user.uid:
+        raise HTTPException(status_code=403, detail="ACCESS_DENIED")
+
+    priv_doc = db.collection("contents_private").document(body.content_id).get()
+    if not priv_doc.exists:
+        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
+    priv_data = priv_doc.to_dict() or {}
+
+    characters = priv_data.get("characters") or []
+    char = next((c for c in characters if c.get("character_id") == body.character_id), None)
+    if not char:
+        raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND")
+
+    static = char.get("static") or {}
+    behavioral = char.get("behavioral") or {}
+    name = static.get("name", "")
+
+    from app.services.prompt_gen_service import PromptGenService
+    prompt_gen = PromptGenService()
+    try:
+        result = await prompt_gen.character_bgm_prompt(
+            name=name,
+            static=static,
+            behavioral=behavioral,
+            emotion=body.emotion,
+            is_adult=bool(pub_data.get("is_adult", False)),
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Failed to generate character BGM prompt: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/bgm/generate")
+async def generate_bgm(
+    body: BgmGenerateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    from app.services.bgm_gen_service import BgmGenService
+    db = get_db()
+
+    pub_doc = db.collection("contents_public").document(body.content_id).get()
+    if not pub_doc.exists:
+        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
+    pub_data = pub_doc.to_dict() or {}
+    if pub_data.get("author_uid") != current_user.uid:
+        raise HTTPException(status_code=403, detail="ACCESS_DENIED")
+
+    bgm_svc = BgmGenService(db)
+    try:
+        result = await bgm_svc.generate_bgm(
+            uid=current_user.uid,
+            content_id=body.content_id,
+            bgm_type=body.bgm_type,
+            prompt=body.prompt,
+            character_id=body.character_id,
+            emotion=body.emotion,
+        )
+        return result
+    except Exception as e:
+        from app.core.errors import AppError
+        status_code = 400
+        if isinstance(e, AppError) and e.code == "INSUFFICIENT_GEM_BALANCE":
+            status_code = 402
+        logger.error(f"Failed to generate BGM: {e}")
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": getattr(e, "code", "BGM_GENERATION_FAILED"), "message": str(e)},
+        )
+

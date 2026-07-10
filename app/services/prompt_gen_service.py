@@ -181,6 +181,35 @@ _SYS_COVER = (
     'Respond with JSON: {{"positive": "<detailed cover prompt optimized for 1-3 characters with typography space>"}}'
 )
 
+_SYS_THEME_BGM = (
+    "You are an expert music prompt engineer for text-to-music models like Lyria. "
+    "Given the story's title, synopsis, historical setting (era), and genre as JSON (input may be in any language), "
+    "plan a matching main theme BGM track. "
+    "Output a JSON object with the following fields:\n"
+    "- \"title\": A fitting, creative English title for the BGM track (e.g. \"Shadows of the Joseon Dynasty\").\n"
+    "- \"genre\": The primary music genre (e.g. Cinematic Orchestral, Synthwave, Lofi, Fantasy Folk, etc.).\n"
+    "- \"style\": 3 to 5 descriptive musical style keywords in English (e.g. epic, mysterious, dark, bright, acoustic, ambient).\n"
+    "- \"mood\": The emotional vibe in English (e.g. tense, melancholic, hopeful, heroic).\n"
+    "- \"song_structure\": A description of the musical progression (e.g. Intro -> Verse -> Chorus -> Outro, or dramatic build-up).\n"
+    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a 3-minute full song in Lyria. "
+    "Do NOT mention character names. Focus on instrumentation, tempo, emotional flow, and soundscapes."
+)
+
+_SYS_CHARACTER_BGM = (
+    "You are an expert music prompt engineer for text-to-music models like Lyria. "
+    "Given a character's static details (personality, appearance, role), behavioral info (background, desires, values), "
+    "and a target emotion ('희' (Joy), '노' (Anger), '애' (Sorrow), '락' (Pleasure)) as JSON (input may be in any language), "
+    "plan a matching theme BGM track that expresses the character's core identity under that emotional state. "
+    "Output a JSON object with the following fields:\n"
+    "- \"title\": A fitting, creative English title for the BGM track (e.g. \"Joyful Dance of the Princess\" or \"Wrath of the Avenger\").\n"
+    "- \"genre\": The primary music genre (e.g. Neo-classical, Electro-industrial, Melancholic Piano, Upbeat Pop, etc.).\n"
+    "- \"style\": 3 to 5 descriptive musical style keywords in English (e.g. piano-driven, heavy synth, fast-tempo, soft strings).\n"
+    "- \"mood\": The emotional vibe in English expressing the target emotion (e.g. joyous, furious, tragic, peaceful).\n"
+    "- \"song_structure\": A description of the musical progression (e.g. Intro -> Verse -> Chorus -> Outro).\n"
+    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a 3-minute full song in Lyria. "
+    "Do NOT mention character names. Focus on the character's vibe, the target emotion, instrumentation, tempo, and atmosphere."
+)
+
 _SYS_SCENE = (
     "You are an expert image prompt engineer for instruction-based image editing models like FLUX Kontext (multi-image img2img). "
     "Given a scene and its characters as JSON (input may be in any language), return the building blocks of an "
@@ -407,6 +436,52 @@ class PromptGenService:
         data = await self._call(system, user, max_tokens=512, is_adult=is_adult)
 
         return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
+
+    async def theme_bgm_prompt(
+        self,
+        title: str,
+        synopsis: str,
+        era: str,
+        genre: str,
+        is_adult: bool = False,
+    ) -> dict:
+        user_data = {
+            "title": title,
+            "synopsis": synopsis[:400],
+            "era": era,
+            "genre": genre,
+        }
+        user = json.dumps(user_data, ensure_ascii=False)
+        return await self._call(_SYS_THEME_BGM, user, max_tokens=1024, is_adult=is_adult)
+
+    async def character_bgm_prompt(
+        self,
+        name: str,
+        static: dict,
+        behavioral: dict,
+        emotion: str,
+        is_adult: bool = False,
+    ) -> dict:
+        static_info = {
+            "personality": static.get("personality", ""),
+            "job": static.get("job", ""),
+            "atmosphere": static.get("atmosphere", ""),
+            "gender": static.get("gender", ""),
+            "age_group": str(static.get("age_group", "")),
+        }
+        behavioral_info = {
+            "background": behavioral.get("background", "")[:200],
+            "goals": behavioral.get("goals", "")[:200],
+            "desires": behavioral.get("desires", "")[:200],
+        }
+        user_data = {
+            "character_name": name,
+            "static": static_info,
+            "behavioral": behavioral_info,
+            "target_emotion": emotion,
+        }
+        user = json.dumps(user_data, ensure_ascii=False)
+        return await self._call(_SYS_CHARACTER_BGM, user, max_tokens=1024, is_adult=is_adult)
 
     async def scene_video_prompt(
         self,
