@@ -779,17 +779,4 @@ class StoryManager:
         else:
             match_rate = 0.0
 
-        return {
-            "match_rate": match_rate,
-            "message": self._match_rate_message(match_rate),
-        }
-
-    def _match_rate_message(self, rate: float) -> str:
-        if rate >= 90:
-            return "원작을 거의 완벽하게 재현했습니다! 놀라운 이야기 감각이에요."
-        elif rate >= 70:
-            return "원작과 꽤 비슷하게 흘러갔네요! 이야기 감각이 뛰어나요."
-        elif rate >= 50:
-            return "원작과 절반 정도 일치했어요. 당신만의 이야기가 만들어졌군요."
-        else:
-            return "원작과 많이 달라졌어요. 완전히 새로운 이야기를 만들었네요!"
+        return {"match_rate": match_rate}

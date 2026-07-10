@@ -157,6 +157,38 @@ TRENDING_MAX_DAYS = 7
 TRENDING_MIN_NEW_USERS = 5
 TRENDING_MIN_PLAYS = 20
 
+# 콘텐츠 평가 결과 메시지 (ui_language별)
+_EVAL_MESSAGES: dict[str, dict[str, str]] = {
+    "ko": {
+        "featured": "오늘의 기대작으로 등록되었습니다!",
+        "published": "공개 등록되었습니다.",
+        "eligible": "작품등록 가능한 점수입니다. '작품 등록'을 눌러 등록할 수 있습니다.",
+        "inappropriate": "콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다.",
+        "insufficient": "점수 미달({total}점). {min_score}점 이상 필요합니다.",
+    },
+    "en": {
+        "featured": "Registered as today's featured work!",
+        "published": "Published successfully.",
+        "eligible": "Your score qualifies for registration. Tap 'Register Work' to register.",
+        "inappropriate": "Failed the content appropriateness check. This non-adult work contains adult-only content.",
+        "insufficient": "Score below threshold ({total} pts). {min_score}+ points required.",
+    },
+    "ja": {
+        "featured": "本日の期待作として登録されました！",
+        "published": "公開登録されました。",
+        "eligible": "作品登録が可能なスコアです。「作品登録」を押して登録できます。",
+        "inappropriate": "コンテンツ適合性検査に不合格。非成人向け作品に成人向け限定の内容が含まれています。",
+        "insufficient": "スコア未達（{total}点）。{min_score}点以上が必要です。",
+    },
+    "zh": {
+        "featured": "已被评为今日期待作品！",
+        "published": "已公开注册。",
+        "eligible": "分数已达到注册标准，点击“作品注册”即可注册。",
+        "inappropriate": "内容合规性检测未通过。非成人向作品中包含成人专属内容。",
+        "insufficient": "分数不足（{total}分）。需要{min_score}分以上。",
+    },
+}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -1983,16 +2015,18 @@ class ContentService:
             except Exception as e:
                 logger.warning(f"Viral reward failed: {e}")
 
+        ui_language = author_data.get("ui_language", "ko")
+        eval_messages = _EVAL_MESSAGES.get(ui_language, _EVAL_MESSAGES["ko"])
         if is_featured:
-            msg = "오늘의 기대작으로 등록되었습니다!"
+            msg = eval_messages["featured"]
         elif is_published:
-            msg = "공개 등록되었습니다."
+            msg = eval_messages["published"]
         elif total >= EVAL_MIN_PUBLISH and is_appropriate:
-            msg = "작품등록 가능한 점수입니다. '작품 등록'을 눌러 등록할 수 있습니다."
+            msg = eval_messages["eligible"]
         elif not is_appropriate:
-            msg = f"콘텐츠 적합성 검사 미통과. 비성인작에 성인 전용 내용이 포함되어 있습니다."
+            msg = eval_messages["inappropriate"]
         else:
-            msg = f"점수 미달({total}점). 60점 이상 필요합니다."
+            msg = eval_messages["insufficient"].format(total=total, min_score=EVAL_MIN_PUBLISH)
 
         logger.info(f"Content evaluated: {content_id}, score={total}")
         return EvalResponse(
