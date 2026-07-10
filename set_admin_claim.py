@@ -17,19 +17,26 @@ def main():
 
     target_email = sys.argv[1].strip()
 
-    # Firebase SDK 초기화
-    if not os.path.exists(CREDENTIAL_PATH):
-        print(f"오류: 서비스 계정 키 파일을 찾을 수 없습니다. 경로를 확인해 주세요: {CREDENTIAL_PATH}")
-        print("Tip: liv_ay_backend의 실제 serviceAccountKey.json 파일 경로로 CREDENTIAL_PATH 변수를 수정해 주세요.")
-        sys.exit(1)
-
+    # Firebase SDK 초기화 (ADC 우선 사용)
     try:
-        cred = credentials.Certificate(CREDENTIAL_PATH)
-        firebase_admin.initialize_app(cred)
-        print("Firebase Admin SDK 초기화 성공.")
+        cred = credentials.ApplicationDefault()
+        firebase_admin.initialize_app(cred, {
+            "projectId": "liv-ay"
+        })
+        print("Firebase Admin SDK 초기화 성공 (GCP ADC 사용).")
     except Exception as e:
-        print(f"Firebase Admin SDK 초기화 실패: {e}")
-        sys.exit(1)
+        print(f"GCP ADC 초기화 실패: {e}. 서비스 계정 파일 검사 진행...")
+        if not os.path.exists(CREDENTIAL_PATH):
+            print(f"오류: 서비스 계정 키 파일을 찾을 수 없습니다: {CREDENTIAL_PATH}")
+            print("Tip: gcloud auth application-default login 을 실행하거나 serviceAccountKey.json 경로를 확인해 주세요.")
+            sys.exit(1)
+        try:
+            cred = credentials.Certificate(CREDENTIAL_PATH)
+            firebase_admin.initialize_app(cred)
+            print("Firebase Admin SDK 초기화 성공 (서비스 계정 키 사용).")
+        except Exception as ex:
+            print(f"Firebase Admin SDK 초기화 실패: {ex}")
+            sys.exit(1)
 
     try:
         # 이메일로 사용자 조회
