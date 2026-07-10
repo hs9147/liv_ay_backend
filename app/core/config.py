@@ -197,7 +197,6 @@ class Settings(BaseSettings):
     # Email (chofam 공통 메일 발송 API — 이메일 인증 코드 발송)
     mail_api_url: str = Field(default="https://cho-fam.web.app/api/mail/send", env="MAIL_API_URL")
     mail_api_key: str | None = Field(default=None, env="MAIL_API_KEY")
-    mail_template_id_verify: str | None = Field(default=None, env="MAIL_TEMPLATE_ID_VERIFY")
 
     @property
     def is_production(self) -> bool:

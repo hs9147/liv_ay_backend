@@ -137,7 +137,6 @@ class EmailVerifyService:
                         "location": language,
                         "dynamicData": {
                             "code": code,
-                            "expiry_note": texts["expiry_note"],
                         },
                     },
                 )
