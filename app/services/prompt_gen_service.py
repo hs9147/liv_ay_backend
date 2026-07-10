@@ -7,6 +7,9 @@ import json
 import logging
 import re
 
+from google.genai import types
+from app.core.config import get_settings
+from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError
 from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, MAX_CHAR_REFS
 
 logger = logging.getLogger(__name__)
@@ -191,8 +194,10 @@ _SYS_THEME_BGM = (
     "- \"style\": 3 to 5 descriptive musical style keywords in English (e.g. epic, mysterious, dark, bright, acoustic, ambient).\n"
     "- \"mood\": The emotional vibe in English (e.g. tense, melancholic, hopeful, heroic).\n"
     "- \"song_structure\": A description of the musical progression (e.g. Intro -> Verse -> Chorus -> Outro, or dramatic build-up).\n"
-    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a 3-minute full song in Lyria. "
-    "Do NOT mention character names. Focus on instrumentation, tempo, emotional flow, and soundscapes."
+    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a full song in Lyria under 3 minutes. "
+    "The song MUST be completely instrumental with no vocals (or extremely minimal background non-verbal hums only). "
+    "Do NOT mention character names. Focus on instrumentation, tempo, emotional flow, and soundscapes. "
+    "Explicitly include words like 'instrumental' and 'duration under 3 minutes' in the prompt."
 )
 
 _SYS_CHARACTER_BGM = (
@@ -206,8 +211,10 @@ _SYS_CHARACTER_BGM = (
     "- \"style\": 3 to 5 descriptive musical style keywords in English (e.g. piano-driven, heavy synth, fast-tempo, soft strings).\n"
     "- \"mood\": The emotional vibe in English expressing the target emotion (e.g. joyous, furious, tragic, peaceful).\n"
     "- \"song_structure\": A description of the musical progression (e.g. Intro -> Verse -> Chorus -> Outro).\n"
-    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a 3-minute full song in Lyria. "
-    "Do NOT mention character names. Focus on the character's vibe, the target emotion, instrumentation, tempo, and atmosphere."
+    "- \"prompt\": A single, fluent, descriptive English prompt (1 to 3 sentences) suitable for a full song in Lyria under 3 minutes. "
+    "The song MUST be completely instrumental with no vocals (or extremely minimal background non-verbal hums only). "
+    "Do NOT mention character names. Focus on the character's vibe, the target emotion, instrumentation, tempo, and atmosphere. "
+    "Explicitly include words like 'instrumental' and 'duration under 3 minutes' in the prompt."
 )
 
 _SYS_SCENE = (
@@ -543,9 +550,6 @@ class PromptGenService:
     # ── Vertex AI 호출 ────────────────────────────────────
 
     async def _call(self, system: str, user: str, max_tokens: int = 512, is_adult: bool = False) -> dict:
-        from google.genai import types
-        from app.core.config import get_settings
-        from app.services.vertex_ai_service import _ensure_genai_init, ContentSafetyError
 
         client = _ensure_genai_init()
         if client is None:
