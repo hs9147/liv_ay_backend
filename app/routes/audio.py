@@ -100,6 +100,7 @@ async def get_audio_catalog(
     """
     오디오 카탈로그 반환.
     - 플랫폼 기본 트랙 + 사용자가 구매한 아이템의 트랙 포함
+    - 사용자가 직접 생성한 BGM 포함
     - category: bgm | sfx | all
     """
     db = get_db()
@@ -128,7 +129,25 @@ async def get_audio_catalog(
         item["owned"] = item_id in owned_ids
         item["shop_item_id"] = catalog_to_shop.get(item_id)
 
-    return {"items": items}
+    # 사용자 생성 BGM 조회 및 카탈로그에 포함
+    user_bgms = []
+    if category in ("bgm", "all"):
+        user_bgms_ref = db.collection("media_library")\
+                          .where(filter=FieldFilter("uid", "==", current_user.uid))\
+                          .where(filter=FieldFilter("type", "==", "bgm")).stream()
+        for doc in user_bgms_ref:
+            data = doc.to_dict() or {}
+            user_bgms.append({
+                "item_id": doc.id,
+                "catalog_item_id": doc.id,
+                "name": data.get("name") or "AI 생성 BGM",
+                "url": data.get("url"),
+                "category": "bgm",
+                "owned": True,
+                "shop_item_id": None,
+            })
+
+    return {"items": items + user_bgms}
 
 
 # ── BGM Generation Endpoints ──────────────────────────────
@@ -149,6 +168,7 @@ class BgmGenerateRequest(BaseModel):
     prompt: str
     character_id: str | None = None
     emotion: str | None = None
+    title: str | None = None
 
 
 @router.post("/bgm/prompt/theme")
@@ -259,6 +279,7 @@ async def generate_bgm(
             prompt=body.prompt,
             character_id=body.character_id,
             emotion=body.emotion,
+            title=body.title,
         )
         return result
     except Exception as e:

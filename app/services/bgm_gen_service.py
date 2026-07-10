@@ -37,6 +37,7 @@ class BgmGenService:
         prompt: str,
         character_id: Optional[str] = None,
         emotion: Optional[str] = None,
+        title: Optional[str] = None,
     ) -> dict:
         """
         BGM 오디오 생성
@@ -96,6 +97,7 @@ class BgmGenService:
                 content_id=content_id,
                 character_id=character_id or "",
                 in_use=True,
+                name=title or ("Main Theme BGM" if bgm_type == "theme" else "Character Theme BGM"),
             )
 
             # 5. Firestore content의 audio_settings 업데이트
@@ -169,6 +171,7 @@ class BgmGenService:
         content_id: str,
         character_id: str = "",
         in_use: bool = False,
+        name: str = "",
     ) -> str:
         media_id = uuid.uuid4().hex
         now = _now()
@@ -176,6 +179,7 @@ class BgmGenService:
             "uid": uid,
             "type": media_type,
             "url": url,
+            "name": name,
             "scene_id": "",
             "content_id": content_id,
             "character_id": character_id,
