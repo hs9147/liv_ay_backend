@@ -514,7 +514,7 @@ class ImageGenService:
         url: str,
         scene_id: str,
         content_id: str,
-        expires_hours: int = 24,
+        expires_hours: int = 336,
         character_id: str = "",
         in_use: bool = False,
         paired_media_id: str = "",
@@ -545,7 +545,7 @@ class ImageGenService:
         content_id: str,
         character_id: str = "",
     ) -> None:
-        """현재 사용 중(expires_at=None)인 동일 콘텐츠/캐릭터의 이전 이미지를 24시간 후 만료로 전환."""
+        """현재 사용 중(expires_at=None)인 동일 콘텐츠/캐릭터의 이전 이미지를 14일 후 만료로 전환."""
         query = (
             self.db.collection("media_library")
             .where(filter=FieldFilter("uid", "==", uid))
@@ -555,7 +555,7 @@ class ImageGenService:
         )
         if character_id:
             query = query.where(filter=FieldFilter("character_id", "==", character_id))
-        deadline = _now() + timedelta(hours=24)
+        deadline = _now() + timedelta(days=14)
         for doc in query.stream():
             doc.reference.update({"expires_at": deadline})
 

@@ -684,6 +684,6 @@ class VideoGenService:
             "content_id": content_id,
             "character_id": "",
             "created_at": now,
-            "expires_at": now + timedelta(hours=24),
+            "expires_at": now + timedelta(days=14),
         })
         return media_id

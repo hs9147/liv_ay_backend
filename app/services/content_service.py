@@ -419,10 +419,10 @@ class ContentService:
     def _expire_removed_character_media(
         self, uid: str, content_id: str, removed_char_ids: set[str],
     ) -> None:
-        """제거된 캐릭터의 사용 중(expires_at=None) media_library 항목에 24시간 만료 설정."""
+        """제거된 캐릭터의 사용 중(expires_at=None) media_library 항목에 14일 만료 설정."""
         if not removed_char_ids:
             return
-        deadline = _now() + timedelta(hours=24)
+        deadline = _now() + timedelta(days=14)
         for char_id in removed_char_ids:
             docs = (
                 self.db.collection("media_library")
