@@ -8,6 +8,15 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isAuth() && request.auth.token.admin == true;
+    }
+
+    // 관리자(Admin) 권한 계정은 모든 컬렉션에 대해 읽기/쓰기 허용
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+
     function isOwner(uid) {
       return request.auth.uid == uid;
     }
