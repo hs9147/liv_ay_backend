@@ -66,3 +66,37 @@ def test_get_notices_memory_sorting():
         assert response_latest.status_code == 200
         latest_res = response_latest.json()
         assert latest_res["notice"]["notice_id"] == "notice_2"
+
+
+def test_get_notices_localized_by_lang():
+    with patch("app.routes.support.get_db") as mock_get_db:
+        mock_db = MagicMock()
+        mock_get_db.return_value = mock_db
+
+        doc = MagicMock()
+        doc.to_dict.return_value = {
+            "notice_id": "notice_1",
+            "title": "한국어 제목",
+            "content": "<p>한국어 본문</p>",
+            "translations": {
+                "ko": {"title": "한국어 제목", "content": "<p>한국어 본문</p>"},
+                "en": {"title": "English Title", "content": "<p>English body</p>"},
+            },
+            "is_pinned": False,
+            "created_at": datetime(2026, 7, 9, 12, 0, 0, tzinfo=timezone.utc),
+            "updated_at": datetime(2026, 7, 9, 12, 0, 0, tzinfo=timezone.utc),
+        }
+        mock_db.collection.return_value.stream.return_value = [doc]
+
+        # 요청한 언어(en) 번역이 있으면 해당 언어로 응답
+        res_en = client.get("/api/v1/support/notices?lang=en")
+        assert res_en.json()["items"][0]["title"] == "English Title"
+        assert res_en.json()["items"][0]["content"] == "<p>English body</p>"
+
+        # 번역이 없는 언어(ja)는 ko로 폴백
+        res_ja = client.get("/api/v1/support/notices?lang=ja")
+        assert res_ja.json()["items"][0]["title"] == "한국어 제목"
+
+        # lang 파라미터가 없으면 ko 기본값
+        res_default = client.get("/api/v1/support/notices")
+        assert res_default.json()["items"][0]["title"] == "한국어 제목"
