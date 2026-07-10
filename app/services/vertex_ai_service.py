@@ -50,27 +50,29 @@ from google import genai
 from google.genai import types
 from app.core.config import get_settings
 
-# 기존의 bool 플래그 대신, 실제 클라이언트 인스턴스를 전역으로 관리합니다.
-_genai_client: Optional["genai.Client"] = None
+# 기존의 bool 플래그 대신, 실제 클라이언트 인스턴스들을 위치(location)별로 전역 관리합니다.
+_genai_clients: dict[str, "genai.Client"] = {}
 
-def _ensure_genai_init() -> Optional["genai.Client"]:
-    global _genai_client
+def _ensure_genai_init(location: Optional[str] = None) -> Optional["genai.Client"]:
+    global _genai_clients
     
-    # 이미 초기화되어 있다면 기존 클라이언트를 즉시 반환
-    if _genai_client is not None:
-        return _genai_client
-        
     try:
         settings = get_settings()
+        loc = location or settings.gcp_region
         
-        # 전역 init 대신, 설정값이 주입된 Client 인스턴스를 생성하여 보관합니다.
-        _genai_client = genai.Client(
+        # 이미 해당 위치로 초기화되어 있다면 기존 클라이언트를 즉시 반환
+        if loc in _genai_clients:
+            return _genai_clients[loc]
+            
+        # 설정값이 주입된 Client 인스턴스를 생성하여 보관합니다.
+        client = genai.Client(
             vertexai=True,
             project=settings.gcp_project_id,
-            location=settings.gcp_region,
+            location=loc,
         )
-        logger.info("Google GenAI Client (Vertex AI mode) initialized")
-        return _genai_client
+        _genai_clients[loc] = client
+        logger.info(f"Google GenAI Client (Vertex AI mode) initialized for location: {loc}")
+        return client
         
     except ImportError:
         logger.warning("google-genai not installed — Vertex AI calls will fail")

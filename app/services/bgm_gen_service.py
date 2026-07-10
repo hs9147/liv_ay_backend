@@ -56,7 +56,7 @@ class BgmGenService:
 
         try:
             # 2. Lyria API 호출
-            client = _ensure_genai_init()
+            client = _ensure_genai_init(location="global")
             if client is None:
                 raise ImportError("google-genai client not available")
 
