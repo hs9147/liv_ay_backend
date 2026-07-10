@@ -15,6 +15,16 @@ _VALID_CATEGORIES = {
     "inquiry": ("payment", "bug", "account", "content", "other"),
     "report": ("adult", "hate", "spam", "copyright", "privacy", "other"),
 }
+_SUPPORTED_NOTICE_LOCALES = ("ko", "en", "ja", "zh")
+
+
+def _localized_notice_text(data: dict, lang: str) -> tuple[Optional[str], Optional[str]]:
+    """translations[lang]이 있으면 사용, 없으면 translations['ko'] 또는 원본 title/content로 폴백."""
+    translations = data.get("translations") or {}
+    locale_data = translations.get(lang) or translations.get("ko") or {}
+    title = locale_data.get("title") or data.get("title")
+    content = locale_data.get("content") or data.get("content")
+    return title, content
 
 
 @router.post("/inquiry")
@@ -51,8 +61,11 @@ async def create_inquiry(
 async def get_notices(
     limit: int = Query(default=20, le=100),
     offset: int = Query(default=0),
+    lang: str = Query(default="ko"),
 ):
     """공지사항 목록 조회 (is_pinned 내림차순, created_at 내림차순 정렬)"""
+    if lang not in _SUPPORTED_NOTICE_LOCALES:
+        lang = "ko"
     db = get_db()
     docs = list(db.collection("notices").stream())
     
@@ -73,24 +86,27 @@ async def get_notices(
     items = []
     for doc in sliced_docs:
         data = doc.to_dict() or {}
+        title, content = _localized_notice_text(data, lang)
         created_at = data.get("created_at")
         updated_at = data.get("updated_at")
         items.append({
             "notice_id": data.get("notice_id"),
-            "title": data.get("title"),
-            "content": data.get("content"),
+            "title": title,
+            "content": content,
             "thumbnail_url": data.get("thumbnail_url"),
             "is_pinned": data.get("is_pinned", False),
             "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
             "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else None,
         })
-        
+
     return {"items": items, "total": len(docs)}
 
 
 @router.get("/notices/latest")
-async def get_latest_notice():
+async def get_latest_notice(lang: str = Query(default="ko")):
     """최신 공지사항 1개 조회 (홈 화면 노출용)"""
+    if lang not in _SUPPORTED_NOTICE_LOCALES:
+        lang = "ko"
     db = get_db()
     docs = list(db.collection("notices").stream())
     if not docs:
@@ -105,15 +121,16 @@ async def get_latest_notice():
         
     docs.sort(key=sort_key)
     latest_doc = docs[0].to_dict()
-    
+    title, content = _localized_notice_text(latest_doc, lang)
+
     created_at = latest_doc.get("created_at")
     updated_at = latest_doc.get("updated_at")
-    
+
     return {
         "notice": {
             "notice_id": latest_doc.get("notice_id"),
-            "title": latest_doc.get("title"),
-            "content": latest_doc.get("content"),
+            "title": title,
+            "content": content,
             "thumbnail_url": latest_doc.get("thumbnail_url"),
             "is_pinned": latest_doc.get("is_pinned", False),
             "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
@@ -123,21 +140,24 @@ async def get_latest_notice():
 
 
 @router.get("/notices/{notice_id}")
-async def get_notice_detail(notice_id: str):
+async def get_notice_detail(notice_id: str, lang: str = Query(default="ko")):
     """공지사항 상세 조회"""
+    if lang not in _SUPPORTED_NOTICE_LOCALES:
+        lang = "ko"
     db = get_db()
     doc = db.collection("notices").document(notice_id).get()
     if not doc.exists:
         raise HTTPException(status_code=404, detail="Notice not found")
-        
+
     data = doc.to_dict() or {}
+    title, content = _localized_notice_text(data, lang)
     created_at = data.get("created_at")
     updated_at = data.get("updated_at")
-    
+
     return {
         "notice_id": data.get("notice_id"),
-        "title": data.get("title"),
-        "content": data.get("content"),
+        "title": title,
+        "content": content,
         "thumbnail_url": data.get("thumbnail_url"),
         "is_pinned": data.get("is_pinned", False),
         "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
