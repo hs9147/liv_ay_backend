@@ -230,35 +230,6 @@ def _trigger_condition_count(triggers: dict) -> int:
     )
 
 
-# 게임 종료 시 원작 일치율 축하 메시지 (ui_language별)
-_MATCH_RATE_MESSAGES: dict[str, dict[str, str]] = {
-    "ko": {
-        "excellent": "원작을 거의 완벽하게 재현했습니다! 놀라운 이야기 감각이에요.",
-        "great": "원작과 꽤 비슷하게 흘러갔네요! 이야기 감각이 뛰어나요.",
-        "half": "원작과 절반 정도 일치했어요. 당신만의 이야기가 만들어졌군요.",
-        "different": "원작과 많이 달라졌어요. 완전히 새로운 이야기를 만들었네요!",
-    },
-    "en": {
-        "excellent": "You recreated the original almost perfectly! Your storytelling instincts are amazing.",
-        "great": "Your story followed the original quite closely! You have a great sense of storytelling.",
-        "half": "Your story matched the original about halfway. You've created a story of your own.",
-        "different": "Your story diverged a lot from the original. You created a completely new story!",
-    },
-    "ja": {
-        "excellent": "原作をほぼ完璧に再現しました！素晴らしい物語のセンスです。",
-        "great": "原作とかなり近い展開でしたね！物語のセンスが優れています。",
-        "half": "原作と半分ほど一致しました。あなただけの物語が生まれましたね。",
-        "different": "原作から大きく変わりました。まったく新しい物語を作り上げましたね！",
-    },
-    "zh": {
-        "excellent": "几乎完美重现了原作！你的故事感真是惊人。",
-        "great": "剧情走向与原作相当接近！你的叙事感很出色。",
-        "half": "与原作大约一致了一半，你创造出了属于自己的故事。",
-        "different": "与原作大不相同，你创造了一个全新的故事！",
-    },
-}
-
-
 class StoryManager:
 
     # ── 초기화 ──────────────────────────────────
@@ -791,9 +762,7 @@ class StoryManager:
 
     # ── 원작 일치율 계산 ───────────────────────────
 
-    def calculate_match_rate(
-        self, layer2: dict, content_private: dict, ui_language: str = "ko"
-    ) -> dict:
+    def calculate_match_rate(self, layer2: dict, content_private: dict) -> dict:
         """
         게임 종료 시 원작과의 일치율 계산.
         = 사건별 AI 평가 similarity 합산 / 전체 사건 수
@@ -810,18 +779,4 @@ class StoryManager:
         else:
             match_rate = 0.0
 
-        return {
-            "match_rate": match_rate,
-            "message": self._match_rate_message(match_rate, ui_language),
-        }
-
-    def _match_rate_message(self, rate: float, ui_language: str = "ko") -> str:
-        messages = _MATCH_RATE_MESSAGES.get(ui_language, _MATCH_RATE_MESSAGES["ko"])
-        if rate >= 90:
-            return messages["excellent"]
-        elif rate >= 70:
-            return messages["great"]
-        elif rate >= 50:
-            return messages["half"]
-        else:
-            return messages["different"]
+        return {"match_rate": match_rate}

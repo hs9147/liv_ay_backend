@@ -1329,10 +1329,7 @@ class GameService:
         pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
-        user_doc = self.db.collection("users").document(uid).get()
-        ui_language = (user_doc.to_dict() or {}).get("ui_language", "ko") if user_doc.exists else "ko"
-
-        result = self.story_manager.calculate_match_rate(layer2, priv_data, ui_language)
+        result = self.story_manager.calculate_match_rate(layer2, priv_data)
         session_ref.update({"status": "completed", "updated_at": _now()})
 
         turn_count = layer2.get("turn_count", 0)
