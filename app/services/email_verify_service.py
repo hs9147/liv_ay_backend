@@ -119,45 +119,12 @@ class EmailVerifyService:
         times.append(now_ts)
         ref.set({"send_times": times})
 
-    _LOCALIZED_TEXTS = {
-        "ko": {
-            "subject": "[LIV-AY] 이메일 인증 코드",
-            "greeting": "안녕하세요, LIV-AY 서비스입니다.",
-            "message": "서비스 가입 및 본인 확인을 위해 아래의 인증 코드를 앱/웹 화면에 입력해 주세요.",
-            "code_label": "인증 코드",
-            "expiry_note": "* 본 인증 코드는 발송 후 5분 동안만 유효합니다."
-        },
-        "en": {
-            "subject": "[LIV-AY] Email Verification Code",
-            "greeting": "Hello, this is LIV-AY Service.",
-            "message": "Please enter the verification code below in the app/web screen to verify your identity.",
-            "code_label": "Verification Code",
-            "expiry_note": "* This code is valid for 5 minutes after sending."
-        },
-        "ja": {
-            "subject": "[LIV-AY] メール認証コード",
-            "greeting": "こんにちは、LIV-AYサービスです。",
-            "message": "サービス加入および本人確認のため、以下の認証コードをアプリ/ウェブ画面に入力してください。",
-            "code_label": "認証コード",
-            "expiry_note": "* この認証コードは送信後5分間のみ有効です。"
-        },
-        "zh": {
-            "subject": "[LIV-AY] 邮箱验证码",
-            "greeting": "您好，这里是 LIV-AY 服务。",
-            "message": "为进行服务注册和身份验证，请在应用程序/网页屏幕上输入以下验证码。",
-            "code_label": "验证码",
-            "expiry_note": "* 此验证码在发送后5分钟内有效。"
-        }
-    }
-
     # ── email ────────────────────────────────────────────
     async def send_email(self, to: str, code: str, language: str = "ko"):
         settings = get_settings()
-        if not settings.mail_api_key or not settings.mail_template_id_verify:
-            logger.warning("chofam mail API not configured — skipping email send")
+        if not settings.mail_api_key:
+            logger.warning("chofam mail API key not configured — skipping email send")
             return
-
-        texts = self._LOCALIZED_TEXTS.get(language, self._LOCALIZED_TEXTS["ko"])
 
         try:
             async with httpx.AsyncClient(timeout=10) as client:
@@ -166,13 +133,10 @@ class EmailVerifyService:
                     headers={"x-api-key": settings.mail_api_key},
                     json={
                         "to": to,
-                        "templateId": settings.mail_template_id_verify,
+                        "templateKey": "liv_ay_email_verification",
+                        "location": language,
                         "dynamicData": {
                             "code": code,
-                            "subject": texts["subject"],
-                            "greeting": texts["greeting"],
-                            "message": texts["message"],
-                            "code_label": texts["code_label"],
                             "expiry_note": texts["expiry_note"],
                         },
                     },
