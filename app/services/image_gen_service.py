@@ -99,10 +99,8 @@ def handle_generation_failure(
         code = getattr(e, "code", None) or "GENERATION_FAILED"
     params = getattr(e, "params", {}) if code == getattr(e, "code", None) else {}
 
-    try:
-        credit.apply_gem(uid=uid, amount=refund_amount, rate=0, tx_type=refund_tx_type, content_id=content_id)
-    except Exception as re:
-        logger.error(f"Gem refund failed: {re}")
+    from app.services.credit_guard import refund_credit
+    refund_credit(credit, uid, refund_amount, "gem", refund_tx_type, content_id=content_id)
     raise AppError(code, **params)
 
 
@@ -307,6 +305,8 @@ class ImageGenService:
 
         gem_cost = min(len(ref_urls) + 1, COVER_IMAGE_GEM_COST_MAX)
 
+        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-gem_cost,
@@ -348,16 +348,18 @@ class ImageGenService:
                 logger.warning(f"Failed to save cover image to media library: {_me}")
 
             logger.info(f"Cover image generated: {gs_url}")
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {"thumbnail_url": gs_url, "gem_spent": gem_cost, "gem_balance": gem_balance}
 
         except Exception as e:
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
             handle_generation_failure(
                 self.db, self.credit, uid, content_id, e,
                 refund_amount=gem_cost, refund_tx_type=TransactionType.COVER_GEN_REFUND,
                 fail_label="Cover image generation",
             )
 
-    # ── 장면 이미지 생성 (gameplay, 2보석) ────────────────
+    # ── 장면 이미지 생성 (gameplay, 3보석) ────────────────
     async def _generate_image(
         self,
         uid: str,
@@ -373,6 +375,8 @@ class ImageGenService:
             scene_data, content_id, layer2_state, session_data = fetch_session_scene(self.db, session_id)
 
         game_language = session_data.get("game_language") or "ko"
+
+        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
         tx = self.credit.apply_gem(
             uid=uid,
@@ -429,6 +433,7 @@ class ImageGenService:
                     logger.warning(f"Failed to update session background_image_url: {_se}")
 
             logger.info(f"Scene image generated: {gs_url}")
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
             return {
                 "image_url": gs_url,
                 "gem_spent": SCENE_IMAGE_GEM_COST,
@@ -438,6 +443,7 @@ class ImageGenService:
             }
 
         except Exception as e:
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
             handle_generation_failure(
                 self.db, self.credit, uid, content_id, e,
                 refund_amount=SCENE_IMAGE_GEM_COST, refund_tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,

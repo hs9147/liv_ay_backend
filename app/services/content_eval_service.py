@@ -36,30 +36,33 @@ Write "reason" in the same language as the content information above:
 {{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<1-2 lines explaining the evaluation>"}}"""
 
 
+class EvalFailedError(Exception):
+    """AI 평가 호출/파싱 실패. '0점'과 달리 점수 자체가 없는 상태 —
+    이전에는 all-zeros를 반환해 실패가 낮은 점수로 위장됐다."""
+
+
 class ContentEvalService:
 
-    async def evaluate(self, characters: list, relationships: list, events: list) -> dict:
-        """Vertex AI Gemini로 흥행 기대치 채점."""
+    async def evaluate(
+        self, characters: list, relationships: list, events: list
+    ) -> tuple[dict, float]:
+        """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환.
+        AI 호출/파싱 실패 시 EvalFailedError."""
         content_info = self._build_content_info(characters, relationships, events)
         prompt = EVAL_PROMPT_TEMPLATE.format(**content_info)
 
         try:
-            raw = await self._call_vertex_ai(prompt)
+            raw, cost_krw = await self._call_vertex_ai(prompt)
             scores = self._parse_scores(raw)
         except Exception as e:
             logger.error(f"Eval AI call failed: {e}")
-            return {
-                "originality": 0, "immersion": 0,
-                "character_appeal": 0, "interactivity": 0,
-                "is_nsfw": False,
-                "total": 0, "reason": "평가 오류",
-            }
+            raise EvalFailedError(str(e)) from e
 
         scores["total"] = (
             scores["originality"] + scores["immersion"] +
             scores["character_appeal"] + scores["interactivity"]
         )
-        return scores
+        return scores, cost_krw
 
     def _build_content_info(self, characters: list, relationships: list, events: list) -> dict:
         char_lines = []
@@ -101,9 +104,10 @@ class ContentEvalService:
             "events_info": "\n".join(event_lines) or "(none)",
         }
 
-    async def _call_vertex_ai(self, prompt: str) -> str:
+    async def _call_vertex_ai(self, prompt: str) -> tuple[str, float]:
         try:
             from app.core.config import get_settings
+            from app.models.monitor import gemini_cost_krw
             from app.services.vertex_ai_service import _ensure_genai_init
 
             settings = get_settings()
@@ -119,7 +123,8 @@ class ContentEvalService:
                 contents=prompt
             )
 
-            return response.text
+            cost_krw = gemini_cost_krw(getattr(response, "usage_metadata", None))
+            return response.text, cost_krw
 
         except Exception as e:
             logger.error(f"Vertex AI call failed: {e}")

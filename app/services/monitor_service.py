@@ -34,6 +34,8 @@ def _today() -> str:
 _COUNT_FIELD = {
     RequestType.GAME_NEXT:    "game_next_count",
     RequestType.IMAGE_GEN:    "image_gen_count",
+    RequestType.SCENE_VIDEO_GEN: "scene_video_gen_count",
+    RequestType.BGM_GEN:      "bgm_gen_count",
     RequestType.CONTENT_EVAL: "content_eval_count",
     RequestType.CONTENT_EXTRACT: "content_extract_count",
     RequestType.EPISODE_GENERATE: "episode_generate_count",
@@ -90,7 +92,7 @@ class MonitorService:
         # 3. 서버 예산 누적 (best-effort, 실패해도 요청은 허용)
         cost = COST_KRW.get(request_type, 0)
         if cost > 0:
-            self._add_server_cost(today, cost)
+            self._add_server_cost(today, cost, request_type)
 
     def check_limit(self, uid: str, request_type: RequestType) -> None:
         """AI 요청 전 한도 확인만 (카운터 증가 없음). 초과 시 ValueError."""
@@ -107,7 +109,7 @@ class MonitorService:
             self._check_and_increment_user(uid, today, request_type, limits)
             cost = actual_cost_krw if actual_cost_krw > 0 else COST_KRW.get(request_type, 0)
             if cost > 0:
-                self._add_server_cost(today, cost)
+                self._add_server_cost(today, cost, request_type)
         except Exception as e:
             logger.warning(f"Usage record failed (non-critical): {e}")
 
@@ -129,6 +131,8 @@ class MonitorService:
                 "uid": uid,
                 "request_type": request_type.value,
                 "cost_krw": cost,
+                # 실비용이 안 넘어온 로그는 COST_KRW 추정치 — 대시보드의 추정/실측 구분용
+                "is_estimated": actual_cost_krw <= 0,
                 "content_id": content_id,
                 "success": success,
                 "created_at": _now(),
@@ -158,18 +162,24 @@ class MonitorService:
             # Firestore 오류는 무시 (서비스 중단 방지)
             logger.warning(f"Budget check failed (allowing request): {e}")
 
-    def _add_server_cost(self, today: str, cost: float) -> None:
-        """서버 예산 누적 (best-effort)"""
+    def _add_server_cost(
+        self, today: str, cost: float, request_type: Optional[RequestType] = None
+    ) -> None:
+        """서버 예산 누적 (best-effort). request_type이 있으면 유형별 롤업도 누적 —
+        대시보드가 ai_logs 전체를 스캔하지 않고 하루 1문서로 유형별 비용을 읽게 한다."""
         try:
             budget_ref = self.db.collection("server_budget").document(today)
-            budget_ref.set(
-                {
-                    "date": today,
-                    "total_cost_krw": firestore.Increment(cost),
-                    "is_blocked": False,
-                },
-                merge=True,
-            )
+            payload: dict = {
+                "date": today,
+                "total_cost_krw": firestore.Increment(cost),
+                "is_blocked": False,
+            }
+            if request_type is not None:
+                payload["by_type"] = {
+                    f"{request_type.value}_krw": firestore.Increment(cost),
+                    f"{request_type.value}_count": firestore.Increment(1),
+                }
+            budget_ref.set(payload, merge=True)
         except Exception as e:
             logger.warning(f"Budget update failed: {e}")
 
@@ -227,6 +237,8 @@ class MonitorService:
                     "date": today,
                     "game_next_count": 0,
                     "image_gen_count": 0,
+                    "scene_video_gen_count": 0,
+                    "bgm_gen_count": 0,
                     "content_eval_count": 0,
                     "content_extract_count": 0,
                     "chat_count": 0,
@@ -272,6 +284,8 @@ class MonitorService:
             "tier": tier,
             "game_next":    {"used": data.get("game_next_count", 0),    "limit": limits[RequestType.GAME_NEXT]},
             "image_gen":    {"used": data.get("image_gen_count", 0),    "limit": limits[RequestType.IMAGE_GEN]},
+            "scene_video_gen": {"used": data.get("scene_video_gen_count", 0), "limit": limits[RequestType.SCENE_VIDEO_GEN]},
+            "bgm_gen":      {"used": data.get("bgm_gen_count", 0),      "limit": limits[RequestType.BGM_GEN]},
             "content_eval": {"used": data.get("content_eval_count", 0), "limit": limits[RequestType.CONTENT_EVAL]},
             "content_extract": {"used": data.get("content_extract_count", 0), "limit": limits[RequestType.CONTENT_EXTRACT]},
             "chat":         {"used": data.get("chat_count", 0),         "limit": limits[RequestType.CHAT]},

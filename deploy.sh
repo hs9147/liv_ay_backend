@@ -151,6 +151,18 @@ else
   echo "  firestore.indexes.json 없음 — skip"
 fi
 
+# ── 6-1. Firestore TTL 정책 (expires_at 만료 문서 자동 삭제) ──────────
+# idempotency_cache 는 만료(120초) 후에도 애플리케이션 읽기 시점에서만 필터링될 뿐
+# DB에서 삭제되지 않아 무한 누적된다. Firestore 네이티브 TTL 정책을 걸어
+# expires_at 경과 문서를 자동 삭제한다. (재실행 안전 — 이미 활성화면 no-op)
+echo "  Firestore TTL 정책 활성화 (idempotency_cache.expires_at)..."
+gcloud firestore fields ttls update expires_at \
+  --collection-group=idempotency_cache --enable-ttl --async --quiet 2>/dev/null \
+  || echo "  (TTL 설정 실패 — gcloud firestore fields ttls 지원 여부/권한 확인)"
+# 동일 패턴 컬렉션(email_verifications 도 expires_at 사용). 필요 시 함께 활성화:
+#   gcloud firestore fields ttls update expires_at \
+#     --collection-group=email_verifications --enable-ttl --async --quiet
+
 # ── 7. Docker 이미지 빌드 & 푸시 ──────────────────────────
 step "7/8" "Docker 이미지 빌드..."
 gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet

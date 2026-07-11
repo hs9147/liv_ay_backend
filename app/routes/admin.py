@@ -185,6 +185,53 @@ async def execute_pending_withdrawals(
     }
 
 
+# ── 평가 실패 콘텐츠 재평가 ───────────────────────────
+
+@router.post("/eval/retry-failed")
+async def retry_failed_evaluations(
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """
+    eval_status == "failed" 콘텐츠 재평가 (배치 최대 20건)
+    - Cloud Scheduler 또는 수동 호출용
+    - 쿨다운 중이거나 재평가도 실패한 건은 error_details에 남고
+      eval_status가 "failed"로 유지되어 다음 배치에서 다시 시도된다
+    - 재시도는 라우트 경유가 아니므로 작성자의 일일 쿼터를 소모하지 않는다
+      (원 시도에서 이미 소모함)
+    """
+    db = get_db()
+    svc = ContentService(db)
+    docs = (
+        db.collection("contents_private")
+        .where(filter=FieldFilter("eval_status", "==", "failed"))
+        .limit(20)
+        .get()
+    )
+
+    processed = []
+    errors = []
+    for doc in docs:
+        content_id = doc.id
+        pub = db.collection("contents_public").document(content_id).get()
+        author_uid = (pub.to_dict() or {}).get("author_uid")
+        if not author_uid:
+            errors.append({"content_id": content_id, "error": "author_uid not found"})
+            continue
+        try:
+            await svc.evaluate_content(author_uid, content_id)
+            processed.append(content_id)
+        except Exception as e:
+            errors.append({"content_id": content_id, "error": str(e)})
+            logger.error(f"eval retry failed for {content_id}: {e}")
+
+    return {
+        "processed": len(processed),
+        "errors": len(errors),
+        "processed_ids": processed,
+        "error_details": errors,
+    }
+
+
 # ── 일일 통계 롤오버 + 트렌딩 갱신 ────────────────────
 
 @router.post("/rotate-daily-stats")

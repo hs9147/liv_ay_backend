@@ -6,7 +6,9 @@ from enum import Enum
 
 class RequestType(str, Enum):
     GAME_NEXT    = "game_next"     # AI 대화 생성
-    IMAGE_GEN    = "image_gen"     # 이미지 생성
+    IMAGE_GEN    = "image_gen"     # 이미지 생성 (캐릭터/클로즈업/표지/장면)
+    SCENE_VIDEO_GEN = "scene_video_gen"  # 장면 비디오 생성 (img2vid)
+    BGM_GEN      = "bgm_gen"       # BGM 생성 (lyria)
     CONTENT_EVAL = "content_eval"  # 흥행 기대치 평가
     CONTENT_EXTRACT = "content_extract"  # 창작 구조 추출
     EPISODE_GENERATE = "episode_generate"  # 에피소드 생성
@@ -15,9 +17,14 @@ class RequestType(str, Enum):
 
 
 # ── 비용 추정 (실비용 없을 때 fallback) ──────────────────────
+# 이미지/비디오/BGM은 토큰 기반이 아니라 공급자 단가가 필요하다. 아직 실 인보이스가
+# 없어 아래 값은 대략적 placeholder이며 is_estimated=True로 로깅된다. 실제 청구서
+# 확보 후 튜닝할 것.
 COST_KRW = {
     RequestType.GAME_NEXT:    7.0,
     RequestType.IMAGE_GEN:    3.3,
+    RequestType.SCENE_VIDEO_GEN: 300.0,  # 비디오가 가장 비쌈 (Kling/veo 등)
+    RequestType.BGM_GEN:      50.0,      # lyria
     RequestType.CONTENT_EVAL: 5.0,
     RequestType.CONTENT_EXTRACT: 5.0,
     RequestType.EPISODE_GENERATE: 5.0,
@@ -38,6 +45,18 @@ GPT_OSS_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1500   # ≈ 0.0009
 # $0.1 / 1000자, 환율 1500원
 TTS_KRW_PER_CHAR = 0.1 / 1000 * 1500   # ≈ 0.15
 
+
+def gemini_cost_krw(usage_metadata) -> float:
+    """google-genai 응답의 usage_metadata → KRW 실비용. 없으면 0."""
+    if not usage_metadata:
+        return 0.0
+    input_tokens = getattr(usage_metadata, "prompt_token_count", 0) or 0
+    output_tokens = getattr(usage_metadata, "candidates_token_count", 0) or 0
+    return (
+        input_tokens * GEMINI_INPUT_KRW_PER_TOKEN
+        + output_tokens * GEMINI_OUTPUT_KRW_PER_TOKEN
+    )
+
 # ── 등급별 일일 한도 ──────────────────────────────────────
 # 등급 결정: subscription.plan + creator_grade.grade
 #   user        : plan=free,  grade=player
@@ -48,6 +67,8 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
     "user": {
         RequestType.GAME_NEXT:       100,
         RequestType.IMAGE_GEN:        20,
+        RequestType.SCENE_VIDEO_GEN:  20,
+        RequestType.BGM_GEN:          20,
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.EPISODE_GENERATE: 20,
@@ -57,6 +78,8 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
     "creator": {
         RequestType.GAME_NEXT:       200,
         RequestType.IMAGE_GEN:        50,
+        RequestType.SCENE_VIDEO_GEN:  50,
+        RequestType.BGM_GEN:          50,
         RequestType.CONTENT_EVAL:     50,
         RequestType.CONTENT_EXTRACT:  50,
         RequestType.EPISODE_GENERATE: 50,
@@ -66,6 +89,8 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
     "pro_user": {
         RequestType.GAME_NEXT:      1000,
         RequestType.IMAGE_GEN:       200,
+        RequestType.SCENE_VIDEO_GEN: 100,
+        RequestType.BGM_GEN:         100,
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.EPISODE_GENERATE: 20,
@@ -75,6 +100,8 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
     "pro_creator": {
         RequestType.GAME_NEXT:      1000,
         RequestType.IMAGE_GEN:       200,
+        RequestType.SCENE_VIDEO_GEN: 100,
+        RequestType.BGM_GEN:         100,
         RequestType.CONTENT_EVAL:    200,
         RequestType.CONTENT_EXTRACT: 200,
         RequestType.EPISODE_GENERATE: 200,
@@ -126,6 +153,8 @@ class DailyUsage(BaseModel):
     date: str                    # YYYY-MM-DD
     game_next_count: int = 0
     image_gen_count: int = 0
+    scene_video_gen_count: int = 0
+    bgm_gen_count: int = 0
     content_eval_count: int = 0
     content_extract_count: int = 0
     episode_generate_count: int = 0

@@ -59,6 +59,9 @@ _IDEMPOTENT_PATHS = {
     "/api/v1/game/generate/image",
     "/api/v1/game/generate/video",
     "/api/v1/image/generate/character",
+    "/api/v1/image/generate/character/closeup",
+    "/api/v1/content/generate/cover",
+    "/api/v1/audio/bgm/generate",
 }
 
 

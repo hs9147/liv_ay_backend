@@ -1962,17 +1962,39 @@ class ContentService:
                     playable_count=playable_count, max_players=max_players,
                 )
 
+        # 참고: 한도 확인/카운터 증가(check_and_increment)는 라우트
+        # (POST /content/{id}/evaluate)에서 이미 수행한다. 여기서 또 하면
+        # 평가 1회당 쿼터가 2회 차감되므로 호출하지 않는다.
         from app.services.monitor_service import MonitorService
         from app.models.monitor import RequestType
         monitor = MonitorService(self.db)
-        monitor.check_and_increment(author_uid, RequestType.CONTENT_EVAL)
 
-        from app.services.content_eval_service import ContentEvalService
+        from app.services.content_eval_service import ContentEvalService, EvalFailedError
         eval_svc = ContentEvalService()
-        scores = await eval_svc.evaluate(
-            characters=priv_data.get("characters", []),
-            relationships=priv_data.get("initial_relations", []),
-            events=priv_data.get("events", []),
+        try:
+            scores, eval_cost_krw = await eval_svc.evaluate(
+                characters=priv_data.get("characters", []),
+                relationships=priv_data.get("initial_relations", []),
+                events=priv_data.get("events", []),
+            )
+        except EvalFailedError:
+            # 실패를 0점으로 위장하지 않는다: 기존 eval_detail/eval_score는
+            # 건드리지 않고 실패 상태만 기록 → admin 재시도 배치가 재평가한다.
+            self._priv_ref(content_id).update({
+                "eval_status": "failed",
+                "eval_failed_at": _now(),
+            })
+            monitor.log_request(
+                author_uid, RequestType.CONTENT_EVAL,
+                success=False, content_id=content_id,
+            )
+            raise AppError("CONTENT_EVAL_FAILED")
+
+        monitor.log_request(
+            author_uid, RequestType.CONTENT_EVAL,
+            success=True,
+            content_id=content_id,
+            actual_cost_krw=eval_cost_krw,
         )
 
         now = _now()
@@ -1992,6 +2014,8 @@ class ContentService:
                 "evaluated_at": now,
                 "next_eval_allowed_at": next_eval,
             },
+            "eval_status": "completed",
+            "eval_failed_at": None,
             "updated_at": now,
         })
 
