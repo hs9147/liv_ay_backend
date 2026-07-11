@@ -38,6 +38,18 @@ GPT_OSS_OUTPUT_KRW_PER_TOKEN = 0.60 / 1_000_000 * 1500   # ≈ 0.0009
 # $0.1 / 1000자, 환율 1500원
 TTS_KRW_PER_CHAR = 0.1 / 1000 * 1500   # ≈ 0.15
 
+
+def gemini_cost_krw(usage_metadata) -> float:
+    """google-genai 응답의 usage_metadata → KRW 실비용. 없으면 0."""
+    if not usage_metadata:
+        return 0.0
+    input_tokens = getattr(usage_metadata, "prompt_token_count", 0) or 0
+    output_tokens = getattr(usage_metadata, "candidates_token_count", 0) or 0
+    return (
+        input_tokens * GEMINI_INPUT_KRW_PER_TOKEN
+        + output_tokens * GEMINI_OUTPUT_KRW_PER_TOKEN
+    )
+
 # ── 등급별 일일 한도 ──────────────────────────────────────
 # 등급 결정: subscription.plan + creator_grade.grade
 #   user        : plan=free,  grade=player

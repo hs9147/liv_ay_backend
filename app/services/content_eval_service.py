@@ -38,13 +38,15 @@ Write "reason" in the same language as the content information above:
 
 class ContentEvalService:
 
-    async def evaluate(self, characters: list, relationships: list, events: list) -> dict:
-        """Vertex AI Gemini로 흥행 기대치 채점."""
+    async def evaluate(
+        self, characters: list, relationships: list, events: list
+    ) -> tuple[dict, float]:
+        """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환."""
         content_info = self._build_content_info(characters, relationships, events)
         prompt = EVAL_PROMPT_TEMPLATE.format(**content_info)
 
         try:
-            raw = await self._call_vertex_ai(prompt)
+            raw, cost_krw = await self._call_vertex_ai(prompt)
             scores = self._parse_scores(raw)
         except Exception as e:
             logger.error(f"Eval AI call failed: {e}")
@@ -53,13 +55,13 @@ class ContentEvalService:
                 "character_appeal": 0, "interactivity": 0,
                 "is_nsfw": False,
                 "total": 0, "reason": "평가 오류",
-            }
+            }, 0.0
 
         scores["total"] = (
             scores["originality"] + scores["immersion"] +
             scores["character_appeal"] + scores["interactivity"]
         )
-        return scores
+        return scores, cost_krw
 
     def _build_content_info(self, characters: list, relationships: list, events: list) -> dict:
         char_lines = []
@@ -101,9 +103,10 @@ class ContentEvalService:
             "events_info": "\n".join(event_lines) or "(none)",
         }
 
-    async def _call_vertex_ai(self, prompt: str) -> str:
+    async def _call_vertex_ai(self, prompt: str) -> tuple[str, float]:
         try:
             from app.core.config import get_settings
+            from app.models.monitor import gemini_cost_krw
             from app.services.vertex_ai_service import _ensure_genai_init
 
             settings = get_settings()
@@ -119,7 +122,8 @@ class ContentEvalService:
                 contents=prompt
             )
 
-            return response.text
+            cost_krw = gemini_cost_krw(getattr(response, "usage_metadata", None))
+            return response.text, cost_krw
 
         except Exception as e:
             logger.error(f"Vertex AI call failed: {e}")

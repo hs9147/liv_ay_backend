@@ -285,7 +285,7 @@ class VertexAIService:
         max_output_tokens: int = 2048, response_schema=None,
         is_adult: bool = False,
     ) -> tuple[str, float]:
-        from app.models.monitor import GEMINI_INPUT_KRW_PER_TOKEN, GEMINI_OUTPUT_KRW_PER_TOKEN
+        from app.models.monitor import gemini_cost_krw
 
         settings = get_settings()
         if settings.ai_provider_gameplay == "gpt_oss":
@@ -341,18 +341,13 @@ class VertexAIService:
         if finish_reason == types.FinishReason.MAX_TOKENS:
             logger.warning(f"AI response truncated (MAX_TOKENS, max_output_tokens={max_output_tokens})")
 
-        cost_krw = 0.0
         usage = getattr(response, "usage_metadata", None)
+        cost_krw = gemini_cost_krw(usage)
         if usage:
-            input_tokens = getattr(usage, "prompt_token_count", 0) or 0
-            output_tokens = getattr(usage, "candidates_token_count", 0) or 0
-            cost_krw = (
-                input_tokens * GEMINI_INPUT_KRW_PER_TOKEN
-                + output_tokens * GEMINI_OUTPUT_KRW_PER_TOKEN
-            )
             logger.info(
                 f"Gemini tokens: max_output_tokens={max_output_tokens}, "
-                f"input_tokens={input_tokens}, output_tokens={output_tokens}"
+                f"input_tokens={getattr(usage, 'prompt_token_count', 0) or 0}, "
+                f"output_tokens={getattr(usage, 'candidates_token_count', 0) or 0}"
             )
 
         return response.text, cost_krw
