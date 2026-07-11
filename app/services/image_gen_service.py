@@ -99,10 +99,8 @@ def handle_generation_failure(
         code = getattr(e, "code", None) or "GENERATION_FAILED"
     params = getattr(e, "params", {}) if code == getattr(e, "code", None) else {}
 
-    try:
-        credit.apply_gem(uid=uid, amount=refund_amount, rate=0, tx_type=refund_tx_type, content_id=content_id)
-    except Exception as re:
-        logger.error(f"Gem refund failed: {re}")
+    from app.services.credit_guard import refund_credit
+    refund_credit(credit, uid, refund_amount, "gem", refund_tx_type, content_id=content_id)
     raise AppError(code, **params)
 
 

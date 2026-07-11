@@ -177,16 +177,9 @@ def _start_paid_extraction(
             await progress_queue.put({"type": "error", "detail": "사용자가 추출을 취소했습니다."})
         except Exception as e:
             logger.error(f"Scene extraction failed: {e}")
-            # 추출 실패 시 선차감된 보석 2개 환불
-            try:
-                credit.apply_gem(
-                    uid=current_user.uid,
-                    amount=+2,
-                    rate=0,
-                    tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
-                )
-            except Exception as refund_err:
-                logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
+            # 추출 실패 시 선차감된 보석 2개 환불 (사용자 취소는 위 절에서 제외 — 환불 안 함)
+            from app.services.credit_guard import refund_credit
+            refund_credit(credit, current_user.uid, 2, "gem", TransactionType.CONTENT_EXTRACT_STREAM_REFUND)
             svc.set_extracting_flag(content_id, False)
             await progress_queue.put({"type": "error", "detail": str(e)})
         finally:
@@ -643,15 +636,8 @@ async def generate_episode_stream(
             else:
                 logger.error(f"Episode generation failed: {e}")
                 err_detail = str(e)
-            try:
-                credit.apply_gem(
-                    uid=current_user.uid,
-                    amount=+1,
-                    rate=0,
-                    tx_type=TransactionType.EPISODE_GENERATE_REFUND,
-                )
-            except Exception as refund_err:
-                logger.error(f"Gem refund failed for {current_user.uid}: {refund_err}")
+            from app.services.credit_guard import refund_credit
+            refund_credit(credit, current_user.uid, 1, "gem", TransactionType.EPISODE_GENERATE_REFUND)
             await progress_queue.put({"type": "error", "detail": err_detail})
         finally:
             if ep_embedding_task:

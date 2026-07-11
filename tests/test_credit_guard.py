@@ -87,3 +87,34 @@ async def test_insufficient_balance_propagates_without_refund():
             pass  # 진입 자체가 안 됨
 
     engine.apply_gem.assert_called_once()
+
+
+class TestRefundCredit:
+    def test_refund_calls_apply_with_positive_amount(self):
+        from app.services.credit_guard import refund_credit
+        engine = _engine()
+        refund_credit(engine, "u1", 3, "gem", TransactionType.BGM_GEN_REFUND, content_id="c1")
+        engine.apply_gem.assert_called_once_with(
+            uid="u1", amount=3, rate=0,
+            tx_type=TransactionType.BGM_GEN_REFUND, content_id="c1",
+        )
+
+    def test_refund_normalizes_negative_amount(self):
+        from app.services.credit_guard import refund_credit
+        engine = _engine()
+        refund_credit(engine, "u1", -2, "gem", TransactionType.BGM_GEN_REFUND)
+        assert engine.apply_gem.call_args.kwargs["amount"] == 2
+
+    def test_refund_failure_is_swallowed(self):
+        from app.services.credit_guard import refund_credit
+        engine = _engine()
+        engine.apply_gem.side_effect = RuntimeError("firestore down")
+        # 환불 실패는 예외를 던지지 않고 로깅만 (원 흐름 보호)
+        refund_credit(engine, "u1", 1, "gem", TransactionType.TTS_REFUND)
+
+    def test_coin_currency_routes_to_apply_coin(self):
+        from app.services.credit_guard import refund_credit
+        engine = _engine()
+        refund_credit(engine, "u1", 5, "coin", TransactionType.TTS_REFUND)
+        engine.apply_coin.assert_called_once()
+        engine.apply_gem.assert_not_called()

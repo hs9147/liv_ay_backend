@@ -774,12 +774,8 @@ class GameService:
             )
         except Exception:
             if name_choice == "custom":
-                try:
-                    self.credit.apply_gem(
-                        uid=uid, amount=+1, rate=0, tx_type=TransactionType.CUSTOM_NAME_REFUND,
-                    )
-                except Exception as refund_err:
-                    logger.error(f"Custom name gem refund failed for {uid}: {refund_err}")
+                from app.services.credit_guard import refund_credit
+                refund_credit(self.credit, uid, 1, "gem", TransactionType.CUSTOM_NAME_REFUND)
             raise
 
         session_ref.update({
