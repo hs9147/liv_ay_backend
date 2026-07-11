@@ -11,6 +11,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from app.models.monitor import RequestType, TTS_KRW_PER_CHAR
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
+from app.services.credit_guard import charge
 from app.services.monitor_service import MonitorService
 
 router = APIRouter(prefix="/audio", tags=["audio"])
@@ -52,32 +53,40 @@ async def synthesize_tts(
     async with await tts.get_lock(key):
         cached = tts.is_cached_by_key(key)
 
+        async def _synthesize() -> bytes:
+            try:
+                return await tts.synthesize_by_key(
+                    key=key,
+                    text=body.text,
+                    tone=body.tone,
+                    pitch=body.pitch,
+                    speed=body.speed,
+                    language=body.language,
+                    gender=body.gender,
+                    age_group=body.age_group,
+                )
+            except Exception as e:
+                logger.error(f"TTS synthesis failed: {e}")
+                raise HTTPException(status_code=503, detail={"code": "TTS_SYNTHESIS_FAILED", "params": {}})
+
         coin_spent = 0
         if not cached:
             coin_cost = math.ceil(len(body.text) / 10) * TTS_COIN_PER_10_CHARS
             credit = CreditEngine(get_db())
             try:
-                credit.apply_coin(uid=current_user.uid, amount=-coin_cost, tx_type=TransactionType.TTS)
+                # 합성 실패(HTTPException 포함) 시 자동 환불
+                async with charge(
+                    credit, uid=current_user.uid, amount=coin_cost, currency="coin",
+                    tx_type=TransactionType.TTS, refund_type=TransactionType.TTS_REFUND,
+                ):
+                    wav = await _synthesize()
                 coin_spent = coin_cost
+            except HTTPException:
+                raise
             except ValueError:
                 raise HTTPException(status_code=402, detail={"code": "INSUFFICIENT_COINS", "params": {}})
-
-        try:
-            wav = await tts.synthesize_by_key(
-                key=key,
-                text=body.text,
-                tone=body.tone,
-                pitch=body.pitch,
-                speed=body.speed,
-                language=body.language,
-                gender=body.gender,
-                age_group=body.age_group,
-            )
-        except Exception as e:
-            if coin_spent:
-                credit.apply_coin(uid=current_user.uid, amount=coin_spent, tx_type=TransactionType.TTS_REFUND)
-            logger.error(f"TTS synthesis failed: {e}")
-            raise HTTPException(status_code=503, detail={"code": "TTS_SYNTHESIS_FAILED", "params": {}})
+        else:
+            wav = await _synthesize()
 
         if coin_spent:
             tts_cost = len(body.text) * TTS_KRW_PER_CHAR
