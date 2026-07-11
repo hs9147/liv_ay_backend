@@ -36,12 +36,18 @@ Write "reason" in the same language as the content information above:
 {{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<1-2 lines explaining the evaluation>"}}"""
 
 
+class EvalFailedError(Exception):
+    """AI 평가 호출/파싱 실패. '0점'과 달리 점수 자체가 없는 상태 —
+    이전에는 all-zeros를 반환해 실패가 낮은 점수로 위장됐다."""
+
+
 class ContentEvalService:
 
     async def evaluate(
         self, characters: list, relationships: list, events: list
     ) -> tuple[dict, float]:
-        """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환."""
+        """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환.
+        AI 호출/파싱 실패 시 EvalFailedError."""
         content_info = self._build_content_info(characters, relationships, events)
         prompt = EVAL_PROMPT_TEMPLATE.format(**content_info)
 
@@ -50,12 +56,7 @@ class ContentEvalService:
             scores = self._parse_scores(raw)
         except Exception as e:
             logger.error(f"Eval AI call failed: {e}")
-            return {
-                "originality": 0, "immersion": 0,
-                "character_appeal": 0, "interactivity": 0,
-                "is_nsfw": False,
-                "total": 0, "reason": "평가 오류",
-            }, 0.0
+            raise EvalFailedError(str(e)) from e
 
         scores["total"] = (
             scores["originality"] + scores["immersion"] +

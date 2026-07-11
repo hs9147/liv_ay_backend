@@ -1969,16 +1969,30 @@ class ContentService:
         from app.models.monitor import RequestType
         monitor = MonitorService(self.db)
 
-        from app.services.content_eval_service import ContentEvalService
+        from app.services.content_eval_service import ContentEvalService, EvalFailedError
         eval_svc = ContentEvalService()
-        scores, eval_cost_krw = await eval_svc.evaluate(
-            characters=priv_data.get("characters", []),
-            relationships=priv_data.get("initial_relations", []),
-            events=priv_data.get("events", []),
-        )
+        try:
+            scores, eval_cost_krw = await eval_svc.evaluate(
+                characters=priv_data.get("characters", []),
+                relationships=priv_data.get("initial_relations", []),
+                events=priv_data.get("events", []),
+            )
+        except EvalFailedError:
+            # 실패를 0점으로 위장하지 않는다: 기존 eval_detail/eval_score는
+            # 건드리지 않고 실패 상태만 기록 → admin 재시도 배치가 재평가한다.
+            self._priv_ref(content_id).update({
+                "eval_status": "failed",
+                "eval_failed_at": _now(),
+            })
+            monitor.log_request(
+                author_uid, RequestType.CONTENT_EVAL,
+                success=False, content_id=content_id,
+            )
+            raise AppError("CONTENT_EVAL_FAILED")
+
         monitor.log_request(
             author_uid, RequestType.CONTENT_EVAL,
-            success=scores["total"] > 0,
+            success=True,
             content_id=content_id,
             actual_cost_krw=eval_cost_krw,
         )
@@ -2000,6 +2014,8 @@ class ContentService:
                 "evaluated_at": now,
                 "next_eval_allowed_at": next_eval,
             },
+            "eval_status": "completed",
+            "eval_failed_at": None,
             "updated_at": now,
         })
 

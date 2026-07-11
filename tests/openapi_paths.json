@@ -8,6 +8,9 @@
   "/api/v1/admin/content/{content_id}/hide": [
     "POST"
   ],
+  "/api/v1/admin/eval/retry-failed": [
+    "POST"
+  ],
   "/api/v1/admin/execute-withdrawals": [
     "POST"
   ],
