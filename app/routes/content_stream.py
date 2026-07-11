@@ -622,6 +622,8 @@ async def generate_episode_stream(
             })
             success = True
 
+        # 취소(asyncio.CancelledError)는 BaseException이라 아래 except에 안 걸린다 →
+        # 의도적으로 환불하지 않음(AI 호출 비용 이미 발생). credit_guard 정책 참고.
         except Exception as e:
             from app.services.vertex_ai_service import ContentSafetyError
             # from app.services.report_service import record_safety_ban

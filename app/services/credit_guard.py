@@ -12,6 +12,14 @@ CreditEngine 자체는 변경하지 않는다.
 - 인라인(content_stream, game custom-name): SSE 수명주기나 취소 정책이 달라 자체
   try/except를 유지하되, 실제 환불 호출은 `refund_credit`로 통일.
 
+## 취소(cancel) 시 환불 정책 (경로별로 다르며, 의도적)
+- `charge` (TTS/BGM 등 단발 awaited 작업): 취소=CancelledError 포함 모든 예외에
+  환불한다. 작업이 완료되지 않았고 부분 비용이 없기 때문.
+- 스트리밍 AI(content_stream 추출/에피소드): 취소 시 **환불하지 않는다**. AI 호출이
+  이미 시작돼 비용이 발생했기 때문. 구현상 `except Exception`만 잡아 환불하고,
+  BaseException인 `asyncio.CancelledError`는 통과시켜 환불을 건너뛴다.
+새 과금 경로를 추가할 때 위 둘 중 어느 쪽인지 정하고 해당 패턴을 따를 것.
+
 한계(기존 패턴과 동일): 차감과 환불 사이에 프로세스가 죽으면 환불되지 않는다.
 완전한 hold/settle 패턴은 필요해지면 도입.
 """
