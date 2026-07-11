@@ -17,13 +17,13 @@ class RequestType(str, Enum):
 
 
 # ── 비용 추정 (실비용 없을 때 fallback) ──────────────────────
-# 이미지/비디오/BGM은 토큰 기반이 아니라 공급자 단가가 필요하다. BGM은 실측($0.08),
-# 이미지/비디오는 아직 placeholder. 모두 is_estimated=True로 로깅되며 실 인보이스
+# 이미지/비디오/BGM은 토큰 기반이 아니라 공급자 단가가 필요하다. 비디오($0.5)·BGM($0.08)은
+# 실측, 이미지는 아직 placeholder. 모두 is_estimated=True로 로깅되며 실 인보이스
 # 확보 후 튜닝할 것.
 COST_KRW = {
     RequestType.GAME_NEXT:    7.0,
     RequestType.IMAGE_GEN:    3.3,
-    RequestType.SCENE_VIDEO_GEN: 300.0,  # 비디오가 가장 비쌈 (Kling/veo 등)
+    RequestType.SCENE_VIDEO_GEN: 750.0,  # 실측 $0.5 x 1500원/$ (Kling/veo 등)
     RequestType.BGM_GEN:      120.0,     # lyria — 실측 $0.08 x 1500원/$
     RequestType.CONTENT_EVAL: 5.0,
     RequestType.CONTENT_EXTRACT: 5.0,
