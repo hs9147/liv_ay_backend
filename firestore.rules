@@ -127,6 +127,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /support_inquiries/{doc} {
+      allow read:  if false;
+      allow write: if false;
+    }
+
     match /withholding_logs/{doc} {
       allow read:  if false;
       allow write: if false;
