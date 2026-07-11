@@ -15,6 +15,7 @@ from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.credit_guard import charge
 from app.services.monitor_service import MonitorService
+from app.models.monitor import RequestType
 from app.services.vertex_ai_service import _ensure_genai_init
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,8 @@ class BgmGenService:
         - lyria-3-pro-preview 모델 사용
         - 생성된 오디오 Firebase Storage 저장 후 content document의 audio_settings 업데이트
         """
+        self.monitor.check_and_increment(uid, RequestType.BGM_GEN)
+
         # 1. 2보석 선차감 — 이하 실패 시 credit_guard가 자동 환불
         async with charge(
             self.credit, uid=uid, amount=BGM_GEM_COST, currency="gem",
@@ -118,6 +121,7 @@ class BgmGenService:
                 priv_ref.update({"audio_settings": audio_settings})
 
                 logger.info(f"BGM generated successfully: {gs_url}")
+                self.monitor.log_request(uid, RequestType.BGM_GEN, success=True, content_id=content_id)
                 return {
                     "audio_url": gs_url,
                     "gem_spent": BGM_GEM_COST,
@@ -126,6 +130,7 @@ class BgmGenService:
 
             except Exception as e:
                 logger.error(f"BGM generation failed: {e}")
+                self.monitor.log_request(uid, RequestType.BGM_GEN, success=False, content_id=content_id)
                 # 환불은 credit_guard.charge가 수행 — 여기서는 에러 코드 변환만
                 raise AppError("BGM_GENERATION_FAILED", message=str(e))
 

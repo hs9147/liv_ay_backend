@@ -36,6 +36,8 @@ from app.models.image import ImageStyle, STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP, M
 from app.models.transaction import TransactionType
 from app.services.credit_engine import CreditEngine
 from app.services.prompt_gen_service import PromptGenService
+from app.services.monitor_service import MonitorService
+from app.models.monitor import RequestType
 
 from google.cloud import storage
 
@@ -75,6 +77,7 @@ class VideoGenService:
         self.db = db
         self.credit = CreditEngine(db)
         self.prompt_gen = PromptGenService()
+        self.monitor = MonitorService(db)
 
     # ── 공개 진입점 ──────────────────────────────────────────
 
@@ -99,6 +102,8 @@ class VideoGenService:
         context_path = f"media/context/{uid}/{content_id}/{timestamp}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
         await self._upload_to_storage(context_bytes, context_path, "application/json")
+
+        self.monitor.check_and_increment(uid, RequestType.SCENE_VIDEO_GEN)
 
         tx = self.credit.apply_gem(
             uid=uid,
@@ -165,6 +170,7 @@ class VideoGenService:
                 content_id=content_id, thumbnail_url=keyframe_url,
             )
             logger.info(f"Scene video generated: {https_url}")
+            self.monitor.log_request(uid, RequestType.SCENE_VIDEO_GEN, success=True, content_id=content_id)
             return {
                 "video_url": https_url,
                 "thumbnail_url": keyframe_url,
@@ -175,6 +181,7 @@ class VideoGenService:
             }
 
         except Exception as e:
+            self.monitor.log_request(uid, RequestType.SCENE_VIDEO_GEN, success=False, content_id=content_id)
             from app.services.image_gen_service import handle_generation_failure
             handle_generation_failure(
                 self.db, self.credit, uid, content_id, e,
