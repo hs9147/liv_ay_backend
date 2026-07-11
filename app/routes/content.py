@@ -14,7 +14,7 @@ from app.models.content import (
 )
 from app.services.content_service import (
     ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
-    _is_extraction_stale, _localized_title, _localized_genre, _localized_era,
+    _is_extraction_stale, _localized_title, _localized_genre, _localized_era, _localized_synopsis,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -43,9 +43,10 @@ async def extract_content_structure(
         raise HTTPException(status_code=429, detail=error_detail(e))
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
-    limits = _get_tier_limits(user_data)
-    max_chars = min(body.max_characters, limits["max_characters"])
-    max_events_allowed = min(body.max_events, limits["max_events"])
+    # 무료 추출은 등급과 무관하게 크리에이터 한도로 고정
+    creator_limits = _get_tier_limits({"creator_grade": {"grade": "creator"}})
+    max_chars = min(body.max_characters, creator_limits["max_characters"])
+    max_events_allowed = min(body.max_events, creator_limits["max_events"])
 
     svc = get_content_service()
     try:
@@ -270,7 +271,7 @@ async def my_contents(
             "id": d.get("content_id"),
             "content_id": d.get("content_id"),
             "title": _localized_title(d, game_language),
-            "synopsis": d.get("synopsis", ""),
+            "synopsis": _localized_synopsis(d, game_language),
             "background_description": d.get("background_description", ""),
             "era": _localized_era(d, game_language),
             "genre": _localized_genre(d, game_language),
