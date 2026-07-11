@@ -228,3 +228,7 @@ __marimo__/
 static/
 # Node (stray Supabase JS deps — never track)
 node_modules/
+
+# Merge/patch backups (never track)
+*.orig
+*.patch
