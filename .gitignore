@@ -226,3 +226,5 @@ __marimo__/
 
 # Generated files
 static/
+# Node (stray Supabase JS deps — never track)
+node_modules/
