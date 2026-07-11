@@ -93,6 +93,13 @@ Rules:
 - Leave triggers as an empty object for the first introductory event (evt_001). Put no conditions on the introduction.
 - triggers.required_characters/forbidden_characters are occurrence conditions. Do not list mere cast members, leads, or conversation participants — use them only when "occurs only if this character is already on stage / in an active event" or "cannot occur if this character is present" is explicit.
 - For events with no occurrence conditions, leave triggers as an empty object or the relevant items as empty arrays.
+
+Additional task — metadata translation:
+- If the input contains a "Translation source" section, translate the title, synopsis, genre, and era into the other three languages of ko/en/ja/zh (excluding source_language) and include them in title_i18n, synopsis_i18n, genre_i18n, and era_i18n.
+- For each character, translate their name into ko/en/ja/zh and include it as "name_i18n": {"ko": string, "en": string, "ja": string, "zh": string} inside the character's static object.
+- Also include the original source_language text unchanged.
+- Translate naturally, matching the tone of a game/novel.
+
 - Return JSON only.
 """
 
@@ -100,6 +107,12 @@ USER_PROMPT_TEMPLATE = """
 [Work info]
 Title: {title}
 Synopsis: {synopsis}
+
+[Translation source (source_language={source_language})]
+title: {title}
+synopsis: {synopsis}
+genre: {genre}
+era: {era}
 
 [Context]
 {context}
@@ -110,6 +123,7 @@ Synopsis: {synopsis}
     {{
       "static": {{
         "name": "character name",
+        "name_i18n": {{"ko": "string", "en": "string", "ja": "string", "zh": "string"}},
         "intro": "one-sentence character introduction within 100 characters (hint at abilities/secrets rather than stating them; never spoil the plot or twists)",
         "gender": "male|female|unknown",
         "age": null,
@@ -156,7 +170,11 @@ Synopsis: {synopsis}
     }}
   ],
   "initial_relations": [{{"char_a": "name", "char_b": "name", "affection": 50, "hostility": 50, "trust": 50, "fear": 50 }}],
-  "warnings": ["anything that needs user confirmation from the extraction"]
+  "warnings": ["anything that needs user confirmation from the extraction"],
+  "title_i18n": {{"ko": "string", "en": "string", "ja": "string", "zh": "string"}},
+  "synopsis_i18n": {{"ko": "string", "en": "string", "ja": "string", "zh": "string"}},
+  "genre_i18n": {{"ko": "string", "en": "string", "ja": "string", "zh": "string"}},
+  "era_i18n": {{"ko": "string", "en": "string", "ja": "string", "zh": "string"}}
 }}
 
 max_characters={max_characters}
@@ -180,6 +198,9 @@ class ContentStructureExtractService:
         prompt = USER_PROMPT_TEMPLATE.format(
             title=title or "",
             synopsis=synopsis or "",
+            genre=genre or "",
+            era=era or "",
+            source_language=source_language,
             context=truncated,
             max_characters=max_characters,
             max_events=max_events,
@@ -274,6 +295,7 @@ class ContentStructureExtractService:
                 titles=[],
                 is_protagonist=bool(item.get("is_protagonist")),
                 static={
+                    "name_i18n": self._lang_map(static.get("name_i18n")),
                     "intro": str(static.get("intro") or ""),
                     "gender": self._gender(static.get("gender")),
                     "race": self._race(static.get("race")),
@@ -441,6 +463,19 @@ class ContentStructureExtractService:
             "scene_count": len(scenes),
             "event_count": n,
             "warnings": warnings,
+            "title_i18n": self._lang_map(data.get("title_i18n")),
+            "synopsis_i18n": self._lang_map(data.get("synopsis_i18n")),
+            "genre_i18n": self._lang_map(data.get("genre_i18n")),
+            "era_i18n": self._lang_map(data.get("era_i18n")),
+        }
+
+    def _lang_map(self, value: Any) -> dict[str, str]:
+        """{"ko"|"en"|"ja"|"zh": string} 형태로 정규화, 그 외 값은 무시."""
+        d = self._as_dict(value)
+        return {
+            lang: str(d[lang])[:200]
+            for lang in ("ko", "en", "ja", "zh")
+            if d.get(lang)
         }
 
     def _as_dict(self, value: Any) -> dict:

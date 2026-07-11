@@ -96,6 +96,11 @@ def _localized_title(pub_data: dict, lang: str) -> str:
     return (pub_data.get("title_i18n") or {}).get(lang) or pub_data.get("title", "")
 
 
+def _localized_synopsis(pub_data: dict, lang: str) -> str:
+    """synopsis_i18n에 lang 번역이 있으면 사용, 없으면 원본 synopsis로 폴백."""
+    return (pub_data.get("synopsis_i18n") or {}).get(lang) or pub_data.get("synopsis", "")
+
+
 def _localized_genre(pub_data: dict, lang: str) -> str:
     """genre_i18n에 lang 번역이 있으면 사용, 없으면 첫 번째 값 또는 빈 문자열로 폴백."""
     g_map = pub_data.get("genre_i18n") or {}
@@ -1139,7 +1144,7 @@ class ContentService:
                 "author_uid": a_uid,
                 "author_nickname": d.get("author_nickname", ""),
                 "title": _localized_title(d, lang),
-                "synopsis": d["synopsis"],
+                "synopsis": _localized_synopsis(d, lang),
                 "background_description": d.get("background_description", ""),
                 "era": _localized_era(d, lang),
                 "genre": _localized_genre(d, lang),
