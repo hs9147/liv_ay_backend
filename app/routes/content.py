@@ -43,9 +43,10 @@ async def extract_content_structure(
         raise HTTPException(status_code=429, detail=error_detail(e))
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
-    limits = _get_tier_limits(user_data)
-    max_chars = min(body.max_characters, limits["max_characters"])
-    max_events_allowed = min(body.max_events, limits["max_events"])
+    # 무료 추출은 등급과 무관하게 일반 유저 한도로 고정
+    general_limits = _get_tier_limits({})
+    max_chars = min(body.max_characters, general_limits["max_characters"])
+    max_events_allowed = min(body.max_events, general_limits["max_events"])
 
     svc = get_content_service()
     try:
