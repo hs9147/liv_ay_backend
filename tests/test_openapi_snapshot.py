@@ -18,10 +18,14 @@ SNAPSHOT = Path(__file__).parent / "openapi_paths.json"
 def _current_paths() -> dict:
     from app.main import app
 
+    app.openapi_schema = None  # 다른 테스트가 캐시한 스키마 무시, 항상 재생성
     spec = app.openapi()
     return {
         path: sorted(method.upper() for method in methods if method != "parameters")
         for path, methods in sorted(spec["paths"].items())
+        # 다른 테스트(test_idempotency_middleware 등)가 공유 app에 등록하는
+        # /test/* 라우트는 계약이 아니므로 제외
+        if not path.startswith("/test/")
     }
 
 
