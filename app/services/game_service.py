@@ -1647,10 +1647,38 @@ class GameService:
             target_ids=target_ids,
         )
 
+    _POSITION_RANK = {
+        "center front": 0,
+        "center rear": 1,
+        "left front": 2,
+        "right front": 2,
+        "left rear": 3,
+        "right rear": 3,
+    }
+
+    def _central_character_id(self, scene: dict, characters: list | None) -> str:
+        """이번 턴 무대 위치(position)가 가장 중앙/전방인 캐릭터를 '사건의 중심 인물'로 판정.
+        position 정보가 전혀 없으면(=background만 있거나 미설정) 주인공을 최후순위 폴백으로 쓴다."""
+        best_id, best_rank = "", None
+        for c in scene.get("characters_on_scene", []):
+            pos = (c.get("current_state") or {}).get("position", "")
+            rank = self._POSITION_RANK.get(pos)
+            if rank is not None and (best_rank is None or rank < best_rank):
+                best_id, best_rank = c.get("character_id", ""), rank
+        if best_id:
+            return best_id
+        return next(
+            (c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")),
+            "",
+        )
+
     def _compute_bgm_hint(
         self, audio_settings: dict, layer2: dict, scene: dict, characters: list | None = None,
     ) -> dict | None:
-        """우선순위: 이벤트 BGM > 중심 인물(주인공)의 희노애락 테마 > 중심 인물의 다른 테마 > 메인 테마."""
+        """우선순위: 이벤트 BGM > 중심 인물의 희노애락 테마 > 중심 인물의 다른 테마 > 메인 테마.
+        중심 인물은 이번 턴 무대 위치(current_state.position)가 가장 중앙/전방인 캐릭터
+        (AI가 매 턴 "사건의 중심" 인물에게 부여함) — 주인공(is_protagonist)은 위치 정보가
+        전혀 없을 때만 쓰는 최후순위 폴백이다."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
@@ -1661,29 +1689,26 @@ class GameService:
                 return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
 
         char_bgm = audio_settings.get("character_bgm", {})
-        protagonist_id = next(
-            (c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")),
-            "",
-        )
-        protagonist_tracks = char_bgm.get(protagonist_id) if protagonist_id else None
-        if protagonist_tracks:
+        central_id = self._central_character_id(scene, characters)
+        central_tracks = char_bgm.get(central_id) if central_id else None
+        if central_tracks:
             _mood_map = {
                 "happy": "희", "joy": "희", "excited": "희",
                 "angry": "노", "rage": "노", "hostile": "노",
                 "sad": "애", "sorrow": "애", "grief": "애",
                 "neutral": "락", "calm": "락", "content": "락",
             }
-            protagonist_scene = next(
-                (c for c in scene.get("characters_on_scene", []) if c.get("character_id") == protagonist_id),
+            central_scene = next(
+                (c for c in scene.get("characters_on_scene", []) if c.get("character_id") == central_id),
                 None,
             )
-            mood = (protagonist_scene.get("current_state") or {}).get("mood", "neutral") if protagonist_scene else "neutral"
+            mood = (central_scene.get("current_state") or {}).get("mood", "neutral") if central_scene else "neutral"
             emotion_key = _mood_map.get(mood, mood)
-            if emotion_key in protagonist_tracks:
-                return {"track_type": "character", "url": protagonist_tracks[emotion_key]["url"], "action": "play"}
+            if emotion_key in central_tracks:
+                return {"track_type": "character", "url": central_tracks[emotion_key]["url"], "action": "play"}
             for fallback_emotion in ("희", "노", "애", "락"):
-                if fallback_emotion in protagonist_tracks:
-                    return {"track_type": "character", "url": protagonist_tracks[fallback_emotion]["url"], "action": "play"}
+                if fallback_emotion in central_tracks:
+                    return {"track_type": "character", "url": central_tracks[fallback_emotion]["url"], "action": "play"}
 
         theme = audio_settings.get("theme_bgm")
         if theme:
