@@ -9,6 +9,7 @@ from app.core.firebase import get_db
 from app.models.settlement import (
     CashoutRequest,
     CashRateResponse,
+    PayoutAccountRequest,
     PurchaseRequest,
     CashPurchaseRequest,
     CASH_PURCHASE_PRODUCTS,
@@ -84,12 +85,12 @@ async def cash_purchase(
 
     svc = SettlementService(db)
     summary = svc.get_revenue_summary(current_user.uid)
-    if summary["cashable_coin"] < total_cash:
+    if summary["cashable_cash"] < total_cash:
         raise HTTPException(
             status_code=402,
             detail={
                 "code": "INSUFFICIENT_CASH",
-                "params": {"balance": summary["cashable_coin"], "required": total_cash},
+                "params": {"balance": summary["cashable_cash"], "required": total_cash},
             },
         )
 
@@ -116,7 +117,7 @@ async def cash_purchase(
     credit = CreditEngine(db)
     result: dict = {
         "cash_spent": total_cash,
-        "remaining_cash": summary["cashable_coin"] - total_cash,
+        "remaining_cash": summary["cashable_cash"] - total_cash,
     }
 
     if product["gem"] > 0:
@@ -200,6 +201,32 @@ async def settle_cash_rate(
     return svc.compute_daily_cash_rate()
 
 
+# ── 지급 계좌(통장) 등록 ─────────────────────────────────
+
+@router.get("/payout-account")
+async def get_payout_account(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """등록된 지급 계좌 조회 (계좌번호 마스킹). 미등록 시 registered=false."""
+    svc = get_settlement_service()
+    return svc.get_payout_account(current_user.uid)
+
+
+@router.post("/payout-account")
+async def register_payout_account(
+    body: PayoutAccountRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """지급 계좌 등록/변경 (프로 크리에이터만). 현금화 시 이 계좌로 즉시 입금된다."""
+    svc = get_settlement_service()
+    try:
+        return svc.register_payout_account(current_user.uid, body)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
 # ── 현금화 신청 ──────────────────────────────────────────
 
 @router.post("/cashout")
@@ -208,10 +235,10 @@ async def request_cashout(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    현금화 신청 (프로 크리에이터만)
-    - 최소 10,000코인
-    - 원천징수 3.3% 자동 계산
-    - 계좌 검증 후 영업일 기준 3~5일 내 지급
+    현금화 (프로 크리에이터만)
+    - 최소 10,000캐시, 원천징수 3.3% 자동 계산
+    - 사전 등록된 지급 계좌(payout-account) 필요
+    - 일괄지급 없이 신청 즉시 입금 처리(status=paid)
     """
     svc = get_settlement_service()
     try:

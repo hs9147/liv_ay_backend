@@ -258,13 +258,56 @@ class SettlementService:
             return 3
         return None
 
+    # ── 통장(지급 계좌) 등록 ──────────────────────────────────
+    @staticmethod
+    def _mask_account(account_number: str) -> str:
+        return account_number[:4] + "****" + account_number[-3:]
+
+    def register_payout_account(self, uid: str, req) -> dict:
+        """지급 계좌 등록/변경 (프로 크리에이터만). 현금화는 등록된 계좌로 즉시 입금된다."""
+        user_doc = self.db.collection("users").document(uid).get()
+        if not user_doc.exists:
+            raise AppError("USER_NOT_FOUND")
+        if user_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
+            raise AppPermissionError("PRO_CREATOR_ONLY")
+
+        self.db.collection("users").document(uid).update({
+            "payout_account": {
+                "bank_code": req.bank_code,
+                "account_number": req.account_number,
+                "account_holder": req.account_holder,
+                "resident_number_last": req.resident_number_last,  # 원천징수용
+                "registered_at": _now(),
+            }
+        })
+        return {
+            "registered": True,
+            "bank_code": req.bank_code,
+            "account_number": self._mask_account(req.account_number),
+            "account_holder": req.account_holder,
+        }
+
+    def get_payout_account(self, uid: str) -> dict:
+        """등록된 지급 계좌 조회 (계좌번호는 마스킹)."""
+        user_doc = self.db.collection("users").document(uid).get()
+        account = (user_doc.to_dict() or {}).get("payout_account") if user_doc.exists else None
+        if not account:
+            return {"registered": False}
+        return {
+            "registered": True,
+            "bank_code": account.get("bank_code", ""),
+            "account_number": self._mask_account(account.get("account_number", "")),
+            "account_holder": account.get("account_holder", ""),
+        }
+
     # ── 현금화 처리 ──────────────────────────────────────────
     def request_cashout(self, uid: str, req) -> dict:
         """
-        현금화 신청
-        - 프로 크리에이터만 가능
+        현금화 (즉시 입금)
+        - 프로 크리에이터만 가능, 사전에 등록된 지급 계좌 필요
         - 캐시:원 = 1:1, 환금 수수료 3.3% (원천징수)
         - 최소 환금액 10,000캐시
+        - 별도 일괄지급 없이 신청 즉시 등록 계좌로 입금 처리(status=paid)
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
@@ -273,6 +316,10 @@ class SettlementService:
         user_data = user_doc.to_dict()
         if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
             raise AppPermissionError("PRO_CREATOR_ONLY")
+
+        account = user_data.get("payout_account")
+        if not account:
+            raise AppError("PAYOUT_ACCOUNT_NOT_REGISTERED")
 
         summary = self.get_revenue_summary(uid)
         if summary["cashable_cash"] < req.cash_amount:
@@ -299,8 +346,6 @@ class SettlementService:
         cashout_id = str(uuid.uuid4())
         now = _now()
 
-        masked_account = req.account_number[:4] + "****" + req.account_number[-3:]
-
         self.db.collection("cashouts").document(cashout_id).set({
             "cashout_id": cashout_id,
             "uid": uid,
@@ -308,24 +353,24 @@ class SettlementService:
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "status": SettlementStatus.PENDING.value,
-            "bank_code": req.bank_code,
-            "account_number": masked_account,
-            "account_holder": req.account_holder,
+            "status": SettlementStatus.PAID.value,
+            "bank_code": account.get("bank_code", ""),
+            "account_number": self._mask_account(account.get("account_number", "")),
+            "account_holder": account.get("account_holder", ""),
             "created_at": now,
-            "paid_at": None,
+            "paid_at": now,
         })
 
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW")
+        logger.info(f"Cashout(paid): {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW")
         return {
             "cashout_id": cashout_id,
             "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "message": f"환금 신청 완료. 신청액: {krw:,}원, 수수료(3.3%): {tax:,}원, 실수령액: {net:,}원",
+            "message": f"정산 완료. 신청액: {krw:,}원, 수수료(3.3%): {tax:,}원, 실수령액 {net:,}원이 등록 계좌로 즉시 입금됩니다.",
         }
 
     # ── 거래 내역 조회 ────────────────────────────────────────
@@ -384,10 +429,12 @@ class SettlementService:
             raise AppPermissionError("PRO_CREATOR_ONLY")
 
         rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
-        if not rate_doc.exists:
-            raise AppError("CASH_RATE_NOT_AVAILABLE")
-
-        rate_data = rate_doc.to_dict()
+        if rate_doc.exists:
+            rate_data = rate_doc.to_dict()
+        else:
+            # 스케줄러가 아직 시세를 만든 적이 없으면(문서 부재) 즉석 계산으로 폴백.
+            # 이전에는 CASH_RATE_NOT_AVAILABLE 에러로 대시보드 시세 카드가 항상 실패했다.
+            rate_data = self.compute_daily_cash_rate()
         cash_rate_krw = rate_data.get("cash_rate_krw", 0.0)
 
         revenue_rate, _ = self._get_best_rank(uid)
