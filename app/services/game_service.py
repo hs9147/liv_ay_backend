@@ -679,7 +679,9 @@ class GameService:
             player_nickname=player_nickname, game_language=game_language,
         )
         audio_settings = priv_data.get("audio_settings", {})
-        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
+        first_scene["bgm_hint"] = self._compute_bgm_hint(
+            audio_settings, layer2_init, first_scene, priv_data.get("characters", []),
+        )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
 
@@ -894,7 +896,9 @@ class GameService:
             game_language=session_data.get("game_language") or "ko",
         )
         audio_settings = priv_data.get("audio_settings", {})
-        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_state, first_scene)
+        first_scene["bgm_hint"] = self._compute_bgm_hint(
+            audio_settings, layer2_state, first_scene, priv_data.get("characters", []),
+        )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
 
@@ -1130,7 +1134,7 @@ class GameService:
             history = history[-20:]
 
             audio_settings = priv_data.get("audio_settings", {})
-            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
+            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene, priv_data.get("characters", []))
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(
                 priv_data, layer2, scene, raw_dialogue,
@@ -1643,7 +1647,10 @@ class GameService:
             target_ids=target_ids,
         )
 
-    def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
+    def _compute_bgm_hint(
+        self, audio_settings: dict, layer2: dict, scene: dict, characters: list | None = None,
+    ) -> dict | None:
+        """우선순위: 이벤트 BGM > 중심 인물(주인공)의 희노애락 테마 > 중심 인물의 다른 테마 > 메인 테마."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
@@ -1654,18 +1661,29 @@ class GameService:
                 return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
 
         char_bgm = audio_settings.get("character_bgm", {})
-        _mood_map = {
-            "happy": "희", "joy": "희", "excited": "희",
-            "angry": "노", "rage": "노", "hostile": "노",
-            "sad": "애", "sorrow": "애", "grief": "애",
-            "neutral": "락", "calm": "락", "content": "락",
-        }
-        for char in scene.get("characters_on_scene", []):
-            cid = char.get("character_id", "")
-            mood = (char.get("current_state") or {}).get("mood", "neutral")
+        protagonist_id = next(
+            (c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")),
+            "",
+        )
+        protagonist_tracks = char_bgm.get(protagonist_id) if protagonist_id else None
+        if protagonist_tracks:
+            _mood_map = {
+                "happy": "희", "joy": "희", "excited": "희",
+                "angry": "노", "rage": "노", "hostile": "노",
+                "sad": "애", "sorrow": "애", "grief": "애",
+                "neutral": "락", "calm": "락", "content": "락",
+            }
+            protagonist_scene = next(
+                (c for c in scene.get("characters_on_scene", []) if c.get("character_id") == protagonist_id),
+                None,
+            )
+            mood = (protagonist_scene.get("current_state") or {}).get("mood", "neutral") if protagonist_scene else "neutral"
             emotion_key = _mood_map.get(mood, mood)
-            if cid in char_bgm and emotion_key in char_bgm[cid]:
-                return {"track_type": "character", "url": char_bgm[cid][emotion_key]["url"], "action": "play"}
+            if emotion_key in protagonist_tracks:
+                return {"track_type": "character", "url": protagonist_tracks[emotion_key]["url"], "action": "play"}
+            for fallback_emotion in ("희", "노", "애", "락"):
+                if fallback_emotion in protagonist_tracks:
+                    return {"track_type": "character", "url": protagonist_tracks[fallback_emotion]["url"], "action": "play"}
 
         theme = audio_settings.get("theme_bgm")
         if theme:
