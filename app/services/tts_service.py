@@ -104,6 +104,28 @@ def _pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
     return np.interp(indices, np.arange(len(samples)), samples.astype(np.float32)).astype(np.float32)
 
 
+def _looks_like_container(raw: bytes) -> bool:
+    """output_format=pcm_*를 요청해도 provider(특히 fal.ai 프록시)가 실제로는
+    WAV/MP3/OGG 컨테이너를 돌려주는 경우가 있음. 이를 raw PCM으로 오인해 그대로
+    int16 파싱하면 잡음(노이즈)으로 재생된다 — 매직 바이트로 미리 감지한다."""
+    if raw[:4] == b"RIFF" or raw[:4] == b"OggS" or raw[:3] == b"ID3":
+        return True
+    return len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0
+
+
+def _decode_pcm_response(raw: bytes, expected_sr: int) -> tuple[np.ndarray, int]:
+    """provider 응답을 (samples, sample_rate)로 디코딩. 컨테이너 포맷이면 실제 포맷대로
+    디코딩하고, 아니면 요청한 대로 raw PCM S16LE로 해석한다."""
+    if _looks_like_container(raw):
+        samples, sr = sf.read(io.BytesIO(raw), dtype="float32")
+        if samples.ndim > 1:
+            samples = samples.mean(axis=1)
+        return samples, sr
+    pcm_bytes = raw[: len(raw) - (len(raw) % 2)]
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    return samples, expected_sr
+
+
 def _finalize_wav(samples: np.ndarray, sr: int, pitch: float) -> bytes:
     samples = np.asarray(samples, dtype=np.float32)
     if samples.size == 0:
@@ -164,11 +186,8 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
             timeout=30.0,
         )
         response.raise_for_status()
-        pcm_bytes = response.content
-        if len(pcm_bytes) % 2 != 0:
-            pcm_bytes = pcm_bytes[:-1]
-        samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-        return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
+        samples, sr = _decode_pcm_response(response.content, _ELEVENLABS_SAMPLE_RATE)
+        return _finalize_wav(samples, sr, pitch)
 
     if settings.fal_api_key:
         voice_name = voice or _ELEVENLABS_FAL_VOICE.get(gender, _ELEVENLABS_FAL_VOICE["female"])
@@ -185,11 +204,8 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
         audio_url = response.json()["audio"]["url"]
         audio_resp = httpx.get(audio_url, timeout=30.0)
         audio_resp.raise_for_status()
-        pcm_bytes = audio_resp.content
-        if len(pcm_bytes) % 2 != 0:
-            pcm_bytes = pcm_bytes[:-1]
-        samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-        return _finalize_wav(samples, _ELEVENLABS_SAMPLE_RATE, pitch)
+        samples, sr = _decode_pcm_response(audio_resp.content, _ELEVENLABS_SAMPLE_RATE)
+        return _finalize_wav(samples, sr, pitch)
 
     raise ValueError("ELEVENLABS_API_KEY or FAL_API_KEY is not configured")
 
