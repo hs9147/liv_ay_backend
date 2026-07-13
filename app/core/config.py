@@ -190,7 +190,7 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development", env="APP_ENV")
     debug: bool = Field(default=False, env="DEBUG")
     allowed_origins: str = Field(
-        default="https://liv-ay.com,https://www.liv-ay.com",
+        default="https://liv-ay.com,https://www.liv-ay.com,https://liv-ay.web.app",
         env="ALLOWED_ORIGINS",
     )
 
