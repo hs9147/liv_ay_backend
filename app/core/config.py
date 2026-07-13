@@ -198,6 +198,10 @@ class Settings(BaseSettings):
     mail_api_url: str = Field(default="https://cho-fam.web.app/api/mail/send", env="MAIL_API_URL")
     mail_api_key: str | None = Field(default=None, env="MAIL_API_KEY")
 
+    # Payout (chofam 토스 지급대행 프록시 — 크리에이터 현금화 입금)
+    payout_api_url: str = Field(default="https://cho-fam.web.app/api/payout", env="PAYOUT_API_URL")
+    payout_api_key: str | None = Field(default=None, env="PAYOUT_API_KEY")
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

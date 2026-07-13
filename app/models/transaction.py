@@ -12,6 +12,7 @@ class TransactionType(str, Enum):
     FIRST_CONTENT_REWARD = "first_content"     # 첫 콘텐츠 게시 100코인
     VIRAL_CONTENT_REWARD = "viral_content"     # 흥행 기대치 90점+ 200코인
     CREATOR_REVENUE = "creator_revenue"        # 크리에이터 수익 정산
+    CASHOUT_REFUND = "cashout_refund"          # 현금화 지급(토스) 실패 시 캐시 환불
     PURCHASE_GEM = "purchase_gem"              # 보석 구매
     GEM_TO_COIN = "gem_to_coin"               # 보석→코인 교환 (1보석=50코인)
     PRO_MONTHLY_GEM = "pro_monthly_gem"        # 프로 월정액 보석 60개
