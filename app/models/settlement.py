@@ -60,12 +60,17 @@ class SettlementSummary(BaseModel):
     cashout_fee_info: str         # 환금 수수료 안내
 
 
-class CashoutRequest(BaseModel):
-    cash_amount: int = Field(..., ge=MIN_CASHOUT_CASH)
-    bank_code: str
-    account_number: str
-    account_holder: str
+class PayoutAccountRequest(BaseModel):
+    """POST /credit/payout-account — 지급 계좌(통장) 등록/변경"""
+    bank_code: str = Field(..., min_length=1)
+    account_number: str = Field(..., min_length=8)
+    account_holder: str = Field(..., min_length=1)
     resident_number_last: str = Field(..., min_length=7, max_length=7)  # 원천징수용
+
+
+class CashoutRequest(BaseModel):
+    """계좌 정보는 사전 등록된 지급 계좌(payout_account)를 사용한다."""
+    cash_amount: int = Field(..., ge=MIN_CASHOUT_CASH)
 
 
 class CashoutRecord(BaseModel):

@@ -40,7 +40,8 @@ APPLE_API_ISSUER_ID=apple-api-issuer-id:latest,\
 APPLE_API_PRIVATE_KEY=apple-api-private-key:latest,\
 KLING_API_KEY=kling-api-key:latest,\
 KLING_SECRET_KEY=kling-secret-key:latest,\
-ELEVENLABS_API_KEY=elevenlabs-api-key:latest"
+ELEVENLABS_API_KEY=elevenlabs-api-key:latest,\
+PAYOUT_API_KEY=payout-api-key:latest"
 
 ENABLE_APIS=(
   run.googleapis.com

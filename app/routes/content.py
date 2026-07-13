@@ -14,7 +14,7 @@ from app.models.content import (
 )
 from app.services.content_service import (
     ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
-    _is_extraction_stale, _localized_title, _localized_genre, _localized_era, _localized_synopsis,
+    _is_extraction_stale, _localized_genre, _localized_era, _localized_synopsis,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -270,7 +270,7 @@ async def my_contents(
             "item_type": "content",
             "id": d.get("content_id"),
             "content_id": d.get("content_id"),
-            "title": _localized_title(d, game_language),
+            "title": d.get("title", ""),  # 창작 허브(내 작품 목록)는 번역 아닌 원본 제목으로 표시
             "synopsis": _localized_synopsis(d, game_language),
             "background_description": d.get("background_description", ""),
             "era": _localized_era(d, game_language),

@@ -679,7 +679,9 @@ class GameService:
             player_nickname=player_nickname, game_language=game_language,
         )
         audio_settings = priv_data.get("audio_settings", {})
-        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_init, first_scene)
+        first_scene["bgm_hint"] = self._compute_bgm_hint(
+            audio_settings, layer2_init, first_scene, priv_data.get("characters", []),
+        )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
 
@@ -894,7 +896,9 @@ class GameService:
             game_language=session_data.get("game_language") or "ko",
         )
         audio_settings = priv_data.get("audio_settings", {})
-        first_scene["bgm_hint"] = self._compute_bgm_hint(audio_settings, layer2_state, first_scene)
+        first_scene["bgm_hint"] = self._compute_bgm_hint(
+            audio_settings, layer2_state, first_scene, priv_data.get("characters", []),
+        )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
 
@@ -1130,7 +1134,7 @@ class GameService:
             history = history[-20:]
 
             audio_settings = priv_data.get("audio_settings", {})
-            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene)
+            bgm_hint = self._compute_bgm_hint(audio_settings, layer2, scene, priv_data.get("characters", []))
             sfx_hints = self._compute_sfx_hints(stage_advances, _resolved.custom_text, audio_settings)
             tts_configs = self._compute_tts_configs(
                 priv_data, layer2, scene, raw_dialogue,
@@ -1643,7 +1647,38 @@ class GameService:
             target_ids=target_ids,
         )
 
-    def _compute_bgm_hint(self, audio_settings: dict, layer2: dict, scene: dict) -> dict | None:
+    _POSITION_RANK = {
+        "center front": 0,
+        "center rear": 1,
+        "left front": 2,
+        "right front": 2,
+        "left rear": 3,
+        "right rear": 3,
+    }
+
+    def _central_character_id(self, scene: dict, characters: list | None) -> str:
+        """이번 턴 무대 위치(position)가 가장 중앙/전방인 캐릭터를 '사건의 중심 인물'로 판정.
+        position 정보가 전혀 없으면(=background만 있거나 미설정) 주인공을 최후순위 폴백으로 쓴다."""
+        best_id, best_rank = "", None
+        for c in scene.get("characters_on_scene", []):
+            pos = (c.get("current_state") or {}).get("position", "")
+            rank = self._POSITION_RANK.get(pos)
+            if rank is not None and (best_rank is None or rank < best_rank):
+                best_id, best_rank = c.get("character_id", ""), rank
+        if best_id:
+            return best_id
+        return next(
+            (c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")),
+            "",
+        )
+
+    def _compute_bgm_hint(
+        self, audio_settings: dict, layer2: dict, scene: dict, characters: list | None = None,
+    ) -> dict | None:
+        """우선순위: 이벤트 BGM > 중심 인물의 희노애락 테마 > 중심 인물의 다른 테마 > 메인 테마.
+        중심 인물은 이번 턴 무대 위치(current_state.position)가 가장 중앙/전방인 캐릭터
+        (AI가 매 턴 "사건의 중심" 인물에게 부여함) — 주인공(is_protagonist)은 위치 정보가
+        전혀 없을 때만 쓰는 최후순위 폴백이다."""
         if not audio_settings:
             return None
         world = layer2.get("world_state", {})
@@ -1654,18 +1689,26 @@ class GameService:
                 return {"track_type": "event", "url": event_bgm[eid]["url"], "action": "play"}
 
         char_bgm = audio_settings.get("character_bgm", {})
-        _mood_map = {
-            "happy": "희", "joy": "희", "excited": "희",
-            "angry": "노", "rage": "노", "hostile": "노",
-            "sad": "애", "sorrow": "애", "grief": "애",
-            "neutral": "락", "calm": "락", "content": "락",
-        }
-        for char in scene.get("characters_on_scene", []):
-            cid = char.get("character_id", "")
-            mood = (char.get("current_state") or {}).get("mood", "neutral")
+        central_id = self._central_character_id(scene, characters)
+        central_tracks = char_bgm.get(central_id) if central_id else None
+        if central_tracks:
+            _mood_map = {
+                "happy": "희", "joy": "희", "excited": "희",
+                "angry": "노", "rage": "노", "hostile": "노",
+                "sad": "애", "sorrow": "애", "grief": "애",
+                "neutral": "락", "calm": "락", "content": "락",
+            }
+            central_scene = next(
+                (c for c in scene.get("characters_on_scene", []) if c.get("character_id") == central_id),
+                None,
+            )
+            mood = (central_scene.get("current_state") or {}).get("mood", "neutral") if central_scene else "neutral"
             emotion_key = _mood_map.get(mood, mood)
-            if cid in char_bgm and emotion_key in char_bgm[cid]:
-                return {"track_type": "character", "url": char_bgm[cid][emotion_key]["url"], "action": "play"}
+            if emotion_key in central_tracks:
+                return {"track_type": "character", "url": central_tracks[emotion_key]["url"], "action": "play"}
+            for fallback_emotion in ("희", "노", "애", "락"):
+                if fallback_emotion in central_tracks:
+                    return {"track_type": "character", "url": central_tracks[fallback_emotion]["url"], "action": "play"}
 
         theme = audio_settings.get("theme_bgm")
         if theme:

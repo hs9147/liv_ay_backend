@@ -213,6 +213,10 @@
   "/api/v1/credit/cashout": [
     "POST"
   ],
+  "/api/v1/credit/payout-account": [
+    "GET",
+    "POST"
+  ],
   "/api/v1/credit/products": [
     "GET"
   ],

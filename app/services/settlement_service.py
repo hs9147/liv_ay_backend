@@ -258,13 +258,102 @@ class SettlementService:
             return 3
         return None
 
+    # ── 통장(지급 계좌) 등록 ──────────────────────────────────
+    @staticmethod
+    def _mask_account(account_number: str) -> str:
+        return account_number[:4] + "****" + account_number[-3:]
+
+    def _payout_api(self, path: str, body: dict) -> dict:
+        """chofam 토스 지급대행 프록시 호출. 키 미설정이면 PAYOUT_NOT_CONFIGURED."""
+        import httpx
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        if not settings.payout_api_key:
+            raise AppError("PAYOUT_NOT_CONFIGURED")
+
+        try:
+            resp = httpx.post(
+                f"{settings.payout_api_url}{path}",
+                headers={"x-api-key": settings.payout_api_key},
+                json=body,
+                timeout=15.0,
+            )
+        except Exception as e:
+            raise AppError("TOSS_PAYOUT_FAILED", reason=str(e))
+
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            pass
+        if resp.status_code == 503 and data.get("error") == "payout_not_configured":
+            raise AppError("PAYOUT_NOT_CONFIGURED")
+        if resp.status_code != 200 or not data.get("ok"):
+            raise AppError("TOSS_PAYOUT_FAILED", reason=data.get("error") or f"http_{resp.status_code}")
+        return data
+
+    def register_payout_account(self, uid: str, req) -> dict:
+        """지급 계좌 등록/변경 (프로 크리에이터만). 현금화는 등록된 계좌로 즉시 입금된다.
+        토스 지급대행 셀러 등록이 성공해야만 계좌를 저장한다."""
+        user_doc = self.db.collection("users").document(uid).get()
+        if not user_doc.exists:
+            raise AppError("USER_NOT_FOUND")
+        if user_doc.to_dict().get("creator_grade", {}).get("grade") != "pro_creator":
+            raise AppPermissionError("PRO_CREATOR_ONLY")
+
+        try:
+            seller = self._payout_api("/sellers", {
+                "refSellerId": uid,
+                "bankCode": req.bank_code,
+                "accountNumber": req.account_number,
+                "holderName": req.account_holder,
+            })
+        except AppError as e:
+            if e.code == "PAYOUT_NOT_CONFIGURED":
+                raise
+            raise AppError("TOSS_SELLER_REGISTRATION_FAILED", reason=e.params.get("reason", ""))
+
+        self.db.collection("users").document(uid).update({
+            "payout_account": {
+                "bank_code": req.bank_code,
+                "account_number": req.account_number,
+                "account_holder": req.account_holder,
+                "resident_number_last": req.resident_number_last,  # 원천징수용
+                "toss_seller_id": seller.get("sellerId", ""),
+                "toss_seller_status": seller.get("status", ""),
+                "registered_at": _now(),
+            }
+        })
+        return {
+            "registered": True,
+            "bank_code": req.bank_code,
+            "account_number": self._mask_account(req.account_number),
+            "account_holder": req.account_holder,
+        }
+
+    def get_payout_account(self, uid: str) -> dict:
+        """등록된 지급 계좌 조회 (계좌번호는 마스킹)."""
+        user_doc = self.db.collection("users").document(uid).get()
+        account = (user_doc.to_dict() or {}).get("payout_account") if user_doc.exists else None
+        if not account:
+            return {"registered": False}
+        return {
+            "registered": True,
+            "bank_code": account.get("bank_code", ""),
+            "account_number": self._mask_account(account.get("account_number", "")),
+            "account_holder": account.get("account_holder", ""),
+        }
+
     # ── 현금화 처리 ──────────────────────────────────────────
     def request_cashout(self, uid: str, req) -> dict:
         """
-        현금화 신청
-        - 프로 크리에이터만 가능
-        - 캐시:원 = 1:1, 환금 수수료 3.3% (원천징수)
-        - 최소 환금액 10,000캐시
+        현금화 — 토스 지급대행으로 등록 계좌에 실입금
+        - 프로 크리에이터만 가능, 사전에 등록된 지급 계좌(토스 셀러) 필요
+        - 캐시:원 = 1:1, 환금 수수료 3.3% (원천징수), 최소 10,000캐시
+        - EXPRESS(영업일 08~15시 KST)면 즉시 입금(paid), 시간창 밖이면
+          다음 영업일 예약(SCHEDULED → confirmed)
+        - 지급 요청 실패 시 차감한 캐시를 자동 환불(CASHOUT_REFUND)
         """
         user_doc = self.db.collection("users").document(uid).get()
         if not user_doc.exists:
@@ -273,6 +362,25 @@ class SettlementService:
         user_data = user_doc.to_dict()
         if user_data.get("creator_grade", {}).get("grade") != "pro_creator":
             raise AppPermissionError("PRO_CREATOR_ONLY")
+
+        account = user_data.get("payout_account")
+        if not account:
+            raise AppError("PAYOUT_ACCOUNT_NOT_REGISTERED")
+
+        # 구버전(셀러 미등록) 계좌면 차감 전에 즉석 셀러 등록 후 저장
+        seller_id = account.get("toss_seller_id", "")
+        if not seller_id:
+            seller = self._payout_api("/sellers", {
+                "refSellerId": uid,
+                "bankCode": account.get("bank_code", ""),
+                "accountNumber": account.get("account_number", ""),
+                "holderName": account.get("account_holder", ""),
+            })
+            seller_id = seller.get("sellerId", "")
+            self.db.collection("users").document(uid).update({
+                "payout_account.toss_seller_id": seller_id,
+                "payout_account.toss_seller_status": seller.get("status", ""),
+            })
 
         summary = self.get_revenue_summary(uid)
         if summary["cashable_cash"] < req.cash_amount:
@@ -286,6 +394,8 @@ class SettlementService:
         tax = int(krw * CASHOUT_FEE_RATE)
         net = krw - tax
 
+        cashout_id = str(uuid.uuid4())
+
         # 캐시 차감
         try:
             self.credit.apply_cash(
@@ -296,10 +406,30 @@ class SettlementService:
         except Exception as e:
             raise AppError("CASH_DEDUCTION_FAILED", reason=str(e))
 
-        cashout_id = str(uuid.uuid4())
-        now = _now()
+        # 토스 지급 요청 — 실패 시 차감분 환불 후 에러 전파.
+        # (credit_guard.charge는 coin/gem 전용 + async 컨텍스트라 여기선 국소 처리)
+        try:
+            payout = self._payout_api("/request", {
+                "refPayoutId": cashout_id,
+                "sellerId": seller_id,
+                "amount": net,
+                "description": "Liv-ay 크리에이터 정산",
+            })
+        except BaseException:
+            try:
+                self.credit.apply_cash(
+                    uid=uid,
+                    amount=req.cash_amount,
+                    tx_type=TransactionType.CASHOUT_REFUND,
+                )
+            except Exception as refund_err:
+                logger.error(f"Cashout refund failed: uid={uid}, {req.cash_amount} cash, {refund_err}")
+            raise
 
-        masked_account = req.account_number[:4] + "****" + req.account_number[-3:]
+        schedule_type = payout.get("scheduleType", "EXPRESS")
+        payout_date = payout.get("payoutDate")
+        is_express = schedule_type == "EXPRESS"
+        now = _now()
 
         self.db.collection("cashouts").document(cashout_id).set({
             "cashout_id": cashout_id,
@@ -308,24 +438,36 @@ class SettlementService:
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "status": SettlementStatus.PENDING.value,
-            "bank_code": req.bank_code,
-            "account_number": masked_account,
-            "account_holder": req.account_holder,
+            "status": (SettlementStatus.PAID if is_express else SettlementStatus.CONFIRMED).value,
+            "bank_code": account.get("bank_code", ""),
+            "account_number": self._mask_account(account.get("account_number", "")),
+            "account_holder": account.get("account_holder", ""),
+            "toss_payout_id": payout.get("payoutId", ""),
+            "schedule_type": schedule_type,
+            "scheduled_payout_date": payout_date,
             "created_at": now,
-            "paid_at": None,
+            "paid_at": now if is_express else None,
         })
 
         self._log_withholding(uid, cashout_id, krw, tax, now)
 
-        logger.info(f"Cashout: {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW")
+        if is_express:
+            message = f"정산 완료. 실수령액 {net:,}원(수수료 3.3% {tax:,}원 차감)이 등록 계좌로 즉시 입금됩니다."
+        else:
+            message = f"정산 예약 완료. 실수령액 {net:,}원(수수료 3.3% {tax:,}원 차감)이 {payout_date} 등록 계좌로 입금됩니다."
+
+        logger.info(
+            f"Cashout({schedule_type}): {cashout_id}, uid={uid}, {req.cash_amount} cash, net={net} KRW"
+        )
         return {
             "cashout_id": cashout_id,
             "cash_amount": req.cash_amount,
             "krw_amount": krw,
             "withholding_tax": tax,
             "net_amount": net,
-            "message": f"환금 신청 완료. 신청액: {krw:,}원, 수수료(3.3%): {tax:,}원, 실수령액: {net:,}원",
+            "schedule_type": schedule_type,
+            "payout_date": payout_date,
+            "message": message,
         }
 
     # ── 거래 내역 조회 ────────────────────────────────────────
@@ -384,10 +526,12 @@ class SettlementService:
             raise AppPermissionError("PRO_CREATOR_ONLY")
 
         rate_doc = self.db.collection("platform_stats").document("cash_rate").get()
-        if not rate_doc.exists:
-            raise AppError("CASH_RATE_NOT_AVAILABLE")
-
-        rate_data = rate_doc.to_dict()
+        if rate_doc.exists:
+            rate_data = rate_doc.to_dict()
+        else:
+            # 스케줄러가 아직 시세를 만든 적이 없으면(문서 부재) 즉석 계산으로 폴백.
+            # 이전에는 CASH_RATE_NOT_AVAILABLE 에러로 대시보드 시세 카드가 항상 실패했다.
+            rate_data = self.compute_daily_cash_rate()
         cash_rate_krw = rate_data.get("cash_rate_krw", 0.0)
 
         revenue_rate, _ = self._get_best_rank(uid)

@@ -60,6 +60,8 @@ steps:
       - --set-secrets=KLING_API_KEY=kling-api-key:latest
       - --set-secrets=KLING_SECRET_KEY=kling-secret-key:latest
       - --set-secrets=ELEVENLABS_API_KEY=elevenlabs-api-key:latest
+      # 크리에이터 현금화 입금 (chofam 토스 지급대행 프록시 호출 키)
+      - --set-secrets=PAYOUT_API_KEY=payout-api-key:latest
       - --service-account=liv-ay-backend@$PROJECT_ID.iam.gserviceaccount.com
 
 substitutions:
