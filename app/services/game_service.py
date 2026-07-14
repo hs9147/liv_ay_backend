@@ -987,6 +987,11 @@ class GameService:
         pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
 
+        # 세션 전용 동적 사건을 콘텐츠 사건과 병합(콘텐츠 문서는 불변, 세션 메모리에만 존재).
+        _session_events = layer2.get("session_events", [])
+        if _session_events:
+            priv_data = {**priv_data, "events": list(priv_data.get("events", [])) + _session_events}
+
         choice_text = None
         selected_choice_type = None
         coin_tx = None
@@ -1037,6 +1042,13 @@ class GameService:
         self.monitor.check_limit(uid, req_type)
 
         is_free_play = layer2.get("free_play", False)
+
+        # 자유플레이 중 사건이 고갈(active·possible 모두 없음)되면 세션 전용 사건 1개를
+        # 동적 생성해 이야기를 이어간다. 콘텐츠 문서는 건드리지 않고 세션에만 추가.
+        sess_ev_cost = 0.0
+        if is_free_play and session_data.get("max_players", 1) == 1:
+            sess_ev_cost = await self._maybe_generate_session_event(layer2, priv_data, session_data)
+
         try:
             scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(
                 session_id=req.session_id,
@@ -1053,6 +1065,8 @@ class GameService:
                 uid=uid,
                 free_play=is_free_play,
             )
+
+            ai_cost_krw += sess_ev_cost
 
             if scene.get("warning_message") and coin_spent > 0:
                 refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
@@ -1151,6 +1165,7 @@ class GameService:
                 "layer2_state.char_states": layer2.get("char_states", {}),
                 "layer2_state.world_state": layer2.get("world_state", {}),
                 "layer2_state.known_char_ids": layer2.get("known_char_ids", []),
+                "layer2_state.session_events": layer2.get("session_events", []),
                 f"layer2_state.party_states.{uid}.consecutive": (
                     layer2.get("party_states", {}).get(uid, {}).get("consecutive", {})
                 ),
@@ -1671,6 +1686,99 @@ class GameService:
             (c.get("character_id", "") for c in (characters or []) if c.get("is_protagonist")),
             "",
         )
+
+    _SESSION_EVENT_CAP = 10
+
+    async def _maybe_generate_session_event(
+        self, layer2: dict, priv_data: dict, session_data: dict
+    ) -> float:
+        """자유플레이 중 사건 고갈 시 세션 전용 사건 1개를 생성·활성화한다.
+        반환: AI 비용(KRW). 생성하지 않으면 0.0.
+        - 콘텐츠 문서(contents_private)는 절대 변경하지 않는다.
+        - 생성 사건은 layer2['session_events']와 (병합된) priv_data['events']에만 추가된다."""
+        ws = layer2.get("world_state") or {}
+        if ws.get("active_event_ids") or ws.get("possible_event_ids"):
+            return 0.0  # 아직 진행 가능한 사건이 있음 — 생성 안 함
+        session_events = layer2.setdefault("session_events", [])
+        if len(session_events) >= self._SESSION_EVENT_CAP:
+            return 0.0
+
+        existing_names = [e.get("name", "") for e in priv_data.get("events", [])]
+        try:
+            ev, cost = await self._ai_generate_session_event(
+                synopsis=session_data.get("synopsis") or priv_data.get("synopsis", ""),
+                current_scene=session_data.get("current_scene") or {},
+                characters=priv_data.get("characters", []),
+                existing_event_names=existing_names,
+                game_language=session_data.get("game_language") or "ko",
+            )
+        except Exception as e:
+            logger.warning(f"Session event generation failed: {e}")
+            return 0.0
+
+        eid = f"sess_ev_{len(session_events) + 1}"
+        event = {
+            "event_id": eid,
+            "name": ev.get("name", ""),
+            "description": ev.get("description", ""),
+            "priority": 2,  # 서브
+            "triggers": {},
+            "allow_repeat": False,
+            "scene_ids": [],
+            "scene_stages": {},
+            "stage_range": [],
+        }
+        session_events.append(event)
+        priv_data["events"] = list(priv_data.get("events", [])) + [event]
+
+        # 활성화: world_state에 진행 사건으로 등록(stage 1.0)
+        events_state = ws.setdefault("events", {})
+        events_state.setdefault(eid, {})["stage"] = 1.0
+        active_list = ws.setdefault("active_event_ids", [])
+        if eid not in active_list:
+            active_list.append(eid)
+        layer2["world_state"] = ws
+        logger.info(f"Session event generated: {eid} '{event['name']}'")
+        return cost
+
+    async def _ai_generate_session_event(
+        self, synopsis: str, current_scene: dict, characters: list,
+        existing_event_names: list, game_language: str,
+    ) -> tuple[dict, float]:
+        """자유플레이 이어가기용 짧은 사건 1개를 생성. (event_dict, cost_krw) 반환."""
+        import json
+        from app.core.config import get_settings
+        from app.models.monitor import gemini_cost_krw
+        from app.services.vertex_ai_service import _ensure_genai_init
+
+        char_names = ", ".join(
+            (c.get("static") or {}).get("name", "") for c in characters if (c.get("static") or {}).get("name")
+        )
+        outcome = current_scene.get("outcome_description") or ""
+        prompt = (
+            "You are continuing an interactive visual-novel in free-play mode where the "
+            "authored events are exhausted. Create ONE short new event that naturally "
+            "continues the story and gives the player something to do.\n\n"
+            f"[Synopsis]\n{synopsis}\n\n"
+            f"[Current situation]\n{outcome}\n\n"
+            f"[Characters]\n{char_names}\n\n"
+            f"[Existing event names (do not duplicate)]\n{', '.join(existing_event_names) or '(none)'}\n\n"
+            f"Write name and description in language code '{game_language}'.\n"
+            'Respond only as JSON: {"name": "<short event title>", "description": "<1-2 sentence setup>"}'
+        )
+
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+        response = await client.aio.models.generate_content(
+            model=get_settings().vertex_ai_model, contents=prompt,
+        )
+        cost = gemini_cost_krw(getattr(response, "usage_metadata", None))
+        match = re.search(r"\{.*\}", response.text, re.DOTALL)
+        if not match:
+            raise ValueError("No JSON in session-event response")
+        data = json.loads(match.group())
+        return {"name": str(data.get("name", ""))[:80], "description": str(data.get("description", ""))[:400]}, cost
 
     def _compute_bgm_hint(
         self, audio_settings: dict, layer2: dict, scene: dict, characters: list | None = None,
