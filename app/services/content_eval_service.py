@@ -31,9 +31,12 @@ Based on the structured content information below, score four criteria from 0 to
 [Suitability check]
 If the content includes adult-only material (sexual description, excessive violence, adult themes), set is_adult_content to true.
 
+[Copyright check]
+If the characters, settings, or plot appear to be substantially taken from an existing copyrighted work (a published novel, comic/manga, game, film, TV series, etc.) rather than an original creation, set copyright_flagged to true and name the suspected source work in copyright_note. Generic genre tropes, common archetypes, parody-level similarity, or historical/public-domain material do NOT count — flag only clear, substantial borrowing of protected expression.
+
 Respond only in the JSON format below.
-Write "reason" in the same language as the content information above:
-{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "reason": "<1-2 lines explaining the evaluation>"}}"""
+Write "reason" and "copyright_note" in the same language as the content information above:
+{{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "copyright_flagged": <true/false>, "copyright_note": "<suspected source work and grounds, or empty string>", "reason": "<1-2 lines explaining the evaluation>"}}"""
 
 
 class EvalFailedError(Exception):
@@ -148,6 +151,8 @@ class ContentEvalService:
             "character_appeal": clamp(data.get("character_appeal")),
             "interactivity":    clamp(data.get("interactivity")),
             "is_nsfw":          bool(data.get("is_adult_content", False)),
+            "copyright_flagged": bool(data.get("copyright_flagged", False)),
+            "copyright_note":   str(data.get("copyright_note", ""))[:200],
             "reason":           str(data.get("reason", ""))[:200],
         }
 

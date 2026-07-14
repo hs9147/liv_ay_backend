@@ -581,6 +581,8 @@ async def evaluate_content(
                 "character_appeal": d.get("character_appeal"),
                 "interactivity": d.get("interactivity"),
                 "is_nsfw": d.get("is_nsfw", False),
+                "copyright_flagged": d.get("copyright_flagged", False),
+                "copyright_note": d.get("copyright_note", ""),
                 "reason": d.get("reason", ""),
             },
         )

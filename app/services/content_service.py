@@ -2071,6 +2071,8 @@ class ContentService:
             next_evaluation_at=next_eval,
             message=msg,
             reason=scores.get("reason", ""),
+            copyright_flagged=scores.get("copyright_flagged", False),
+            copyright_note=scores.get("copyright_note", ""),
         )
 
     # ── 별점 평가 ───────────────────────────────────────────────
