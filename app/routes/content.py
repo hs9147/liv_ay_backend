@@ -636,7 +636,7 @@ async def whatif_events(
     body: WhatIfEventsRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """What if 1단계: 변경 설정에 따라 사건 재구성 (보석 1). 등록된 콘텐츠는 거부."""
+    """What if 1단계: 변경 설정에 따라 사건 재구성 (보석 1). 등록된 콘텐츠면 복제본에서 진행."""
     from app.models.transaction import TransactionType
     from app.services.whatif_service import WhatIfService
     return await _whatif_charge_run(
@@ -667,7 +667,7 @@ async def write_sequel(
     body: SequelRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """속편 작성: 캐릭터 인계 + 이어지는 이야기 생성 (보석 2). 등록된 콘텐츠는 거부."""
+    """속편 작성: 캐릭터 인계 + 이어지는 이야기 생성 (보석 2). 등록된 콘텐츠면 복제본에서 진행."""
     from app.models.transaction import TransactionType
     from app.services.whatif_service import WhatIfService
     return await _whatif_charge_run(

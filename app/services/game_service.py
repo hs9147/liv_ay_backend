@@ -1687,29 +1687,32 @@ class GameService:
             "",
         )
 
-    _SESSION_EVENT_CAP = 10
-
     async def _maybe_generate_session_event(
         self, layer2: dict, priv_data: dict, session_data: dict
     ) -> float:
         """자유플레이 중 사건 고갈 시 세션 전용 사건 1개를 생성·활성화한다.
-        반환: AI 비용(KRW). 생성하지 않으면 0.0.
+        반환: AI 비용(KRW). 생성하지 않으면 0.0. (생성 개수 제한 없음.)
         - 콘텐츠 문서(contents_private)는 절대 변경하지 않는다.
         - 생성 사건은 layer2['session_events']와 (병합된) priv_data['events']에만 추가된다."""
         ws = layer2.get("world_state") or {}
         if ws.get("active_event_ids") or ws.get("possible_event_ids"):
             return 0.0  # 아직 진행 가능한 사건이 있음 — 생성 안 함
         session_events = layer2.setdefault("session_events", [])
-        if len(session_events) >= self._SESSION_EVENT_CAP:
-            return 0.0
 
         existing_names = [e.get("name", "") for e in priv_data.get("events", [])]
+        current_scene = session_data.get("current_scene") or {}
+        reference_texts = await self._retrieve_reference_scenes(
+            content_id=session_data.get("content_id", ""),
+            priv_data=priv_data,
+            current_scene=current_scene,
+        )
         try:
             ev, cost = await self._ai_generate_session_event(
                 synopsis=session_data.get("synopsis") or priv_data.get("synopsis", ""),
-                current_scene=session_data.get("current_scene") or {},
+                current_scene=current_scene,
                 characters=priv_data.get("characters", []),
                 existing_event_names=existing_names,
+                reference_texts=reference_texts,
                 game_language=session_data.get("game_language") or "ko",
             )
         except Exception as e:
@@ -1741,9 +1744,43 @@ class GameService:
         logger.info(f"Session event generated: {eid} '{event['name']}'")
         return cost
 
+    async def _retrieve_reference_scenes(
+        self, content_id: str, priv_data: dict, current_scene: dict,
+    ) -> list[str]:
+        """자유플레이 RAG와 동일하게 현재 상황과 유사한 원작 장면 본문을 검색해
+        세션 사건 생성의 참고 컨텍스트로 반환한다. 실패/미설정 시 빈 리스트."""
+        if not content_id:
+            return []
+        query_parts = []
+        if current_scene.get("outcome_description"):
+            query_parts.append(current_scene["outcome_description"])
+        dlg = current_scene.get("dialogue") or []
+        if dlg:
+            query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
+        query = " ".join(query_parts)[:500]
+        if not query.strip():
+            return []
+        try:
+            from app.services.embedding_service import search_similar_scenes
+            similar = await search_similar_scenes(content_id, query, top_k=3)
+        except Exception as e:
+            logger.warning(f"Session-event RAG retrieval failed: {e}")
+            return []
+        scenes_by_id = {s.get("scene_id"): s for s in priv_data.get("scenes", [])}
+        context_text = priv_data.get("context", "")
+        texts: list[str] = []
+        for s in similar:
+            meta = scenes_by_id.get(s.get("scene_id", ""))
+            if not meta:
+                continue
+            off, sz = meta.get("offset", 0), meta.get("size", 0)
+            if sz > 0 and context_text:
+                texts.append(context_text[off:off + sz])
+        return texts
+
     async def _ai_generate_session_event(
         self, synopsis: str, current_scene: dict, characters: list,
-        existing_event_names: list, game_language: str,
+        existing_event_names: list, reference_texts: list, game_language: str,
     ) -> tuple[dict, float]:
         """자유플레이 이어가기용 짧은 사건 1개를 생성. (event_dict, cost_krw) 반환."""
         import json
@@ -1755,6 +1792,7 @@ class GameService:
             (c.get("static") or {}).get("name", "") for c in characters if (c.get("static") or {}).get("name")
         )
         outcome = current_scene.get("outcome_description") or ""
+        reference_block = "\n---\n".join(t for t in reference_texts if t)[:3000]
         prompt = (
             "You are continuing an interactive visual-novel in free-play mode where the "
             "authored events are exhausted. Create ONE short new event that naturally "
@@ -1762,6 +1800,8 @@ class GameService:
             f"[Synopsis]\n{synopsis}\n\n"
             f"[Current situation]\n{outcome}\n\n"
             f"[Characters]\n{char_names}\n\n"
+            f"[Reference scenes from the original story (stay consistent with tone/setting)]\n"
+            f"{reference_block or '(none)'}\n\n"
             f"[Existing event names (do not duplicate)]\n{', '.join(existing_event_names) or '(none)'}\n\n"
             f"Write name and description in language code '{game_language}'.\n"
             'Respond only as JSON: {"name": "<short event title>", "description": "<1-2 sentence setup>"}'

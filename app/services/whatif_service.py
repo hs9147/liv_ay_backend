@@ -1,5 +1,6 @@
 """What if / 속편 작성 서비스
-- 복제한 콘텐츠(draft/saved)에서만 동작 — 등록·공개된 콘텐츠는 거부.
+- 미등록(draft/saved) 콘텐츠는 그 위에서, 등록·공개된 콘텐츠는 슬롯 확인 후
+  복제본(draft)을 만들어 그 위에서 신규로 진행한다(원본 불변).
 - 사건 재구성(보석1) → 스토리 재작성(보석2), 속편 작성(보석2).
 - 보석 차감은 라우트의 credit_guard.charge가 담당. 여기선 AI 처리·저장만.
 """
@@ -28,8 +29,9 @@ class WhatIfService:
     def _priv_ref(self, content_id: str):
         return self.db.collection("contents_private").document(content_id)
 
-    def _load_editable(self, uid: str, content_id: str) -> tuple[dict, dict]:
-        """소유자·편집가능(미등록) 검증 후 (pub_data, priv_data) 반환."""
+    def _load_editable(self, uid: str, content_id: str) -> tuple[str, dict, dict]:
+        """소유자 검증 후 (effective_content_id, pub_data, priv_data) 반환.
+        등록·공개된 콘텐츠면 슬롯 확인 후 복제본(draft)을 만들어 그 id로 진행한다."""
         pub = self._pub_ref(content_id).get()
         if not pub.exists:
             raise AppError("CONTENT_NOT_FOUND")
@@ -40,12 +42,15 @@ class WhatIfService:
             ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value
         )
         if status in _LOCKED_STATUSES or pub_data.get("is_registered"):
-            # 등록/공개된 원본은 편집 불가 — 복제 후 진행해야 함
-            raise AppError("CONTENT_LOCKED_DUPLICATE_FIRST")
+            # 등록/공개된 원본은 편집 불가 — 슬롯 확인 후 복제본(draft)에서 신규 진행
+            from app.services.content_service import ContentService
+            dup = ContentService(self.db).duplicate_content(uid, content_id)
+            content_id = dup["content_id"]
+            pub_data = self._pub_ref(content_id).get().to_dict()
         priv = self._priv_ref(content_id).get()
         if not priv.exists:
             raise AppError("CONTENT_DATA_NOT_FOUND")
-        return pub_data, priv.to_dict()
+        return content_id, pub_data, priv.to_dict()
 
     # ── AI 헬퍼 ─────────────────────────────────────────────
     async def _ai_json(self, prompt: str) -> tuple[dict, float]:
@@ -80,7 +85,7 @@ class WhatIfService:
 
     # ── 1. 사건 재구성 (보석 1) ─────────────────────────────
     async def rebuild_events(self, uid: str, content_id: str, change_request: str) -> dict:
-        pub_data, priv_data = self._load_editable(uid, content_id)
+        content_id, pub_data, priv_data = self._load_editable(uid, content_id)
         events = priv_data.get("events", [])
         event_lines = "\n".join(
             f"- {e.get('event_id')}: {e.get('name','')} — {e.get('description','') or e.get('summary','')}"
@@ -155,11 +160,11 @@ class WhatIfService:
             "updated_at": now,
         })
         self._log(uid, content_id, cost)
-        return {"modified": modified_names, "removed": removed_names, "added": added_names}
+        return {"content_id": content_id, "modified": modified_names, "removed": removed_names, "added": added_names}
 
     # ── 2. 스토리 재작성 (보석 2) ───────────────────────────
     async def rewrite_story(self, uid: str, content_id: str) -> dict:
-        pub_data, priv_data = self._load_editable(uid, content_id)
+        content_id, pub_data, priv_data = self._load_editable(uid, content_id)
         if not priv_data.get("whatif_draft"):
             raise AppError("WHATIF_DRAFT_REQUIRED")
 
@@ -198,11 +203,11 @@ class WhatIfService:
         self._priv_ref(content_id).update({"scenes": new_scenes, "updated_at": now})
         self._pub_ref(content_id).update({"synopsis": new_synopsis, "updated_at": now})
         self._log(uid, content_id, cost)
-        return {"synopsis_rewritten": True, "scenes_rewritten": updated}
+        return {"content_id": content_id, "synopsis_rewritten": True, "scenes_rewritten": updated}
 
     # ── 3. 속편 작성 (보석 2) ───────────────────────────────
     async def write_sequel(self, uid: str, content_id: str, sequel_request: str) -> dict:
-        pub_data, priv_data = self._load_editable(uid, content_id)
+        content_id, pub_data, priv_data = self._load_editable(uid, content_id)
         characters = priv_data.get("characters", [])
         char_lines = "\n".join(
             f"- {(c.get('static') or {}).get('name','?')}: {(c.get('static') or {}).get('personality','')}"
@@ -267,6 +272,7 @@ class WhatIfService:
         self._pub_ref(content_id).update({"synopsis": new_synopsis, "updated_at": now})
         self._log(uid, content_id, cost)
         return {
+            "content_id": content_id,
             "synopsis_updated": True,
             "events_created": len(new_events),
             "message": "속편 초안이 작성되었습니다. 장면 구조는 '구조 추출'로 보강할 수 있습니다.",

@@ -55,22 +55,23 @@ async def test_skips_when_events_still_available():
 
 
 @pytest.mark.asyncio
-async def test_respects_cap():
+async def test_no_cap_keeps_generating():
     svc = _service()
     priv_data = {"characters": [], "events": []}
     layer2 = {
         "free_play": True,
         "world_state": {"active_event_ids": [], "possible_event_ids": []},
-        "session_events": [{"event_id": f"sess_ev_{i}"} for i in range(1, 11)],  # 10개 = CAP
+        "session_events": [{"event_id": f"sess_ev_{i}"} for i in range(1, 11)],  # 이미 10개
     }
 
-    ai = AsyncMock()
-    with patch.object(svc, "_ai_generate_session_event", new=ai):
+    with patch.object(svc, "_ai_generate_session_event",
+                      new=AsyncMock(return_value=({"name": "11번째", "description": "설명"}, 1.0))):
         cost = await svc._maybe_generate_session_event(layer2, priv_data, _session())
 
-    assert cost == 0.0
-    ai.assert_not_called()
-    assert len(layer2["session_events"]) == 10
+    # 개수 한도 없음 — 계속 생성
+    assert cost == 1.0
+    assert len(layer2["session_events"]) == 11
+    assert layer2["session_events"][10]["event_id"] == "sess_ev_11"
 
 
 @pytest.mark.asyncio

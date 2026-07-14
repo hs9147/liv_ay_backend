@@ -51,7 +51,7 @@ async def test_rebuild_events_applies_modify_remove_add_and_keeps_content_events
     with patch.object(svc, "_ai_json", new=AsyncMock(return_value=ai)):
         result = await svc.rebuild_events("u1", "c1", "설정을 SF로 바꿔줘")
 
-    assert result == {"modified": ["수정된 사건1"], "removed": ["사건2"], "added": ["신규사건"]}
+    assert result == {"content_id": "c1", "modified": ["수정된 사건1"], "removed": ["사건2"], "added": ["신규사건"]}
     saved = priv_ref.update.call_args.args[0]
     ids = [e["event_id"] for e in saved["events"]]
     assert ids == ["ev1", "whatif_ev_3"]           # ev2 제거, 신규 추가
@@ -62,11 +62,48 @@ async def test_rebuild_events_applies_modify_remove_add_and_keeps_content_events
 
 
 @pytest.mark.asyncio
-async def test_locked_content_is_rejected():
+async def test_registered_content_is_duplicated_and_worked_on_copy():
+    """등록된 콘텐츠는 복제본(draft)에서 진행 — 원본 id가 아닌 복제 id 반환·기록."""
+    locked_pub = {**PUB, "status": "registered", "is_registered": True}
+    copy_pub = {**PUB, "status": "draft"}
+    priv = {"events": [{"event_id": "ev1", "name": "사건1", "description": "d1"}],
+            "scenes": [{"scene_id": "s1", "event_id": "ev1"}]}
+
+    db = MagicMock()
+    svc = WhatIfService(db)
+    # content_id에 따라 다른 문서 반환: 원본은 locked, 복제본은 draft
+    def pub_ref(cid):
+        ref = MagicMock()
+        ref.get.return_value = _doc(True, locked_pub if cid == "c1" else copy_pub)
+        return ref
+    def priv_ref(cid):
+        ref = MagicMock()
+        ref.get.return_value = _doc(True, priv)
+        return ref
+    svc._pub_ref = MagicMock(side_effect=pub_ref)
+    svc._priv_ref = MagicMock(side_effect=priv_ref)
+    svc._delete_scene_chunks = MagicMock()
+    svc._log = MagicMock()
+
+    ai = ({"modified_events": [], "removed_event_ids": [], "new_events": []}, 1.0)
+    with patch.object(svc, "_ai_json", new=AsyncMock(return_value=ai)), \
+         patch("app.services.content_service.ContentService.duplicate_content",
+               return_value={"content_id": "c1_copy", "title": "t (복사본)", "status": "draft"}) as dup:
+        result = await svc.rebuild_events("u1", "c1", "설정 변경")
+
+    dup.assert_called_once_with("u1", "c1")
+    assert result["content_id"] == "c1_copy"   # 복제본에서 진행
+
+
+@pytest.mark.asyncio
+async def test_registered_duplicate_slot_full_raises():
+    """슬롯이 없으면 복제(duplicate_content)가 오류 → whatif도 실패."""
     svc, _, _ = _service({**PUB, "status": "registered", "is_registered": True}, {"events": []})
-    with pytest.raises(AppError) as exc:
-        await svc.rebuild_events("u1", "c1", "x")
-    assert exc.value.code == "CONTENT_LOCKED_DUPLICATE_FIRST"
+    with patch("app.services.content_service.ContentService.duplicate_content",
+               side_effect=AppError("CONTENT_SLOT_LIMIT_REACHED")):
+        with pytest.raises(AppError) as exc:
+            await svc.rebuild_events("u1", "c1", "x")
+    assert exc.value.code == "CONTENT_SLOT_LIMIT_REACHED"
 
 
 @pytest.mark.asyncio
@@ -95,7 +132,7 @@ async def test_rewrite_story_updates_synopsis_and_scene_summaries():
     with patch.object(svc, "_ai_json", new=AsyncMock(return_value=ai)):
         result = await svc.rewrite_story("u1", "c1")
 
-    assert result == {"synopsis_rewritten": True, "scenes_rewritten": 1}
+    assert result == {"content_id": "c1", "synopsis_rewritten": True, "scenes_rewritten": 1}
     assert pub_ref.update.call_args.args[0]["synopsis"] == "새 시놉시스"
     scenes = priv_ref.update.call_args.args[0]["scenes"]
     assert scenes[0]["summary"] == "새 요약" and scenes[1]["summary"] == "옛 요약2"

@@ -1871,6 +1871,9 @@ class ContentService:
             raise AppPermissionError("ACCESS_DENIED")
         if data.get("is_published"):
             return {"message": "이미 퍼블리시된 작품입니다.", "content_id": content_id}
+        if data.get("copyright_hold"):
+            # 저작권 침해 우려로 공개 보류 중 — 매니저 해제 전까지 퍼블리시 불가.
+            raise AppError("COPYRIGHT_HOLD_ACTIVE")
         score = data.get("eval_score") or 0
         if score < 60:
             raise AppError("EVAL_SCORE_INSUFFICIENT", score=score, min_score=60)
@@ -2024,6 +2027,12 @@ class ContentService:
             "is_appropriate": is_appropriate,
             "updated_at": now,
         }
+        # 저작권 침해 우려 시 공개 보류(등록은 가능). 매니저가 리포트 확인 후 해제한다.
+        # 오탐 위험이 있어 등록은 막지 않고, publish만 차단한다.
+        if scores.get("copyright_flagged"):
+            pub_updates["copyright_hold"] = True
+            pub_updates["copyright_note"] = scores.get("copyright_note", "")
+            pub_updates["copyright_flagged_at"] = now
         if is_published:
             pub_updates["status"] = ContentStatus.PUBLISHED.value
             pub_updates["is_published"] = True
