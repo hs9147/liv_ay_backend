@@ -44,6 +44,12 @@ class TransactionType(str, Enum):
     CONTENT_EXTRACT_STREAM_REFUND = "content_extract_stream_refund"  # 추출 실패 환불
     EPISODE_GENERATE = "episode_generate"                           # 에피소드 생성 1보석
     EPISODE_GENERATE_REFUND = "episode_generate_refund"             # 에피소드 생성 실패 환불
+    WHATIF_EVENTS = "whatif_events"                                 # What if 사건 재구성 1보석
+    WHATIF_EVENTS_REFUND = "whatif_events_refund"                   # What if 사건 재구성 실패 환불
+    WHATIF_STORY = "whatif_story"                                   # What if 스토리 재작성 2보석
+    WHATIF_STORY_REFUND = "whatif_story_refund"                     # What if 스토리 재작성 실패 환불
+    SEQUEL_WRITE = "sequel_write"                                   # 속편 작성 2보석
+    SEQUEL_WRITE_REFUND = "sequel_write_refund"                     # 속편 작성 실패 환불
     CUSTOM_NAME = "custom_name"                                     # 싱글 게임 시작 시 이름 직접 입력 1보석
     CUSTOM_NAME_REFUND = "custom_name_refund"                       # 이름 직접 입력 처리 실패 환불
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)

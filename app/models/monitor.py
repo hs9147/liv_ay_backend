@@ -12,6 +12,7 @@ class RequestType(str, Enum):
     CONTENT_EVAL = "content_eval"  # 흥행 기대치 평가
     CONTENT_EXTRACT = "content_extract"  # 창작 구조 추출
     EPISODE_GENERATE = "episode_generate"  # 에피소드 생성
+    WHATIF = "whatif"              # What if / 속편 작성
     CHAT         = "chat"          # 1:1 캐릭터 채팅
     TTS          = "tts"           # TTS 합성
 
@@ -27,6 +28,7 @@ COST_KRW = {
     RequestType.CONTENT_EVAL: 5.0,
     RequestType.CONTENT_EXTRACT: 5.0,
     RequestType.EPISODE_GENERATE: 5.0,
+    RequestType.WHATIF: 5.0,
     RequestType.CHAT:         4.0,
     RequestType.TTS:         15.0,
 }
@@ -71,6 +73,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.EPISODE_GENERATE: 20,
+        RequestType.WHATIF:           20,
         RequestType.CHAT:            100,
         RequestType.TTS:             100,
     },
@@ -82,6 +85,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     50,
         RequestType.CONTENT_EXTRACT:  50,
         RequestType.EPISODE_GENERATE: 50,
+        RequestType.WHATIF:           50,
         RequestType.CHAT:            200,
         RequestType.TTS:             200,
     },
@@ -93,6 +97,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:     20,
         RequestType.CONTENT_EXTRACT:  20,
         RequestType.EPISODE_GENERATE: 20,
+        RequestType.WHATIF:           20,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
     },
@@ -104,6 +109,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.CONTENT_EVAL:    200,
         RequestType.CONTENT_EXTRACT: 200,
         RequestType.EPISODE_GENERATE: 200,
+        RequestType.WHATIF:          200,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
     },
@@ -157,6 +163,7 @@ class DailyUsage(BaseModel):
     content_eval_count: int = 0
     content_extract_count: int = 0
     episode_generate_count: int = 0
+    whatif_count: int = 0
     chat_count: int = 0
     tts_count: int = 0
 
