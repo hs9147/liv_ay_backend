@@ -192,6 +192,9 @@
   "/api/v1/content/{content_id}/restore-snapshot": [
     "POST"
   ],
+  "/api/v1/content/{content_id}/sequel": [
+    "POST"
+  ],
   "/api/v1/content/{content_id}/share": [
     "POST"
   ],
@@ -199,6 +202,12 @@
     "POST"
   ],
   "/api/v1/content/{content_id}/unpublish": [
+    "POST"
+  ],
+  "/api/v1/content/{content_id}/whatif/events": [
+    "POST"
+  ],
+  "/api/v1/content/{content_id}/whatif/story": [
     "POST"
   ],
   "/api/v1/content/{id}/publish": [

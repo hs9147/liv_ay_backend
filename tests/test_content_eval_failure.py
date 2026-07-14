@@ -34,6 +34,24 @@ class TestEvaluateRaises:
             scores, cost = await svc.evaluate(characters=[], relationships=[], events=[])
         assert scores["total"] == 75
         assert cost == 1.7
+        # 구모델 응답에 저작권 필드가 없어도 안전한 기본값
+        assert scores["copyright_flagged"] is False
+        assert scores["copyright_note"] == ""
+
+    @pytest.mark.asyncio
+    async def test_copyright_flag_is_parsed(self):
+        svc = ContentEvalService()
+        raw = json.dumps({
+            "originality": 10, "immersion": 10, "character_appeal": 10,
+            "interactivity": 10, "is_adult_content": False,
+            "copyright_flagged": True,
+            "copyright_note": "'해리 포터' 시리즈의 캐릭터·설정과 실질적으로 동일",
+            "reason": "ok",
+        })
+        with patch.object(svc, "_call_vertex_ai", return_value=(raw, 1.0)):
+            scores, _ = await svc.evaluate(characters=[], relationships=[], events=[])
+        assert scores["copyright_flagged"] is True
+        assert "해리 포터" in scores["copyright_note"]
 
 
 class TestEvaluateContentFailurePath:

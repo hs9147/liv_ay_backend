@@ -581,6 +581,8 @@ async def evaluate_content(
                 "character_appeal": d.get("character_appeal"),
                 "interactivity": d.get("interactivity"),
                 "is_nsfw": d.get("is_nsfw", False),
+                "copyright_flagged": d.get("copyright_flagged", False),
+                "copyright_note": d.get("copyright_note", ""),
                 "reason": d.get("reason", ""),
             },
         )
@@ -588,6 +590,91 @@ async def evaluate_content(
         raise HTTPException(status_code=400, detail=error_detail(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
+
+
+# ── What if / 속편 작성 ──────────────────────────────────────
+
+class WhatIfEventsRequest(BaseModel):
+    change_request: str = Field(..., min_length=1, max_length=1000)
+
+
+class SequelRequest(BaseModel):
+    sequel_request: str = Field(..., min_length=1, max_length=1000)
+
+
+async def _whatif_charge_run(uid, content_id, amount, tx_type, refund_type, coro_factory):
+    """monitor 한도 확인 + 보석 charge(실패 시 자동 환불)로 whatif 작업 실행."""
+    from app.core.errors import AppError
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    from app.services.credit_engine import CreditEngine
+    from app.services.credit_guard import charge
+
+    db = get_db()
+    try:
+        MonitorService(db).check_and_increment(uid, RequestType.WHATIF)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+    try:
+        async with charge(
+            CreditEngine(db), uid=uid, amount=amount, currency="gem",
+            tx_type=tx_type, refund_type=refund_type, content_id=content_id,
+        ):
+            return await coro_factory(db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except AppError as e:
+        code = getattr(e, "code", "")
+        if code == "INSUFFICIENT_GEM_BALANCE":
+            raise HTTPException(status_code=402, detail=error_detail(e))
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+@router.post("/{content_id}/whatif/events")
+async def whatif_events(
+    content_id: str,
+    body: WhatIfEventsRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """What if 1단계: 변경 설정에 따라 사건 재구성 (보석 1). 등록된 콘텐츠면 복제본에서 진행."""
+    from app.models.transaction import TransactionType
+    from app.services.whatif_service import WhatIfService
+    return await _whatif_charge_run(
+        current_user.uid, content_id, 1,
+        TransactionType.WHATIF_EVENTS, TransactionType.WHATIF_EVENTS_REFUND,
+        lambda db: WhatIfService(db).rebuild_events(current_user.uid, content_id, body.change_request),
+    )
+
+
+@router.post("/{content_id}/whatif/story")
+async def whatif_story(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """What if 2단계: 재구성된 사건 초안에 맞춰 스토리(시놉시스·장면 설명) 재작성 (보석 2)."""
+    from app.models.transaction import TransactionType
+    from app.services.whatif_service import WhatIfService
+    return await _whatif_charge_run(
+        current_user.uid, content_id, 2,
+        TransactionType.WHATIF_STORY, TransactionType.WHATIF_STORY_REFUND,
+        lambda db: WhatIfService(db).rewrite_story(current_user.uid, content_id),
+    )
+
+
+@router.post("/{content_id}/sequel")
+async def write_sequel(
+    content_id: str,
+    body: SequelRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """속편 작성: 캐릭터 인계 + 이어지는 이야기 생성 (보석 2). 등록된 콘텐츠면 복제본에서 진행."""
+    from app.models.transaction import TransactionType
+    from app.services.whatif_service import WhatIfService
+    return await _whatif_charge_run(
+        current_user.uid, content_id, 2,
+        TransactionType.SEQUEL_WRITE, TransactionType.SEQUEL_WRITE_REFUND,
+        lambda db: WhatIfService(db).write_sequel(current_user.uid, content_id, body.sequel_request),
+    )
 
 
 # ── 작품 등록 ──────────────────────────────────────

@@ -39,6 +39,7 @@ _COUNT_FIELD = {
     RequestType.CONTENT_EVAL: "content_eval_count",
     RequestType.CONTENT_EXTRACT: "content_extract_count",
     RequestType.EPISODE_GENERATE: "episode_generate_count",
+    RequestType.WHATIF:       "whatif_count",
     RequestType.CHAT:         "chat_count",
     RequestType.TTS:          "tts_count",
 }

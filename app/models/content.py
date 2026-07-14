@@ -640,6 +640,8 @@ class EvalResponse(BaseModel):
     next_evaluation_at: Optional[datetime]
     message: str
     reason: str = ""
+    copyright_flagged: bool = False   # 저작권 위반 의심 여부 (등록 차단 아님 — 경고 표시용)
+    copyright_note: str = ""          # 의심 원작/근거
 
 
 class RatingRequest(BaseModel):
