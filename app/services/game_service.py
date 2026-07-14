@@ -1719,6 +1719,10 @@ class GameService:
             logger.warning(f"Session event generation failed: {e}")
             return 0.0
 
+        if ev is None:
+            # 개연성·당위성상 새 사건이 부자연스러움 — 생성 보류(비용만 반영).
+            return cost
+
         eid = f"sess_ev_{len(session_events) + 1}"
         event = {
             "event_id": eid,
@@ -1781,8 +1785,9 @@ class GameService:
     async def _ai_generate_session_event(
         self, synopsis: str, current_scene: dict, characters: list,
         existing_event_names: list, reference_texts: list, game_language: str,
-    ) -> tuple[dict, float]:
-        """자유플레이 이어가기용 짧은 사건 1개를 생성. (event_dict, cost_krw) 반환."""
+    ) -> tuple[dict | None, float]:
+        """자유플레이 이어가기용 짧은 사건 1개를 생성. (event_dict, cost_krw) 반환.
+        개연성·당위성상 새 사건이 부자연스러우면 event_dict=None(생성 보류)."""
         import json
         from app.core.config import get_settings
         from app.models.monitor import gemini_cost_krw
@@ -1795,8 +1800,13 @@ class GameService:
         reference_block = "\n---\n".join(t for t in reference_texts if t)[:3000]
         prompt = (
             "You are continuing an interactive visual-novel in free-play mode where the "
-            "authored events are exhausted. Create ONE short new event that naturally "
-            "continues the story and gives the player something to do.\n\n"
+            "authored events are exhausted.\n"
+            "First judge whether introducing a NEW event right now is plausible and "
+            "warranted by the current situation (개연성·당위성). A new event should only "
+            "arise when the story naturally calls for one — do NOT force an event when the "
+            "current scene is a natural lull, a resolution, or would feel contrived.\n"
+            "If warranted, create ONE short new event that naturally continues the story "
+            "and gives the player something to do.\n\n"
             f"[Synopsis]\n{synopsis}\n\n"
             f"[Current situation]\n{outcome}\n\n"
             f"[Characters]\n{char_names}\n\n"
@@ -1804,7 +1814,8 @@ class GameService:
             f"{reference_block or '(none)'}\n\n"
             f"[Existing event names (do not duplicate)]\n{', '.join(existing_event_names) or '(none)'}\n\n"
             f"Write name and description in language code '{game_language}'.\n"
-            'Respond only as JSON: {"name": "<short event title>", "description": "<1-2 sentence setup>"}'
+            'Respond only as JSON: {"should_generate": <true|false>, '
+            '"name": "<short event title>", "description": "<1-2 sentence setup>"}'
         )
 
         client = _ensure_genai_init()
@@ -1818,7 +1829,10 @@ class GameService:
         if not match:
             raise ValueError("No JSON in session-event response")
         data = json.loads(match.group())
-        return {"name": str(data.get("name", ""))[:80], "description": str(data.get("description", ""))[:400]}, cost
+        name = str(data.get("name", ""))[:80]
+        if not data.get("should_generate", True) or not name:
+            return None, cost  # 개연성·당위성 부족 — 사건 생성 보류
+        return {"name": name, "description": str(data.get("description", ""))[:400]}, cost
 
     def _compute_bgm_hint(
         self, audio_settings: dict, layer2: dict, scene: dict, characters: list | None = None,

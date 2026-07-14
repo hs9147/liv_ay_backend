@@ -75,6 +75,22 @@ async def test_no_cap_keeps_generating():
 
 
 @pytest.mark.asyncio
+async def test_holds_when_not_plausible():
+    """개연성·당위성 부족(AI가 None 반환) 시 사건 미생성, 비용만 반영."""
+    svc = _service()
+    priv_data = {"characters": [], "events": []}
+    layer2 = {"free_play": True, "world_state": {"active_event_ids": [], "possible_event_ids": []}}
+
+    with patch.object(svc, "_ai_generate_session_event",
+                      new=AsyncMock(return_value=(None, 0.8))):
+        cost = await svc._maybe_generate_session_event(layer2, priv_data, _session())
+
+    assert cost == 0.8                       # 판단 비용은 반영
+    assert layer2.get("session_events") == []  # 사건 미생성
+    assert layer2["world_state"]["active_event_ids"] == []
+
+
+@pytest.mark.asyncio
 async def test_ai_failure_is_swallowed():
     svc = _service()
     priv_data = {"characters": [], "events": []}
