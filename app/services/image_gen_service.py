@@ -79,6 +79,23 @@ def _classify_model_family(model_id: str) -> str:
     return "sdxl"
 
 
+def _fal_payload(model_id: str, prompt: str, w: int, h: int, is_adult: bool) -> dict:
+    """fal.ai txt2img 요청 바디. gpt-image(OpenAI, 예: openai/gpt-image-2)는 diffusion 모델이
+    아니라 num_inference_steps/enable_safety_checker를 받지 않으므로 별도 파라미터를 쓴다."""
+    if _classify_model_family(model_id) == "gpt_image":
+        return {
+            "prompt": prompt,
+            "image_size": {"width": w, "height": h},
+            "quality": "medium",
+        }
+    return {
+        "prompt": prompt,
+        "image_size": {"width": w, "height": h},
+        "num_inference_steps": 28,
+        "enable_safety_checker": not is_adult,
+    }
+
+
 def _dominant_mood(emotion: dict) -> str:
     if not emotion or not isinstance(emotion, dict):
         return ""
@@ -1240,12 +1257,7 @@ class ImageGenService:
             resp = await client.post(
                 f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
-                json={
-                    "prompt": prompt,
-                    "image_size": {"width": w, "height": h},
-                    "num_inference_steps": 28,
-                    "enable_safety_checker": not is_adult,
-                },
+                json=_fal_payload(model, prompt, w, h, is_adult),
             )
             resp.raise_for_status()
             data = resp.json()

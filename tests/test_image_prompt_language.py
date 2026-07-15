@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.models.image import ImageProvider, ImageStyle
-from app.services.image_gen_service import ImageGenService, _classify_model_family
+from app.services.image_gen_service import ImageGenService, _classify_model_family, _fal_payload
 
 
 def _service() -> ImageGenService:
@@ -43,6 +43,27 @@ def test_classify_model_family():
 def test_uses_natural_language_prompt(provider, model_id, expected_natural_language):
     svc = _service()
     assert svc._uses_natural_language_prompt(provider, model_id) is expected_natural_language
+
+
+def test_fal_payload_gpt_image_uses_quality_medium_no_diffusion_params():
+    payload = _fal_payload("openai/gpt-image-2", "a cat", 832, 1216, is_adult=False)
+    assert payload == {
+        "prompt": "a cat",
+        "image_size": {"width": 832, "height": 1216},
+        "quality": "medium",
+    }
+    assert "num_inference_steps" not in payload
+    assert "enable_safety_checker" not in payload
+
+
+def test_fal_payload_flux_keeps_diffusion_params():
+    payload = _fal_payload("fal-ai/flux/dev", "a cat", 832, 1216, is_adult=True)
+    assert payload == {
+        "prompt": "a cat",
+        "image_size": {"width": 832, "height": 1216},
+        "num_inference_steps": 28,
+        "enable_safety_checker": False,
+    }
 
 
 @pytest.mark.asyncio
