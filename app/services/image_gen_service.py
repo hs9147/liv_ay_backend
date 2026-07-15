@@ -11,11 +11,9 @@
 import io
 import uuid
 import logging
-import asyncio
 import httpx
 import base64
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
 from typing import Optional
 
 from google.cloud.firestore import Client
@@ -46,14 +44,6 @@ logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
-def _sync_write_file(file_path: str, data: bytes) -> None:
-    with open(file_path, "wb") as f:
-        f.write(data)
-
-def _sync_read_file(file_path: str) -> bytes:
-    with open(file_path, "rb") as f:
-        return f.read()
-
 IMAGE_GEM_COST = 1
 CHARACTER_CLOSEUP_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 3
@@ -69,6 +59,24 @@ def _now() -> datetime:
 
 
 _EMOTION_MOOD_MAP = {"희": "happy", "노": "angry", "애": "sad", "락": "calm"}
+
+
+# SD(Stable Diffusion) 계열만 키워드(태그) 프롬프트를 쓰고, 그 외 모델(FLUX/Imagen/GPT-Image 등)은
+# 자연어 프롬프트를 쓴다. 모델 id 문자열로 계열을 판별 — animagine/sdxl은 SD 계열, 나머지는 별도 계열.
+_SD_FAMILY_KEYS = {"animagine", "sdxl"}
+
+
+def _classify_model_family(model_id: str) -> str:
+    ml = (model_id or "").lower()
+    if "animagine" in ml:
+        return "animagine"
+    if "flux" in ml:
+        return "flux"
+    if "imagen" in ml:
+        return "imagen"
+    if "gpt-image" in ml:
+        return "gpt_image"
+    return "sdxl"
 
 
 def _dominant_mood(emotion: dict) -> str:
@@ -768,10 +776,8 @@ class ImageGenService:
         ch = char.get("static") or {}
         era = priv_data.get("background", {}).get("era", "")
         provider = self._resolve_provider(target)
-        use_natural_language = (
-            provider == ImageProvider.VERTEX.value
-            or (provider == ImageProvider.FAL.value and "flux" in (settings.fal_model_id or "").lower())
-        )
+        model_id = self._resolve_model_id(provider, target, style)
+        use_natural_language = self._uses_natural_language_prompt(provider, model_id)
         return await self.prompt_gen.character_prompt(
             ch, style, era=era, use_natural_language=use_natural_language, is_adult=self._get_is_adult(content_id),
             nationality=self._get_nationality(uid) if uid else "",
@@ -822,6 +828,36 @@ class ImageGenService:
             ImageTarget.BACKGROUND: settings.image_provider_background,
         }.get(target)
         return specific or settings.image_provider or ""
+
+    def _resolve_model_id(self, provider: str, target: ImageTarget, style: ImageStyle) -> str:
+        """target/style/provider에 실제로 쓰일 모델 id. 프롬프트 언어 판단과 실제 호출 양쪽에서 공용으로 쓴다."""
+        if provider == ImageProvider.REPLICATE.value:
+            return (
+                settings.image_model_background
+                if target == ImageTarget.BACKGROUND and settings.image_model_background
+                else settings.image_model_cover
+                if target == ImageTarget.COVER and settings.image_model_cover
+                else self._get_model_for_style(style)
+            ) or ""
+        if provider == ImageProvider.FAL.value:
+            return (
+                settings.fal_model_id_background
+                if target == ImageTarget.BACKGROUND and settings.fal_model_id_background
+                else settings.fal_model_id_cover
+                if target == ImageTarget.COVER and settings.fal_model_id_cover
+                else settings.fal_model_id
+            )
+        return ""
+
+    def _uses_natural_language_prompt(self, provider: str, model_id: str) -> bool:
+        """SD(Stable Diffusion) 계열 모델만 키워드 프롬프트를 쓰고, 그 외(FLUX/Imagen/GPT-Image 등)는
+        자연어 프롬프트를 쓴다. sdwebui는 항상 SD 체크포인트를 구동하므로 키워드 프롬프트 고정,
+        vertex는 항상 Imagen이므로 자연어 프롬프트 고정."""
+        if provider == ImageProvider.VERTEX.value:
+            return True
+        if provider == ImageProvider.SDWEBUI.value:
+            return False
+        return _classify_model_family(model_id) not in _SD_FAMILY_KEYS
 
     async def _call_provider(
         self,
@@ -917,17 +953,13 @@ class ImageGenService:
         if cn_args:
             payload["alwayson_scripts"] = {"controlnet": {"args": cn_args}}
 
-        upload_dir = Path("static/generated")
-        upload_dir.mkdir(parents=True, exist_ok=True)
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
                 f"{settings.local_api_url}/sdapi/v1/img2img", json=payload
             )
             resp.raise_for_status()
             image_base64 = resp.json()["images"][0]
-            file_name = f"{uuid.uuid4()}.png"
-            await asyncio.to_thread(_sync_write_file, str(upload_dir / file_name), base64.b64decode(image_base64))
-            return f"{settings.base_path}/static/generated/{file_name}"
+            return f"data:image/png;base64,{image_base64}"
 
     async def _call_replicate_img2img(
         self, positive: str, negative: str, w: int, h: int, ref_urls: list[str], style: ImageStyle = ImageStyle.ANIME,
@@ -1110,11 +1142,7 @@ class ImageGenService:
             resp.raise_for_status()
             data = resp.json()
             image_base64 = data["images"][0]
-            file_name = f"{uuid.uuid4()}.png"
-            file_path = f"static/generated/{file_name}"
-            Path("static/generated").mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(_sync_write_file, file_path, base64.b64decode(image_base64))
-            return f"{settings.base_path}/{file_path}"
+            return f"data:image/png;base64,{image_base64}"
 
     async def _call_replicate(
         self,
@@ -1127,13 +1155,7 @@ class ImageGenService:
     ) -> str:
         if not settings.replicate_api_token:
             raise AppError("PROVIDER_NOT_CONFIGURED")
-        model_id = (
-            settings.image_model_background
-            if target == ImageTarget.BACKGROUND and settings.image_model_background
-            else settings.image_model_cover
-            if target == ImageTarget.COVER and settings.image_model_cover
-            else self._get_model_for_style(style)
-        )
+        model_id = self._resolve_model_id(ImageProvider.REPLICATE.value, target, style)
         MODEL_CONFIGS = {
             "animagine": {
                 "negative_prompt": True,
@@ -1159,22 +1181,11 @@ class ImageGenService:
             "gpt_image": {
                 "negative_prompt": False,
                 "size": "gpt",
-                "quality": "low",
+                "quality": "medium",
             },
         }
 
-        model_lower = model_id.lower()
-        if "animagine" in model_lower:
-            model_key = "animagine"
-        elif "flux" in model_lower:
-            model_key = "flux"
-        elif "imagen" in model_lower:
-            model_key = "imagen"
-        elif "gpt-image" in model_lower:
-            model_key = "gpt_image"
-        else:
-            model_key = "sdxl"
-
+        model_key = _classify_model_family(model_id)
         config = MODEL_CONFIGS[model_key]
 
         input_data: dict = {"prompt": positive}
@@ -1224,13 +1235,7 @@ class ImageGenService:
     ) -> str:
         if not settings.fal_api_key:
             raise AppError("PROVIDER_NOT_CONFIGURED")
-        model = (
-            settings.fal_model_id_background
-            if target == ImageTarget.BACKGROUND and settings.fal_model_id_background
-            else settings.fal_model_id_cover
-            if target == ImageTarget.COVER and settings.fal_model_id_cover
-            else settings.fal_model_id
-        )
+        model = self._resolve_model_id(ImageProvider.FAL.value, target, style)
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"https://fal.run/{model}",
@@ -1323,12 +1328,7 @@ class ImageGenService:
                 f"(rai_filtered_reason={getattr(generated_image, 'rai_filtered_reason', None)})"
             )
 
-        file_name = f"{uuid.uuid4()}.png"
-        file_path = f"static/generated/{file_name}"
-        Path("static/generated").mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(_sync_write_file, file_path, img_bytes)
-            
-        return f"{settings.base_path}/{file_path}"
+        return f"data:image/png;base64,{base64.b64encode(img_bytes).decode()}"
 
     # ── Storage 저장 ──────────────────────────────────────
     async def _save_to_storage(
@@ -1351,10 +1351,9 @@ class ImageGenService:
         return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
 
     async def _load_from_url(self, raw_url: str) -> bytes:
-        """URL에서 이미지 다운로드 → WebP 변환 → bytes 반환."""
-        if raw_url.startswith("file://"):
-            local_path = raw_url[7:]
-            image_bytes = await asyncio.to_thread(_sync_read_file, local_path)
+        """URL(또는 data URI)에서 이미지 획득 → WebP 변환 → bytes 반환."""
+        if raw_url.startswith("data:"):
+            image_bytes = base64.b64decode(raw_url.split(",", 1)[1])
         else:
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(raw_url)
