@@ -165,11 +165,11 @@ _SYS_CHARACTER_NATURAL = (
 _SYS_CHARACTER_CLOSEUP = (
     "You are an expert prompt engineer for modern img2img models. "
     "Given character static info as JSON (input may be in any language), write a single, fluent "
-    "natural-language English description of the character for a close-up bust shot (head, shoulders, and upper chest, tightly framed, centered on the face) on a plain background. "
-    "Describe the face, hair, eyes, skin tone, and expression in detail. "
+    "natural-language English description of the character for a bust shot (head, shoulders, and upper chest, framed from the chest up) on a plain background. "
+    "Describe the face, hair, eyes, skin tone, expression, and visible upper-body clothing in detail. "
     "This is a crop-in edit of an existing reference image, not a new illustration — keep the character's identity, hair, outfit, and art style/rendering IDENTICAL to the reference image; do not restyle, redesign, or reinterpret anything. "
     "Never include story context, names, or abstract personality traits. Avoid comma-separated keyword tags — write descriptive sentences. "
-    'Respond with JSON: {{"positive": "<descriptive close-up bust shot prompt>"}}'
+    'Respond with JSON: {{"positive": "<descriptive bust shot prompt>"}}'
 )
 
 _SYS_COVER = (
@@ -386,7 +386,7 @@ class PromptGenService:
         system = _SYS_CHARACTER_CLOSEUP + _adult_clause(is_adult)
         data = await self._call(system, json.dumps(user_data, ensure_ascii=False), max_tokens=512, is_adult=is_adult)
         ai_desc = (data.get('positive') or '').strip()
-        positive = f"A close-up bust shot (head, shoulders, and upper chest) of a {age_gender_desc}, {ai_desc}".strip(", ")
+        positive = f"A bust shot (head, shoulders, and upper chest, framed from the chest up) of a {age_gender_desc}, {ai_desc}".strip(", ")
         return positive, "lowres, worst quality, blurry, text, watermark, signature"
 
     async def scene_prompt(

@@ -66,6 +66,14 @@ def test_fal_payload_flux_keeps_diffusion_params():
     }
 
 
+def test_fal_payload_low_quality():
+    """배경 풀 저화질 생성: gpt-image는 quality=low, diffusion은 스텝 축소."""
+    gpt = _fal_payload("openai/gpt-image-2", "a cat", 832, 1216, is_adult=False, quality="low")
+    assert gpt["quality"] == "low"
+    flux = _fal_payload("fal-ai/flux/dev", "a cat", 832, 1216, is_adult=False, quality="low")
+    assert flux["num_inference_steps"] == 18
+
+
 @pytest.mark.asyncio
 async def test_load_from_url_decodes_data_uri_without_disk():
     svc = _service()

@@ -31,7 +31,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.services.context_builder import ContextBuilder
 from app.services.vertex_ai_service import VertexAIService, ContentSafetyError
-from app.services.report_service import assert_not_banned
+from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager, build_id_to_name
 from app.services.credit_engine import CreditEngine
 from app.services.temp_char_service import TempCharService
@@ -1018,7 +1018,18 @@ class GameService:
             is_custom = True
             choice_text = _resolved.custom_text
             selected_choice_type = "custom"
-        
+
+        # 커스텀 텍스트 입력 모더레이션 — 응답 지연을 만들지 않도록 판정을 백그라운드로
+        # 시작해 과금·세션 갱신·한도 확인과 병렬 진행하고, AI 장면 생성 직전에 결과를
+        # 확인한다. 차단 시 코인 환불 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과.
+        mod_task = None
+        if is_custom:
+            from app.services.moderation_service import check_text
+            mod_task = asyncio.create_task(check_text(
+                self.db, uid, "custom_text", choice_text,
+                is_adult=pub_data.get("is_adult", False), content_id=content_id,
+            ))
+
         if is_custom or _resolved.choice_id is not None:
             is_free_play = layer2.get("free_play", False)
             if is_custom:
@@ -1048,6 +1059,32 @@ class GameService:
         sess_ev_cost = 0.0
         if is_free_play and session_data.get("max_players", 1) == 1:
             sess_ev_cost = await self._maybe_generate_session_event(layer2, priv_data, session_data)
+
+        # 병렬 시작해 둔 커스텀 텍스트 판정 결과 확인 — 장면 생성 AI 호출 직전 지점
+        if mod_task is not None:
+            mod = await mod_task
+            if not mod.allowed:
+                if coin_spent > 0:
+                    self.credit.apply_coin(
+                        uid=uid, amount=coin_spent,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND, content_id=content_id,
+                    )
+                session_ref.update({
+                    "scene_status": SceneStatus.READY.value,
+                    "updated_at": _now(),
+                })
+                viol = record_safety_ban(self.db, uid)
+                current_scene = session_data.get("current_scene") or {}
+                display_scene = session_data.get("display_scene") or current_scene
+                return {
+                    **display_scene,
+                    "background_image_url": current_scene.get("background_image_url"),
+                    "coin_balance": self._get_coin_balance(uid),
+                    "coin_spent": 0,
+                    "warning_message": viol.get("warning") or _SAFETY_WARNING,
+                    "turn_count": layer2.get("turn_count", 0),
+                    "char_states": layer2.get("char_states", {}),
+                }
 
         try:
             scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(

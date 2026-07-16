@@ -119,6 +119,25 @@ def _start_paid_extraction(
         extract_svc = SceneEventExtractService()
         success = False
         try:
+            # 입력 텍스트 모더레이션 — 시작 응답을 지연시키지 않도록 백그라운드에서
+            # 추출 AI 호출 전에 판정한다. 차단 시(성인 콘텐츠는 판정 실패 포함) AI 비용이
+            # 발생하기 전이므로 보석을 환불하고 오류 이벤트로 종료한다.
+            from app.services.moderation_service import check_text
+            mod = await check_text(
+                db, current_user.uid, "content_context",
+                f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
+                is_adult=body.is_adult, content_id=content_id,
+            )
+            if (not mod.allowed) or (body.is_adult and mod.error):
+                credit.apply_gem(
+                    uid=current_user.uid, amount=2, rate=0,
+                    tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
+                )
+                svc.set_extracting_flag(content_id, False)
+                code = "CONTENT_MODERATION_BLOCKED" if not mod.allowed else "MODERATION_UNAVAILABLE"
+                await progress_queue.put({"type": "error", "detail": code})
+                return
+
             result = await extract_svc.extract_with_progress(
                 context=body.context,
                 title=body.title or "",
