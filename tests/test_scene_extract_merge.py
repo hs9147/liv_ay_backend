@@ -1,6 +1,7 @@
 """씬 추출 동일 인물 병합의 대표 이름(canonical) 선정 테스트
 
-대표 이름은 길이가 아니라 유형 랭크(실명 > 이름 > 고유명사 별칭)로 골라야 한다.
+대표 이름은 길이가 아니라 유형 랭크(실명 > 이름 > 성씨 > 고유명사 별칭)로 골라야
+하며, 호칭(title)은 대표 이름 후보가 아니다 (호칭만 관측된 객체는 추출 제외).
 길이 기준일 때 실명보다 긴 고유명사 별칭이 대표 이름으로 남는 버그가 있었다.
 """
 from unittest.mock import AsyncMock, patch
@@ -12,6 +13,7 @@ from app.services.scene_event_extract_service import SceneEventExtractService
 
 def _scene(sid: str, char_obj: dict) -> dict:
     from app.services.scene_event_extract_service import _get_char_ref
+    ref = _get_char_ref(char_obj)
     return {
         "scene_id": sid,
         "text": "본문",
@@ -19,7 +21,7 @@ def _scene(sid: str, char_obj: dict) -> dict:
         "size": 0,
         "summary": "요약",
         "char_objects": [char_obj],
-        "characters": [_get_char_ref(char_obj)],
+        "characters": [ref] if ref else [],
         "character_titles": {},
         "character_static": {},
         "character_behavioral": {},
@@ -89,3 +91,30 @@ async def test_full_name_still_wins_substring_merge():
     names = [c.name for c in characters]
     assert names == ["김민준"]
     assert "민준" in characters[0].titles
+
+
+@pytest.mark.asyncio
+async def test_surname_wins_over_alias():
+    """성씨 vs 고유명사 별칭(포함관계 병합) — 성씨가 대표 (실명>이름>성씨>고유명사)."""
+    scenes = [
+        _scene("scene_001", {"surname": "남궁"}),
+        _scene("scene_002", {"alias": ["남궁팬클럽"]}),
+    ]
+    _, characters, _, *_ = await _run_second_pass(scenes)
+
+    names = [c.name for c in characters]
+    assert names == ["남궁"]
+
+
+@pytest.mark.asyncio
+async def test_title_only_observation_is_dropped():
+    """호칭만 관측된 객체는 캐릭터로 추출되지 않고 대표 이름도 될 수 없다."""
+    scenes = [
+        _scene("scene_001", {"title": ["야마다 선생님"]}),
+        _scene("scene_002", {"full_name": "야마다 타로"}),
+    ]
+    _, characters, scene_canonical_map, *_ = await _run_second_pass(scenes)
+
+    names = [c.name for c in characters]
+    assert names == ["야마다 타로"]
+    assert "scene_001" not in scene_canonical_map

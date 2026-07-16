@@ -100,7 +100,7 @@ Rules:
   - alias: list of nicknames/pet names — proper nouns that uniquely identify one specific individual (e.g., ["용이", "쭈니"]). Exclude common-noun descriptors and generic labels (e.g., "the handsome one", "the youngest").
   - title: list of forms of address — limited to forms containing the person's own name or surname. Include only: {given name} alone, {surname + given name}, or {own name or surname} + {common noun} (US examples: ["John", "John Smith", "Mr. Smith", "Uncle John"]; Japanese examples: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). Handle each language's address conventions differently: in English and Japanese, include the bare surname when the text uses it to directly address or refer to the person (e.g., "Smith", "야마다"); in Korean, a given name alone is a valid form of address without any suffix, but a surname is never used alone — it becomes a valid form of address only with an address suffix such as 씨/군/양 (e.g., "김씨", "이군", "박양"). Never include a bare Korean surname. Exclude forms that do not contain the person's own name (standalone common nouns or combinations like "선생님", "경비 대장"), relational expressions containing another person's name ("민준의 아들", "수진의 친구"), and personal pronouns.
   Extract each character as one independent individual. When the same person is referred to by surname, given name, full name, nickname, or title, group all of those under a single character — never split them into separate characters.
-  For character_static and character_behavioral, use keys in this order of preference: full_name → given_name → alias[0] → surname.
+  For character_static and character_behavioral, use keys in this order of preference: full_name → given_name → surname → alias[0].
   If multiple distinct characters share the same name within one scene, append A, B, C after the name to distinguish them (e.g., 장군A, 장군B).
 - character_static: per-character fixed attributes stated or strongly implied in the scene. Omit keys whose value would be null or an empty string.
   - gender: "male" | "female" | "unknown"
@@ -294,13 +294,14 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 
 def _get_char_ref(char_obj: dict) -> str:
-    """캐릭터 객체에서 최적 식별자 반환 (full_name > given_name > alias[0] > surname > title[0])."""
+    """캐릭터 객체에서 최적 식별자 반환 (실명 full_name > 이름 given_name > 성씨 surname > 고유명사 alias[0]).
+    호칭(title)은 정규화 실명(캐릭터 이름) 후보가 아니므로 사용하지 않는다 —
+    호칭으로만 관측된 캐릭터 객체는 추출에서 제외된다."""
     for val in (
         char_obj.get("full_name"),
         char_obj.get("given_name"),
-        (char_obj.get("alias") or [None])[0],
         char_obj.get("surname"),
-        (char_obj.get("title") or [None])[0],
+        (char_obj.get("alias") or [None])[0],
     ):
         if val and not _is_pronoun(val):
             return val
@@ -970,10 +971,11 @@ class SceneEventExtractService:
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
 
-        # canonical(대표 이름) 선정용 이름 유형 랭크: 실명(성+이름) > 이름 > 고유명사 별칭 > 성 > 호칭.
-        # 병합 시 길이만으로 대표를 고르면 실명보다 긴 별칭·호칭이 대표 이름이 되는 사례가
+        # canonical(대표 이름) 선정용 이름 유형 랭크: 실명(성+이름) > 이름 > 성씨 > 고유명사 별칭.
+        # 호칭(title)은 대표 이름 후보가 아니다 (_get_char_ref에서 이미 제외).
+        # 병합 시 길이만으로 대표를 고르면 실명보다 긴 별칭이 대표 이름이 되는 사례가
         # 발생하므로, 유형 랭크를 우선하고 동순위일 때만 더 긴(더 완전한) 쪽을 남긴다.
-        _RANK_FULL, _RANK_GIVEN, _RANK_ALIAS, _RANK_SURNAME, _RANK_TITLE = 0, 1, 2, 3, 4
+        _RANK_FULL, _RANK_GIVEN, _RANK_SURNAME, _RANK_ALIAS = 0, 1, 2, 3
         name_rank: dict[str, int] = {}
 
         def _note_rank(value, rank: int) -> None:
@@ -981,7 +983,7 @@ class SceneEventExtractService:
                 name_rank[value] = min(name_rank.get(value, 99), rank)
 
         def _pick_canonical(a: str, b: str) -> tuple[str, str]:
-            """(대표로 남길 이름, 병합될 이름) — 유형 랭크 우선, 동순위면 긴 쪽."""
+            """(대표로 남길 이름, 병합될 이름) — 실명 > 이름 > 성씨 > 고유명사 순, 동순위면 긴 쪽."""
             if (name_rank.get(a, 99), -len(a)) <= (name_rank.get(b, 99), -len(b)):
                 return a, b
             return b, a
@@ -1001,11 +1003,9 @@ class SceneEventExtractService:
                     canonical = ref
                     _note_rank(char_obj.get("full_name"), _RANK_FULL)
                     _note_rank(char_obj.get("given_name"), _RANK_GIVEN)
+                    _note_rank(char_obj.get("surname"), _RANK_SURNAME)
                     for a in (char_obj.get("alias") or []):
                         _note_rank(a, _RANK_ALIAS)
-                    _note_rank(char_obj.get("surname"), _RANK_SURNAME)
-                    for t in (char_obj.get("title") or []):
-                        _note_rank(t, _RANK_TITLE)
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
                     # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
@@ -1130,7 +1130,7 @@ class SceneEventExtractService:
         # 같은 인물 표현 안에서 함께 관측되지 않아(예: 서로 다른 씬에서 각각 등장) 위의
         # 별칭 인덱스로는 연결되지 않은 경우를 위한 보완 규칙. 짧은 이름이 정확히 하나의
         # 긴 이름에만 포함되면(모호하지 않으면) 병합한다. 대표 이름은 길이가 아니라
-        # 유형 랭크(실명 > 이름 > 고유명사 별칭)로 고른다 — 긴 쪽이 별칭이면 실명이 남는다.
+        # 유형 랭크(실명 > 이름 > 성씨 > 고유명사)로 고른다 — 긴 쪽이 별칭이면 실명이 남는다.
         # 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
         substring_owners: dict[str, set[str]] = {}
         for shorter in char_scenes:
