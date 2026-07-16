@@ -98,8 +98,8 @@ Rules:
   - given_name: given name only (e.g., "민준") — the given-name part of full_name, or when only a given name is confirmed
   - surname: surname only (e.g., "김") — when only a surname is mentioned, without a full name
   - alias: list of nicknames/pet names — proper nouns that uniquely identify one specific individual (e.g., ["용이", "쭈니"]). Exclude common-noun descriptors and generic labels (e.g., "the handsome one", "the youngest").
-  - title: list of forms of address — limited to forms containing the person's own name or surname. Include only: {given name} alone, {surname + given name}, or {own name or surname} + {common noun} (US examples: ["John", "John Smith", "Mr. Smith", "Uncle John"]; Japanese examples: ["타로", "야마다 타로", "야마다 선생님", "타나카 부장"]). Handle each language's address conventions differently: in English and Japanese, include the bare surname when the text uses it to directly address or refer to the person (e.g., "Smith", "야마다"); in Korean, a given name alone is a valid form of address without any suffix, but a surname is never used alone — it becomes a valid form of address only with an address suffix such as 씨/군/양 (e.g., "김씨", "이군", "박양"). Never include a bare Korean surname. Exclude forms that do not contain the person's own name (standalone common nouns or combinations like "선생님", "경비 대장"), relational expressions containing another person's name ("민준의 아들", "수진의 친구"), and personal pronouns.
-  Extract each character as one independent individual. When the same person is referred to by surname, given name, full name, nickname, or title, group all of those under a single character — never split them into separate characters.
+  Do NOT extract forms of address (호칭) such as "Mr. Smith", "야마다 선생님", "김씨" — in-game forms of address are handled at play time, not during extraction.
+  Extract each character as one independent individual. When the same person is referred to by surname, given name, full name, or nickname, group all of those under a single character — never split them into separate characters.
   For character_static and character_behavioral, use keys in this order of preference: full_name → given_name → surname → alias[0].
   If multiple distinct characters share the same name within one scene, append A, B, C after the name to distinguish them (e.g., 장군A, 장군B).
 - character_static: per-character fixed attributes stated or strongly implied in the scene. Omit keys whose value would be null or an empty string.
@@ -119,7 +119,7 @@ Rules:
 
 Return JSON only.
 JSON Schema:
-{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string], "title"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
+{"summary": string, "characters": [{"full_name"?: string, "given_name"?: string, "surname"?: string, "alias"?: [string]}], "character_static": {string: object}, "character_behavioral": {string: object}}"""
 
 SAME_EVENT_SYSTEM = """You are an analyst who segments long-form novels and screenplays into events.
 
@@ -295,8 +295,8 @@ def _merge_text(existing: str, new_val: str, max_parts: int = 0) -> str:
 
 def _get_char_ref(char_obj: dict) -> str:
     """캐릭터 객체에서 최적 식별자 반환 (실명 full_name > 이름 given_name > 성씨 surname > 고유명사 alias[0]).
-    호칭(title)은 정규화 실명(캐릭터 이름) 후보가 아니므로 사용하지 않는다 —
-    호칭으로만 관측된 캐릭터 객체는 추출에서 제외된다."""
+    호칭(title)은 추출에서 수집하지 않는다 — 게임 플레이의 실시간 호칭(char_states
+    관계별 호칭)만 사용하며, 이름류 없이 관측된 캐릭터 객체는 추출에서 제외된다."""
     for val in (
         char_obj.get("full_name"),
         char_obj.get("given_name"),
@@ -1008,9 +1008,9 @@ class SceneEventExtractService:
                         _note_rank(a, _RANK_ALIAS)
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
-                    # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
-                    # 인칭대명사는 호칭에서 제외한다.
-                    for t in [*(char_obj.get("alias") or []), *(char_obj.get("title") or [])]:
+                    # 고유명사 별명만 수집 (호칭은 추출에서 수집하지 않음 — 게임 플레이
+                    # 실시간 호칭 전용). 인칭대명사는 제외한다.
+                    for t in (char_obj.get("alias") or []):
                         if t and t != canonical and not _is_pronoun(t):
                             char_titles.setdefault(canonical, set()).add(t)
                             scene_titles.add(t)
@@ -1085,10 +1085,10 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[owner] = deduped
 
-        # 호칭(본인 이름 포함형)으로만 등장한 씬을 실명(canonical) 등장으로 병합/누적.
-        # 호칭이 단일 canonical에만 속할 때만 병합 (공유 호칭은 모호하므로 제외).
-        # 실명형 병합과 동일하게 병합 대상 명의의 호칭·static/behavioral도 owner로 이전해
-        # 애칭·호칭 키로 수집된 정보가 유실되지 않도록 한다.
+        # 별칭·이름형 변형(char_titles)으로만 등장한 씬을 실명(canonical) 등장으로 병합/누적.
+        # 해당 변형이 단일 canonical에만 속할 때만 병합 (공유 시 모호하므로 제외).
+        # 실명형 병합과 동일하게 병합 대상 명의의 변형·static/behavioral도 owner로 이전해
+        # 별칭 키로 수집된 정보가 유실되지 않도록 한다.
         title_owners: dict[str, set[str]] = {}
         for owner, titles in char_titles.items():
             if owner not in char_scenes:
