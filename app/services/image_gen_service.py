@@ -79,19 +79,20 @@ def _classify_model_family(model_id: str) -> str:
     return "sdxl"
 
 
-def _fal_payload(model_id: str, prompt: str, w: int, h: int, is_adult: bool) -> dict:
+def _fal_payload(model_id: str, prompt: str, w: int, h: int, is_adult: bool, quality: str | None = None) -> dict:
     """fal.ai txt2img 요청 바디. gpt-image(OpenAI, 예: openai/gpt-image-2)는 diffusion 모델이
-    아니라 num_inference_steps/enable_safety_checker를 받지 않으므로 별도 파라미터를 쓴다."""
+    아니라 num_inference_steps/enable_safety_checker를 받지 않으므로 별도 파라미터를 쓴다.
+    quality="low"면 저화질 생성 (gpt-image는 quality 필드, diffusion은 스텝 축소)."""
     if _classify_model_family(model_id) == "gpt_image":
         return {
             "prompt": prompt,
             "image_size": {"width": w, "height": h},
-            "quality": "medium",
+            "quality": quality or "medium",
         }
     return {
         "prompt": prompt,
         "image_size": {"width": w, "height": h},
-        "num_inference_steps": 28,
+        "num_inference_steps": 18 if quality == "low" else 28,
         "enable_safety_checker": not is_adult,
     }
 
@@ -523,7 +524,8 @@ class ImageGenService:
                 era=era,
                 world_state=world_state,
             )
-            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style, ref_urls=[], is_adult=self._get_is_adult(content_id))
+            # 배경 풀은 저화질(low)로 생성 — 재사용 캐시용 순수 배경이라 비용/속도 우선
+            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style, ref_urls=[], is_adult=self._get_is_adult(content_id), quality="low")
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
 
@@ -884,6 +886,7 @@ class ImageGenService:
         style: ImageStyle = ImageStyle.ANIME,
         ref_urls: list[str] | None = None,
         is_adult: bool = False,
+        quality: str | None = None,
     ) -> str:
         provider = self._resolve_provider(target)
         w = ANIMAGINE_WIDTH
@@ -903,12 +906,13 @@ class ImageGenService:
         if provider == "sdwebui":
             return await self._call_sd_webui(positive, negative, w, h, style, target=target)
         elif provider == "replicate":
-            return await self._call_replicate(positive, negative, w, h, style, target=target)
+            return await self._call_replicate(positive, negative, w, h, style, target=target, quality=quality)
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h, style, target=target)
         elif provider == "fal":
-            return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target)
+            return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target, quality=quality)
         elif provider == "vertex":
+            # Vertex Imagen은 quality 단계 파라미터가 없음 (기본 1K 생성)
             return await self._call_vertex_imagen(positive, w, h, target=target)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
@@ -1169,6 +1173,7 @@ class ImageGenService:
         h: int,
         style: ImageStyle = ImageStyle.ANIME,
         target: ImageTarget = ImageTarget.SCENE,
+        quality: str | None = None,
     ) -> str:
         if not settings.replicate_api_token:
             raise AppError("PROVIDER_NOT_CONFIGURED")
@@ -1204,6 +1209,13 @@ class ImageGenService:
 
         model_key = _classify_model_family(model_id)
         config = MODEL_CONFIGS[model_key]
+
+        # 저화질 요청: gpt-image는 quality 필드, diffusion 계열은 스텝 축소
+        if quality == "low":
+            if "quality" in config:
+                config = {**config, "quality": "low"}
+            elif "num_inference_steps" in config:
+                config = {**config, "num_inference_steps": 18}
 
         input_data: dict = {"prompt": positive}
 
@@ -1248,7 +1260,7 @@ class ImageGenService:
 
     async def _call_fal(
         self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME, is_adult: bool = False,
-        target: ImageTarget = ImageTarget.SCENE,
+        target: ImageTarget = ImageTarget.SCENE, quality: str | None = None,
     ) -> str:
         if not settings.fal_api_key:
             raise AppError("PROVIDER_NOT_CONFIGURED")
@@ -1257,7 +1269,7 @@ class ImageGenService:
             resp = await client.post(
                 f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
-                json=_fal_payload(model, prompt, w, h, is_adult),
+                json=_fal_payload(model, prompt, w, h, is_adult, quality=quality),
             )
             resp.raise_for_status()
             data = resp.json()
