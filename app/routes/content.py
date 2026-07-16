@@ -24,6 +24,19 @@ def get_content_service() -> ContentService:
     return ContentService(get_db())
 
 
+async def _assert_content_text_allowed(
+    db, uid: str, text: str, is_adult: bool, surface: str, content_id: Optional[str] = None,
+) -> None:
+    """콘텐츠 텍스트 모더레이션 — 차단 시 400.
+    성인 콘텐츠는 절대 금지선 판정이 필수라 판정 실패 시에도 차단(fail-closed)."""
+    from app.services.moderation_service import check_text
+    mod = await check_text(db, uid, surface, text, is_adult=is_adult, content_id=content_id)
+    if not mod.allowed:
+        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
+    if is_adult and mod.error:
+        raise HTTPException(status_code=503, detail={"code": "MODERATION_UNAVAILABLE", "params": {}})
+
+
 # ── Context 구조 추출 ───────────────────────
 
 @router.post("/extract-structure")
@@ -41,6 +54,13 @@ async def extract_content_structure(
         monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
     except ValueError as e:
         raise HTTPException(status_code=429, detail=error_detail(e))
+
+    # 추출 시작 전 입력 텍스트 모더레이션 (성인 콘텐츠는 절대 금지선 판정 필수)
+    await _assert_content_text_allowed(
+        db, current_user.uid,
+        f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
+        is_adult=body.is_adult, surface="content_context", content_id=body.content_id,
+    )
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     # 무료 추출은 등급과 무관하게 크리에이터 한도로 고정
@@ -377,6 +397,14 @@ async def create_content(
     """콘텐츠 생성"""
     svc = get_content_service()
     db = get_db()
+
+    # 저장 전 제목/시놉시스/본문 모더레이션 (성인 콘텐츠는 절대 금지선 판정 필수)
+    await _assert_content_text_allowed(
+        db, current_user.uid,
+        f"{body.title}\n{body.synopsis}\n{body.context}",
+        is_adult=body.is_adult, surface="content_context", content_id=body.content_id,
+    )
+
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
     try:
         content_id = svc.create_content(current_user.uid, body, user_data=user_data)
@@ -702,6 +730,15 @@ async def publish_content(
 ):
     """수동 퍼블리시: evaluate 후 점수 ≥ 60인 콘텐츠를 작가가 직접 공개"""
     svc = get_content_service()
+    db = get_db()
+
+    # 공개 직전 제목/시놉시스 재판정 (수정 후 재공개 경로 포함)
+    pub = db.collection("contents_public").document(id).get().to_dict() or {}
+    await _assert_content_text_allowed(
+        db, current_user.uid,
+        f"{pub.get('title', '')}\n{pub.get('synopsis', '')}",
+        is_adult=pub.get("is_adult", False), surface="content_meta", content_id=id,
+    )
     try:
         return svc.publish_content(id, current_user.uid)
     except PermissionError as e:

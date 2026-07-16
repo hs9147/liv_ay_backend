@@ -42,6 +42,7 @@ _COUNT_FIELD = {
     RequestType.WHATIF:       "whatif_count",
     RequestType.CHAT:         "chat_count",
     RequestType.TTS:          "tts_count",
+    RequestType.MODERATION:   "moderation_count",
 }
 
 

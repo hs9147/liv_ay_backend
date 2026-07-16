@@ -77,6 +77,12 @@ async def set_player_name(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """싱글플레이 게임 시작 시 이름 선택(닉네임/캐릭터 이름/직접 입력, 직접 입력은 1보석) 반영."""
+    # 직접 입력 이름 모더레이션 — 과금 전에 판정, 차단 시 400 (판정 실패는 통과)
+    if body.name_choice == "custom" and body.custom_name:
+        from app.services.moderation_service import check_text
+        mod = await check_text(get_db(), current_user.uid, "name", body.custom_name)
+        if not mod.allowed:
+            raise HTTPException(status_code=400, detail={"code": "NAME_MODERATION_BLOCKED", "params": {}})
     try:
         return get_game_service().set_player_name(
             current_user.uid, session_id, body.name_choice, body.custom_name,

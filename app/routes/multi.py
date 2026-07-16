@@ -34,6 +34,24 @@ def get_report_service() -> ReportService:
     return ReportService(get_db())
 
 
+# fire-and-forget 모더레이션 태스크의 강한 참조 유지 (GC로 인한 중도 소멸 방지)
+_moderation_tasks: set = set()
+
+
+def _spawn_moderation_review(coro) -> None:
+    task = asyncio.create_task(coro)
+    _moderation_tasks.add(task)
+    task.add_done_callback(_moderation_tasks.discard)
+
+
+async def _assert_name_allowed(db, uid: str, name: str) -> None:
+    """닉네임/방·파티 이름 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
+    from app.services.moderation_service import check_text
+    mod = await check_text(db, uid, "name", name)
+    if not mod.allowed:
+        raise HTTPException(status_code=400, detail={"code": "NAME_MODERATION_BLOCKED", "params": {}})
+
+
 def _handle(fn):
     """공통 예외 처리 헬퍼"""
     try:
@@ -356,6 +374,7 @@ async def rename_room(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
+    await _assert_name_allowed(svc.db, current_user.uid, req.name)
     return _handle(lambda: svc.rename_room(current_user.uid, instance_id, req.name))
 
 
@@ -367,6 +386,7 @@ async def rename_party(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
+    await _assert_name_allowed(svc.db, current_user.uid, req.name)
     return _handle(lambda: svc.rename_party(current_user.uid, instance_id, party_id, req.name))
 
 
@@ -520,9 +540,15 @@ async def send_party_chat(
     content = body.get("content", "").strip()
     if not content:
         raise HTTPException(status_code=400, detail="Content is required")
-    return _handle(lambda: chat.send_party_message(
+    msg = _handle(lambda: chat.send_party_message(
         current_user.uid, instance_id, party_id, content
     ))
+    # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
+    from app.services.moderation_service import review_chat_message
+    _spawn_moderation_review(review_chat_message(
+        chat.db, current_user.uid, instance_id, msg["message_id"], content
+    ))
+    return msg
 
 
 @router.get("/{instance_id}/party/{party_id}/chat")
@@ -552,9 +578,15 @@ async def send_dm(
     content = body.get("content", "").strip()
     if not target_uid or not content:
         raise HTTPException(status_code=400, detail="target_uid and content are required")
-    return _handle(lambda: chat.send_dm(
+    msg = _handle(lambda: chat.send_dm(
         current_user.uid, instance_id, target_uid, content
     ))
+    # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
+    from app.services.moderation_service import review_chat_message
+    _spawn_moderation_review(review_chat_message(
+        chat.db, current_user.uid, instance_id, msg["message_id"], content
+    ))
+    return msg
 
 
 @router.get("/{instance_id}/dm/{target_uid}")

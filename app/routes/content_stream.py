@@ -214,6 +214,15 @@ async def extract_structure_async(
       {"type":"error","detail":"..."}
     """
     db = get_db()
+
+    # 추출 시작(보석 차감) 전 입력 텍스트 모더레이션 (성인 콘텐츠는 절대 금지선 판정 필수)
+    from app.routes.content import _assert_content_text_allowed
+    await _assert_content_text_allowed(
+        db, current_user.uid,
+        f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
+        is_adult=body.is_adult, surface="content_context", content_id=body.content_id,
+    )
+
     content_id, progress_queue = _start_paid_extraction(db, body, current_user)
 
     pub_ref = db.collection("contents_public").document(content_id)

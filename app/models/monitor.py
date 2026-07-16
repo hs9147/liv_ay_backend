@@ -15,6 +15,7 @@ class RequestType(str, Enum):
     WHATIF = "whatif"              # What if / 속편 작성
     CHAT         = "chat"          # 1:1 캐릭터 채팅
     TTS          = "tts"           # TTS 합성
+    MODERATION   = "moderation"    # 유저 입력 유해성 판정
 
 
 # ── 비용 추정 (실비용 없을 때 fallback) ──────────────────────
@@ -31,6 +32,7 @@ COST_KRW = {
     RequestType.WHATIF: 5.0,
     RequestType.CHAT:         4.0,
     RequestType.TTS:         15.0,
+    RequestType.MODERATION:   0.1,       # 짧은 분류 호출 — 실비용은 usage 기반으로 대체됨
 }
 
 # ── Gemini 토큰 단가 (USD → KRW, 환율 1500원 기준) ─────────
@@ -76,6 +78,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.WHATIF:           20,
         RequestType.CHAT:            100,
         RequestType.TTS:             100,
+        RequestType.MODERATION:     2000,
     },
     "creator": {
         RequestType.GAME_NEXT:       200,
@@ -88,6 +91,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.WHATIF:           50,
         RequestType.CHAT:            200,
         RequestType.TTS:             200,
+        RequestType.MODERATION:     2000,
     },
     "pro_user": {
         RequestType.GAME_NEXT:      1000,
@@ -100,6 +104,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.WHATIF:           20,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
+        RequestType.MODERATION:     5000,
     },
     "pro_creator": {
         RequestType.GAME_NEXT:      1000,
@@ -112,6 +117,7 @@ TIER_DAILY_LIMITS: dict[str, dict] = {
         RequestType.WHATIF:          200,
         RequestType.CHAT:           1000,
         RequestType.TTS:            1000,
+        RequestType.MODERATION:     5000,
     },
 }
 
@@ -166,6 +172,7 @@ class DailyUsage(BaseModel):
     whatif_count: int = 0
     chat_count: int = 0
     tts_count: int = 0
+    moderation_count: int = 0
 
 
 class ServerBudget(BaseModel):

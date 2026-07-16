@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # ai_provider_gameplay/ai_provider_episode를 "gpt_oss"로 설정하면 사용된다.
     gpt_oss_model: str = Field(default="openai/gpt-oss-120b-maas", env="GPT_OSS_MODEL")
 
+    # AI — Moderation (유저 입력 유해성 판정; 미설정 시 VERTEX_AI_MODEL 사용)
+    ai_model_moderation: str | None = Field(default=None, env="AI_MODEL_MODERATION")
+
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
     supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")

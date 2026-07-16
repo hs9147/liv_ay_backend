@@ -28,14 +28,14 @@ from app.models.party import (
 from app.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
-from app.services.report_service import assert_not_banned
+from app.services.report_service import assert_not_banned, record_safety_ban
 from app.services.story_manager import StoryManager
 from app.services.vertex_ai_service import ContentSafetyError
 from app.services.content_service import _download_context_cached
 from app.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
-    _merge_char_link_state, _update_char_goals_impl,
+    _merge_char_link_state, _update_char_goals_impl, _SAFETY_WARNING,
 )
 from app.utils.state_utils import collect_stage_summaries
 
@@ -1846,6 +1846,23 @@ class PartyService:
 
         member = party.members[uid]
         my_cid = member.character_id
+
+        # 커스텀 텍스트 입력 모더레이션 — 과금·기록 전에 입력 자체를 판정한다.
+        # 차단 시 코인 미차감 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과(fail-open).
+        if req.custom_text:
+            from app.services.moderation_service import check_text
+            pub_data, _ = load_content(self.db, room.content_id)
+            mod = await check_text(
+                self.db, uid, "custom_text", req.custom_text,
+                is_adult=pub_data.get("is_adult", False), content_id=room.content_id,
+            )
+            if not mod.allowed:
+                viol = record_safety_ban(self.db, uid)
+                return {
+                    "blocked": True,
+                    "coin_spent": 0,
+                    "warning_message": viol.get("warning") or _SAFETY_WARNING,
+                }
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:

@@ -20,6 +20,18 @@ from app.models.transaction import TransactionType, CurrencyType
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+async def _assert_nickname_allowed(uid: str, nickname: str) -> None:
+    """닉네임 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
+    from app.services.moderation_service import check_text
+    try:
+        db = get_db()
+    except Exception:
+        return  # DB 미초기화(테스트 등) — 판정 불가 시 통과
+    mod = await check_text(db, uid, "name", nickname)
+    if not mod.allowed:
+        raise HTTPException(status_code=400, detail={"code": "NAME_MODERATION_BLOCKED", "params": {}})
+
+
 class RegisterRequest(BaseModel):
     nickname: str
     device_id: Optional[str] = None
@@ -90,6 +102,8 @@ async def register(
     signup_ip = forwarded.split(",")[0].strip() if forwarded else (
         request.client.host if request.client else None
     )
+
+    await _assert_nickname_allowed(current_user.uid, body.nickname)
 
     svc = get_user_service()
     try:
@@ -222,6 +236,7 @@ async def update_nickname(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """닉네임 변경 (2~20자, 30일 1회)"""
+    await _assert_nickname_allowed(current_user.uid, body.nickname)
     svc = get_user_service()
     try:
         return svc.update_nickname(current_user.uid, body.nickname)
