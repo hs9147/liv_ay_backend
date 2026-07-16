@@ -969,6 +969,22 @@ class SceneEventExtractService:
         # ── 캐릭터별 등장 씬 수집 (씬별 char_objects의 최적 식별자 기준)
         char_scenes: dict[str, list[dict]] = {}
         char_titles: dict[str, set[str]] = {}
+
+        # canonical(대표 이름) 선정용 이름 유형 랭크: 실명(성+이름) > 이름 > 고유명사 별칭 > 성 > 호칭.
+        # 병합 시 길이만으로 대표를 고르면 실명보다 긴 별칭·호칭이 대표 이름이 되는 사례가
+        # 발생하므로, 유형 랭크를 우선하고 동순위일 때만 더 긴(더 완전한) 쪽을 남긴다.
+        _RANK_FULL, _RANK_GIVEN, _RANK_ALIAS, _RANK_SURNAME, _RANK_TITLE = 0, 1, 2, 3, 4
+        name_rank: dict[str, int] = {}
+
+        def _note_rank(value, rank: int) -> None:
+            if value and not _is_pronoun(value):
+                name_rank[value] = min(name_rank.get(value, 99), rank)
+
+        def _pick_canonical(a: str, b: str) -> tuple[str, str]:
+            """(대표로 남길 이름, 병합될 이름) — 유형 랭크 우선, 동순위면 긴 쪽."""
+            if (name_rank.get(a, 99), -len(a)) <= (name_rank.get(b, 99), -len(b)):
+                return a, b
+            return b, a
         # 동일 인물 병합 판단용 식별자: 실명(given/full/surname) + 고유명사 애칭(alias)만 추적.
         # 일반 명사 호칭은 여러 인물이 공유할 수 있어 병합 근거에서 제외한다.
         char_name_aliases: dict[str, set[str]] = {}
@@ -983,6 +999,13 @@ class SceneEventExtractService:
                     if not ref:
                         continue
                     canonical = ref
+                    _note_rank(char_obj.get("full_name"), _RANK_FULL)
+                    _note_rank(char_obj.get("given_name"), _RANK_GIVEN)
+                    for a in (char_obj.get("alias") or []):
+                        _note_rank(a, _RANK_ALIAS)
+                    _note_rank(char_obj.get("surname"), _RANK_SURNAME)
+                    for t in (char_obj.get("title") or []):
+                        _note_rank(t, _RANK_TITLE)
                     char_scenes.setdefault(canonical, []).append(scene)
                     scene_titles = scene_titles_map.setdefault(sid, {}).setdefault(canonical, set())
                     # 별명·호칭(LLM이 규칙대로 구성: {이름} 또는 {이름·성씨·일반명사 2개 이상 조합})
@@ -1045,8 +1068,7 @@ class SceneEventExtractService:
             if not owner or owner == name or owner not in char_scenes:
                 continue
 
-            if len(name) > len(owner):
-                name, owner = owner, name
+            owner, name = _pick_canonical(owner, name)
 
             char_scenes[owner].extend(char_scenes.pop(name))
             merged_name_aliases[name] = owner
@@ -1088,8 +1110,7 @@ class SceneEventExtractService:
             if owner == name or owner not in char_scenes:
                 continue
 
-            if len(name) > len(owner):
-                name, owner = owner, name
+            owner, name = _pick_canonical(owner, name)
 
             char_scenes[owner].extend(char_scenes.pop(name))
             merged_name_aliases[name] = owner
@@ -1108,8 +1129,9 @@ class SceneEventExtractService:
         # 실명 포함관계 기반 교차 병합: 짧은 이름(예: "민준")과 긴 실명(예: "김민준")이
         # 같은 인물 표현 안에서 함께 관측되지 않아(예: 서로 다른 씬에서 각각 등장) 위의
         # 별칭 인덱스로는 연결되지 않은 경우를 위한 보완 규칙. 짧은 이름이 정확히 하나의
-        # 긴 이름에만 포함되면(모호하지 않으면) 병합하며, 항상 더 긴(더 완전한) 실명을
-        # canonical로 둔다. 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
+        # 긴 이름에만 포함되면(모호하지 않으면) 병합한다. 대표 이름은 길이가 아니라
+        # 유형 랭크(실명 > 이름 > 고유명사 별칭)로 고른다 — 긴 쪽이 별칭이면 실명이 남는다.
+        # 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
         substring_owners: dict[str, set[str]] = {}
         for shorter in char_scenes:
             if len(shorter) < 2:
@@ -1131,11 +1153,14 @@ class SceneEventExtractService:
 
             if shorter not in char_scenes or owner not in char_scenes:
                 continue
-            char_scenes[owner].extend(char_scenes.pop(shorter))
-            merged_name_aliases[shorter] = owner
+            owner, merged = _pick_canonical(owner, shorter)
+            if owner == merged:
+                continue
+            char_scenes[owner].extend(char_scenes.pop(merged))
+            merged_name_aliases[merged] = owner
             owner_titles = char_titles.setdefault(owner, set())
-            owner_titles.update(char_titles.pop(shorter, set()))
-            owner_titles.add(shorter)
+            owner_titles.update(char_titles.pop(merged, set()))
+            owner_titles.add(merged)
             owner_titles.discard(owner)
             seen_ids = set()
             deduped = []
