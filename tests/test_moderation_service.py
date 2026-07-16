@@ -1,4 +1,5 @@
 """moderation_service 판정/fail-open/채팅 마스킹 동작 테스트"""
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -67,6 +68,20 @@ async def test_moderate_fails_open_on_ai_error():
     client = MagicMock()
     client.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("boom"))
     with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client):
+        result = await moderate("text", "chat")
+    assert result.allowed is True
+    assert result.error is True
+
+
+@pytest.mark.asyncio
+async def test_moderate_fails_open_on_timeout():
+    async def slow_call(**kwargs):
+        await asyncio.sleep(0.5)
+
+    client = MagicMock()
+    client.aio.models.generate_content = slow_call
+    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client), \
+         patch("app.services.moderation_service.MODERATION_TIMEOUT_SECONDS", 0.01):
         result = await moderate("text", "chat")
     assert result.allowed is True
     assert result.error is True

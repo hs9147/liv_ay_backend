@@ -8,6 +8,7 @@ Gemini 분류 호출로 유저 입력 텍스트의 유해성을 판정한다.
 fail-closed가 필요한 표면은 호출부가 result.error로 직접 차단한다.
 판정 결과는 moderation_logs에, 비용은 ai_logs(request_type=moderation)에 기록한다.
 """
+import asyncio
 import hashlib
 import json
 import logging
@@ -23,6 +24,9 @@ logger = logging.getLogger(__name__)
 
 # 분류 입력 상한 (콘텐츠 본문 등 긴 텍스트는 앞부분만 판정)
 MAX_MODERATION_CHARS = 50_000
+
+# 동기 경로의 응답 지연 상한 — 초과 시 fail-open (성인 금지선은 호출부가 error로 차단)
+MODERATION_TIMEOUT_SECONDS = 5.0
 
 MASKED_MESSAGE = "⚠️ 부적절한 내용이 감지되어 가려진 메시지입니다."
 
@@ -126,10 +130,13 @@ async def moderate(text: str, surface: str, is_adult: bool = False) -> Moderatio
             response_mime_type="application/json",
             safety_settings=safety_settings,
         )
-        response = await client.aio.models.generate_content(
-            model=settings.ai_model_moderation or settings.vertex_ai_model,
-            contents=user_message,
-            config=config,
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=settings.ai_model_moderation or settings.vertex_ai_model,
+                contents=user_message,
+                config=config,
+            ),
+            timeout=MODERATION_TIMEOUT_SECONDS,
         )
         data = _parse_json(response.text)
         if "prohibited" not in data and "harmful" not in data:

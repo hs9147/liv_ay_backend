@@ -37,6 +37,28 @@ async def _assert_content_text_allowed(
         raise HTTPException(status_code=503, detail={"code": "MODERATION_UNAVAILABLE", "params": {}})
 
 
+async def _moderate_context_bg(
+    db, uid: str, content_id: str, context: str, is_adult: Optional[bool],
+) -> None:
+    """본문(context) 백그라운드 모더레이션 — 저장 응답을 지연시키지 않는다.
+    차단 시 moderation_flagged 표시(퍼블리시에서 차단), 통과 시 플래그 해제.
+    is_adult=None이면(수정 요청에 미포함) 저장된 콘텐츠 값을 사용한다."""
+    from app.services.moderation_service import check_text
+    if is_adult is None:
+        pub = db.collection("contents_public").document(content_id).get().to_dict() or {}
+        is_adult = bool(pub.get("is_adult", False))
+    mod = await check_text(db, uid, "content_context", context, is_adult=is_adult, content_id=content_id)
+    if mod.error:
+        return  # 판정 실패 시 플래그를 건드리지 않음 (다음 저장/퍼블리시에서 재판정)
+    try:
+        db.collection("contents_public").document(content_id).update({
+            "moderation_flagged": not mod.allowed,
+        })
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"moderation_flagged update failed: {e}")
+
+
 # ── Context 구조 추출 ───────────────────────
 
 @router.post("/extract-structure")
@@ -398,11 +420,11 @@ async def create_content(
     svc = get_content_service()
     db = get_db()
 
-    # 저장 전 제목/시놉시스/본문 모더레이션 (성인 콘텐츠는 절대 금지선 판정 필수)
+    # 저장 전 제목/시놉시스 동기 판정 (짧아 지연 미미). 본문은 백그라운드 판정.
     await _assert_content_text_allowed(
         db, current_user.uid,
-        f"{body.title}\n{body.synopsis}\n{body.context}",
-        is_adult=body.is_adult, surface="content_context", content_id=body.content_id,
+        f"{body.title}\n{body.synopsis}",
+        is_adult=body.is_adult, surface="content_meta", content_id=body.content_id,
     )
 
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
@@ -413,6 +435,9 @@ async def create_content(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
 
+    background_tasks.add_task(
+        _moderate_context_bg, db, current_user.uid, content_id, body.context, body.is_adult,
+    )
     if body.scenes:
         background_tasks.add_task(_index_scene_chunks_bg, db, content_id, body.scenes)
 
@@ -442,6 +467,12 @@ async def update_content(
     svc = get_content_service()
     try:
         char_ids = svc.update_content(current_user.uid, content_id, body)
+        if body.context is not None:
+            # 본문 변경 시 백그라운드 재판정 (차단 시 플래그, 정상화 시 해제)
+            background_tasks.add_task(
+                _moderate_context_bg, get_db(), current_user.uid, content_id,
+                body.context, body.is_adult,
+            )
         return {"message": "수정되었습니다.", "character_ids": char_ids}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=error_detail(e))
@@ -732,8 +763,10 @@ async def publish_content(
     svc = get_content_service()
     db = get_db()
 
-    # 공개 직전 제목/시놉시스 재판정 (수정 후 재공개 경로 포함)
+    # 공개 직전 검사: 본문 백그라운드 판정 결과(플래그) + 제목/시놉시스 재판정
     pub = db.collection("contents_public").document(id).get().to_dict() or {}
+    if pub.get("moderation_flagged"):
+        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
     await _assert_content_text_allowed(
         db, current_user.uid,
         f"{pub.get('title', '')}\n{pub.get('synopsis', '')}",
