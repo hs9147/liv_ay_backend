@@ -1,4 +1,7 @@
-# ② livay-studio-api 이미지 — 경량 의존성(base)만 포함 (분산 체제 v1.0 §2-4)
+# ② livay-studio-api 이미지 (분산 체제 v1.0 §2-4)
+# 주: Phase 1에서는 구조 추출·이미지 생성 호출이 studio-api 프로세스 안에서 이뤄지므로
+# (아키텍처 설계 §1 — ③ media-api 분리는 Step 3 실측 후) media 의존성을 함께 설치한다.
+# ③ 분리 시점에 base.txt 단독으로 되돌린다.
 # ── 빌드 스테이지 ──────────────────────────────────────────
 FROM python:3.12-slim AS builder
 
@@ -10,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements/ requirements/
-RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/media.txt
 
 
 # ── 런타임 스테이지 ────────────────────────────────────────

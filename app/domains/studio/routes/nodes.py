@@ -1,0 +1,132 @@
+"""Source Content 노드 CRUD + 구조 추출 라우트 (M4 — FR-1.1).
+
+게이트: 조회 = require_studio_read, 생성·편집·삭제·추출 = require_pro (A-1).
+"""
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.core.dependencies import AuthenticatedUser
+from app.core.errors import error_detail
+from app.core.firebase import get_db
+from app.domains.studio.deps import require_pro, require_studio_read
+from app.domains.studio.services.extract_service import StudioExtractService
+from app.domains.studio.services.node_service import StudioNodeService
+from app.models.studio import (
+    StudioExtractRequest,
+    StudioNodeCreateRequest,
+    StudioNodeUpdateRequest,
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/studio", tags=["studio-nodes"])
+
+_STATUS_BY_CODE = {
+    "STUDIO_PROJECT_NOT_FOUND": 404,
+    "STUDIO_NODE_NOT_FOUND": 404,
+    "STUDIO_NODE_CONFLICT": 409,
+    "STUDIO_NODE_REFERENCED": 409,
+}
+
+
+def get_node_service() -> StudioNodeService:
+    return StudioNodeService(get_db())
+
+
+def get_extract_service() -> StudioExtractService:
+    return StudioExtractService(get_db())
+
+
+def _http_error(e: Exception) -> HTTPException:
+    if isinstance(e, PermissionError):
+        return HTTPException(status_code=403, detail=error_detail(e))
+    status = _STATUS_BY_CODE.get(getattr(e, "code", None), 400)
+    return HTTPException(status_code=status, detail=error_detail(e))
+
+
+@router.get("/projects/{project_id}/nodes")
+async def list_nodes(
+    project_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_node_service().list_nodes(current_user.uid, project_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/projects/{project_id}/nodes", status_code=201)
+async def create_node(
+    project_id: str,
+    req: StudioNodeCreateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        return get_node_service().create_node(current_user.uid, project_id, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/projects/{project_id}/nodes/{node_id}")
+async def get_node(
+    project_id: str,
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_node_service().get_node(current_user.uid, project_id, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.patch("/projects/{project_id}/nodes/{node_id}")
+async def update_node(
+    project_id: str,
+    node_id: str,
+    req: StudioNodeUpdateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        return get_node_service().update_node(current_user.uid, project_id, node_id, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.delete("/projects/{project_id}/nodes/{node_id}")
+async def delete_node(
+    project_id: str,
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        get_node_service().delete_node(current_user.uid, project_id, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
+
+
+@router.post("/projects/{project_id}/stories/{story_node_id}/extract")
+async def extract_into_story(
+    project_id: str,
+    story_node_id: str,
+    req: StudioExtractRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """설정문 붙여넣기 → 구조 생성. 기존 추출 서비스 중계 (긴 AI 호출)."""
+    from app.shared.content_structure_extract_service import (
+        ContentStructureExtractionError,
+    )
+    try:
+        return await get_extract_service().extract_into_story(
+            current_user.uid,
+            project_id,
+            story_node_id,
+            context=req.context,
+            source_language=req.source_language,
+            max_characters=req.max_characters,
+            max_events=req.max_events,
+        )
+    except ContentStructureExtractionError as e:
+        raise HTTPException(status_code=502, detail=error_detail(e))
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)

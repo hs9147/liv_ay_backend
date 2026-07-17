@@ -106,7 +106,7 @@ async def extract_content_structure(
         raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=error_detail(e))
     svc.set_extracting_flag(content_id, True)
 
-    from app.domains.content.services.content_structure_extract_service import (
+    from app.shared.content_structure_extract_service import (
         ContentStructureExtractionError,
         ContentStructureExtractService,
     )

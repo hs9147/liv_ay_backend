@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.domains.studio.routes import projects
+from app.domains.studio.routes import nodes, projects
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -50,6 +50,7 @@ app.add_middleware(
 )
 
 app.include_router(projects.router, prefix="/api/v1")
+app.include_router(nodes.router, prefix="/api/v1")
 
 
 @app.get("/health")
