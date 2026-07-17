@@ -5,7 +5,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.core.errors import AppError
-from app.services.content_eval_service import ContentEvalService, EvalFailedError
+from app.domains.content.services.content_eval_service import ContentEvalService, EvalFailedError
 
 
 class TestEvaluateRaises:
@@ -56,7 +56,7 @@ class TestEvaluateRaises:
 
 class TestEvaluateContentFailurePath:
     def _make_service(self):
-        from app.services.content_service import ContentService
+        from app.domains.content.services.content_service import ContentService
 
         db = MagicMock()
         svc = ContentService(db)
@@ -91,9 +91,9 @@ class TestEvaluateContentFailurePath:
     async def test_failure_writes_status_and_preserves_scores(self):
         svc, pub_ref, priv_ref = self._make_service()
 
-        with patch("app.services.content_eval_service.ContentEvalService.evaluate",
+        with patch("app.domains.content.services.content_eval_service.ContentEvalService.evaluate",
                    new=AsyncMock(side_effect=EvalFailedError("down"))), \
-             patch("app.services.monitor_service.MonitorService.log_request") as log_req:
+             patch("app.shared.monitor_service.MonitorService.log_request") as log_req:
             with pytest.raises(AppError) as exc:
                 await svc.evaluate_content("author-1", "content-1")
 

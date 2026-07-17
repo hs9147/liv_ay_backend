@@ -3,13 +3,13 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.entrypoints.app_api import app
 
 client = TestClient(app)
 
 def test_apply_and_clear_character_closeup_media():
     # Firestore DB 모킹
-    with patch("app.routes.media.get_db") as mock_get_db:
+    with patch("app.domains.media.routes.media.get_db") as mock_get_db:
         mock_db = MagicMock()
         mock_get_db.return_value = mock_db
         

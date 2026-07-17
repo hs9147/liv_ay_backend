@@ -1,0 +1,18 @@
+# AI 생성/미디어 의존성 — ③ media-api 분리(Step 3) 시 이 파일이 해당 이미지에 추가된다
+google-cloud-aiplatform==1.67.1
+
+# Vertex AI / GenAI
+google-genai==2.8.0
+
+# Image generation
+replicate==0.34.1
+Pillow==10.4.0
+
+# TTS (Kokoro-82M ONNX / Chirp 3 / ElevenLabs)
+# kokoro-onnx>=0.4.0  # 비활성화: onnxruntime 하위 의존성이 ARM(armv7 등) wheel 미제공으로 로컬 빌드 실패, 운영은 chirp3 사용 중이라 미사용
+soundfile>=0.12.1
+# huggingface-hub>=0.24.0  # kokoro 전용(hf_hub_download) — kokoro 비활성화에 맞춰 함께 비활성화
+google-cloud-texttospeech>=2.16.3
+
+# Video/Audio muxing (img2vid + TTS)
+imageio-ffmpeg>=0.5.1

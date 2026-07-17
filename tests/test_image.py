@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.entrypoints.app_api import app
 from app.core.dependencies import get_current_user
-from app.routes.image import get_image_service, router
+from app.domains.media.routes.image import get_image_service, router
 from app.models.image import ImageStyle
 
 # Mock User
@@ -38,7 +38,7 @@ def test_generate_character_insufficient_gem_balance():
         code="INSUFFICIENT_GEM_BALANCE"
     )
 
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character",
             json={
@@ -58,7 +58,7 @@ def test_generate_character_insufficient_coin_balance():
         code="INSUFFICIENT_COIN_BALANCE"
     )
 
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character",
             json={
@@ -77,7 +77,7 @@ def test_generate_character_other_value_error():
     mock_svc.generate_character.side_effect = MockValueError(
         code="INVALID_PARAMS"
     )
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character",
             json={
@@ -96,7 +96,7 @@ def test_generate_character_value_error_no_code():
     mock_svc.generate_character.side_effect = ValueError(
         "Some generic error"
     )
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character",
             json={
@@ -116,7 +116,7 @@ def test_generate_character_closeup_insufficient_gem_balance():
         code="INSUFFICIENT_GEM_BALANCE"
     )
 
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character/closeup",
             json={
@@ -136,7 +136,7 @@ def test_generate_character_closeup_other_value_error():
         code="INVALID_PARAMS"
     )
 
-    with patch("app.routes.image.get_image_service", return_value=mock_svc):
+    with patch("app.domains.media.routes.image.get_image_service", return_value=mock_svc):
         response = client.post(
             "/api/v1/image/generate/character/closeup",
             json={

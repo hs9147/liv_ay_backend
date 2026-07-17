@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.moderation_service import (
+from app.domains.trust.services.moderation_service import (
     MASKED_MESSAGE, ModerationResult, check_text, moderate, review_chat_message,
 )
 
@@ -29,7 +29,7 @@ def _verdict(prohibited=False, harmful=False, categories=None, reason="r"):
 
 @pytest.mark.asyncio
 async def test_moderate_allows_clean_text():
-    with patch("app.services.vertex_ai_service._ensure_genai_init",
+    with patch("app.shared.vertex_ai_service._ensure_genai_init",
                return_value=_mock_client(_verdict())):
         result = await moderate("안녕하세요", "chat")
     assert result.allowed is True
@@ -39,7 +39,7 @@ async def test_moderate_allows_clean_text():
 @pytest.mark.asyncio
 async def test_moderate_blocks_harmful_text():
     client = _mock_client(_verdict(harmful=True, categories=["hate_harassment"]))
-    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client):
+    with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client):
         result = await moderate("some hateful text", "chat")
     assert result.allowed is False
     assert result.categories == ["hate_harassment"]
@@ -48,7 +48,7 @@ async def test_moderate_blocks_harmful_text():
 @pytest.mark.asyncio
 async def test_moderate_blocks_prohibited_even_in_adult_mode():
     client = _mock_client(_verdict(prohibited=True, categories=["sexual_minors"]))
-    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client):
+    with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client):
         result = await moderate("...", "custom_text", is_adult=True)
     assert result.allowed is False
     assert result.prohibited is True
@@ -57,7 +57,7 @@ async def test_moderate_blocks_prohibited_even_in_adult_mode():
 @pytest.mark.asyncio
 async def test_moderate_passes_adult_mode_flag_to_prompt():
     client = _mock_client(_verdict())
-    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client):
+    with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client):
         await moderate("text", "custom_text", is_adult=True)
     user_message = client.aio.models.generate_content.call_args.kwargs["contents"]
     assert "[Adult mode] on" in user_message
@@ -67,7 +67,7 @@ async def test_moderate_passes_adult_mode_flag_to_prompt():
 async def test_moderate_fails_open_on_ai_error():
     client = MagicMock()
     client.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("boom"))
-    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client):
+    with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client):
         result = await moderate("text", "chat")
     assert result.allowed is True
     assert result.error is True
@@ -80,8 +80,8 @@ async def test_moderate_fails_open_on_timeout():
 
     client = MagicMock()
     client.aio.models.generate_content = slow_call
-    with patch("app.services.vertex_ai_service._ensure_genai_init", return_value=client), \
-         patch("app.services.moderation_service.MODERATION_TIMEOUT_SECONDS", 0.01):
+    with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client), \
+         patch("app.domains.trust.services.moderation_service.MODERATION_TIMEOUT_SECONDS", 0.01):
         result = await moderate("text", "chat")
     assert result.allowed is True
     assert result.error is True
@@ -89,7 +89,7 @@ async def test_moderate_fails_open_on_timeout():
 
 @pytest.mark.asyncio
 async def test_moderate_fails_open_on_unparseable_response():
-    with patch("app.services.vertex_ai_service._ensure_genai_init",
+    with patch("app.shared.vertex_ai_service._ensure_genai_init",
                return_value=_mock_client("not json at all")):
         result = await moderate("text", "chat")
     assert result.allowed is True
@@ -98,7 +98,7 @@ async def test_moderate_fails_open_on_unparseable_response():
 
 @pytest.mark.asyncio
 async def test_moderate_empty_text_allowed_without_ai_call():
-    with patch("app.services.vertex_ai_service._ensure_genai_init") as init:
+    with patch("app.shared.vertex_ai_service._ensure_genai_init") as init:
         result = await moderate("  ", "chat")
     assert result.allowed is True
     init.assert_not_called()
@@ -107,9 +107,9 @@ async def test_moderate_empty_text_allowed_without_ai_call():
 @pytest.mark.asyncio
 async def test_check_text_writes_moderation_log():
     db = MagicMock()
-    with patch("app.services.moderation_service.moderate",
+    with patch("app.domains.trust.services.moderation_service.moderate",
                new=AsyncMock(return_value=ModerationResult(allowed=False, categories=["sexual"]))), \
-         patch("app.services.monitor_service.MonitorService"):
+         patch("app.shared.monitor_service.MonitorService"):
         result = await check_text(db, "uid1", "chat", "bad text")
     assert result.allowed is False
     assert db.collection.call_args_list[0][0][0] == "moderation_logs"
@@ -124,9 +124,9 @@ async def test_check_text_writes_moderation_log():
 async def test_review_chat_message_masks_and_bans_on_block():
     db = MagicMock()
     blocked = ModerationResult(allowed=False, categories=["hate_harassment"])
-    with patch("app.services.moderation_service.check_text",
+    with patch("app.domains.trust.services.moderation_service.check_text",
                new=AsyncMock(return_value=blocked)), \
-         patch("app.services.report_service.record_safety_ban") as ban:
+         patch("app.domains.trust.services.report_service.record_safety_ban") as ban:
         await review_chat_message(db, "uid1", "inst1", "msg1", "bad text")
     update = (db.collection.return_value.document.return_value
               .collection.return_value.document.return_value.update)
@@ -141,9 +141,9 @@ async def test_review_chat_message_leaves_message_on_allow_and_error():
     for result in (ModerationResult(allowed=True),
                    ModerationResult(allowed=True, error=True)):
         db = MagicMock()
-        with patch("app.services.moderation_service.check_text",
+        with patch("app.domains.trust.services.moderation_service.check_text",
                    new=AsyncMock(return_value=result)), \
-             patch("app.services.report_service.record_safety_ban") as ban:
+             patch("app.domains.trust.services.report_service.record_safety_ban") as ban:
             await review_chat_message(db, "uid1", "inst1", "msg1", "text")
         update = (db.collection.return_value.document.return_value
                   .collection.return_value.document.return_value.update)

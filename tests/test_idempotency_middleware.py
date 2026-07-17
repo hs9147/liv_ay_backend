@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from unittest.mock import patch, MagicMock
 
 # Import the app and settings to configure for testing
-from app.main import app
+from app.entrypoints.app_api import app
 
 client = TestClient(app)
 
@@ -32,11 +32,11 @@ async def dummy_non_idempotent_post():
 def mock_is_idempotent_path(mocker):
     def fake_is_idempotent(path: str) -> bool:
         return path.startswith("/test/idempotent/")
-    mocker.patch("app.main._is_idempotent_path", side_effect=fake_is_idempotent)
+    mocker.patch("app.entrypoints.app_api._is_idempotent_path", side_effect=fake_is_idempotent)
 
 def test_no_idempotency_key(mocker):
     """Test that a request without an Idempotency-Key header is processed normally."""
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
 
     response = client.post("/test/idempotent/next")
 
@@ -46,7 +46,7 @@ def test_no_idempotency_key(mocker):
 
 def test_non_post_method(mocker):
     """Test that a non-POST request is processed normally even with Idempotency-Key."""
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
 
     response = client.get("/test/idempotent/next", headers={"Idempotency-Key": "test-key"})
 
@@ -56,7 +56,7 @@ def test_non_post_method(mocker):
 
 def test_non_idempotent_path(mocker):
     """Test that a non-idempotent path is processed normally even with Idempotency-Key."""
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
 
     response = client.post("/test/other", headers={"Idempotency-Key": "test-key"})
 
@@ -66,18 +66,18 @@ def test_non_idempotent_path(mocker):
 
 def test_cache_hit(mocker):
     """Test that a cached response is returned when Idempotency-Key matches and cache exists."""
-    mock_get_db = mocker.patch("app.main.get_db")
+    mock_get_db = mocker.patch("app.entrypoints.app_api.get_db")
     mock_db = MagicMock()
     mock_get_db.return_value = mock_db
 
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
     cached_data = {
         "status_code": 201,
         "body": {"status": "cached", "data": "old_data"}
     }
     mock_get_cached.return_value = cached_data
 
-    mock_save_cached = mocker.patch("app.main.save_cached_response")
+    mock_save_cached = mocker.patch("app.entrypoints.app_api.save_cached_response")
 
     response = client.post("/test/idempotent/next", headers={"Idempotency-Key": "test-key"})
 
@@ -88,14 +88,14 @@ def test_cache_hit(mocker):
 
 def test_cache_miss_success(mocker):
     """Test that a cache miss on an idempotent request executes normally and saves the result."""
-    mock_get_db = mocker.patch("app.main.get_db")
+    mock_get_db = mocker.patch("app.entrypoints.app_api.get_db")
     mock_db = MagicMock()
     mock_get_db.return_value = mock_db
 
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
     mock_get_cached.return_value = None
 
-    mock_save_cached = mocker.patch("app.main.save_cached_response")
+    mock_save_cached = mocker.patch("app.entrypoints.app_api.save_cached_response")
 
     response = client.post("/test/idempotent/next", headers={"Idempotency-Key": "test-key"})
 
@@ -106,14 +106,14 @@ def test_cache_miss_success(mocker):
 
 def test_cache_miss_error(mocker):
     """Test that a cache miss on an idempotent request that returns an error does not save the result."""
-    mock_get_db = mocker.patch("app.main.get_db")
+    mock_get_db = mocker.patch("app.entrypoints.app_api.get_db")
     mock_db = MagicMock()
     mock_get_db.return_value = mock_db
 
-    mock_get_cached = mocker.patch("app.main.get_cached_response")
+    mock_get_cached = mocker.patch("app.entrypoints.app_api.get_cached_response")
     mock_get_cached.return_value = None
 
-    mock_save_cached = mocker.patch("app.main.save_cached_response")
+    mock_save_cached = mocker.patch("app.entrypoints.app_api.save_cached_response")
 
     response = client.post("/test/idempotent/error", headers={"Idempotency-Key": "test-key"})
 

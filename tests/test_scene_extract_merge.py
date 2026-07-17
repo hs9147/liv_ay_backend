@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services.scene_event_extract_service import SceneEventExtractService
+from app.domains.content.services.scene_event_extract_service import SceneEventExtractService
 
 
 def _scene(sid: str, char_obj: dict) -> dict:
-    from app.services.scene_event_extract_service import _get_char_ref
+    from app.domains.content.services.scene_event_extract_service import _get_char_ref
     ref = _get_char_ref(char_obj)
     return {
         "scene_id": sid,
@@ -43,7 +43,7 @@ def _event(scene_ids: list[str]) -> dict:
 async def _run_second_pass(scenes: list[dict]):
     svc = SceneEventExtractService()
     svc.is_adult = False
-    with patch("app.services.scene_event_extract_service._call_ai",
+    with patch("app.domains.content.services.scene_event_extract_service._call_ai",
                new=AsyncMock(return_value="{}")):
         result = await svc._second_pass([_event([s["scene_id"] for s in scenes])], scenes)
     return result

@@ -6,7 +6,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.models.transaction import TransactionType
-from app.services.settlement_service import SettlementService
+from app.domains.commerce.services.settlement_service import SettlementService
 
 
 def _doc(exists: bool, data: dict | None = None):

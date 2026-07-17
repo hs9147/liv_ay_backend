@@ -12,7 +12,7 @@ def fetch_session_scene(db: Client, session_id: str) -> tuple[dict, str, dict, d
     return scene_data, content_id, layer2_state, data
 
 def fetch_multi_instance_scene(db: Client, instance_id: str, party_id: str, uid: str = "") -> tuple[dict, str, dict, dict]:
-    from app.services.party_service import _load_display_scene
+    from app.domains.game.services.party_service import _load_display_scene
     doc = db.collection("multiInstances").document(instance_id).get()
     if not doc.exists:
         raise AppError("ROOM_NOT_FOUND")

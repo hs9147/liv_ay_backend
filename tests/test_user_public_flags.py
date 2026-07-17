@@ -2,13 +2,13 @@ from unittest.mock import MagicMock, patch
 from datetime import datetime
 import pytest
 
-from app.services.user_service import UserService
+from app.shared.user_service import UserService
 
 
 def test_get_user_public_with_new_flags():
     # UserService 객체 생성
     # Firestore Client와 auth는 mock으로 패치
-    with patch("app.services.user_service.Client") as mock_client:
+    with patch("app.shared.user_service.Client") as mock_client:
         mock_db = MagicMock()
         svc = UserService(mock_db)
         

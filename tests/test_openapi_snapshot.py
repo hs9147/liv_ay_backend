@@ -16,7 +16,7 @@ SNAPSHOT = Path(__file__).parent / "openapi_paths.json"
 
 
 def _current_paths() -> dict:
-    from app.main import app
+    from app.entrypoints.app_api import app
 
     app.openapi_schema = None  # 다른 테스트가 캐시한 스키마 무시, 항상 재생성
     spec = app.openapi()

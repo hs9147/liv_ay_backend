@@ -1,4 +1,4 @@
-from app.services.game_service import GameService
+from app.domains.game.services.game_service import GameService
 
 PROTAGONIST_ID = "char_hero"
 SIDE_ID = "char_side"

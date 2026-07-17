@@ -7,7 +7,7 @@ DailyUsage 필드 매핑이 빠지지 않도록 강제하는 불변식 테스트
 from app.models.monitor import (
     RequestType, COST_KRW, TIER_DAILY_LIMITS, DailyUsage,
 )
-from app.services.monitor_service import _COUNT_FIELD
+from app.shared.monitor_service import _COUNT_FIELD
 
 
 def test_every_request_type_has_cost():

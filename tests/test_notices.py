@@ -3,13 +3,13 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.entrypoints.app_api import app
 
 client = TestClient(app)
 
 def test_get_notices_memory_sorting():
     # Firestore DB 모킹
-    with patch("app.routes.support.get_db") as mock_get_db:
+    with patch("app.domains.trust.routes.support.get_db") as mock_get_db:
         mock_db = MagicMock()
         mock_get_db.return_value = mock_db
         
@@ -69,7 +69,7 @@ def test_get_notices_memory_sorting():
 
 
 def test_get_notices_localized_by_lang():
-    with patch("app.routes.support.get_db") as mock_get_db:
+    with patch("app.domains.trust.routes.support.get_db") as mock_get_db:
         mock_db = MagicMock()
         mock_get_db.return_value = mock_db
 

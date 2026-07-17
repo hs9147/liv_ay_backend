@@ -1,5 +1,5 @@
 import pytest
-from app.routes.multi import _strip_other_parties
+from app.domains.game.routes.multi import _strip_other_parties
 
 def test_strip_other_parties_empty_data():
     data = {}

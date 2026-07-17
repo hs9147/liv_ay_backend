@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 from unittest.mock import MagicMock, patch
 
-from app.routes.auth import cancel_withdraw
+from app.domains.trust.routes.auth import cancel_withdraw
 from app.core.errors import AppError
 
 @pytest.mark.asyncio
@@ -21,7 +21,7 @@ async def test_cancel_withdraw_error_handling():
     # Test 1: Standard ValueError
     mock_svc.cancel_withdraw.side_effect = ValueError("Some value error")
 
-    with patch("app.routes.auth.get_user_service", return_value=mock_svc):
+    with patch("app.domains.trust.routes.auth.get_user_service", return_value=mock_svc):
         with pytest.raises(HTTPException) as exc_info:
             await cancel_withdraw(current_user=mock_user)
 
@@ -31,7 +31,7 @@ async def test_cancel_withdraw_error_handling():
     # Test 2: AppError (inherits from ValueError)
     mock_svc.cancel_withdraw.side_effect = AppError("NO_WITHDRAW_REQUEST")
 
-    with patch("app.routes.auth.get_user_service", return_value=mock_svc):
+    with patch("app.domains.trust.routes.auth.get_user_service", return_value=mock_svc):
         with pytest.raises(HTTPException) as exc_info:
             await cancel_withdraw(current_user=mock_user)
 

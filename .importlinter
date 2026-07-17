@@ -1,0 +1,77 @@
+[importlinter]
+root_package = app
+
+; ── 경계 규칙 (분산 체제 검토서 v1.0 §3) ─────────────────────────────
+; domains/*는 core/·shared/(+models/·utils/ 공용 계약)만 import 한다.
+; 아래 ignore_imports는 Step 0(순수 재편, 로직 무변경) 시점에 실측된 기존 위반의
+; 동결 목록이다 — 신규 교차 import는 CI에서 차단되고, 동결분은 후속 작업에서
+; shared 승격 또는 인터페이스화로 해소한다. 이 목록에 항목을 추가하는 PR은
+; 경계 위반을 새로 만드는 것이므로 원칙적으로 거부한다.
+
+[importlinter:contract:1]
+name = 도메인 간 직접 import 금지 (기존 위반 동결)
+type = independence
+modules =
+    app.domains.game
+    app.domains.content
+    app.domains.media
+    app.domains.commerce
+    app.domains.trust
+ignore_imports =
+    app.domains.content.routes.content -> app.domains.game.services.whatif_service
+    app.domains.content.routes.content -> app.domains.media.services.image_gen_service
+    app.domains.content.routes.content -> app.domains.trust.services.moderation_service
+    app.domains.content.routes.content_stream -> app.domains.game.services.episode_gen_service
+    app.domains.content.routes.content_stream -> app.domains.game.services.story_manager
+    app.domains.content.routes.content_stream -> app.domains.trust.services.moderation_service
+    app.domains.content.services.content_service -> app.domains.game.services.story_manager
+    app.domains.game.routes.game -> app.domains.content.services.content_service
+    app.domains.game.routes.game -> app.domains.media.services.image_gen_service
+    app.domains.game.routes.game -> app.domains.media.services.video_gen_service
+    app.domains.game.routes.game -> app.domains.trust.services.moderation_service
+    app.domains.game.routes.multi -> app.domains.content.services.content_service
+    app.domains.game.routes.multi -> app.domains.trust.services.moderation_service
+    app.domains.game.routes.multi -> app.domains.trust.services.report_service
+    app.domains.game.services.chat_service -> app.domains.trust.services.report_service
+    app.domains.game.services.episode_gen_service -> app.domains.content.services.scene_event_extract_service
+    app.domains.game.services.game_service -> app.domains.commerce.services.settlement_service
+    app.domains.game.services.game_service -> app.domains.content.services.content_helpers
+    app.domains.game.services.game_service -> app.domains.content.services.content_service
+    app.domains.game.services.game_service -> app.domains.content.services.scene_event_extract_service
+    app.domains.game.services.game_service -> app.domains.trust.services.moderation_service
+    app.domains.game.services.game_service -> app.domains.trust.services.report_service
+    app.domains.game.services.party_service -> app.domains.content.services.content_helpers
+    app.domains.game.services.party_service -> app.domains.content.services.content_service
+    app.domains.game.services.party_service -> app.domains.media.services.image_gen_service
+    app.domains.game.services.party_service -> app.domains.trust.services.moderation_service
+    app.domains.game.services.party_service -> app.domains.trust.services.report_service
+    app.domains.game.services.whatif_service -> app.domains.content.services.content_service
+    app.domains.media.services.image_gen_service -> app.domains.game.services.party_service
+    app.domains.media.services.video_gen_service -> app.domains.game.services.game_service
+    app.domains.trust.routes.admin -> app.domains.content.services.content_service
+    app.domains.trust.routes.auth -> app.domains.content.services.content_service
+    ; 간접 체인 차단용: media → utils.scene → game (utils가 도메인을 역참조하는 기존 부채)
+    app.utils.scene -> app.domains.game.services.party_service
+
+[importlinter:contract:2]
+name = 공용 계층(core/shared/models/utils)은 domains/entrypoints를 모른다
+type = forbidden
+source_modules =
+    app.core
+    app.shared
+    app.models
+    app.utils
+forbidden_modules =
+    app.domains
+    app.entrypoints
+ignore_imports =
+    app.utils.scene -> app.domains.game.services.party_service
+    app.shared.user_service -> app.domains.trust.services.trust_score_service
+
+[importlinter:contract:3]
+name = domains는 entrypoints를 import 하지 않는다
+type = forbidden
+source_modules =
+    app.domains
+forbidden_modules =
+    app.entrypoints
