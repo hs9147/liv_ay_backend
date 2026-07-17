@@ -464,6 +464,13 @@ class EpisodeGenerateRequest(BaseModel):
     is_adult: bool = False
 
 
+class EpisodeRegenerateRequest(BaseModel):
+    content_id: str
+    episode_id: str
+    user_direction: str = Field(default="", max_length=500)
+    source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
+
+
 # ── v2.5 씬 기반 추출 모델 ────────────────────────────────────────
 
 class SceneInfo(BaseModel):

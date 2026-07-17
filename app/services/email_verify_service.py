@@ -133,6 +133,7 @@ class EmailVerifyService:
                     headers={"x-api-key": settings.mail_api_key},
                     json={
                         "to": to,
+                        "from": "noreply@cho-fam.com",
                         "templateKey": "liv_ay_email_verification",
                         "location": language,
                         "dynamicData": {

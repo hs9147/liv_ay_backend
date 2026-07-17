@@ -6,14 +6,15 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
-from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest
+from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest, EpisodeRegenerateRequest
 from app.services.content_service import _get_tier_limits, _now
 from app.services.content_service import ContentService, ExtractionInProgressError
 
@@ -422,7 +423,9 @@ async def generate_episode_stream(
             new_chars = result.get("new_characters") or []
             new_rels = result.get("relationships") or []
 
-            event_id = f"ev_ep{body.episode_number:03d}"
+            # episode_number은 삭제 시 재정렬되어 재사용될 수 있으므로 episode_id/event_id는
+            # 별도 uuid로 발급해 기존(삭제되지 않고 남은) 에피소드/이벤트와 충돌하지 않게 한다.
+            event_id = f"ev_{uuid.uuid4().hex[:8]}"
             event = {
                 "event_id": event_id,
                 "name": ai_event.get("name", f"에피소드 {body.episode_number} 사건"),
@@ -464,7 +467,7 @@ async def generate_episode_stream(
             block = header + episode_text
             new_context = (existing_context + "\n\n" + block).strip() if existing_context else block
 
-            ep_id = f"ep_{body.episode_number:03d}"
+            ep_id = f"ep_{uuid.uuid4().hex[:8]}"
             episode_meta = {
                 "episode_id": ep_id,
                 "episode_number": body.episode_number,
@@ -656,6 +659,376 @@ async def generate_episode_stream(
                     err_detail = str(e)
             else:
                 logger.error(f"Episode generation failed: {e}")
+                err_detail = str(e)
+            from app.services.credit_guard import refund_credit
+            refund_credit(credit, current_user.uid, 1, "gem", TransactionType.EPISODE_GENERATE_REFUND)
+            await progress_queue.put({"type": "error", "detail": err_detail})
+        finally:
+            if ep_embedding_task:
+                await ep_embedding_task
+            monitor.log_request(current_user.uid, RequestType.EPISODE_GENERATE, success=success)
+            await progress_queue.put(None)
+
+    asyncio.create_task(_run())
+
+    async def event_generator():
+        while True:
+            item = await progress_queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/regenerate-episode-stream")
+async def regenerate_episode_stream(
+    body: EpisodeRegenerateRequest,
+    background_tasks: BackgroundTasks,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """가장 최근 에피소드를 현재 작성 내용 + 요청사항을 반영해 다시 생성한다.
+    기존 에피소드 블록을 컨텍스트에서 제거하고 같은 자리에 새 내용을 이어붙인다
+    (episode_number는 유지, episode_id/event_id는 새로 발급해 재사용 충돌을 피한다)."""
+    db = get_db()
+
+    from app.models.monitor import RequestType
+    from app.services.monitor_service import MonitorService
+    monitor = MonitorService(db)
+    try:
+        monitor.check_and_increment(current_user.uid, RequestType.EPISODE_GENERATE)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+    pub_doc = db.collection("contents_public").document(body.content_id).get()
+    if not pub_doc.exists:
+        raise HTTPException(status_code=404, detail="Content not found")
+    pub_data = pub_doc.to_dict() or {}
+    if pub_data.get("author_uid") != current_user.uid:
+        raise HTTPException(status_code=403, detail="Not your content")
+    content_is_adult = pub_data.get("is_adult", False)
+
+    priv_doc = db.collection("contents_private").document(body.content_id).get()
+    priv_data = priv_doc.to_dict() or {}
+    episodes = priv_data.get("episodes", [])
+    if not episodes:
+        raise HTTPException(status_code=404, detail={"code": "EPISODE_NOT_FOUND", "params": {}})
+    target = episodes[-1]
+    if target.get("episode_id") != body.episode_id:
+        # 컨텍스트 뒤섞임을 피하기 위해 가장 최근 에피소드만 재생성 허용
+        raise HTTPException(status_code=400, detail={"code": "REGENERATE_LAST_EPISODE_ONLY", "params": {}})
+
+    from app.services.content_service import _download_context_from_storage, ContentService
+    svc = ContentService(db)
+    full_context = _download_context_from_storage(priv_data.get("context_storage_url", ""))
+    off, length = target.get("char_offset", 0), target.get("char_length", 0)
+    old_text = full_context[off:off + length] if full_context else ""
+    old_title = target.get("title", "")
+    old_event_id = target.get("event_id", "")
+    old_episode_id = target.get("episode_id", "")
+    episode_number = target.get("episode_number", len(episodes))
+
+    block = f"### {old_title}\n\n{old_text}" if old_title else old_text
+    match = block if block in full_context else (old_text if old_text in full_context else None)
+    context_before = full_context.replace(match, "", 1).strip() if match else full_context
+    context_before = "\n\n".join(p for p in context_before.split("\n\n") if p.strip())
+
+    existing_characters = priv_data.get("characters", [])
+    existing_events = [e for e in priv_data.get("events", []) if e.get("event_id") != old_event_id]
+    existing_episodes = episodes[:-1]
+    existing_scenes = [s for s in priv_data.get("scenes", []) if s.get("event_id") != old_event_id]
+
+    char_names = [
+        (c.get("static") or {}).get("name", "") or c.get("name", "")
+        for c in existing_characters
+    ]
+    char_names = [n for n in char_names if n]
+    event_summaries = [
+        {"name": e.get("name", ""), "description": e.get("description", "")}
+        for e in existing_events
+    ]
+
+    from app.services.credit_engine import CreditEngine
+    from app.models.transaction import TransactionType
+    credit = CreditEngine(db)
+    try:
+        credit.apply_gem(
+            uid=current_user.uid,
+            amount=-1,
+            rate=0,
+            tx_type=TransactionType.EPISODE_GENERATE,
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"code": "INSUFFICIENT_GEMS", "params": {"required": 1}})
+
+    progress_queue: asyncio.Queue = asyncio.Queue()
+
+    async def _run() -> None:
+        from app.services.episode_gen_service import EpisodeGenService
+        from datetime import datetime, timezone
+        ep_svc = EpisodeGenService()
+        success = False
+        ep_embedding_task = None
+        try:
+            await progress_queue.put({"type": "progress", "stage": "generating"})
+
+            recent_context = context_before[-2000:] if len(context_before) > 2000 else context_before
+            direction = (
+                f"Rewrite this episode reflecting the request below. "
+                f"Improve on the previous draft rather than repeating it as-is.\n\n"
+                f"Request: {body.user_direction}\n\n"
+                f"Previous draft:\n{old_text}"
+                if body.user_direction
+                else f"Rewrite this episode with a different take on the previous draft.\n\nPrevious draft:\n{old_text}"
+            )
+
+            result = await ep_svc.generate_episode(
+                synopsis=pub_data.get("synopsis", ""),
+                era=(priv_data.get("background") or {}).get("era", "현대"),
+                background_description=(priv_data.get("background") or {}).get("description", ""),
+                episode_number=episode_number,
+                characters=existing_characters,
+                previous_events=event_summaries,
+                user_direction=direction,
+                source_language=body.source_language,
+                recent_context=recent_context,
+                existing_character_names=char_names,
+                is_adult=content_is_adult,
+            )
+
+            episode_text = result.get("episode_text", "")
+            episode_title = (result.get("episode_title") or "").strip()
+            ai_event = result.get("event") or {}
+            new_chars = result.get("new_characters") or []
+            new_rels = result.get("relationships") or []
+
+            event_id = f"ev_{uuid.uuid4().hex[:8]}"
+            event = {
+                "event_id": event_id,
+                "name": ai_event.get("name", f"에피소드 {episode_number} 사건"),
+                "summary": ai_event.get("summary", ""),
+                "priority": _clamp_int(ai_event.get("priority"), 0, 3, 1),
+                "required_characters": ai_event.get("required_characters", []),
+                "forbidden_characters": ai_event.get("forbidden_characters", []),
+                "character_states": [
+                    {
+                        "character_name": s.get("character_name", ""),
+                        "stat": s.get("stat", ""),
+                        "min_value": _clamp_int(s.get("min_value"), 0, 100, 0),
+                        "max_value": _clamp_int(s.get("max_value"), 0, 100, 100),
+                    }
+                    for s in ai_event.get("character_states", []) if s.get("character_name")
+                ],
+                "character_relations": [
+                    {
+                        "char_a": r.get("char_a", ""),
+                        "char_b": r.get("char_b", ""),
+                        "relation": r.get("relation", ""),
+                        "min_value": _clamp_int(r.get("min_value"), 0, 100, 0),
+                        "max_value": _clamp_int(r.get("max_value"), 0, 100, 100),
+                    }
+                    for r in ai_event.get("character_relations", []) if r.get("char_a") and r.get("char_b")
+                ],
+                "character_locations": [
+                    {"character_name": loc.get("character_name", ""), "location_keyword": loc.get("location_keyword", "")}
+                    for loc in ai_event.get("character_locations", []) if loc.get("character_name")
+                ],
+                "current_time": ai_event.get("current_time", ""),
+                "event_results": ai_event.get("event_results", []),
+                "stage_range": [_clamp_int(v, 0, 6, 1) for v in (ai_event.get("stage_range") or [])],
+                "world_state": ai_event.get("world_state") or {},
+            }
+
+            header = f"### {episode_title}\n\n" if episode_title else ""
+            char_offset = (len(context_before) + 2 if context_before else 0) + len(header)
+            block_new = header + episode_text
+            new_context = (context_before + "\n\n" + block_new).strip() if context_before else block_new
+
+            ep_id = f"ep_{uuid.uuid4().hex[:8]}"
+            episode_meta = {
+                "episode_id": ep_id,
+                "episode_number": episode_number,
+                "title": episode_title,
+                "event_id": event_id,
+                "char_offset": char_offset,
+                "char_length": len(episode_text),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+            updated_episodes = existing_episodes + [episode_meta]
+            game_event = {
+                "event_id": event_id,
+                "name": event["name"],
+                "description": event["summary"],
+                "priority": event["priority"],
+                "allow_repeat": False,
+                "stage_range": event.get("stage_range", []),
+                "first_occurrence_condition": None,
+                "triggers": {
+                    "current_time": event.get("current_time", ""),
+                    "event_stages": [],
+                    "event_results": event.get("event_results", []),
+                    "required_characters": event.get("required_characters", []),
+                    "forbidden_characters": event.get("forbidden_characters", []),
+                    "character_locations": event.get("character_locations", []),
+                    "character_states": event.get("character_states", []),
+                    "character_relations": event.get("character_relations", []),
+                },
+                "world_state": event.get("world_state") or {},
+            }
+            updated_events = existing_events + [game_event]
+
+            merged_characters = list(existing_characters)
+            existing_names = {(c.get("static") or {}).get("name", "") for c in existing_characters}
+            characters_added = []
+            for nc in new_chars:
+                nc_name = nc.get("name", "")
+                if nc_name and nc_name not in existing_names:
+                    from app.services.content_service import _new_char_id
+                    s = nc.get("static") or {}
+                    b = nc.get("behavioral") or {}
+                    voice_tone = s.get("voice_tone")
+                    char_dict = {
+                        "character_id": _new_char_id(),
+                        "static": {
+                            "name": nc_name,
+                            "intro": s.get("intro", ""),
+                            "titles": [],
+                            "gender": s.get("gender", "unknown"),
+                            "age_group": s.get("age_group"),
+                            "voice_profile": {"tone": voice_tone, "pitch": 0.0, "speed": 1.0} if voice_tone else None,
+                            "race": s.get("race", ""),
+                            "personality": s.get("personality", ""),
+                            "job": s.get("job", ""),
+                            "appearance": s.get("appearance", ""),
+                            "atmosphere": s.get("atmosphere", ""),
+                            "speech_style": s.get("speech_style", ""),
+                            "talent": s.get("talent", ""),
+                        },
+                        "behavioral": {
+                            "background": b.get("background", ""),
+                            "values": b.get("values", ""),
+                            "restrictions": b.get("restrictions", ""),
+                            "desires": b.get("desires", ""),
+                            "abilities": b.get("abilities", ""),
+                            "trauma": b.get("trauma", ""),
+                            "secret": b.get("secret", ""),
+                            "hidden": b.get("hidden", ""),
+                            "forbidden": b.get("forbidden", ""),
+                        },
+                        "is_protagonist": nc.get("is_protagonist", False),
+                    }
+                    merged_characters.append(char_dict)
+                    characters_added.append(nc_name)
+                    existing_names.add(nc_name)
+
+            from app.services.content_service import _resolve_trigger_char_ids
+            from app.services.story_manager import build_name_to_id
+            _resolve_trigger_char_ids([game_event], build_name_to_id(merged_characters))
+
+            existing_rels = priv_data.get("initial_relations", [])
+            from app.services.content_service import _filter_nonzero_relations
+            nonzero_new_rels = [
+                r for r in new_rels
+                if any(r.get(k, 0) != 0 for k in ("affection", "hostility", "trust", "fear"))
+            ]
+            new_pairs = {(r.get("char_a"), r.get("char_b")) for r in nonzero_new_rels}
+            merged_rels = [
+                r for r in existing_rels
+                if (r.get("char_a"), r.get("char_b")) not in new_pairs
+            ] + nonzero_new_rels
+
+            context_url = svc._upload_context_to_storage(
+                f"contents/{current_user.uid}/{body.content_id}/context.txt", new_context
+            )
+
+            from app.services.episode_gen_service import split_episode_into_chunks
+            from app.services.scene_event_extract_service import _calc_event_stage
+            ep_chunks = split_episode_into_chunks(episode_text, n=5)
+            ep_stage_range = event.get("stage_range") or []
+            ep_scenes = [
+                {
+                    "scene_id": f"{ep_id}_s{idx + 1}",
+                    "event_id": event_id,
+                    "event_stage": _calc_event_stage(idx, len(ep_chunks), ep_stage_range),
+                    "offset": char_offset + chunk_offset,
+                    "size": len(chunk_text),
+                    "character_titles": {},
+                    "text": chunk_text,
+                }
+                for idx, (chunk_offset, chunk_text) in enumerate(ep_chunks)
+            ]
+
+            async def _index_ep_embeddings() -> None:
+                try:
+                    from app.services.embedding_service import index_scene_embeddings
+                    await index_scene_embeddings(body.content_id, ep_scenes)
+                except Exception as e:
+                    logger.warning(f"Episode embedding failed (non-fatal): {e}")
+            ep_embedding_task = asyncio.create_task(_index_ep_embeddings())
+
+            now = datetime.now(timezone.utc)
+            batch = db.batch()
+            priv_update = {
+                "episodes": updated_episodes,
+                "events": updated_events,
+                "characters": merged_characters,
+                "scenes": existing_scenes + ep_scenes,
+                "context_storage_url": context_url,
+                "updated_at": now,
+            }
+            if merged_rels:
+                priv_update["initial_relations"] = _filter_nonzero_relations(merged_rels)
+            batch.update(db.collection("contents_private").document(body.content_id), priv_update)
+            batch.update(db.collection("contents_public").document(body.content_id), {"updated_at": now})
+            batch.commit()
+
+            try:
+                from app.services.rag_service import RagService
+                rag_svc = RagService(db)
+                await rag_svc.index_scene_chunks(body.content_id, ep_scenes)
+            except Exception as rag_err:
+                logger.warning(f"Episode RAG indexing failed (non-fatal): {rag_err}")
+
+            from app.routes.content import _cleanup_episode_rag
+            background_tasks.add_task(_cleanup_episode_rag, body.content_id, old_episode_id)
+
+            added_char_dicts = [
+                c for c in merged_characters
+                if (c.get("static") or {}).get("name", "") in characters_added
+            ]
+
+            await progress_queue.put({
+                "type": "result",
+                "content_id": body.content_id,
+                "episode_number": episode_number,
+                "episode_id": ep_id,
+                "episode_title": episode_title,
+                "event": event,
+                "characters_added": characters_added,
+                "characters_added_data": added_char_dicts,
+                "episode_text": episode_text,
+                "episode_text_length": len(episode_text),
+            })
+            success = True
+
+        except Exception as e:
+            from app.services.vertex_ai_service import ContentSafetyError
+            if isinstance(e, ContentSafetyError):
+                logger.warning(f"Episode regeneration blocked by safety filter (uid={current_user.uid}, is_adult={content_is_adult})")
+                if e.is_violation:
+                    err_detail = "콘텐츠 안전 정책에 의해 거부되었습니다."
+                else:
+                    err_detail = str(e)
+            else:
+                logger.error(f"Episode regeneration failed: {e}")
                 err_detail = str(e)
             from app.services.credit_guard import refund_credit
             refund_credit(credit, current_user.uid, 1, "gem", TransactionType.EPISODE_GENERATE_REFUND)
