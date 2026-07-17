@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch, MagicMock
-from app.main import app
+from app.entrypoints.app_api import app
 from app.core.dependencies import get_current_user, AuthenticatedUser
-from app.routes import content_stream
+from app.domains.content.routes import content_stream
 import time
 import asyncio
 

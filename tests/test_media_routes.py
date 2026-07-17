@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from app.main import app
+from app.entrypoints.app_api import app
 from app.core.dependencies import get_current_user
 
 client = TestClient(app)
@@ -19,12 +19,12 @@ def setup_dependencies():
 def test_apply_media_value_error_handling(mocker):
     # Mock firebase initialization to avoid initialization errors
     mocker.patch("app.core.firebase.init_firebase")
-    mocker.patch("app.routes.media.get_db")
+    mocker.patch("app.domains.media.routes.media.get_db")
 
     # ImageGenService is imported directly locally inside the function
-    # `from app.services.image_gen_service import ImageGenService`
+    # `from app.domains.media.services.image_gen_service import ImageGenService`
     # so we must patch it at its origin
-    mock_svc_cls = mocker.patch("app.services.image_gen_service.ImageGenService")
+    mock_svc_cls = mocker.patch("app.domains.media.services.image_gen_service.ImageGenService")
     mock_svc_instance = mock_svc_cls.return_value
 
     err = ValueError("Regular ValueError")

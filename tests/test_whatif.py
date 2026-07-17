@@ -3,7 +3,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.core.errors import AppError, AppPermissionError
-from app.services.whatif_service import WhatIfService
+from app.domains.game.services.whatif_service import WhatIfService
 
 
 def _doc(exists, data=None):
@@ -87,7 +87,7 @@ async def test_registered_content_is_duplicated_and_worked_on_copy():
 
     ai = ({"modified_events": [], "removed_event_ids": [], "new_events": []}, 1.0)
     with patch.object(svc, "_ai_json", new=AsyncMock(return_value=ai)), \
-         patch("app.services.content_service.ContentService.duplicate_content",
+         patch("app.domains.content.services.content_service.ContentService.duplicate_content",
                return_value={"content_id": "c1_copy", "title": "t (복사본)", "status": "draft"}) as dup:
         result = await svc.rebuild_events("u1", "c1", "설정 변경")
 
@@ -99,7 +99,7 @@ async def test_registered_content_is_duplicated_and_worked_on_copy():
 async def test_registered_duplicate_slot_full_raises():
     """슬롯이 없으면 복제(duplicate_content)가 오류 → whatif도 실패."""
     svc, _, _ = _service({**PUB, "status": "registered", "is_registered": True}, {"events": []})
-    with patch("app.services.content_service.ContentService.duplicate_content",
+    with patch("app.domains.content.services.content_service.ContentService.duplicate_content",
                side_effect=AppError("CONTENT_SLOT_LIMIT_REACHED")):
         with pytest.raises(AppError) as exc:
             await svc.rebuild_events("u1", "c1", "x")
@@ -152,7 +152,7 @@ async def test_write_sequel_replaces_events_uploads_context_clears_scenes():
         "events": [{"name": "속편 사건1", "description": "d"}],
     }, 3.0)
     with patch.object(svc, "_ai_json", new=AsyncMock(return_value=ai)), \
-         patch("app.services.content_service.ContentService._upload_context_to_storage",
+         patch("app.domains.content.services.content_service.ContentService._upload_context_to_storage",
                return_value="gs://bucket/contents/u1/c1/context.txt") as up:
         result = await svc.write_sequel("u1", "c1", "10년 후 이야기")
 

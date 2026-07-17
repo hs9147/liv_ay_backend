@@ -10,7 +10,7 @@ from app.models.monitor import (
     COST_KRW,
     gemini_cost_krw,
 )
-from app.services.monitor_service import MonitorService
+from app.shared.monitor_service import MonitorService
 
 
 class TestGeminiCostKrw:
@@ -75,7 +75,7 @@ class TestServerBudgetByType:
         svc = MonitorService(db)
         with patch.object(svc, "_check_and_increment_user"), \
              patch.object(svc, "_add_server_cost") as add_cost, \
-             patch("app.services.monitor_service._get_user_tier_from_db",
+             patch("app.shared.monitor_service._get_user_tier_from_db",
                    return_value=("user", {})):
             svc.record_usage("u1", RequestType.TTS, actual_cost_krw=3.0)
         add_cost.assert_called_once_with(add_cost.call_args[0][0], 3.0, RequestType.TTS)

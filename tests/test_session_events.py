@@ -2,7 +2,7 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.services.game_service import GameService
+from app.domains.game.services.game_service import GameService
 
 
 def _service() -> GameService:

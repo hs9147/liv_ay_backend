@@ -1,5 +1,5 @@
 import pytest
-from app.services.content_service import (
+from app.domains.content.services.content_service import (
     _to_extracted_event_dict,
     _to_extracted_character_dict,
     _build_extracted_scenes_meta,

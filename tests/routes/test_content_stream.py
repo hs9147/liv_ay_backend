@@ -1,4 +1,4 @@
-from app.routes.content_stream import _clamp_int
+from app.domains.content.routes.content_stream import _clamp_int
 
 def test_clamp_int_normal_cases():
     assert _clamp_int(5, 1, 10, 0) == 5

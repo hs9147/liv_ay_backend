@@ -2,7 +2,7 @@ import io
 import numpy as np
 import soundfile as sf
 
-from app.services.tts_service import _decode_pcm_response, _looks_like_container
+from app.domains.media.services.tts_service import _decode_pcm_response, _looks_like_container
 
 
 def _wav_bytes(samples: np.ndarray, sr: int) -> bytes:

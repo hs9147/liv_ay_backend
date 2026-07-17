@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.models.image import ImageProvider, ImageStyle
-from app.services.image_gen_service import ImageGenService, _classify_model_family, _fal_payload
+from app.domains.media.services.image_gen_service import ImageGenService, _classify_model_family, _fal_payload
 
 
 def _service() -> ImageGenService:

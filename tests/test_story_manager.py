@@ -1,5 +1,5 @@
 import pytest
-from app.services.story_manager import StoryManager
+from app.domains.game.services.story_manager import StoryManager
 
 def test_apply_state_changes_basic():
     sm = StoryManager()

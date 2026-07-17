@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.entrypoints.app_api import app
 from app.core.dependencies import get_current_user
 from app.core.errors import AppError
 
@@ -23,8 +23,8 @@ def setup_dependencies():
 
 client = TestClient(app)
 
-@patch("app.routes.audio.get_db")
-@patch("app.services.prompt_gen_service.PromptGenService.theme_bgm_prompt")
+@patch("app.domains.media.routes.audio.get_db")
+@patch("app.domains.media.services.prompt_gen_service.PromptGenService.theme_bgm_prompt")
 def test_get_theme_bgm_prompt(mock_prompt, mock_db):
     # Mock firestore docs
     mock_client = MagicMock()
@@ -59,8 +59,8 @@ def test_get_theme_bgm_prompt(mock_prompt, mock_db):
     assert response.json()["title"] == "Romantic Melody"
 
 
-@patch("app.routes.audio.get_db")
-@patch("app.services.prompt_gen_service.PromptGenService.character_bgm_prompt")
+@patch("app.domains.media.routes.audio.get_db")
+@patch("app.domains.media.services.prompt_gen_service.PromptGenService.character_bgm_prompt")
 def test_get_character_bgm_prompt(mock_prompt, mock_db):
     mock_client = MagicMock()
     mock_db.return_value = mock_client
@@ -107,8 +107,8 @@ def test_get_character_bgm_prompt(mock_prompt, mock_db):
     assert response.json()["title"] == "Heroic Theme"
 
 
-@patch("app.routes.audio.get_db")
-@patch("app.services.bgm_gen_service.BgmGenService.generate_bgm")
+@patch("app.domains.media.routes.audio.get_db")
+@patch("app.domains.media.services.bgm_gen_service.BgmGenService.generate_bgm")
 def test_generate_bgm_success(mock_gen, mock_db):
     mock_client = MagicMock()
     mock_db.return_value = mock_client
@@ -137,8 +137,8 @@ def test_generate_bgm_success(mock_gen, mock_db):
     assert response.json()["audio_url"] == "https://firebase.storage/some_audio.mp3"
 
 
-@patch("app.routes.audio.get_db")
-@patch("app.services.bgm_gen_service.BgmGenService.generate_bgm")
+@patch("app.domains.media.routes.audio.get_db")
+@patch("app.domains.media.services.bgm_gen_service.BgmGenService.generate_bgm")
 def test_generate_bgm_insufficient_gems(mock_gen, mock_db):
     mock_client = MagicMock()
     mock_db.return_value = mock_client

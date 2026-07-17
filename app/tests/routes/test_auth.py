@@ -9,10 +9,10 @@ sys.modules['firebase_admin.auth'] = MagicMock()
 sys.modules['firebase_admin.firestore'] = MagicMock()
 sys.modules['google.cloud.firestore'] = MagicMock()
 
-from app.main import app
-from app.routes.auth import get_current_user
+from app.entrypoints.app_api import app
+from app.domains.trust.routes.auth import get_current_user
 from app.core.dependencies import AuthenticatedUser
-from app.services.user_service import NicknameTakenError, AgeRestrictionError
+from app.shared.user_service import NicknameTakenError, AgeRestrictionError
 
 client = TestClient(app)
 
@@ -30,7 +30,7 @@ def clean_overrides():
     yield
     app.dependency_overrides.clear()
 
-@patch('app.routes.auth.get_user_service')
+@patch('app.domains.trust.routes.auth.get_user_service')
 def test_register_success(mock_get_svc):
     mock_svc = MagicMock()
     mock_svc.create_user_profile.return_value = {
@@ -52,7 +52,7 @@ def test_register_success(mock_get_svc):
     # Check that create_user_profile was called instead of register
     mock_svc.create_user_profile.assert_called_once()
 
-@patch('app.routes.auth.get_user_service')
+@patch('app.domains.trust.routes.auth.get_user_service')
 def test_register_nickname_taken(mock_get_svc):
     mock_svc = MagicMock()
     mock_svc.create_user_profile.side_effect = NicknameTakenError("NICKNAME_TAKEN")
@@ -64,7 +64,7 @@ def test_register_nickname_taken(mock_get_svc):
     assert response.json() == {"detail": {"code": "NICKNAME_TAKEN", "params": {}}}
     mock_svc.create_user_profile.assert_called_once()
 
-@patch('app.routes.auth.get_user_service')
+@patch('app.domains.trust.routes.auth.get_user_service')
 def test_register_age_restriction(mock_get_svc):
     mock_svc = MagicMock()
     mock_svc.create_user_profile.side_effect = AgeRestrictionError()

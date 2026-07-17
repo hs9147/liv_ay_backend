@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock, patch
 from fastapi import HTTPException
-from app.routes.content_stream import _start_paid_extraction
+from app.domains.content.routes.content_stream import _start_paid_extraction
 from app.models.content import ContentStructureExtractRequest
 from app.core.dependencies import AuthenticatedUser
 from app.models.monitor import RequestType
@@ -37,7 +37,7 @@ def test_start_paid_extraction_rate_limit_exceeded(mock_db, mock_user, mock_body
     # Create the error that would be raised by MonitorService
     limit_error = AppError("DAILY_USAGE_LIMIT_EXCEEDED", limit=20)
 
-    with patch("app.services.monitor_service.MonitorService") as MockMonitorService:
+    with patch("app.shared.monitor_service.MonitorService") as MockMonitorService:
         mock_monitor_instance = Mock()
         mock_monitor_instance.check_and_increment.side_effect = limit_error
         MockMonitorService.return_value = mock_monitor_instance
@@ -57,11 +57,11 @@ def test_start_paid_extraction_success_path(mock_db, mock_user, mock_body):
     # Mocking db calls and ContentService to avoid executing actual logic beyond the rate limit check
     mock_db.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {}
 
-    with patch("app.services.monitor_service.MonitorService") as MockMonitorService, \
-         patch("app.routes.content_stream._get_tier_limits") as mock_get_tier_limits, \
-         patch("app.routes.content_stream.ContentService") as MockContentService, \
-         patch("app.services.credit_engine.CreditEngine") as MockCreditEngine, \
-         patch("app.routes.content_stream.asyncio") as mock_asyncio:
+    with patch("app.shared.monitor_service.MonitorService") as MockMonitorService, \
+         patch("app.domains.content.routes.content_stream._get_tier_limits") as mock_get_tier_limits, \
+         patch("app.domains.content.routes.content_stream.ContentService") as MockContentService, \
+         patch("app.shared.credit_engine.CreditEngine") as MockCreditEngine, \
+         patch("app.domains.content.routes.content_stream.asyncio") as mock_asyncio:
 
         mock_monitor_instance = Mock()
         # Does not raise any exception

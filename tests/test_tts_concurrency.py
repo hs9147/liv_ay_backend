@@ -2,7 +2,7 @@ import asyncio
 from unittest.mock import MagicMock, patch
 import pytest
 
-from app.services.tts_service import TTSService, _cache
+from app.domains.media.services.tts_service import TTSService, _cache
 
 
 @pytest.mark.asyncio
@@ -17,7 +17,7 @@ async def test_tts_concurrency_locks():
     mock_synthesize = MagicMock(return_value=b"fake_wav_audio_data")
 
     # elevenlabs, chirp3 프로바이더 모두 mock으로 패치
-    with patch("app.services.tts_service._PROVIDERS", {"mock_provider": mock_synthesize}), \
+    with patch("app.domains.media.services.tts_service._PROVIDERS", {"mock_provider": mock_synthesize}), \
          patch("app.core.config.get_settings") as mock_settings:
 
         # 설정을 mock하여 mock_provider를 사용하도록 강제

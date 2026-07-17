@@ -1,0 +1,49 @@
+# ② livay-studio-api 이미지 (분산 체제 v1.0 §2-4)
+# 주: Phase 1에서는 구조 추출·이미지 생성 호출이 studio-api 프로세스 안에서 이뤄지므로
+# (아키텍처 설계 §1 — ③ media-api 분리는 Step 3 실측 후) media 의존성을 함께 설치한다.
+# ③ 분리 시점에 base.txt 단독으로 되돌린다.
+# ── 빌드 스테이지 ──────────────────────────────────────────
+FROM python:3.12-slim AS builder
+
+WORKDIR /app
+
+# 빌드 도구
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements/ requirements/
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/media.txt
+
+
+# ── 런타임 스테이지 ────────────────────────────────────────
+FROM python:3.12-slim AS runtime
+
+WORKDIR /app
+
+# 빌드 스테이지에서 패키지만 복사 (이미지 최소화)
+COPY --from=builder /install /usr/local
+
+# 앱 코드
+COPY app/ ./app/
+
+# 비루트 유저 실행 (보안)
+RUN useradd -m -u 1000 appuser && chown -R appuser /app
+USER appuser
+
+# Cloud Run: PORT 환경변수 사용
+ENV PORT=8080
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# 헬스체크 (curl 미설치 이미지이므로 이미 존재하는 python3로 대체, $PORT 동적 사용)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/health', timeout=5)" || exit 1
+
+# exec로 셸을 대체해 uvicorn이 PID 1로 SIGTERM을 직접 받도록 하면서 $PORT를 동적으로 사용
+CMD exec uvicorn app.entrypoints.studio_api:app \
+    --host 0.0.0.0 \
+    --port ${PORT} \
+    --workers 1 \
+    --loop uvloop \
+    --no-access-log

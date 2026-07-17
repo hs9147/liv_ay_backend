@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.entrypoints.app_api import app
 from app.core.dependencies import AuthenticatedUser, get_current_user
 
 client = TestClient(app)
@@ -16,7 +16,7 @@ def setup_dependencies():
     yield
     app.dependency_overrides.clear()
 
-@patch("app.routes.game.get_game_service")
+@patch("app.domains.game.routes.game.get_game_service")
 def test_delete_session_success(mock_get_game_service):
     # Setup mock for happy path
     mock_service_instance = mock_get_game_service.return_value
@@ -30,7 +30,7 @@ def test_delete_session_success(mock_get_game_service):
     assert response.json() == {"message": "세션이 삭제되었습니다."}
     mock_service_instance.delete_session.assert_called_once_with("test_user", "session_123")
 
-@patch("app.routes.game.get_game_service")
+@patch("app.domains.game.routes.game.get_game_service")
 def test_delete_session_permission_error(mock_get_game_service):
     # Setup mock to raise PermissionError
     mock_service_instance = mock_get_game_service.return_value
@@ -44,7 +44,7 @@ def test_delete_session_permission_error(mock_get_game_service):
     assert response.json() == {"detail": "Not authorized to delete this session"}
     mock_service_instance.delete_session.assert_called_once_with("test_user", "session_123")
 
-@patch("app.routes.game.get_game_service")
+@patch("app.domains.game.routes.game.get_game_service")
 def test_delete_session_value_error(mock_get_game_service):
     # Setup mock to raise ValueError
     mock_service_instance = mock_get_game_service.return_value

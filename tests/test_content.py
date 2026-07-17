@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import MagicMock
-from app.routes.content import _cleanup_episode_rag
+from app.domains.content.routes.content import _cleanup_episode_rag
 import logging
 
 @pytest.mark.asyncio
@@ -23,7 +23,7 @@ async def test_cleanup_episode_rag_success(mocker):
 
     mock_where2.stream.return_value = [mock_doc1, mock_doc2]
 
-    mocker.patch("app.routes.content.get_db", return_value=mock_db)
+    mocker.patch("app.domains.content.routes.content.get_db", return_value=mock_db)
 
     # Mock Supabase
     mock_sb = MagicMock()
@@ -60,7 +60,7 @@ async def test_cleanup_episode_rag_exception_handling(mocker, caplog):
     # Use caplog to test logging
     caplog.set_level(logging.WARNING)
 
-    mocker.patch("app.routes.content.get_db", side_effect=Exception("Firestore Error"))
+    mocker.patch("app.domains.content.routes.content.get_db", side_effect=Exception("Firestore Error"))
 
     mock_sb = MagicMock()
     mock_sb.rpc.side_effect = Exception("Supabase Error")
@@ -91,7 +91,7 @@ async def test_cleanup_episode_rag_empty_firestore(mocker):
     # Return empty list instead of documents
     mock_where2.stream.return_value = []
 
-    mocker.patch("app.routes.content.get_db", return_value=mock_db)
+    mocker.patch("app.domains.content.routes.content.get_db", return_value=mock_db)
 
     # Mock supabase to avoid exceptions in second part
     mock_sb = MagicMock()
@@ -110,7 +110,7 @@ async def test_cleanup_episode_rag_no_supabase(mocker, caplog):
     caplog.set_level(logging.WARNING)
 
     mock_db = MagicMock()
-    mocker.patch("app.routes.content.get_db", return_value=mock_db)
+    mocker.patch("app.domains.content.routes.content.get_db", return_value=mock_db)
 
     # get_supabase returns None
     mocker.patch("app.core.supabase_client.get_supabase", return_value=None)
@@ -124,7 +124,7 @@ async def test_cleanup_episode_rag_no_supabase(mocker, caplog):
 
 
 def test_is_complete_hangul_query():
-    from app.routes.content import _is_complete_hangul_query
+    from app.domains.content.routes.content import _is_complete_hangul_query
     assert _is_complete_hangul_query("안녕") is True
     assert _is_complete_hangul_query("안녕 하세요") is True
     assert _is_complete_hangul_query("안ㄴ") is False
@@ -137,7 +137,7 @@ def test_is_complete_hangul_query():
 
 
 def test_record_search_query_complete(mocker):
-    from app.routes.content import _record_search_query
+    from app.domains.content.routes.content import _record_search_query
     
     mock_db = MagicMock()
     mock_counts_ref = MagicMock()
@@ -164,7 +164,7 @@ def test_record_search_query_complete(mocker):
 
 
 def test_record_search_query_incomplete(mocker):
-    from app.routes.content import _record_search_query
+    from app.domains.content.routes.content import _record_search_query
     
     mock_db = MagicMock()
     

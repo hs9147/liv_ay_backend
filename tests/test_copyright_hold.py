@@ -3,7 +3,7 @@ import pytest
 from unittest.mock import MagicMock
 
 from app.core.errors import AppError
-from app.services.content_service import ContentService
+from app.domains.content.services.content_service import ContentService
 
 
 def _service_with_pub(pub_data: dict):

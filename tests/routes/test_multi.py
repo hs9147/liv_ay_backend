@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch
 from fastapi import HTTPException
-from app.routes.multi import _handle
+from app.domains.game.routes.multi import _handle
 
 def test_handle_success():
     """Test happy path where function returns successfully."""
@@ -11,7 +11,7 @@ def test_handle_success():
     result = _handle(fn)
     assert result == "success"
 
-@patch('app.routes.multi.error_detail')
+@patch('app.domains.game.routes.multi.error_detail')
 def test_handle_permission_error(mock_error_detail):
     """Test PermissionError raising a 403 HTTPException."""
     mock_error_detail.return_value = "mocked error detail"
@@ -26,7 +26,7 @@ def test_handle_permission_error(mock_error_detail):
     assert excinfo.value.detail == "mocked error detail"
     mock_error_detail.assert_called_once()
 
-@patch('app.routes.multi.error_detail')
+@patch('app.domains.game.routes.multi.error_detail')
 def test_handle_value_error_400(mock_error_detail):
     """Test ValueError without 'already' raising a 400 HTTPException."""
     mock_error_detail.return_value = "mocked error detail"
@@ -41,7 +41,7 @@ def test_handle_value_error_400(mock_error_detail):
     assert excinfo.value.detail == "mocked error detail"
     mock_error_detail.assert_called_once()
 
-@patch('app.routes.multi.error_detail')
+@patch('app.domains.game.routes.multi.error_detail')
 def test_handle_value_error_already_409(mock_error_detail):
     """Test ValueError with 'already' raising a 409 HTTPException."""
     mock_error_detail.return_value = "mocked error detail"

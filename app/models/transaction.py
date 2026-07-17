@@ -34,6 +34,10 @@ class TransactionType(str, Enum):
     HINT_REFUND = "hint_refund"                # 힌트 생성 실패 시 코인 환불
     SCENE_IMAGE_GEN = "scene_image_gen"        # 장면 이미지 생성 2보석
     SCENE_IMAGE_GEN_REFUND = "scene_image_gen_refund"  # 장면 이미지 생성 실패 환불
+    STUDIO_ASSET_GEN = "studio_asset_gen"              # Studio 에셋 이미지 생성 (C10: AI 생성=보석)
+    STUDIO_ASSET_GEN_REFUND = "studio_asset_gen_refund"  # Studio 에셋 생성 실패 환불
+    STUDIO_TRANSLATE = "studio_translate"              # Studio 번역 초벌 생성 (locale당 2보석)
+    STUDIO_TRANSLATE_REFUND = "studio_translate_refund"  # Studio 번역 실패 환불
     SCENE_VIDEO_GEN = "scene_video_gen"        # 장면 동영상 생성 10보석
     SCENE_VIDEO_GEN_REFUND = "scene_video_gen_refund"  # 장면 동영상 생성 실패 환불
     COVER_GEN = "cover_gen"                       # 표지 이미지 생성 1보석

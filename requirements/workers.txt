@@ -1,0 +1,2 @@
+# ④ export-workers 의존성 — 건설 이연 (client-export-i18n-final-v1.1 C9)
+# 서버 렌더가 실제 필요한 시점(쇼츠 최종 인코딩=Phase 4, 또는 PDF 품질 게이트 실패 시)에 채운다.

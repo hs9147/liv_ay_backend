@@ -195,6 +195,11 @@ class Settings(BaseSettings):
         default="https://liv-ay.com,https://www.liv-ay.com,https://liv-ay.web.app,https://liv-ay.cho-fam.com",
         env="ALLOWED_ORIGINS",
     )
+    # Studio 웹 오리진 — ② studio-api 전용 CORS (앱 오리진과 분리, 아키텍처 설계 v1.0 AD6)
+    studio_allowed_origins: str = Field(
+        default="https://studio.liv-ay.com",
+        env="STUDIO_ALLOWED_ORIGINS",
+    )
 
     # Email (chofam 공통 메일 발송 API — 이메일 인증 코드 발송)
     mail_api_url: str = Field(default="https://cho-fam.web.app/api/mail/send", env="MAIL_API_URL")
@@ -211,6 +216,10 @@ class Settings(BaseSettings):
     @property
     def origins_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",")]
+
+    @property
+    def studio_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.studio_allowed_origins.split(",")]
 
     class Config:
         env_file = ".env"
