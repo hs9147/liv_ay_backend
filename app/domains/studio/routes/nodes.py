@@ -13,6 +13,7 @@ from app.domains.studio.deps import require_pro, require_studio_read
 from app.domains.studio.services.extract_service import StudioExtractService
 from app.domains.studio.services.node_service import StudioNodeService
 from app.models.studio import (
+    StudioAssetGenerateRequest,
     StudioExtractRequest,
     StudioNodeCreateRequest,
     StudioNodeUpdateRequest,
@@ -103,6 +104,20 @@ async def delete_node(
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
     return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
+
+
+@router.post("/projects/{project_id}/assets/generate", status_code=201)
+async def generate_asset(
+    project_id: str,
+    req: StudioAssetGenerateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """AI 에셋 생성 — 보석 선차감·실패 환불 (C10, NFR-1). 긴 AI 호출."""
+    from app.domains.studio.services.asset_service import StudioAssetService
+    try:
+        return await StudioAssetService(get_db()).generate(current_user.uid, project_id, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
 
 
 @router.post("/projects/{project_id}/stories/{story_node_id}/extract")
