@@ -17,6 +17,7 @@ from app.models.studio import (
     StudioExtractRequest,
     StudioNodeCreateRequest,
     StudioNodeUpdateRequest,
+    StudioTranslateRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,23 @@ async def delete_node(
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
     return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
+
+
+@router.post("/projects/{project_id}/stories/{story_node_id}/translate")
+async def translate_story(
+    project_id: str,
+    story_node_id: str,
+    req: StudioTranslateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """번역 초벌 생성 (I3) — 대상 locale의 빈 필드만 채운다 (수동 오버라이드 보존).
+    locale당 보석 2 선차감, 실패 시 환불. 긴 AI 호출."""
+    from app.domains.studio.services.translate_service import StudioTranslateService
+    try:
+        return await StudioTranslateService(get_db()).translate_story(
+            current_user.uid, project_id, story_node_id, req.target_locales)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
 
 
 @router.post("/projects/{project_id}/stories/{story_node_id}/publish/vn")

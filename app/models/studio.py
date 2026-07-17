@@ -61,6 +61,18 @@ class StudioExtractRequest(BaseModel):
     max_events: int = Field(default=20, ge=1, le=100)
 
 
+class StudioTranslateRequest(BaseModel):
+    target_locales: list[str] = Field(default=["en", "ja", "zh"], min_length=1, max_length=3)
+
+    @field_validator("target_locales")
+    @classmethod
+    def _valid_targets(cls, v):
+        invalid = set(v) - set(STUDIO_LOCALES)
+        if invalid:
+            raise ValueError(f"unsupported locales: {sorted(invalid)}")
+        return v
+
+
 class StudioAssetGenerateRequest(BaseModel):
     kind: str = Field(..., pattern="^(character_base|character_closeup|background|illustration|thumbnail)$")
     prompt: str = Field(..., min_length=1, max_length=2000)
