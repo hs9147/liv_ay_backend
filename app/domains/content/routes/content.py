@@ -350,6 +350,7 @@ async def save_draft_content(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """미완성 콘텐츠를 draft 상태로 저장합니다."""
+    _assert_not_studio_managed(body.content_id)
     svc = get_content_service()
     db = get_db()
     user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
@@ -410,6 +411,16 @@ async def get_content(
 
 # ── 생성 ────────────────────────────────────
 
+def _assert_not_studio_managed(content_id: str | None) -> None:
+    """A-4 단일 원본: Studio 관할(managed_by_studio) 콘텐츠는 앱 사용자 편집 경로를 차단.
+    admin·모더레이션 경로는 대상이 아니다 (마커는 편집권 표시)."""
+    if not content_id:
+        return
+    doc = get_db().collection("contents_public").document(content_id).get()
+    if doc.exists and (doc.to_dict() or {}).get("managed_by_studio"):
+        raise HTTPException(status_code=403, detail={"code": "STUDIO_MANAGED_CONTENT", "params": {}})
+
+
 @router.post("", status_code=201)
 async def create_content(
     body: ContentCreateRequest,
@@ -417,6 +428,7 @@ async def create_content(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 생성"""
+    _assert_not_studio_managed(body.content_id)
     svc = get_content_service()
     db = get_db()
 
@@ -464,6 +476,7 @@ async def update_content(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """콘텐츠 수정. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
+    _assert_not_studio_managed(content_id)
     svc = get_content_service()
     try:
         char_ids = svc.update_content(current_user.uid, content_id, body)

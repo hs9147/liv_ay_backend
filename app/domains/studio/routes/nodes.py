@@ -106,6 +106,38 @@ async def delete_node(
     return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
 
 
+@router.post("/projects/{project_id}/stories/{story_node_id}/publish/vn")
+async def publish_vn(
+    project_id: str,
+    story_node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """VN 퍼블리시 (M5) — 매핑 명세 v1.0 파이프라인. 도착 상태는 saved,
+    이후 평가·등록·공개는 기존 앱 게이트 그대로."""
+    from app.domains.studio.services.vn_publish_service import StudioVnPublishService
+    try:
+        return await StudioVnPublishService(get_db()).publish(
+            current_user.uid, project_id, story_node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/projects/{project_id}/export-snapshot")
+async def export_snapshot(
+    project_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """클라 익스포터 입력 스냅샷 (직렬화 모듈 공용 — 만료자도 다운로드 허용)."""
+    from app.domains.studio.services.serializer import serialize_project
+    svc = get_node_service()
+    try:
+        project = svc._get_owned_project(current_user.uid, project_id)
+        nodes = [d.to_dict() for d in svc._nodes_ref(project_id).stream()]
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    return serialize_project(project, nodes)
+
+
 @router.post("/projects/{project_id}/assets/generate", status_code=201)
 async def generate_asset(
     project_id: str,
