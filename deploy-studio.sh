@@ -1,0 +1,61 @@
+#!/bin/bash
+# ② livay-studio-api 배포 스크립트 — 별도 Cloud Run 서비스 (분산 체제 v1.0 Step 1)
+# 전제: deploy.sh(최초 배포)로 프로젝트/SA/시크릿이 이미 준비되어 있다.
+# 실행 전: gcloud auth login && gcloud config set project YOUR_PROJECT_ID
+
+set -euo pipefail
+
+# ── 설정 ──────────────────────────────────────────────────
+PROJECT_ID="$(gcloud config get-value project)"
+REGION="us-central1"
+SERVICE_NAME="liv-ay-studio-api"
+REPO_NAME="liv-ay"
+SA_NAME="liv-ay-backend"   # 기존 SA 재사용 (동일 데이터 계층 접근)
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/studio-api:latest"
+
+# 경량 CRUD + 잡 접수 워크로드 — 소규모 독립 스케일 (분산 체제 §2 배포 단위 ②)
+MIN_INSTANCES=0
+MAX_INSTANCES=5
+MEMORY=512Mi
+CPU=1
+TIMEOUT=60s
+CONCURRENCY=80
+ENV_VARS_FILE="env.production.yaml"
+# studio-api에 필요한 최소 시크릿만 마운트 (Phase 1: Firestore/GCS. AI 연동은 M4에서 추가)
+SECRETS="\
+GCP_PROJECT_ID=liv-ay-project-id:latest,\
+GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest"
+
+step() { echo; echo "[$1] $2"; }
+
+step 1 "이미지 빌드/푸시 (Dockerfile.studio — base 의존성만)"
+BUILD_CONFIG="$(mktemp)"
+cat > "${BUILD_CONFIG}" <<EOF
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, Dockerfile.studio, -t, ${IMAGE}, .]
+images: [${IMAGE}]
+EOF
+gcloud builds submit --region="${REGION}" --project "${PROJECT_ID}" \
+  --config "${BUILD_CONFIG}" .
+rm -f "${BUILD_CONFIG}"
+
+step 2 "Cloud Run 배포: ${SERVICE_NAME}"
+gcloud run deploy "${SERVICE_NAME}" \
+  --image "${IMAGE}" \
+  --region "${REGION}" \
+  --service-account "${SA_EMAIL}" \
+  --min-instances "${MIN_INSTANCES}" \
+  --max-instances "${MAX_INSTANCES}" \
+  --memory "${MEMORY}" \
+  --cpu "${CPU}" \
+  --timeout "${TIMEOUT}" \
+  --concurrency "${CONCURRENCY}" \
+  --env-vars-file "${ENV_VARS_FILE}" \
+  --set-secrets "${SECRETS}" \
+  --allow-unauthenticated
+
+step 3 "완료"
+echo "URL: $(gcloud run services describe ${SERVICE_NAME} --region ${REGION} --format='value(status.url)')"
+echo "확인: curl \$URL/health"

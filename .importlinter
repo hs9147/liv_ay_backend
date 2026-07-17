@@ -17,6 +17,7 @@ modules =
     app.domains.media
     app.domains.commerce
     app.domains.trust
+    app.domains.studio
 ignore_imports =
     app.domains.content.routes.content -> app.domains.game.services.whatif_service
     app.domains.content.routes.content -> app.domains.media.services.image_gen_service
