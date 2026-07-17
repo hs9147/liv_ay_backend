@@ -7,6 +7,13 @@
           "age": 1,
           "matchesPrefix": ["media/"]
         }
+      },
+      {
+        "action": {"type": "Delete"},
+        "condition": {
+          "age": 365,
+          "matchesPrefix": ["studio_archive/", "studio_versions/"]
+        }
       }
     ]
   }

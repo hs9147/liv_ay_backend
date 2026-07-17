@@ -25,6 +25,10 @@ class StudioVersionService:
     def _versions_ref(self, project_id: str):
         return self.db.collection("studio_projects").document(project_id).collection("versions")
 
+    def latest_version(self, project_id: str) -> dict | None:
+        metas = [d.to_dict() or {} for d in self._versions_ref(project_id).stream()]
+        return max(metas, key=lambda m: m.get("version_no", 0)) if metas else None
+
     def _next_version_no(self, project_id: str) -> int:
         nos = [(d.to_dict() or {}).get("version_no", 0) for d in self._versions_ref(project_id).stream()]
         return (max(nos) + 1) if nos else 1

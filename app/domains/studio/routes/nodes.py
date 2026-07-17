@@ -25,8 +25,10 @@ router = APIRouter(prefix="/studio", tags=["studio-nodes"])
 _STATUS_BY_CODE = {
     "STUDIO_PROJECT_NOT_FOUND": 404,
     "STUDIO_NODE_NOT_FOUND": 404,
+    "STUDIO_VERSION_NOT_FOUND": 404,
     "STUDIO_NODE_CONFLICT": 409,
     "STUDIO_NODE_REFERENCED": 409,
+    "STUDIO_PROJECT_NOT_ARCHIVED": 409,
 }
 
 
@@ -127,15 +129,68 @@ async def export_snapshot(
     project_id: str,
     current_user: AuthenticatedUser = Depends(require_studio_read),
 ):
-    """클라 익스포터 입력 스냅샷 (직렬화 모듈 공용 — 만료자도 다운로드 허용)."""
+    """클라 익스포터 입력 스냅샷 (직렬화 모듈 공용 — 만료자도 다운로드 허용).
+    마지막 버전 이후 변경분이 있으면 export 버전을 생성한다 (dedup — 버전관리 §2)."""
     from app.domains.studio.services.serializer import serialize_project
+    from app.domains.studio.services.version_service import StudioVersionService
     svc = get_node_service()
     try:
         project = svc._get_owned_project(current_user.uid, project_id)
         nodes = [d.to_dict() for d in svc._nodes_ref(project_id).stream()]
+        versions = StudioVersionService(get_db())
+        latest = versions.latest_version(project_id)
+        if latest and latest.get("source_updated_at") == project.get("updated_at"):
+            version_no = latest["version_no"]
+        else:
+            version_no = versions.create_version(
+                current_user.uid, project_id, "export", project, nodes)["version_no"]
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
-    return serialize_project(project, nodes)
+    return {**serialize_project(project, nodes), "version_no": version_no}
+
+
+@router.get("/projects/{project_id}/versions")
+async def list_versions(
+    project_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    from app.domains.studio.services.version_service import StudioVersionService
+    svc = get_node_service()
+    try:
+        svc._get_owned_project(current_user.uid, project_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    metas = [d.to_dict() for d in StudioVersionService(get_db())._versions_ref(project_id).stream()]
+    metas.sort(key=lambda m: m.get("version_no", 0), reverse=True)
+    return metas
+
+
+@router.post("/projects/{project_id}/versions/{version_no}/restore")
+async def restore_version(
+    project_id: str,
+    version_no: int,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """버전 복원 — 복원 전 현재 상태 자동 백업, 발행물 무영향 (버전관리 §4)."""
+    from app.domains.studio.services.lifecycle_service import StudioLifecycleService
+    try:
+        return StudioLifecycleService(get_db()).restore_version(
+            current_user.uid, project_id, version_no)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/projects/{project_id}/lifecycle/restore")
+async def restore_archived_project(
+    project_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """재구독 복원 (A-2 ②)."""
+    from app.domains.studio.services.lifecycle_service import StudioLifecycleService
+    try:
+        return StudioLifecycleService(get_db()).restore_archived(current_user.uid, project_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
 
 
 @router.post("/projects/{project_id}/assets/generate", status_code=201)

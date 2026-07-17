@@ -85,9 +85,17 @@ class FakeBatch:
     def update(self, ref, data):
         self.ops.append(("update", ref, data))
 
+    def delete(self, ref):
+        self.ops.append(("delete", ref, None))
+
     def commit(self):
         for op, ref, data in self.ops:
-            ref.set(data) if op == "set" else ref.update(data)
+            if op == "set":
+                ref.set(data)
+            elif op == "update":
+                ref.update(data)
+            else:
+                ref.delete()
 
 
 class FakeDB:
