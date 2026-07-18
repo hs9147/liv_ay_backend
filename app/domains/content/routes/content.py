@@ -895,6 +895,24 @@ async def merge_characters(
         raise HTTPException(status_code=400, detail=error_detail(e))
 
 
+@router.get("/{content_id}/characters/merge-candidates")
+async def get_character_merge_candidates(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """짧은 이름이 정확히 하나의 긴 실명에만 포함되는 캐릭터 병합 후보 목록.
+    자동 병합하지 않으며, 사용자가 항목별로 확인 후 /characters/merge로 반영한다."""
+    try:
+        candidates = get_content_service().find_character_merge_candidates(
+            content_id=content_id, author_uid=current_user.uid,
+        )
+        return {"candidates": candidates}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
 from app.models.image import CoverGenRequest
 from app.domains.media.services.image_gen_service import ImageGenService
 
