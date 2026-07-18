@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.domains.studio.routes import nodes, projects
+from app.domains.studio.routes import graph_nodes, nodes, projects
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -49,6 +49,9 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
 )
 
+# v3.0 노드 그래프 (확정 모델) — top-level studio_nodes
+app.include_router(graph_nodes.router, prefix="/api/v1")
+# 발행 파이프라인 이관까지 병존하는 프로젝트 종속 라우트 (v1.0)
 app.include_router(projects.router, prefix="/api/v1")
 app.include_router(nodes.router, prefix="/api/v1")
 
