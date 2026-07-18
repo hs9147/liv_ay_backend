@@ -121,6 +121,39 @@ def test_publish_calls_create_content_and_sets_marker(svc):
     assert published[0]["content_id"] == cid
 
 
+def test_publish_copies_assets_and_substitutes_urls(svc):
+    g = svc.graph
+    asset = g.create_node(UID, StudioGraphNodeCreateRequest(type="asset", data={
+        "kind": "character_base",
+        "gcs_url": "https://storage.googleapis.com/test-bucket/studio_assets/uid1/nd_a.png"}))
+    c1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={
+        "static": {"name": "리나", "base_image": asset["node_id"]}}))
+    scene_text = ("리나는 창백한 달빛 아래에서 오랜 원수와 마주쳤다. "
+                  "가슴 깊이 묵혀 두었던 복수의 감정이 조용히 피어올랐다.")
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="scene", order=0,
+                                                         data={"text": scene_text, "summary": "조우"}))
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "kind": "vn", "title": "달빛", "synopsis": "리나의 복수극 이야기입니다",
+        "refs": [{"node_id": c1["node_id"]}, {"node_id": s1["node_id"]}]}))
+
+    cid = "cnt_asset"
+    svc.db.collection("contents_public").document(cid).set({})
+    # create_content이 캐릭터를 contents_private에 기록한다고 가정
+    svc.db.collection("contents_private").document(cid).set({"characters": [{"static": {"name": "리나"}}]})
+
+    copied = "https://storage.googleapis.com/test-bucket/contents/uid1/cnt_asset/assets/a.png"
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid), \
+         patch.object(StudioNodePublishService, "_copy_asset", lambda self, src, dest: copied):
+        svc.publish(UID, work["node_id"])
+
+    priv = svc.db.collection("contents_private").document(cid).get().to_dict()
+    assert priv["characters"][0]["static"]["base_image_url"] == copied
+    # 발행물에 studio_assets/ URL 0건
+    import json as _json
+    assert "studio_assets/" not in _json.dumps(priv, default=str)
+
+
 def test_publish_rejects_non_work_node(svc):
     ch = svc.graph.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "x"}}))
     with pytest.raises(AppError) as e:

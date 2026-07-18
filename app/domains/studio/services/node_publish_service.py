@@ -6,11 +6,13 @@ studio_meta → 발행 이력(Work 노드). 신규 발행 실패 시 생성 문�
 - **initial_relations = 각 캐릭터의 최초(min-scene) 관계에서 도출**(v3.0 §2.2 — E9 동형).
 - 에셋 GCS 복제·URL 치환은 후속(시드엔 asset 노드 없음).
 """
+import json
 import logging
 from datetime import datetime, timezone
 
 from google.cloud.firestore import Client
 
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 
@@ -26,12 +28,15 @@ _BEHAVIORAL_FIELDS = {"background", "goals", "plans", "tasks", "values", "restri
                       "desires", "abilities", "trauma"}
 
 
-def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodies: dict) -> dict:
+def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodies: dict,
+                          asset_url: dict | None = None) -> dict:
     """Work 노드 → ContentCreateRequest kwargs (순수 함수 — 단위 테스트 대상).
 
     char_states: {char node_id → character_state(display).state}  (최초 상태, 관계 포함)
     scene_bodies: {scene node_id → {"text","summary"}}  (Supabase 원문)
+    asset_url: {asset node_id → 사용할 URL}  (발행 시 복제본 URL로 치환)
     """
+    asset_url = asset_url or {}
     if work.get("type") != "work":
         raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
     ref_ids = [r.get("node_id") for r in (work.get("refs") or [])]
@@ -50,10 +55,14 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
 
     characters, id_to_name = [], {}
     for c in char_nodes:
-        static = {k: v for k, v in (c.get("static") or {}).items() if k in _STATIC_FIELDS}
+        raw = c.get("static") or {}
+        static = {k: v for k, v in raw.items() if k in _STATIC_FIELDS}
         if not static.get("name"):
             raise AppError("STUDIO_PUBLISH_VALIDATION", field=f"character:{c['node_id']}:name")
         static.setdefault("gender", "unknown")
+        for src, dst in (("base_image", "base_image_url"), ("closeup_image", "closeup_image_url")):
+            if raw.get(src) and raw[src] in asset_url:
+                static[dst] = asset_url[raw[src]]
         behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k in _BEHAVIORAL_FIELDS}
         id_to_name[c["node_id"]] = static["name"]
         characters.append({"static": static, "behavioral": behavioral,
@@ -109,6 +118,9 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
         "special": (world or {}).get("special") or "none",
         "description": ((world or {}).get("description") or synopsis),
     }
+    bg_img = (world or {}).get("background_image")
+    if bg_img and bg_img in asset_url:
+        background["image_url"] = asset_url[bg_img]
 
     return {
         "title": title, "synopsis": synopsis or title, "context": context,
@@ -122,6 +134,36 @@ class StudioNodePublishService:
     def __init__(self, db: Client, sb=None):
         self.db = db
         self.graph = StudioNodeGraphService(db, sb)
+
+    def _gather_asset_urls(self, uid: str, by_id: dict) -> dict:
+        """캐릭터(base/closeup)·world(background)가 참조하는 asset 노드의 studio_assets URL."""
+        asset_ids = set()
+        for n in by_id.values():
+            if n.get("type") == "character":
+                st = n.get("static") or {}
+                asset_ids |= {st.get("base_image"), st.get("closeup_image")}
+            elif n.get("type") == "world":
+                asset_ids.add(n.get("background_image"))
+        urls = {}
+        for aid in {a for a in asset_ids if a}:
+            try:
+                node = self.graph.get_node(uid, aid)
+            except AppError:
+                continue
+            if node.get("type") == "asset" and node.get("gcs_url"):
+                urls[aid] = node["gcs_url"]
+        return urls
+
+    def _copy_asset(self, src_url: str, dest_path: str) -> str:
+        from google.cloud import storage
+        bucket_name = get_settings().gcs_bucket_name
+        prefix = f"https://storage.googleapis.com/{bucket_name}/"
+        if not src_url.startswith(prefix):
+            raise AppError("STUDIO_PUBLISH_ASSET_COPY_FAILED", url=src_url)
+        client = storage.Client()
+        bucket = client.bucket(bucket_name)
+        bucket.copy_blob(bucket.blob(src_url[len(prefix):]), bucket, dest_path)
+        return f"{prefix}{dest_path}"
 
     def _gather(self, uid: str, work: dict):
         """Work가 참조하는 노드들 + 최초 상태(관계) + scene 본문 수집."""
@@ -176,10 +218,31 @@ class StudioNodePublishService:
         priv_ref = self.db.collection("contents_private").document(content_id)
         now = datetime.now(timezone.utc)
         try:
+            # 에셋 복제(studio_assets/ → contents/) + URL 치환 — 발행물에 studio_assets/ URL 0건
+            asset_studio = self._gather_asset_urls(uid, by_id)
+            copied = {}
+            for aid, src in asset_studio.items():
+                ext = src.rsplit(".", 1)[-1] if "." in src.rsplit("/", 1)[-1] else "png"
+                copied[aid] = self._copy_asset(src, f"contents/{uid}/{content_id}/assets/{aid}.{ext}")
+            if copied:
+                rebuilt = build_publish_request(work, by_id, char_states, scene_bodies, asset_url=copied)
+                priv = priv_ref.get().to_dict() or {}
+                stored_chars = priv.get("characters") or []
+                for stored, mapped in zip(stored_chars, rebuilt["characters"]):
+                    st = stored.setdefault("static", {})
+                    st["base_image_url"] = mapped["static"].get("base_image_url")
+                    st["closeup_image_url"] = mapped["static"].get("closeup_image_url")
+                priv_ref.update({"characters": stored_chars, "background": rebuilt["background"]})
+
             pub_ref.update({"managed_by_studio": True, "updated_at": now})  # A-4 단일 원본
             priv_ref.update({"studio_meta": {
                 "source_work_id": work_node_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"]}, "updated_at": now})
+
+            # 자동 검사: 최종 문서에 studio_assets/ 문자열 0건 (매핑 명세 §6)
+            for ref in (pub_ref, priv_ref):
+                if "studio_assets/" in json.dumps(ref.get().to_dict(), default=str, ensure_ascii=False):
+                    raise AppError("STUDIO_PUBLISH_LEAKED_ASSET_URL")
         except Exception:
             if is_new:
                 pub_ref.delete()
