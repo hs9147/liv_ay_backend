@@ -12,6 +12,7 @@ from app.core.dependencies import AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
+from app.domains.studio.services.node_apply_service import StudioNodeApplyService
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
@@ -148,6 +149,43 @@ async def publish_vn(
     """Work 노드 → contents_* 발행 (A-4 마커). 재발행은 기존 content_id 갱신."""
     try:
         return StudioNodePublishService(get_db()).publish(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/ref-updates")
+async def available_ref_updates(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """Work의 참조 중 소스 최신 버전보다 뒤처진 것 (원본 소스 반영 후보)."""
+    try:
+        return StudioNodeApplyService(get_db()).available_updates(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/ref-updates/{ref_node_id}/diff")
+async def preview_ref_update(
+    node_id: str,
+    ref_node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return StudioNodeApplyService(get_db()).preview_update(current_user.uid, node_id, ref_node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/ref-updates/{ref_node_id}/apply")
+async def apply_ref_update(
+    node_id: str,
+    ref_node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """opt-in: 참조 pin을 소스 최신 버전으로 갱신 (diff 반환)."""
+    try:
+        return StudioNodeApplyService(get_db()).apply_update(current_user.uid, node_id, ref_node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

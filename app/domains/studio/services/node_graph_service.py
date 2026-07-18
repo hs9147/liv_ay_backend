@@ -224,6 +224,17 @@ class StudioNodeGraphService:
         vers.sort(key=lambda v: v["version_no"])
         return vers
 
+    def latest_version(self, node_id: str) -> int | None:
+        """versions/ 중 최대 version_no (없으면 None). 참조 pin 갱신 대상."""
+        nums = [int(d.to_dict()["version_no"]) for d in self._ref(node_id).collection("versions").stream()]
+        return max(nums) if nums else None
+
+    def version_snapshot(self, node_id: str, version_no: int) -> dict:
+        doc = self._ref(node_id).collection("versions").document(str(version_no)).get()
+        if not doc.exists:
+            raise AppError("STUDIO_VERSION_NOT_FOUND", node_id=node_id, version_no=version_no)
+        return (doc.to_dict() or {}).get("snapshot") or {}
+
     # ── E9 인물 상수/변수 파생 상태 ───────────────────────────
 
     def character_state(self, uid: str, node_id: str, mode: str = "display") -> dict:
