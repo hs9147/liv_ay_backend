@@ -85,12 +85,73 @@ class FakeDB:
         return self._colls.setdefault(name, FakeCollection())
 
 
+# ── Fake Supabase (studio_scenes) — postgrest 체인 최소 구현 ──
+
+class FakeResp:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeQB:
+    def __init__(self, table, op, payload=None):
+        self.table, self.op, self.payload = table, op, payload
+        self.filters: list[tuple] = []
+
+    def eq(self, field, value):
+        self.filters.append((field, value))
+        return self
+
+    def _match(self, row):
+        return all(row.get(f) == v for f, v in self.filters)
+
+    def execute(self):
+        rows = self.table.rows
+        if self.op == "insert":
+            rows.append(dict(self.payload))
+            return FakeResp([dict(self.payload)])
+        matched = [r for r in rows if self._match(r)]
+        if self.op == "select":
+            return FakeResp([dict(r) for r in matched])
+        if self.op == "update":
+            for r in matched:
+                r.update(self.payload)
+            return FakeResp([dict(r) for r in matched])
+        # delete
+        self.table.rows = [r for r in rows if not self._match(r)]
+        return FakeResp([dict(r) for r in matched])
+
+
+class FakeTable:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def insert(self, row):
+        return FakeQB(self, "insert", row)
+
+    def select(self, cols="*"):
+        return FakeQB(self, "select")
+
+    def update(self, patch):
+        return FakeQB(self, "update", patch)
+
+    def delete(self):
+        return FakeQB(self, "delete")
+
+
+class FakeSupabase:
+    def __init__(self):
+        self.tables: dict[str, FakeTable] = {}
+
+    def table(self, name):
+        return self.tables.setdefault(name, FakeTable())
+
+
 UID = "uid1"
 
 
 @pytest.fixture
 def svc():
-    return StudioSourceService(FakeDB())
+    return StudioSourceService(FakeDB(), FakeSupabase())
 
 
 def _new_source(svc, title="세계관"):

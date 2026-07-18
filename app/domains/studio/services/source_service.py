@@ -15,6 +15,7 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
+from app.core.supabase_client import get_supabase
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +56,30 @@ def _deep_merge(base: dict, overlay: dict) -> None:
             base[key] = val
 
 
+def _as_dt(v):
+    """Supabase는 timestamptz를 ISO 문자열로 반환 — 조건부 쓰기 비교용으로 datetime화."""
+    return datetime.fromisoformat(v) if isinstance(v, str) else v
+
+
 class StudioSourceService:
-    def __init__(self, db: Client):
+    def __init__(self, db: Client, sb=None):
         self.db = db
+        # Supabase 접근은 backend 전용 (v2.0 §1.1). 미주입 시 전역 클라이언트.
+        self.sb = sb if sb is not None else get_supabase()
 
     def _ref(self, source_id: str):
         return self.db.collection("studio_sources").document(source_id)
 
-    def _scenes_ref(self, source_id: str):
-        return self._ref(source_id).collection("scenes")
+    # ── Supabase 씬 접근 (studio_scenes — backend 전용) ────────
+    def _scene_rows(self, source_id: str) -> list[dict]:
+        resp = self.sb.table("studio_scenes").select("*").eq("source_id", source_id).execute()
+        return resp.data or []
+
+    def _scene_row(self, source_id: str, scene_id: str) -> dict | None:
+        resp = (self.sb.table("studio_scenes").select("*")
+                .eq("source_id", source_id).eq("scene_id", scene_id).execute())
+        rows = resp.data or []
+        return rows[0] if rows else None
 
     def _get_owned(self, uid: str, source_id: str) -> dict:
         doc = self._ref(source_id).get()
@@ -154,10 +170,9 @@ class StudioSourceService:
         return {**source, **updates}
 
     def delete_source(self, uid: str, source_id: str) -> None:
-        """A-2 즉시 삭제 — scene 서브컬렉션 포함."""
+        """A-2 즉시 삭제 — Supabase 씬(studio_scenes)도 정리."""
         self._get_owned(uid, source_id)
-        for snap in list(self._scenes_ref(source_id).stream()):
-            self._scenes_ref(source_id).document(snap.to_dict()["scene_id"]).delete()
+        self.sb.table("studio_scenes").delete().eq("source_id", source_id).execute()
         self._ref(source_id).delete()
         logger.info(f"Studio source deleted: {source_id} by {uid}")
 
@@ -200,11 +215,11 @@ class StudioSourceService:
         self._ref(source_id).update(
             {array: [e for e in items if e.get("id") != entity_id], "updated_at": _now()})
 
-    # ── scene 서브컬렉션 (본문 보유 — E2 1급) ─────────────────
+    # ── 씬 (Supabase studio_scenes — 본문 보유 · E2 1급) ──────
 
     def list_scenes(self, uid: str, source_id: str) -> list[dict]:
         self._get_owned(uid, source_id)
-        scenes = [d.to_dict() for d in self._scenes_ref(source_id).stream()]
+        scenes = self._scene_rows(source_id)
         scenes.sort(key=lambda s: s.get("order") or 0)
         return scenes
 
@@ -216,22 +231,21 @@ class StudioSourceService:
         now = _now()
         scene_id = _new_id("sc_")
         order = req.order if req.order is not None else now.timestamp()
-        scene = {"scene_id": scene_id, "order": order,
-                 "created_at": now, "updated_at": now, **req.data}
-        self._scenes_ref(source_id).document(scene_id).set(scene)
+        row = {"source_id": source_id, "scene_id": scene_id, "order": order,
+               "created_at": now.isoformat(), "updated_at": now.isoformat(), **req.data}
+        self.sb.table("studio_scenes").insert(row).execute()
         self._ref(source_id).update({"scene_count": (source.get("scene_count") or 0) + 1,
                                      "updated_at": now})
-        return scene
+        return row
 
     def update_scene(self, uid: str, source_id: str, scene_id: str, req) -> dict:
         self._get_owned(uid, source_id)
-        doc = self._scenes_ref(source_id).document(scene_id).get()
-        if not doc.exists:
+        scene = self._scene_row(source_id, scene_id)
+        if scene is None:
             raise AppError("STUDIO_SCENE_NOT_FOUND", scene_id=scene_id)
-        scene = doc.to_dict() or {}
         stored = scene.get("updated_at")
-        if stored is not None and stored.replace(microsecond=0) != req.base_updated_at.replace(microsecond=0):
-            raise AppError("STUDIO_SCENE_CONFLICT", server_updated_at=stored.isoformat())
+        if stored is not None and _as_dt(stored).replace(microsecond=0) != req.base_updated_at.replace(microsecond=0):
+            raise AppError("STUDIO_SCENE_CONFLICT", server_updated_at=_as_dt(stored).isoformat())
         updates: dict = {}
         if req.data is not None:
             self._validate_scene(req.data)
@@ -240,19 +254,21 @@ class StudioSourceService:
             updates["order"] = req.order
         if not updates:
             return scene
-        updates["updated_at"] = _now()
-        self._scenes_ref(source_id).document(scene_id).update(updates)
+        updates["updated_at"] = _now().isoformat()
+        (self.sb.table("studio_scenes").update(updates)
+         .eq("source_id", source_id).eq("scene_id", scene_id).execute())
         return {**scene, **updates}
 
     def remove_scene(self, uid: str, source_id: str, scene_id: str) -> None:
         source = self._get_owned(uid, source_id)
-        doc = self._scenes_ref(source_id).document(scene_id).get()
-        if not doc.exists:
+        scene = self._scene_row(source_id, scene_id)
+        if scene is None:
             raise AppError("STUDIO_SCENE_NOT_FOUND", scene_id=scene_id)
         referrers = self._find_referrers(source_id, source, scene_id)
         if referrers:
             raise AppError("STUDIO_ENTITY_REFERENCED", referrers=referrers[:20])
-        self._scenes_ref(source_id).document(scene_id).delete()
+        (self.sb.table("studio_scenes").delete()
+         .eq("source_id", source_id).eq("scene_id", scene_id).execute())
         self._ref(source_id).update({"scene_count": max(0, (source.get("scene_count") or 0) - 1),
                                      "updated_at": _now()})
 
@@ -274,8 +290,7 @@ class StudioSourceService:
         _deep_merge(archetype, char.get("behavioral") or {})
 
         variables = char.get("variables") or []  # [{scene_id, delta}]
-        scene_order = {s.to_dict()["scene_id"]: (s.to_dict().get("order") or 0)
-                       for s in self._scenes_ref(source_id).stream()}
+        scene_order = {r["scene_id"]: (r.get("order") or 0) for r in self._scene_rows(source_id)}
         ordered = sorted(
             variables,
             key=lambda v: (scene_order.get(v.get("scene_id"), math.inf), v.get("scene_id") or ""))
@@ -304,7 +319,7 @@ class StudioSourceService:
     def _find_referrers(self, source_id: str, source: dict, target_id: str) -> list[dict]:
         """target_id(엔티티/scene)를 참조하는 항목 — 소스 내부 참조 전수 검사."""
         referrers: list[dict] = []
-        scenes = [s.to_dict() for s in self._scenes_ref(source_id).stream()]
+        scenes = self._scene_rows(source_id)
 
         # scene → character/event 참조
         for sc in scenes:
