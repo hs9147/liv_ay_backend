@@ -14,6 +14,7 @@ from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.models.studio import (
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
@@ -135,6 +136,18 @@ async def list_versions(
 ):
     try:
         return get_graph_service().list_versions(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/vn", status_code=201)
+async def publish_vn(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 노드 → contents_* 발행 (A-4 마커). 재발행은 기존 content_id 갱신."""
+    try:
+        return StudioNodePublishService(get_db()).publish(current_user.uid, node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

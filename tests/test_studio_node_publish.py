@@ -1,0 +1,128 @@
+"""StudioNodePublish — Work 노드 → contents_* 매핑·발행. create_content은 mock."""
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pytest
+
+from app.core.errors import AppError
+from app.domains.studio.services.node_publish_service import (
+    StudioNodePublishService,
+    build_publish_request,
+)
+from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
+
+from tests.test_studio_node_graph_service import FakeDB, FakeSupabase
+
+
+# ── build_publish_request (순수 매핑) ────────────────────────
+
+def test_build_derives_initial_relations_from_char_states():
+    work = {"type": "work", "title": "달빛", "synopsis": "복수극",
+            "refs": [{"node_id": "c1"}, {"node_id": "c2"}, {"node_id": "s1"}]}
+    by_id = {
+        "c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}, "is_protagonist": True},
+        "c2": {"node_id": "c2", "type": "character", "static": {"name": "세라"}},
+        "s1": {"node_id": "s1", "type": "scene", "order": 0, "character_refs": ["c1"]},
+    }
+    # 최초(min-scene) 관계: 리나 → 세라
+    char_states = {"c1": {"relationships": {"c2": {"affection": 60, "hostility": 10,
+                                                   "trust": 40, "fear": 5}}}, "c2": {}}
+    scene_bodies = {"s1": {"text": "본문", "summary": "요약"}}
+
+    out = build_publish_request(work, by_id, char_states, scene_bodies)
+
+    assert out["title"] == "달빛"
+    assert out["initial_relations"] == [
+        {"char_a": "리나", "char_b": "세라", "affection": 60, "hostility": 10, "trust": 40, "fear": 5}]
+    # context 합본 + offset/size
+    assert out["context"] == "본문"
+    assert out["scenes"][0]["offset"] == 0 and out["scenes"][0]["size"] == len("본문")
+    assert out["scenes"][0]["canonical_characters"] == ["리나"]
+    assert {c["static"]["name"] for c in out["characters"]} == {"리나", "세라"}
+
+
+def test_build_requires_title_and_characters():
+    with pytest.raises(AppError) as e:
+        build_publish_request({"type": "work", "title": "", "refs": []}, {}, {}, {})
+    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
+
+
+def test_build_context_concat_with_world_lore():
+    work = {"type": "work", "title": "T", "refs": [{"node_id": "w1"}, {"node_id": "c1"},
+                                                   {"node_id": "s1"}, {"node_id": "s2"}]}
+    by_id = {
+        "w1": {"node_id": "w1", "type": "world", "lore_text": "설정", "era": "고대"},
+        "c1": {"node_id": "c1", "type": "character", "static": {"name": "A"}},
+        "s1": {"node_id": "s1", "type": "scene", "order": 0},
+        "s2": {"node_id": "s2", "type": "scene", "order": 1},
+    }
+    bodies = {"s1": {"text": "씬1"}, "s2": {"text": "씬2"}}
+    out = build_publish_request(work, by_id, {"c1": {}}, bodies)
+    assert out["context"] == "설정\n\n씬1\n\n씬2"
+    assert out["background"]["era"] == "고대"
+    # 두 번째 씬 offset = len("설정")+2 + len("씬1")+2
+    assert out["scenes"][1]["offset"] == len("설정") + 2 + len("씬1") + 2
+
+
+# ── 서비스 발행 (create_content mock) ────────────────────────
+
+UID = "uid1"
+
+
+@pytest.fixture
+def svc():
+    db = FakeDB()
+    db.collection("users").document(UID).set({"subscription": {"plan": "pro"}})
+    return StudioNodePublishService(db, FakeSupabase())
+
+
+def _seed_work(svc):
+    g = svc.graph
+    c1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "리나"}}))
+    c2 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "세라"}}))
+    g.update_node(UID, c1["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=c1["updated_at"],
+        data={"variables": [{"order": 0, "delta": {"relationships": {
+            c2["node_id"]: {"affection": 50, "hostility": 0, "trust": 30, "fear": 0}}}}]}))
+    scene_text = ("리나는 창백한 달빛 아래에서 오랜 원수인 세라와 마침내 마주쳤다. "
+                  "가슴 깊이 묵혀 두었던 복수의 감정이 조용히, 그러나 뜨겁게 피어올랐다.")
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="scene", order=0,
+                                                         data={"text": scene_text, "summary": "조우"}))
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "kind": "vn", "title": "달빛", "synopsis": "리나의 복수극 이야기입니다",
+        "refs": [{"node_id": c1["node_id"]}, {"node_id": c2["node_id"]}, {"node_id": s1["node_id"]}]}))
+    return work, c2["node_id"]
+
+
+def test_publish_calls_create_content_and_sets_marker(svc):
+    work, sera_id = _seed_work(svc)
+    cid = "cnt_1"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+
+    captured = {}
+    def _fake_create(self, uid, req, user_data=None):
+        captured["req"] = req
+        return cid
+
+    with patch("app.domains.content.services.content_service.ContentService.create_content", _fake_create):
+        out = svc.publish(UID, work["node_id"])
+
+    assert out["content_id"] == cid and out["publish_no"] == 1
+    # A-4 마커 + studio_meta 기록
+    assert svc.db.collection("contents_public").document(cid).get().to_dict()["managed_by_studio"] is True
+    meta = svc.db.collection("contents_private").document(cid).get().to_dict()["studio_meta"]
+    assert meta["source_work_id"] == work["node_id"] and meta["publish_no"] == 1
+    # initial_relations가 최초 관계에서 도출되어 create_content로 전달됨
+    rels = captured["req"].initial_relations
+    assert rels and rels[0].char_a == "리나" and rels[0].char_b == "세라"
+    # Work 노드에 발행 이력
+    published = svc.graph.get_node(UID, work["node_id"])["studio"]["published"]
+    assert published[0]["content_id"] == cid
+
+
+def test_publish_rejects_non_work_node(svc):
+    ch = svc.graph.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "x"}}))
+    with pytest.raises(AppError) as e:
+        svc.publish(UID, ch["node_id"])
+    assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
