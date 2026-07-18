@@ -93,3 +93,54 @@ class StudioProjectSummary(BaseModel):
 class StudioProjectDetail(StudioProjectSummary):
     description_i18n: dict[str, str] = Field(default_factory=dict)
     published_contents: list[dict] = Field(default_factory=list)
+
+
+# ── Source Content v2.0 (확정 스키마 명세 — 기존+확장 superset) ──────────────
+# 소스는 단일 언어(primary_locale, K5). i18n은 작업물 translations 레이어(E3, 후속).
+# 임베드 엔티티 종류 (소스 문서 배열). scene은 본문 크기 탓에 서브컬렉션(1MiB 회피).
+SOURCE_ENTITY_KINDS = ("glossary", "character", "event", "asset")
+
+
+class StudioSourceCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    synopsis: str = Field(default="", max_length=5000)
+    genre: str = Field(default="", max_length=100)
+    era: str = Field(default="", max_length=200)
+    is_adult: bool = False
+    primary_locale: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
+
+
+class StudioSourceUpdateRequest(BaseModel):
+    """소스 문서 레벨 메타 + world 갱신 — base_updated_at 조건부 쓰기(409, AD5)."""
+    base_updated_at: datetime
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    synopsis: Optional[str] = Field(default=None, max_length=5000)
+    genre: Optional[str] = Field(default=None, max_length=100)
+    era: Optional[str] = Field(default=None, max_length=200)
+    is_adult: Optional[bool] = None
+    world: Optional[dict] = None
+    audio_settings: Optional[dict] = None
+    publish_settings: Optional[dict] = None
+    source_ref: Optional[dict] = None
+
+
+class StudioEntityCreateRequest(BaseModel):
+    """임베드 엔티티 추가 (glossary/character/event/asset)."""
+    kind: str = Field(..., pattern="^(glossary|character|event|asset)$")
+    data: dict = Field(default_factory=dict)
+
+
+class StudioEntityUpdateRequest(BaseModel):
+    base_updated_at: datetime
+    data: dict = Field(default_factory=dict)
+
+
+class StudioSceneCreateRequest(BaseModel):
+    order: Optional[float] = None
+    data: dict = Field(default_factory=dict)
+
+
+class StudioSceneUpdateRequest(BaseModel):
+    base_updated_at: datetime
+    data: Optional[dict] = None
+    order: Optional[float] = None
