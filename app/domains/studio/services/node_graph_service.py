@@ -32,7 +32,7 @@ _FIELDS: dict[str, set[str]] = {
     "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
               "glossary", "background_image"},
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
-    "work": {"kind", "title", "synopsis", "refs", "publish_settings"},
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
 

@@ -17,11 +17,13 @@ from app.domains.studio.services.node_asset_service import StudioNodeAssetServic
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
+from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
 from app.models.studio import (
     StudioAssetGenerateRequest,
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
+    StudioTranslateRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,6 +202,20 @@ async def apply_ref_update(
     """opt-in: 참조 pin을 소스 최신 버전으로 갱신 (diff 반환)."""
     try:
         return StudioNodeApplyService(get_db()).apply_update(current_user.uid, node_id, ref_node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/translate", status_code=201)
+async def translate_work(
+    node_id: str,
+    req: StudioTranslateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 원문 → 대상 locale 초벌 번역 (translations 레이어, 보석 과금)."""
+    try:
+        return await StudioNodeTranslateService(get_db()).translate_work(
+            current_user.uid, node_id, req.targets)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

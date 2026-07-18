@@ -6,7 +6,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 NODE_GRAPH_TYPES = ("character", "event", "scene", "world", "asset", "work")
 
@@ -22,6 +22,19 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     base_updated_at: datetime
     data: Optional[dict] = None
     order: Optional[float] = None
+
+
+class StudioTranslateRequest(BaseModel):
+    """Work의 원문을 대상 locale로 초벌 번역 (작업물 translations 레이어, E3)."""
+    targets: list[str] = Field(default=["en", "ja", "zh"], min_length=1, max_length=3)
+
+    @field_validator("targets")
+    @classmethod
+    def _valid(cls, v):
+        invalid = set(v) - {"en", "ja", "zh"}
+        if invalid:
+            raise ValueError(f"unsupported locales: {sorted(invalid)}")
+        return v
 
 
 class StudioAssetGenerateRequest(BaseModel):

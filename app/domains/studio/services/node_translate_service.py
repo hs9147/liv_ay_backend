@@ -1,0 +1,126 @@
+"""번역 초벌 (E3) — 작업물 translations 레이어. 소스 노드는 단일 언어(K5) 불변.
+
+Work가 참조하는 노드들의 원문을 대상 locale로 AI 초벌 번역해 `work.translations
+{locale → {node_id → {field → text}}}`에 저장한다(소스 노드엔 쓰지 않음).
+과금(C10): 대상 locale당 STUDIO_TRANSLATE_GEM_COST 선차감, 실패 시 환불.
+기존 값(수동 오버라이드 포함)은 보존 — 비어 있는 필드만 번역.
+"""
+import json
+import logging
+from datetime import datetime, timezone
+
+from google.cloud.firestore import Client
+
+from app.core.errors import AppError
+from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.models.transaction import TransactionType
+
+logger = logging.getLogger(__name__)
+
+STUDIO_TRANSLATE_GEM_COST = 2  # 대상 locale 1개당
+_BATCH_CHAR_LIMIT = 6000
+
+# 번역 대상 필드 (단일 언어 원문). character는 static 하위.
+_FIELDS = {
+    "character": ["name", "intro"],
+    "scene": ["text", "summary"],
+    "event": ["name", "description"],
+    "world": ["description", "lore_text"],
+}
+_LANG_NAME = {"en": "English", "ja": "日本語", "zh": "简体中文"}
+
+
+def _read(node: dict, field: str):
+    if node.get("type") == "character":
+        return (node.get("static") or {}).get(field)
+    return node.get(field)
+
+
+def collect_missing(nodes: list[dict], translations: dict, target: str) -> dict[str, str]:
+    """대상 locale에 아직 없는 필드만 수집 — 기존 번역/수동값 보존 (순수 함수)."""
+    tr = translations.get(target) or {}
+    missing: dict[str, str] = {}
+    for n in nodes:
+        for field in _FIELDS.get(n.get("type") or "", []):
+            src = (_read(n, field) or "").strip()
+            if src and not ((tr.get(n["node_id"]) or {}).get(field) or "").strip():
+                missing[f"{n['node_id']}::{field}"] = src
+    return missing
+
+
+def _chunks(items: dict[str, str]) -> list[dict[str, str]]:
+    batches, current, size = [], {}, 0
+    for key, text in items.items():
+        if current and size + len(text) > _BATCH_CHAR_LIMIT:
+            batches.append(current)
+            current, size = {}, 0
+        current[key] = text
+        size += len(text)
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _parse_json(raw: str) -> dict:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[text.find("{"):]
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < 0:
+        raise AppError("STUDIO_TRANSLATE_PARSE_FAILED")
+    return json.loads(text[start:end + 1])
+
+
+class StudioNodeTranslateService:
+    def __init__(self, db: Client, sb=None):
+        self.db = db
+        self.graph = StudioNodeGraphService(db, sb)
+
+    async def translate_work(self, uid: str, work_node_id: str, targets: list[str]) -> dict:
+        work = self.graph.get_node(uid, work_node_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
+        targets = list(dict.fromkeys(targets))
+        if not targets:
+            return {"translated": {}}
+
+        nodes = [self.graph.get_node(uid, r.get("node_id")) for r in work.get("refs") or []]
+        translations = dict(work.get("translations") or {})
+
+        from app.shared.credit_engine import CreditEngine
+        from app.shared.vertex_ai_service import VertexAIService
+        credit = CreditEngine(self.db)
+        credit.apply_gem(uid=uid, amount=-STUDIO_TRANSLATE_GEM_COST * len(targets),
+                         rate=0, tx_type=TransactionType.STUDIO_TRANSLATE)
+        vertex = VertexAIService()
+
+        try:
+            counts: dict[str, int] = {}
+            for target in targets:
+                missing = collect_missing(nodes, translations, target)
+                counts[target] = len(missing)
+                tr_target = dict(translations.get(target) or {})
+                for batch in _chunks(missing):
+                    prompt = (
+                        f"다음 JSON의 값들을 {_LANG_NAME.get(target, target)}로 번역하라. "
+                        "키는 그대로 두고 값만 번역한 JSON만 출력하라. 고유명사는 자연스럽게 음차하라.\n"
+                        + json.dumps(batch, ensure_ascii=False))
+                    raw, _cost = await vertex.generate_summary(prompt, max_output_tokens=8192, max_chars=0)
+                    for key, value in _parse_json(raw).items():
+                        if key not in batch or not str(value).strip():
+                            continue
+                        node_id, field = key.split("::", 1)
+                        tr_target.setdefault(node_id, {})[field] = str(value).strip()
+                translations[target] = tr_target
+        except Exception as e:
+            from app.shared.credit_guard import refund_credit
+            logger.error(f"Studio translate failed (uid={uid}): {e}")
+            refund_credit(credit, uid, STUDIO_TRANSLATE_GEM_COST * len(targets), "gem",
+                          TransactionType.STUDIO_TRANSLATE_REFUND)
+            raise e if isinstance(e, AppError) else AppError("STUDIO_TRANSLATE_FAILED")
+
+        self.graph._ref(work_node_id).update(
+            {"translations": translations, "updated_at": datetime.now(timezone.utc)})
+        logger.info(f"Studio translate: {sum(counts.values())} fields for work {work_node_id} by {uid}")
+        return {"translated": counts}
