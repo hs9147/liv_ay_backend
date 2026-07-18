@@ -1,0 +1,195 @@
+"""StudioNodeExtractService — 원문→노드 시드 온램프. 추출 엔진은 mock, 매핑을 검증."""
+import asyncio
+
+import pytest
+
+import app.shared.content_structure_extract_service as extract_mod
+from app.domains.studio.services.node_extract_service import StudioNodeExtractService
+
+
+# ── Fake Firestore (where + 서브컬렉션) ──────────────────────
+
+class FakeSnapshot:
+    def __init__(self, data):
+        self._data = data
+
+    @property
+    def exists(self):
+        return self._data is not None
+
+    def to_dict(self):
+        return dict(self._data) if self._data else None
+
+
+class FakeDocRef:
+    def __init__(self, coll, doc_id):
+        self._coll, self._id = coll, doc_id
+
+    def get(self):
+        return FakeSnapshot(self._coll.docs.get(self._id))
+
+    def set(self, data):
+        self._coll.docs[self._id] = dict(data)
+
+    def update(self, updates):
+        self._coll.docs[self._id].update(updates)
+
+    def delete(self):
+        self._coll.docs.pop(self._id, None)
+
+    def collection(self, name):
+        return self._coll.subs.setdefault((self._id, name), FakeCollection())
+
+
+class FakeQuery:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def stream(self):
+        return [FakeSnapshot(d) for d in self._docs]
+
+
+class FakeCollection:
+    def __init__(self):
+        self.docs: dict[str, dict] = {}
+        self.subs: dict = {}
+
+    def document(self, doc_id):
+        return FakeDocRef(self, doc_id)
+
+    def stream(self):
+        return [FakeSnapshot(d) for d in list(self.docs.values())]
+
+    def where(self, filter):
+        return FakeQuery([d for d in self.docs.values() if d.get(filter.field_path) == filter.value])
+
+
+class FakeDB:
+    def __init__(self):
+        self._colls: dict[str, FakeCollection] = {}
+
+    def collection(self, name):
+        return self._colls.setdefault(name, FakeCollection())
+
+
+class FakeResp:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeQB:
+    def __init__(self, table, op, payload=None):
+        self.table, self.op, self.payload = table, op, payload
+        self.filters: list[tuple] = []
+
+    def eq(self, field, value):
+        self.filters.append((field, value))
+        return self
+
+    def _match(self, row):
+        return all(row.get(f) == v for f, v in self.filters)
+
+    def execute(self):
+        rows = self.table.rows
+        if self.op == "insert":
+            rows.append(dict(self.payload))
+            return FakeResp([dict(self.payload)])
+        matched = [r for r in rows if self._match(r)]
+        if self.op == "select":
+            return FakeResp([dict(r) for r in matched])
+        if self.op == "update":
+            for r in matched:
+                r.update(self.payload)
+            return FakeResp([dict(r) for r in matched])
+        self.table.rows = [r for r in rows if not self._match(r)]
+        return FakeResp([dict(r) for r in matched])
+
+
+class FakeTable:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def insert(self, row):
+        return FakeQB(self, "insert", row)
+
+    def select(self, cols="*"):
+        return FakeQB(self, "select")
+
+    def update(self, patch):
+        return FakeQB(self, "update", patch)
+
+    def delete(self):
+        return FakeQB(self, "delete")
+
+
+class FakeSupabase:
+    def __init__(self):
+        self.tables: dict[str, FakeTable] = {}
+
+    def table(self, name):
+        return self.tables.setdefault(name, FakeTable())
+
+
+UID = "uid1"
+
+CANNED = {
+    "characters": [{"static": {"name": "리나"}, "behavioral": {"goals": "복수"}, "is_protagonist": True}],
+    "scenes": [
+        {"scene_id": "s1", "text": "본문1", "summary": "요약1", "event_stage_labels": [1]},
+        {"scene_id": "s2", "text": "본문2", "summary": "요약2"},
+    ],
+    "events": [{"name": "결전", "summary": "설명", "priority": 1,
+                "scene_ids": ["s1", "s2"], "stage_range": [0, 6]}],
+    "initial_relations": [{"char_a": "리나", "char_b": "세라"}],
+    "warnings": [],
+    "title_i18n": {"ko": "달빛"},
+    "synopsis_i18n": {"ko": "시놉"},
+}
+
+
+@pytest.fixture
+def svc(monkeypatch):
+    async def _fake_extract(self, **kwargs):
+        return CANNED
+    monkeypatch.setattr(extract_mod.ContentStructureExtractService, "extract", _fake_extract)
+    return StudioNodeExtractService(FakeDB(), FakeSupabase())
+
+
+def _run(svc):
+    return asyncio.run(svc.extract_to_nodes(
+        UID, context="x" * 200, source_language="ko", max_characters=10, max_events=20))
+
+
+def test_extract_creates_seed_nodes(svc):
+    out = _run(svc)
+    assert out["created"] == {"character": 1, "scene": 2, "event": 1, "work": 1}
+    assert out["work_node_id"].startswith("nd_")
+    # initial_relations는 시드 생략 경고
+    assert any("initial_relations" in w for w in out["warnings"])
+
+
+def test_event_scene_refs_remapped_to_node_ids(svc):
+    _run(svc)
+    graph = svc.graph
+    scenes = graph.list_nodes(UID, "scene")
+    scene_ids = {s["node_id"] for s in scenes}
+    event = graph.list_nodes(UID, "event")[0]
+    # 추출 scene_id("s1","s2")가 신규 scene 노드 ID로 재결선됨
+    assert len(event["scene_refs"]) == 2
+    assert set(event["scene_refs"]) == scene_ids
+
+
+def test_scene_text_in_supabase_and_work_meta(svc):
+    _run(svc)
+    graph = svc.graph
+    scene = graph.list_nodes(UID, "scene")[0]
+    assert graph.get_node(UID, scene["node_id"])["text"] in {"본문1", "본문2"}
+    work = graph.list_nodes(UID, "work")[0]
+    assert work["kind"] == "vn" and work["title"] == "달빛"
+    assert len(work["refs"]) == 4  # 2 scene + 1 event + 1 character
+
+
+def test_character_archetype_seeded(svc):
+    _run(svc)
+    ch = svc.graph.list_nodes(UID, "character")[0]
+    assert ch["static"] == {"name": "리나"} and ch["is_protagonist"] is True

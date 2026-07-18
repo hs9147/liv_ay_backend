@@ -12,8 +12,13 @@ from app.core.dependencies import AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
+from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
-from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
+from app.models.studio import (
+    StudioGraphNodeCreateRequest,
+    StudioGraphNodeUpdateRequest,
+    StudioNodeExtractRequest,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/studio/nodes", tags=["studio-node-graph"])
@@ -54,6 +59,25 @@ async def create_node(
 ):
     try:
         return get_graph_service().create_node(current_user.uid, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/extract", status_code=201)
+async def extract_to_nodes(
+    req: StudioNodeExtractRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """원문 → 노드 시드 생성 (character/scene/event + Work). AI 생성이라 require_pro."""
+    try:
+        return await StudioNodeExtractService(get_db()).extract_to_nodes(
+            current_user.uid,
+            context=req.context,
+            source_language=req.source_language,
+            max_characters=req.max_characters,
+            max_events=req.max_events,
+            work_kind=req.work_kind,
+        )
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

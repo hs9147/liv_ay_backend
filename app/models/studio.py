@@ -22,3 +22,12 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     base_updated_at: datetime
     data: Optional[dict] = None
     order: Optional[float] = None
+
+
+class StudioNodeExtractRequest(BaseModel):
+    """원문 → 노드 시드 생성 온램프 (기존 구조 추출 재사용)."""
+    context: str = Field(..., min_length=100, max_length=100_000)
+    source_language: str = Field(default="ko", pattern="^(ko|en|ja|zh)$")
+    max_characters: int = Field(default=10, ge=1, le=30)
+    max_events: int = Field(default=20, ge=1, le=100)
+    work_kind: str = Field(default="vn", pattern="^(vn|book|reel|game)$")
