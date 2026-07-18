@@ -244,10 +244,13 @@ class StudioNodeGraphService:
         state: dict = {}
         at = None
         if ordered:
-            applied = [ordered[0]] if mode == "display" else ordered
+            min_order = ordered[0].get("order")
+            if mode == "display":  # 최초 = 그 이하(=최소 order) 델타 전부 (등장 씬 관계 다수 포함)
+                applied, at = [v for v in ordered if v.get("order") == min_order], min_order
+            else:                  # 최종 = 전부 누적
+                applied, at = ordered, ordered[-1].get("order")
             for v in applied:
                 _deep_merge(state, v.get("delta") or {})
-            at = (ordered[0] if mode == "display" else ordered[-1]).get("order")
         return {"archetype": archetype, "state": state, "at_order": at}
 
     # ── 내부 ─────────────────────────────────────────────────

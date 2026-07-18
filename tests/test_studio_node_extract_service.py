@@ -133,14 +133,18 @@ class FakeSupabase:
 UID = "uid1"
 
 CANNED = {
-    "characters": [{"static": {"name": "리나"}, "behavioral": {"goals": "복수"}, "is_protagonist": True}],
+    "characters": [
+        {"static": {"name": "리나"}, "behavioral": {"goals": "복수"}, "is_protagonist": True},
+        {"static": {"name": "세라"}, "behavioral": {}, "is_protagonist": False},
+    ],
     "scenes": [
         {"scene_id": "s1", "text": "본문1", "summary": "요약1", "event_stage_labels": [1]},
         {"scene_id": "s2", "text": "본문2", "summary": "요약2"},
     ],
     "events": [{"name": "결전", "summary": "설명", "priority": 1,
                 "scene_ids": ["s1", "s2"], "stage_range": [0, 6]}],
-    "initial_relations": [{"char_a": "리나", "char_b": "세라"}],
+    "initial_relations": [{"char_a": "리나", "char_b": "세라",
+                           "affection": 60, "hostility": 10, "trust": 40, "fear": 5}],
     "warnings": [],
     "title_i18n": {"ko": "달빛"},
     "synopsis_i18n": {"ko": "시놉"},
@@ -162,10 +166,20 @@ def _run(svc):
 
 def test_extract_creates_seed_nodes(svc):
     out = _run(svc)
-    assert out["created"] == {"character": 1, "scene": 2, "event": 1, "work": 1}
+    assert out["created"] == {"character": 2, "scene": 2, "event": 1, "work": 1}
     assert out["work_node_id"].startswith("nd_")
-    # initial_relations는 시드 생략 경고
-    assert any("initial_relations" in w for w in out["warnings"])
+
+
+def test_initial_relations_seeded_as_character_variable(svc):
+    """관계 = scene id 변수(E9 동형). 최초(min)=initial_relations, 최종=속편."""
+    _run(svc)
+    graph = svc.graph
+    by_name = {(c.get("static") or {}).get("name"): c for c in graph.list_nodes(UID, "character")}
+    rina_id, sera_id = by_name["리나"]["node_id"], by_name["세라"]["node_id"]
+    # 리나 노드의 order-0 관계 변수에 세라를 향한 관계가 시드됨
+    state = graph.character_state(UID, rina_id, mode="display")
+    rel = state["state"]["relationships"][sera_id]
+    assert rel == {"affection": 60, "hostility": 10, "trust": 40, "fear": 5}
 
 
 def test_event_scene_refs_remapped_to_node_ids(svc):
@@ -186,10 +200,11 @@ def test_scene_text_in_supabase_and_work_meta(svc):
     assert graph.get_node(UID, scene["node_id"])["text"] in {"본문1", "본문2"}
     work = graph.list_nodes(UID, "work")[0]
     assert work["kind"] == "vn" and work["title"] == "달빛"
-    assert len(work["refs"]) == 4  # 2 scene + 1 event + 1 character
+    assert len(work["refs"]) == 5  # 2 scene + 1 event + 2 character
 
 
 def test_character_archetype_seeded(svc):
     _run(svc)
-    ch = svc.graph.list_nodes(UID, "character")[0]
-    assert ch["static"] == {"name": "리나"} and ch["is_protagonist"] is True
+    rina = next(c for c in svc.graph.list_nodes(UID, "character")
+                if (c.get("static") or {}).get("name") == "리나")
+    assert rina["static"] == {"name": "리나"} and rina["is_protagonist"] is True
