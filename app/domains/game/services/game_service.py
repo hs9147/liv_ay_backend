@@ -1082,6 +1082,7 @@ class GameService:
                     "coin_balance": self._get_coin_balance(uid),
                     "coin_spent": 0,
                     "warning_message": viol.get("warning") or _SAFETY_WARNING,
+                    "categories": mod.categories,
                     "turn_count": layer2.get("turn_count", 0),
                     "char_states": layer2.get("char_states", {}),
                 }

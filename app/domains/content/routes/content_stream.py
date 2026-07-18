@@ -29,13 +29,18 @@ logger = logging.getLogger(__name__)
 _extraction_tasks: dict[str, asyncio.Task] = {}
 
 # content_id → 최신 추출 진행 상황(progress_queue의 최신 이벤트). Firestore 구독
-# 대신 클라이언트가 /extraction/progress를 롱폴링으로 호출해 읽어간다. 진행 상황은
-# 연속성(순번)을 유지할 필요가 없어, 조회 시점 기준으로 값이 바뀌었는지만 본다.
+# 대신 클라이언트가 /extraction/progress를 롱폴링으로 호출해 읽어간다.
+# 진행 상황은 이 딕셔너리 하나만 유지되므로(직전 값을 덮어씀), 조회 시점의 값을
+# 기준으로 "바뀌었는지"만 비교하면 두 폴링 사이에 순간적으로 지나간 단계(예:
+# event_relationship)가 조회 시점 스냅샷에는 이미 반영돼 있어 변화 없음으로
+# 오인되어 유실될 수 있다. 이를 막기 위해 이벤트마다 단조 증가하는 _seq를 붙이고,
+# 클라이언트가 마지막으로 확인한 _seq를 보내 그 값과 다를 때만 반환한다.
 # _extraction_owner는 그 조회 요청의 소유자 확인용(Firestore 조회 없이 메모리로 확인).
-# 둘 다 인스턴스별 메모리이므로, 조회 요청이 추출을 실행 중인 인스턴스와 다른
+# 모두 인스턴스별 메모리이므로, 조회 요청이 추출을 실행 중인 인스턴스와 다른
 # 인스턴스로 가면 못 찾을 수 있다 — Cloud Run은 요청을 특정 인스턴스에 고정하지
 # 않으므로, 이 경우 클라이언트가 재호출을 반복하면 결국 같은 인스턴스로 갈 수 있다.
 _extraction_progress: dict[str, dict] = {}
+_extraction_seq: dict[str, int] = {}
 _extraction_owner: dict[str, str] = {}
 
 # 진행 조회는 최대한 연결을 유지하다가(롱폴링) 이 시간 안에 새 이벤트가 없으면 그때
@@ -91,11 +96,13 @@ def _start_paid_extraction(
 
     _extraction_owner[content_id] = current_user.uid
     # 이전 추출의 result/error가 남아 있으면 클라이언트가 즉시 완료로 오인하므로 초기화
+    _extraction_seq[content_id] = 0
     _extraction_progress[content_id] = {
         "type": "progress",
         "stage": "scene_extraction",
         "accumulated_chars": 0,
         "total_chars": len(body.context),
+        "_seq": 0,
     }
 
     # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
@@ -136,7 +143,10 @@ def _start_paid_extraction(
                 )
                 svc.set_extracting_flag(content_id, False)
                 code = "CONTENT_MODERATION_BLOCKED" if not mod.allowed else "MODERATION_UNAVAILABLE"
-                await progress_queue.put({"type": "error", "detail": code})
+                await progress_queue.put({
+                    "type": "error", "detail": code,
+                    "categories": mod.categories if not mod.allowed else [],
+                })
                 return
 
             result = await extract_svc.extract_with_progress(
@@ -245,7 +255,8 @@ async def extract_structure_async(
             item = await progress_queue.get()
             if item is None:
                 break
-            _extraction_progress[content_id] = item
+            _extraction_seq[content_id] = _extraction_seq.get(content_id, 0) + 1
+            _extraction_progress[content_id] = {**item, "_seq": _extraction_seq[content_id]}
             is_final = item.get("type") in ("result", "error")
             now = time.monotonic()
             if not is_final and now - last_heartbeat_at < _MIN_HEARTBEAT_INTERVAL:
@@ -267,22 +278,24 @@ async def extract_structure_async(
 @router.get("/{content_id}/extraction/progress")
 async def get_extraction_progress(
     content_id: str,
+    since_seq: int = -1,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """상세 추출 진행 상황 조회(롱폴링). 진행 상황은 연속성(순번)을 유지할 필요가
-    없어, 이 호출을 받은 시점의 상태를 기준으로 값이 바뀌거나 완료(result/error)될
-    때까지 최대 _LONG_POLL_TIMEOUT초 동안 연결을 유지하다 반환한다. 그동안 아무
-    변화가 없으면 시간 만료 시 그 상태를 그대로 반환한다. 이 호출이 타임아웃되거나
-    실패해도 클라이언트는 그냥 다시 호출하면 된다(매번 그 시점의 최신 상태를
-    멱등적으로 반환한다)."""
+    """상세 추출 진행 상황 조회(롱폴링). 클라이언트가 마지막으로 받은 이벤트의 _seq를
+    since_seq로 보내면, 그보다 큰 _seq(새 이벤트)가 생기거나 완료(result/error)될 때까지
+    최대 _LONG_POLL_TIMEOUT초 동안 연결을 유지하다 반환한다. 조회 시점의 스냅샷을
+    기준으로 비교하면 두 폴링 사이에 순간적으로 지나간 단계가 유실될 수 있어(다음
+    폴링의 기준값이 이미 그 단계로 앞서 있으므로 "변화 없음"으로 오인됨), 클라이언트가
+    실제로 마지막으로 본 _seq를 명시적으로 전달받아 비교한다. 그동안 새 이벤트가 없으면
+    시간 만료 시 그 상태를 그대로 반환한다. 이 호출이 타임아웃되거나 실패해도 클라이언트는
+    그냥 다시 호출하면 된다(마지막으로 받은 _seq를 그대로 재전달하면 됨)."""
     if _extraction_owner.get(content_id) != current_user.uid:
         raise HTTPException(status_code=404, detail="Extraction not found")
 
-    initial = _extraction_progress.get(content_id)
     deadline = time.monotonic() + _LONG_POLL_TIMEOUT
     while True:
         current = _extraction_progress.get(content_id)
-        if current != initial or (current and current.get("type") in ("result", "error")):
+        if current and (current.get("_seq", 0) != since_seq or current.get("type") in ("result", "error")):
             return current
         if time.monotonic() >= deadline:
             return current or {

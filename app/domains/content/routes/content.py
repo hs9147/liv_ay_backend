@@ -32,7 +32,10 @@ async def _assert_content_text_allowed(
     from app.domains.trust.services.moderation_service import check_text
     mod = await check_text(db, uid, surface, text, is_adult=is_adult, content_id=content_id)
     if not mod.allowed:
-        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {"categories": mod.categories}},
+        )
     if is_adult and mod.error:
         raise HTTPException(status_code=503, detail={"code": "MODERATION_UNAVAILABLE", "params": {}})
 
@@ -53,6 +56,7 @@ async def _moderate_context_bg(
     try:
         db.collection("contents_public").document(content_id).update({
             "moderation_flagged": not mod.allowed,
+            "moderation_categories": mod.categories if not mod.allowed else [],
         })
     except Exception as e:
         import logging
@@ -779,7 +783,13 @@ async def publish_content(
     # 공개 직전 검사: 본문 백그라운드 판정 결과(플래그) + 제목/시놉시스 재판정
     pub = db.collection("contents_public").document(id).get().to_dict() or {}
     if pub.get("moderation_flagged"):
-        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "CONTENT_MODERATION_BLOCKED",
+                "params": {"categories": pub.get("moderation_categories") or []},
+            },
+        )
     await _assert_content_text_allowed(
         db, current_user.uid,
         f"{pub.get('title', '')}\n{pub.get('synopsis', '')}",
