@@ -144,3 +144,22 @@ class StudioSceneUpdateRequest(BaseModel):
     base_updated_at: datetime
     data: Optional[dict] = None
     order: Optional[float] = None
+
+
+# ── Source Content v3.0 (확정: 노드 그래프 + 노드 단위 편집·버전) ──────────
+# 1급 독립 노드(character/event/scene/world/asset/work), top-level studio_nodes.
+# 노드는 기본 원작자 단독 사용(결정 15-6). 단일 언어(K5).
+NODE_GRAPH_TYPES = ("character", "event", "scene", "world", "asset", "work")
+
+
+class StudioGraphNodeCreateRequest(BaseModel):
+    type: str = Field(..., pattern="^(character|event|scene|world|asset|work)$")
+    order: Optional[float] = None
+    data: dict = Field(default_factory=dict)
+
+
+class StudioGraphNodeUpdateRequest(BaseModel):
+    """노드 단위 편집 — base_updated_at 조건부 쓰기(409, AD5)."""
+    base_updated_at: datetime
+    data: Optional[dict] = None
+    order: Optional[float] = None

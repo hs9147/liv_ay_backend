@@ -1,0 +1,285 @@
+"""StudioNodeGraphService 단위 테스트 (v3.0 노드 그래프) — 인메모리 Firestore+Supabase 페이크."""
+from datetime import datetime, timezone
+
+import pytest
+
+from app.core.errors import AppError, AppPermissionError
+from app.domains.studio.services.node_graph_service import (
+    MAX_NODES_PER_USER,
+    StudioNodeGraphService,
+)
+from app.models.studio import (
+    StudioGraphNodeCreateRequest,
+    StudioGraphNodeUpdateRequest,
+)
+
+
+# ── Fake Firestore (서브컬렉션 + where) ──────────────────────
+
+class FakeSnapshot:
+    def __init__(self, data):
+        self._data = data
+
+    @property
+    def exists(self):
+        return self._data is not None
+
+    def to_dict(self):
+        return dict(self._data) if self._data else None
+
+
+class FakeDocRef:
+    def __init__(self, coll, doc_id):
+        self._coll, self._id = coll, doc_id
+
+    def get(self):
+        return FakeSnapshot(self._coll.docs.get(self._id))
+
+    def set(self, data):
+        self._coll.docs[self._id] = dict(data)
+
+    def update(self, updates):
+        self._coll.docs[self._id].update(updates)
+
+    def delete(self):
+        self._coll.docs.pop(self._id, None)
+
+    def collection(self, name):
+        return self._coll.subs.setdefault((self._id, name), FakeCollection())
+
+
+class FakeQuery:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def stream(self):
+        return [FakeSnapshot(d) for d in self._docs]
+
+
+class FakeCollection:
+    def __init__(self):
+        self.docs: dict[str, dict] = {}
+        self.subs: dict = {}
+
+    def document(self, doc_id):
+        return FakeDocRef(self, doc_id)
+
+    def stream(self):
+        return [FakeSnapshot(d) for d in list(self.docs.values())]
+
+    def where(self, filter):
+        return FakeQuery([d for d in self.docs.values() if d.get(filter.field_path) == filter.value])
+
+
+class FakeDB:
+    def __init__(self):
+        self._colls: dict[str, FakeCollection] = {}
+
+    def collection(self, name):
+        return self._colls.setdefault(name, FakeCollection())
+
+
+# ── Fake Supabase (studio_scene_nodes) ──────────────────────
+
+class FakeResp:
+    def __init__(self, data):
+        self.data = data
+
+
+class FakeQB:
+    def __init__(self, table, op, payload=None):
+        self.table, self.op, self.payload = table, op, payload
+        self.filters: list[tuple] = []
+
+    def eq(self, field, value):
+        self.filters.append((field, value))
+        return self
+
+    def _match(self, row):
+        return all(row.get(f) == v for f, v in self.filters)
+
+    def execute(self):
+        rows = self.table.rows
+        if self.op == "insert":
+            rows.append(dict(self.payload))
+            return FakeResp([dict(self.payload)])
+        matched = [r for r in rows if self._match(r)]
+        if self.op == "select":
+            return FakeResp([dict(r) for r in matched])
+        if self.op == "update":
+            for r in matched:
+                r.update(self.payload)
+            return FakeResp([dict(r) for r in matched])
+        self.table.rows = [r for r in rows if not self._match(r)]
+        return FakeResp([dict(r) for r in matched])
+
+
+class FakeTable:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def insert(self, row):
+        return FakeQB(self, "insert", row)
+
+    def select(self, cols="*"):
+        return FakeQB(self, "select")
+
+    def update(self, patch):
+        return FakeQB(self, "update", patch)
+
+    def delete(self):
+        return FakeQB(self, "delete")
+
+
+class FakeSupabase:
+    def __init__(self):
+        self.tables: dict[str, FakeTable] = {}
+
+    def table(self, name):
+        return self.tables.setdefault(name, FakeTable())
+
+
+UID = "uid1"
+
+
+@pytest.fixture
+def svc():
+    return StudioNodeGraphService(FakeDB(), FakeSupabase())
+
+
+def _create(svc, node_type="world", data=None, order=None):
+    return svc.create_node(UID, StudioGraphNodeCreateRequest(
+        type=node_type, data=data or {}, order=order))
+
+
+# ── CRUD / defaults ──────────────────────────────────────────
+
+def test_create_defaults_and_list(svc):
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    assert ch["node_id"].startswith("nd_")
+    assert ch["version"] == 1 and ch["license"] == {"mode": "private"} and ch["origin"] is None
+    wk = _create(svc, "work", {"kind": "vn", "title": "달빛"})
+    assert {n["node_id"] for n in svc.list_nodes(UID)} == {ch["node_id"], wk["node_id"]}
+    assert [n["node_id"] for n in svc.list_nodes(UID, "work")] == [wk["node_id"]]
+
+
+def test_get_denies_other_owner(svc):
+    ch = _create(svc, "character")
+    with pytest.raises(AppPermissionError):
+        svc.get_node("other", ch["node_id"])
+
+
+def test_unknown_field_rejected(svc):
+    with pytest.raises(AppError) as e:
+        _create(svc, "world", {"hack": 1})
+    assert e.value.code == "STUDIO_NODE_UNKNOWN_FIELDS"
+
+
+def test_node_conflict_409(svc):
+    ch = _create(svc, "character")
+    stale = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    with pytest.raises(AppError) as e:
+        svc.update_node(UID, ch["node_id"], StudioGraphNodeUpdateRequest(
+            base_updated_at=stale, data={"static": {"name": "x"}}))
+    assert e.value.code == "STUDIO_NODE_CONFLICT"
+    updated = svc.update_node(UID, ch["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=ch["updated_at"], data={"static": {"name": "세라"}}))
+    assert updated["static"] == {"name": "세라"}
+
+
+def test_node_limit(svc, monkeypatch):
+    import app.domains.studio.services.node_graph_service as mod
+    monkeypatch.setattr(mod, "MAX_NODES_PER_USER", 3)
+    for _ in range(3):
+        _create(svc, "world")
+    with pytest.raises(AppError) as e:
+        _create(svc, "world")
+    assert e.value.code == "STUDIO_NODE_LIMIT"
+
+
+# ── scene 노드 본문 → Supabase ───────────────────────────────
+
+def test_scene_body_stored_in_supabase(svc):
+    scene = _create(svc, "scene", {"title": "1막", "text": "긴 본문", "character_refs": []})
+    # Firestore 노드 문서엔 text 없음, Supabase에 저장
+    raw = svc._ref(scene["node_id"]).get().to_dict()
+    assert "text" not in raw
+    got = svc.get_node(UID, scene["node_id"])
+    assert got["text"] == "긴 본문" and got["title"] == "1막"
+
+    upd = svc.update_node(UID, scene["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=raw["updated_at"], data={"text": "수정 본문"}))
+    assert upd["text"] == "수정 본문"
+
+
+# ── 노드 단위 버전 ───────────────────────────────────────────
+
+def test_per_node_versioning(svc):
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    nid = ch["node_id"]
+    v1 = svc.create_version(UID, nid, event="publish")
+    assert v1["version_no"] == 1
+    assert svc.get_node(UID, nid)["version"] == 2      # 다음 작업 버전
+    svc.create_version(UID, nid, event="publish")
+    assert [v["version_no"] for v in svc.list_versions(UID, nid)] == [1, 2]
+
+
+# ── E9 인물 상수/변수 파생 ───────────────────────────────────
+
+def test_character_state_display_and_final(svc):
+    ch = _create(svc, "character", {
+        "static": {"name": "리나"},
+        "variables": [
+            {"order": 2, "delta": {"emotion": {"기쁨": 70}, "loc": "숲"}},
+            {"order": 1, "delta": {"emotion": {"기쁨": 30}, "loc": "성"}},
+            {"order": 3, "delta": {"emotion": {"기쁨": 90}}},
+        ],
+    })
+    display = svc.character_state(UID, ch["node_id"], mode="display")
+    assert display["archetype"]["name"] == "리나"
+    assert display["at_order"] == 1
+    assert display["state"] == {"emotion": {"기쁨": 30}, "loc": "성"}
+
+    final = svc.character_state(UID, ch["node_id"], mode="final")
+    assert final["at_order"] == 3
+    assert final["state"] == {"emotion": {"기쁨": 90}, "loc": "숲"}
+
+
+def test_character_state_type_mismatch(svc):
+    wk = _create(svc, "work", {"kind": "vn"})
+    with pytest.raises(AppError) as e:
+        svc.character_state(UID, wk["node_id"])
+    assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
+
+
+# ── 참조 무결성 (owner 범위) ─────────────────────────────────
+
+def test_delete_blocked_by_scene_ref(svc):
+    ch = _create(svc, "character", {"static": {"name": "A"}})
+    _create(svc, "scene", {"character_refs": [ch["node_id"]]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, ch["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_delete_blocked_by_work_ref(svc):
+    ev = _create(svc, "event", {"name": "결전"})
+    _create(svc, "work", {"kind": "reel", "refs": [{"node_id": ev["node_id"]}]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, ev["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_delete_scene_cleans_supabase_and_versions(svc):
+    scene = _create(svc, "scene", {"title": "s", "text": "본문"})
+    nid = scene["node_id"]
+    svc.create_version(UID, nid)
+    svc.delete_node(UID, nid)
+    assert svc._ref(nid).get().to_dict() is None
+    assert svc.sb.table("studio_scene_nodes").select("*").eq("node_id", nid).execute().data == []
+
+
+def test_delete_unreferenced_succeeds(svc):
+    ch = _create(svc, "character", {"static": {"name": "고립"}})
+    svc.delete_node(UID, ch["node_id"])
+    assert svc.list_nodes(UID) == []

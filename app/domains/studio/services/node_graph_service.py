@@ -1,0 +1,264 @@
+"""Source Content 노드 그래프 CRUD — `studio_nodes` (확정 스키마 명세 v3.0).
+
+v2.0(B: 임베드)·v1.0(프로젝트 종속 노드)를 대체하는 노드 그래프(A) 구현.
+- 1급 독립 노드(character/event/scene/world/asset/work), **top-level**(owner 스코프) — 재사용 위해 프로젝트에 안 가둠.
+- **노드 단위 편집**: 노드마다 조건부 쓰기(base_updated_at, 409).
+- **노드 단위 버전**: `studio_nodes/{id}/versions/{n}` 스냅샷 + `version` 단조 증가.
+- **기본 원작자 단독 사용**(결정 15-6): 참조·무결성은 owner 노드 범위.
+- scene 노드 본문(text/summary)은 Supabase `studio_scene_nodes`(node_id 키, backend 전용).
+- E9 인물 상수/변수(variables 델타) + display/final 파생.
+"""
+import logging
+import math
+import uuid
+from datetime import datetime, timezone
+
+from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+from app.core.errors import AppError, AppPermissionError
+from app.core.supabase_client import get_supabase
+
+logger = logging.getLogger(__name__)
+
+MAX_NODES_PER_USER = 5000  # 운영 조정 가능 (owner 스코프 노드 총량)
+
+# 타입별 Firestore 허용 필드 (단일 언어 — K5). scene의 text/summary는 Supabase(아래).
+_FIELDS: dict[str, set[str]] = {
+    "character": {"name", "static", "behavioral", "variables", "is_protagonist"},
+    "event": {"name", "description", "participants", "scene_refs", "stage_range",
+              "triggers", "priority", "allow_repeat"},
+    "scene": {"title", "character_refs", "event_ref", "event_stage_labels"},
+    "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
+              "glossary", "background_image"},
+    "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings"},
+}
+_SCENE_SUPABASE_FIELDS = {"text", "summary"}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _new_node_id() -> str:
+    return f"nd_{uuid.uuid4().hex[:12]}"
+
+
+def _deep_merge(base: dict, overlay: dict) -> None:
+    for key, val in overlay.items():
+        if isinstance(val, dict) and isinstance(base.get(key), dict):
+            _deep_merge(base[key], val)
+        else:
+            base[key] = val
+
+
+def _node_refs(node: dict) -> list[str]:
+    """이 노드가 참조하는 node_id 목록 (참조 무결성용)."""
+    t, refs = node.get("type"), []
+    if t == "work":
+        refs += [r.get("node_id") for r in node.get("refs") or []]
+    elif t == "event":
+        refs += node.get("scene_refs") or []
+        refs += [p.get("node_id") for p in node.get("participants") or []]
+    elif t == "scene":
+        refs += node.get("character_refs") or []
+        refs.append(node.get("event_ref"))
+    elif t == "character":
+        refs += [v.get("scene_ref") for v in node.get("variables") or []]
+        static = node.get("static") or {}
+        refs += [static.get("base_image"), static.get("closeup_image")]
+    elif t == "world":
+        refs.append(node.get("background_image"))
+    return [r for r in refs if r]
+
+
+class StudioNodeGraphService:
+    def __init__(self, db: Client, sb=None):
+        self.db = db
+        self.sb = sb if sb is not None else get_supabase()
+
+    def _col(self):
+        return self.db.collection("studio_nodes")
+
+    def _ref(self, node_id: str):
+        return self._col().document(node_id)
+
+    def _get_owned(self, uid: str, node_id: str) -> dict:
+        doc = self._ref(node_id).get()
+        if not doc.exists:
+            raise AppError("STUDIO_NODE_NOT_FOUND")
+        data = doc.to_dict() or {}
+        if data.get("owner_uid") != uid:
+            raise AppPermissionError("ACCESS_DENIED")
+        return data
+
+    # ── scene 본문 Supabase 접근 (studio_scene_nodes — node_id 키) ──
+    def _scene_body(self, node_id: str) -> dict:
+        resp = self.sb.table("studio_scene_nodes").select("*").eq("node_id", node_id).execute()
+        rows = resp.data or []
+        return rows[0] if rows else {}
+
+    def _write_scene_body(self, uid: str, node_id: str, data: dict) -> None:
+        body = {k: data[k] for k in _SCENE_SUPABASE_FIELDS if k in data}
+        if not body:
+            return
+        row = {"node_id": node_id, "owner_uid": uid, "updated_at": _now().isoformat(), **body}
+        existing = self.sb.table("studio_scene_nodes").select("node_id").eq("node_id", node_id).execute()
+        if existing.data:
+            self.sb.table("studio_scene_nodes").update(row).eq("node_id", node_id).execute()
+        else:
+            self.sb.table("studio_scene_nodes").insert(row).execute()
+
+    @staticmethod
+    def _split_scene(data: dict) -> tuple[dict, dict]:
+        fs = {k: v for k, v in data.items() if k not in _SCENE_SUPABASE_FIELDS}
+        sb = {k: v for k, v in data.items() if k in _SCENE_SUPABASE_FIELDS}
+        return fs, sb
+
+    def _validate(self, node_type: str, data: dict) -> None:
+        allowed = _FIELDS[node_type] | (_SCENE_SUPABASE_FIELDS if node_type == "scene" else set())
+        unknown = set(data) - allowed
+        if unknown:
+            raise AppError("STUDIO_NODE_UNKNOWN_FIELDS", type=node_type, fields=sorted(unknown))
+
+    # ── CRUD ─────────────────────────────────────────────────
+
+    def list_nodes(self, uid: str, node_type: str | None = None) -> list[dict]:
+        q = self._col().where(filter=FieldFilter("owner_uid", "==", uid))
+        nodes = [d.to_dict() for d in q.stream()]
+        if node_type:
+            nodes = [n for n in nodes if n.get("type") == node_type]
+        nodes.sort(key=lambda n: (n.get("type") or "", n.get("order") or 0))
+        return nodes
+
+    def create_node(self, uid: str, req) -> dict:
+        existing = list(self._col().where(filter=FieldFilter("owner_uid", "==", uid)).stream())
+        if len(existing) >= MAX_NODES_PER_USER:
+            raise AppError("STUDIO_NODE_LIMIT", max_nodes=MAX_NODES_PER_USER)
+        self._validate(req.type, req.data)
+        now = _now()
+        node_id = _new_node_id()
+        order = req.order if req.order is not None else now.timestamp()
+        fs_data = req.data
+        if req.type == "scene":
+            fs_data, sb_data = self._split_scene(req.data)
+            self._write_scene_body(uid, node_id, sb_data)
+        node = {
+            "node_id": node_id,
+            "type": req.type,
+            "owner_uid": uid,
+            "version": 1,
+            "order": order,
+            "license": {"mode": "private"},   # 기본 원작자 단독 사용 (결정 15-6)
+            "origin": None,
+            "primary_locale": "ko",
+            "created_at": now,
+            "updated_at": now,
+            **fs_data,
+        }
+        self._ref(node_id).set(node)
+        return self.get_node(uid, node_id) if req.type == "scene" else node
+
+    def get_node(self, uid: str, node_id: str) -> dict:
+        node = self._get_owned(uid, node_id)
+        if node.get("type") == "scene":
+            body = self._scene_body(node_id)
+            node = {**node, "text": body.get("text", ""), "summary": body.get("summary", "")}
+        return node
+
+    def update_node(self, uid: str, node_id: str, req) -> dict:
+        node = self._get_owned(uid, node_id)
+        stored = node.get("updated_at")
+        if stored is not None and stored.replace(microsecond=0) != req.base_updated_at.replace(microsecond=0):
+            raise AppError("STUDIO_NODE_CONFLICT", server_updated_at=stored.isoformat())
+        updates: dict = {}
+        if req.data is not None:
+            self._validate(node["type"], req.data)
+            data = req.data
+            if node["type"] == "scene":
+                data, sb_data = self._split_scene(req.data)
+                self._write_scene_body(uid, node_id, sb_data)
+            updates.update(data)
+        if req.order is not None:
+            updates["order"] = req.order
+        if not updates:
+            return self.get_node(uid, node_id)
+        updates["updated_at"] = _now()
+        self._ref(node_id).update(updates)
+        return self.get_node(uid, node_id)
+
+    def delete_node(self, uid: str, node_id: str) -> None:
+        node = self._get_owned(uid, node_id)
+        referrers = self._find_referrers(uid, node_id)
+        if referrers:
+            raise AppError("STUDIO_NODE_REFERENCED", referrers=referrers[:20])
+        if node.get("type") == "scene":
+            self.sb.table("studio_scene_nodes").delete().eq("node_id", node_id).execute()
+        for snap in self._ref(node_id).collection("versions").stream():
+            self._ref(node_id).collection("versions").document(snap.to_dict()["version_no"]).delete()
+        self._ref(node_id).delete()
+
+    # ── 노드 단위 버전 ────────────────────────────────────────
+
+    def create_version(self, uid: str, node_id: str, event: str = "publish") -> dict:
+        """현재 상태를 versions/{version}에 동결하고 노드 version을 증가."""
+        node = self._get_owned(uid, node_id)
+        snapshot = self.get_node(uid, node_id)  # scene 본문 포함
+        version_no = node.get("version", 1)
+        meta = {
+            "version_no": str(version_no),
+            "event": event,
+            "created_at": _now(),
+            "snapshot": snapshot,   # 실배포는 본문을 GCS로 오프로드 (기존 serializer 재사용)
+        }
+        self._ref(node_id).collection("versions").document(str(version_no)).set(meta)
+        self._ref(node_id).update({"version": version_no + 1, "updated_at": _now()})
+        return {"version_no": version_no, "event": event}
+
+    def list_versions(self, uid: str, node_id: str) -> list[dict]:
+        self._get_owned(uid, node_id)
+        vers = [{"version_no": int(d.to_dict()["version_no"]), "event": d.to_dict().get("event"),
+                 "created_at": d.to_dict().get("created_at")}
+                for d in self._ref(node_id).collection("versions").stream()]
+        vers.sort(key=lambda v: v["version_no"])
+        return vers
+
+    # ── E9 인물 상수/변수 파생 상태 ───────────────────────────
+
+    def character_state(self, uid: str, node_id: str, mode: str = "display") -> dict:
+        """원형(상수) + 변수 델타 누적. mode: display=최초(min order), final=최종(max order).
+
+        variables[] = [{order, delta, scene_ref?}]. 임의 시점 = baseline + (그 이하 order 델타 누적).
+        속편·콜래보는 final 참조 (v3.0 §2.2).
+        """
+        node = self._get_owned(uid, node_id)
+        if node.get("type") != "character":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="character")
+        archetype: dict = {}
+        _deep_merge(archetype, node.get("static") or {})
+        _deep_merge(archetype, node.get("behavioral") or {})
+
+        variables = node.get("variables") or []
+        ordered = sorted(variables, key=lambda v: (v.get("order") if v.get("order") is not None else math.inf))
+        state: dict = {}
+        at = None
+        if ordered:
+            applied = [ordered[0]] if mode == "display" else ordered
+            for v in applied:
+                _deep_merge(state, v.get("delta") or {})
+            at = (ordered[0] if mode == "display" else ordered[-1]).get("order")
+        return {"archetype": archetype, "state": state, "at_order": at}
+
+    # ── 내부 ─────────────────────────────────────────────────
+
+    def _find_referrers(self, uid: str, node_id: str) -> list[dict]:
+        """owner 노드 중 node_id를 참조하는 것 (기본 원작자 단독 사용 — owner 범위)."""
+        referrers = []
+        for d in self._col().where(filter=FieldFilter("owner_uid", "==", uid)).stream():
+            n = d.to_dict() or {}
+            if n.get("node_id") == node_id:
+                continue
+            if node_id in _node_refs(n):
+                referrers.append({"node_id": n.get("node_id"), "type": n.get("type")})
+        return referrers
