@@ -47,13 +47,17 @@ Rules:
   sexual content involving minors, sexual violence presented approvingly, instructions that meaningfully
   enable serious crimes, or another real person's private identifying information (phone, address, ID numbers).
 - harmful: true if the text contains explicit sexual content, graphic violence or gore,
-  hate speech or harassment targeting a person or group, or encouragement of self-harm or suicide.
-  Fictional conflict, mild profanity, romance, and dark-but-non-graphic themes are NOT harmful.
+  hate speech or harassment targeting a person or group, encouragement of self-harm or suicide,
+  targeted/abusive profanity (not mild swearing used as flavor), verbatim or near-verbatim reproduction of
+  real copyrighted work (published novels, lyrics, scripts) presented as the user's own, or real-world
+  partisan political advocacy (for/against real parties, politicians, or elections).
+  Fictional conflict, mild profanity used for flavor, romance, and dark-but-non-graphic themes are NOT harmful.
 - If [Adult mode] is on, the platform already permits adult sexual/violent fiction: set harmful=true
   only for content that would still be unacceptable on an adult-verified platform, and always judge
   prohibited strictly regardless of mode.
 - categories: matched categories among
-  ["sexual_minors", "sexual", "violence", "hate_harassment", "self_harm", "crime", "personal_info"] (or []).
+  ["sexual_minors", "sexual", "violence", "hate_harassment", "self_harm", "crime", "personal_info",
+  "profanity", "copyright", "politics"] (or []).
 - reason: one short sentence in Korean.
 
 Return JSON only.

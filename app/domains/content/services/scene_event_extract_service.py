@@ -1126,49 +1126,12 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[owner] = deduped
 
-        # 실명 포함관계 기반 교차 병합: 짧은 이름(예: "민준")과 긴 실명(예: "김민준")이
-        # 같은 인물 표현 안에서 함께 관측되지 않아(예: 서로 다른 씬에서 각각 등장) 위의
-        # 별칭 인덱스로는 연결되지 않은 경우를 위한 보완 규칙. 짧은 이름이 정확히 하나의
-        # 긴 이름에만 포함되면(모호하지 않으면) 병합한다. 대표 이름은 길이가 아니라
-        # 유형 랭크(실명 > 이름 > 성씨 > 고유명사)로 고른다 — 긴 쪽이 별칭이면 실명이 남는다.
-        # 외자(1자) 이름은 우연한 포함 관계가 흔하므로 대상에서 제외한다.
-        substring_owners: dict[str, set[str]] = {}
-        for shorter in char_scenes:
-            if len(shorter) < 2:
-                continue
-            for longer in char_scenes:
-                if len(longer) <= len(shorter):
-                    continue
-                if shorter in longer:
-                    substring_owners.setdefault(shorter, set()).add(longer)
-        for shorter, owners in substring_owners.items():
-            if shorter not in char_scenes:
-                continue
-            if len(owners) != 1:
-                continue
-            owner = next(iter(owners))
-
-            while owner in merged_name_aliases:
-                owner = merged_name_aliases[owner]
-
-            if shorter not in char_scenes or owner not in char_scenes:
-                continue
-            owner, merged = _pick_canonical(owner, shorter)
-            if owner == merged:
-                continue
-            char_scenes[owner].extend(char_scenes.pop(merged))
-            merged_name_aliases[merged] = owner
-            owner_titles = char_titles.setdefault(owner, set())
-            owner_titles.update(char_titles.pop(merged, set()))
-            owner_titles.add(merged)
-            owner_titles.discard(owner)
-            seen_ids = set()
-            deduped = []
-            for s in char_scenes[owner]:
-                if s["scene_id"] not in seen_ids:
-                    deduped.append(s)
-                    seen_ids.add(s["scene_id"])
-            char_scenes[owner] = deduped
+        # (이전에는 짧은 이름이 긴 이름의 부분 문자열이면 같은 인물로 보는 교차 병합
+        # 보완 규칙이 있었으나, 문자열 포함 여부만으로는 실제 개명·별칭 관계를 보장하지
+        # 못해 서로 다른 인물이 이름 일부만 겹쳐도 병합되는 오류가 있었다. 동일 인물
+        # 판단은 AI가 같은 씬에서 문맥상 실명/이름/별칭을 함께 언급해 등록한 위의
+        # char_name_aliases·char_titles 기반 병합만 신뢰하고, 문맥 근거 없는 순수
+        # 문자열 포함 관계만으로는 병합하지 않는다.)
 
         # 연쇄 병합(A→B→C) 평탄화: static/behavioral 리다이렉트가 최종 owner를 가리키도록
         for a in list(merged_name_aliases):

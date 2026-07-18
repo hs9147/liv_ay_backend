@@ -1862,6 +1862,7 @@ class PartyService:
                     "blocked": True,
                     "coin_spent": 0,
                     "warning_message": viol.get("warning") or _SAFETY_WARNING,
+                    "categories": mod.categories,
                 }
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────

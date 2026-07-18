@@ -1824,6 +1824,46 @@ class ContentService:
         })
         self._expire_removed_character_media(author_uid, content_id, {char_a_id})
 
+    def find_character_merge_candidates(self, content_id: str, author_uid: str) -> list[dict]:
+        """추출로 저장된 캐릭터 중 짧은 이름이 정확히 하나의 긴 이름에만 포함되는
+        경우를 병합 후보로 제안한다(자동 병합하지 않음 — 사용자가 팝업에서 항목별로
+        확인 후 선택 반영). 문맥 근거 없는 자동 병합은 서로 다른 인물을 잘못 합칠
+        수 있어(merge_characters 대비 참고), 후보 제시 + 사용자 확인 방식으로 처리한다.
+        외자(1자) 이름은 우연한 포함 관계가 흔하므로 제외한다."""
+        pub = self._pub_ref(content_id).get()
+        if not pub.exists or (pub.to_dict() or {}).get("author_uid") != author_uid:
+            raise AppPermissionError("ACCESS_DENIED")
+
+        priv_data = self._priv_ref(content_id).get().to_dict() or {}
+        names: dict[str, str] = {
+            c["character_id"]: (c.get("static") or {}).get("name", "")
+            for c in priv_data.get("characters", []) if c.get("character_id")
+        }
+        names = {cid: n for cid, n in names.items() if n}
+
+        owners: dict[str, set[str]] = {}
+        for shorter_id, shorter_name in names.items():
+            if len(shorter_name) < 2:
+                continue
+            for longer_id, longer_name in names.items():
+                if longer_id == shorter_id or len(longer_name) <= len(shorter_name):
+                    continue
+                if shorter_name in longer_name:
+                    owners.setdefault(shorter_id, set()).add(longer_id)
+
+        candidates = []
+        for shorter_id, longer_ids in owners.items():
+            if len(longer_ids) != 1:
+                continue
+            longer_id = next(iter(longer_ids))
+            candidates.append({
+                "short_character_id": shorter_id,
+                "short_name": names[shorter_id],
+                "long_character_id": longer_id,
+                "long_name": names[longer_id],
+            })
+        return candidates
+
     def register_content(self, content_id: str, uid: str) -> dict:
         pub_ref = self._pub_ref(content_id)
         doc = pub_ref.get()

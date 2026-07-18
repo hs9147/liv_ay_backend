@@ -32,7 +32,10 @@ async def _assert_content_text_allowed(
     from app.domains.trust.services.moderation_service import check_text
     mod = await check_text(db, uid, surface, text, is_adult=is_adult, content_id=content_id)
     if not mod.allowed:
-        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {"categories": mod.categories}},
+        )
     if is_adult and mod.error:
         raise HTTPException(status_code=503, detail={"code": "MODERATION_UNAVAILABLE", "params": {}})
 
@@ -53,6 +56,7 @@ async def _moderate_context_bg(
     try:
         db.collection("contents_public").document(content_id).update({
             "moderation_flagged": not mod.allowed,
+            "moderation_categories": mod.categories if not mod.allowed else [],
         })
     except Exception as e:
         import logging
@@ -779,7 +783,13 @@ async def publish_content(
     # 공개 직전 검사: 본문 백그라운드 판정 결과(플래그) + 제목/시놉시스 재판정
     pub = db.collection("contents_public").document(id).get().to_dict() or {}
     if pub.get("moderation_flagged"):
-        raise HTTPException(status_code=400, detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {}})
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "CONTENT_MODERATION_BLOCKED",
+                "params": {"categories": pub.get("moderation_categories") or []},
+            },
+        )
     await _assert_content_text_allowed(
         db, current_user.uid,
         f"{pub.get('title', '')}\n{pub.get('synopsis', '')}",
@@ -879,6 +889,24 @@ async def merge_characters(
             char_b_id=body.char_b_id,
         )
         return {"merged": True, "char_a_id": body.char_a_id, "char_b_id": body.char_b_id}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+@router.get("/{content_id}/characters/merge-candidates")
+async def get_character_merge_candidates(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """짧은 이름이 정확히 하나의 긴 실명에만 포함되는 캐릭터 병합 후보 목록.
+    자동 병합하지 않으며, 사용자가 항목별로 확인 후 /characters/merge로 반영한다."""
+    try:
+        candidates = get_content_service().find_character_merge_candidates(
+            content_id=content_id, author_uid=current_user.uid,
+        )
+        return {"candidates": candidates}
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
