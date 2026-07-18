@@ -24,6 +24,15 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     order: Optional[float] = None
 
 
+class StudioAssetGenerateRequest(BaseModel):
+    """AI 이미지 생성 → asset 노드 (보석 과금)."""
+    kind: str = Field(..., pattern="^(character_base|character_closeup|background|illustration|thumbnail)$")
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    negative_prompt: str = Field(default="", max_length=1000)
+    style: str = Field(default="anime",
+                       pattern="^(anime|webtoon|semi_realistic|realistic|comics|diorama|pixel_art|game_cg)$")
+
+
 class StudioNodeExtractRequest(BaseModel):
     """원문 → 노드 시드 생성 온램프 (기존 구조 추출 재사용)."""
     context: str = Field(..., min_length=100, max_length=100_000)

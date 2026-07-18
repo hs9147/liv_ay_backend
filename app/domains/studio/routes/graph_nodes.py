@@ -13,10 +13,12 @@ from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
 from app.domains.studio.services.node_apply_service import StudioNodeApplyService
+from app.domains.studio.services.node_asset_service import StudioNodeAssetService
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.models.studio import (
+    StudioAssetGenerateRequest,
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
@@ -80,6 +82,18 @@ async def extract_to_nodes(
             max_events=req.max_events,
             work_kind=req.work_kind,
         )
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/assets/generate", status_code=201)
+async def generate_asset(
+    req: StudioAssetGenerateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """AI 이미지 생성 → asset 노드 (보석 선차감·실패 환불)."""
+    try:
+        return await StudioNodeAssetService(get_db()).generate(current_user.uid, req)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 
