@@ -1,0 +1,232 @@
+"""노드 그래프 CRUD + 노드 단위 버전 + E9 파생 라우트 (v3.0 확정 모델).
+
+top-level `studio_nodes` — 1급 노드(character/event/scene/world/asset/work).
+게이트: 조회 = require_studio_read, 생성·편집·삭제·버전 = require_pro (A-1).
+프로젝트 종속 라우트(routes/nodes.py, projects.py)는 발행 파이프라인 이관까지 병존.
+"""
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.core.dependencies import AuthenticatedUser
+from app.core.errors import error_detail
+from app.core.firebase import get_db
+from app.domains.studio.deps import require_pro, require_studio_read
+from app.domains.studio.services.node_apply_service import StudioNodeApplyService
+from app.domains.studio.services.node_asset_service import StudioNodeAssetService
+from app.domains.studio.services.node_extract_service import StudioNodeExtractService
+from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.domains.studio.services.node_publish_service import StudioNodePublishService
+from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
+from app.models.studio import (
+    StudioAssetGenerateRequest,
+    StudioGraphNodeCreateRequest,
+    StudioGraphNodeUpdateRequest,
+    StudioNodeExtractRequest,
+    StudioTranslateRequest,
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/studio/nodes", tags=["studio-node-graph"])
+
+_STATUS_BY_CODE = {
+    "STUDIO_NODE_NOT_FOUND": 404,
+    "STUDIO_NODE_CONFLICT": 409,
+    "STUDIO_NODE_REFERENCED": 409,
+}
+
+
+def get_graph_service() -> StudioNodeGraphService:
+    return StudioNodeGraphService(get_db())
+
+
+def _http_error(e: Exception) -> HTTPException:
+    if isinstance(e, PermissionError):
+        return HTTPException(status_code=403, detail=error_detail(e))
+    status = _STATUS_BY_CODE.get(getattr(e, "code", None), 400)
+    return HTTPException(status_code=status, detail=error_detail(e))
+
+
+@router.get("")
+async def list_nodes(
+    type: str | None = Query(default=None),
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_graph_service().list_nodes(current_user.uid, type)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("", status_code=201)
+async def create_node(
+    req: StudioGraphNodeCreateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        return get_graph_service().create_node(current_user.uid, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/extract", status_code=201)
+async def extract_to_nodes(
+    req: StudioNodeExtractRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """원문 → 노드 시드 생성 (character/scene/event + Work). AI 생성이라 require_pro."""
+    try:
+        return await StudioNodeExtractService(get_db()).extract_to_nodes(
+            current_user.uid,
+            context=req.context,
+            source_language=req.source_language,
+            max_characters=req.max_characters,
+            max_events=req.max_events,
+            work_kind=req.work_kind,
+        )
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/assets/generate", status_code=201)
+async def generate_asset(
+    req: StudioAssetGenerateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """AI 이미지 생성 → asset 노드 (보석 선차감·실패 환불)."""
+    try:
+        return await StudioNodeAssetService(get_db()).generate(current_user.uid, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}")
+async def get_node(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_graph_service().get_node(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.patch("/{node_id}")
+async def update_node(
+    node_id: str,
+    req: StudioGraphNodeUpdateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        return get_graph_service().update_node(current_user.uid, node_id, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.delete("/{node_id}")
+async def delete_node(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        get_graph_service().delete_node(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
+
+
+@router.post("/{node_id}/versions", status_code=201)
+async def create_version(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        return get_graph_service().create_version(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/versions")
+async def list_versions(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_graph_service().list_versions(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/vn", status_code=201)
+async def publish_vn(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 노드 → contents_* 발행 (A-4 마커). 재발행은 기존 content_id 갱신."""
+    try:
+        return StudioNodePublishService(get_db()).publish(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/ref-updates")
+async def available_ref_updates(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """Work의 참조 중 소스 최신 버전보다 뒤처진 것 (원본 소스 반영 후보)."""
+    try:
+        return StudioNodeApplyService(get_db()).available_updates(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/ref-updates/{ref_node_id}/diff")
+async def preview_ref_update(
+    node_id: str,
+    ref_node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return StudioNodeApplyService(get_db()).preview_update(current_user.uid, node_id, ref_node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/ref-updates/{ref_node_id}/apply")
+async def apply_ref_update(
+    node_id: str,
+    ref_node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """opt-in: 참조 pin을 소스 최신 버전으로 갱신 (diff 반환)."""
+    try:
+        return StudioNodeApplyService(get_db()).apply_update(current_user.uid, node_id, ref_node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/translate", status_code=201)
+async def translate_work(
+    node_id: str,
+    req: StudioTranslateRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 원문 → 대상 locale 초벌 번역 (translations 레이어, 보석 과금)."""
+    try:
+        return await StudioNodeTranslateService(get_db()).translate_work(
+            current_user.uid, node_id, req.targets)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/character-state")
+async def character_state(
+    node_id: str,
+    mode: str = Query(default="display", pattern="^(display|final)$"),
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    try:
+        return get_graph_service().character_state(current_user.uid, node_id, mode)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)

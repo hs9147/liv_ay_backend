@@ -53,11 +53,9 @@ ignore_imports =
     app.domains.trust.routes.auth -> app.domains.content.services.content_service
     ; 간접 체인 차단용: media → utils.scene → game (utils가 도메인을 역참조하는 기존 부채)
     app.utils.scene -> app.domains.game.services.party_service
-    ; Phase 1 한시 승인: studio는 media의 provider 호출을 in-process로 사용
-    ; (아키텍처 설계 §1 — ③ media-api 분리 시 이 edge 제거·위임 전환)
-    app.domains.studio.services.asset_service -> app.domains.media.services.image_gen_service
-    ; 승인 edge: VN 퍼블리시 매핑은 기존 create_content 경로 재사용이 확정 사양 (매핑 명세 §1)
-    app.domains.studio.services.vn_publish_service -> app.domains.content.services.content_service
+    ; Phase 1 한시 승인: studio 에셋 생성은 media provider를 in-process로 사용
+    ; (아키텍처 §1 — ③ media-api 분리 시 위임 전환)
+    app.domains.studio.services.node_asset_service -> app.domains.media.services.image_gen_service
 
 [importlinter:contract:2]
 name = 공용 계층(core/shared/models/utils)은 domains/entrypoints를 모른다
