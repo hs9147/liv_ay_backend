@@ -17,6 +17,7 @@ from app.core.firebase import get_db
 from app.models.content import ContentStructureExtractRequest, EpisodeGenerateRequest, EpisodeRegenerateRequest
 from app.domains.content.services.content_service import _get_tier_limits, _now
 from app.domains.content.services.content_service import ContentService, ExtractionInProgressError
+from app.domains.content.services.scene_event_extract_service import _get_char_ref
 
 router = APIRouter(prefix="/content", tags=["content-stream"])
 logger = logging.getLogger(__name__)
@@ -518,7 +519,7 @@ async def generate_episode_stream(
             existing_names = {(c.get("static") or {}).get("name", "") for c in existing_characters}
             characters_added = []
             for nc in new_chars:
-                nc_name = nc.get("name", "")
+                nc_name = _get_char_ref(nc)
                 if nc_name and nc_name not in existing_names:
                     from app.domains.content.services.content_service import _new_char_id
                     s = nc.get("static") or {}
@@ -902,7 +903,7 @@ async def regenerate_episode_stream(
             existing_names = {(c.get("static") or {}).get("name", "") for c in existing_characters}
             characters_added = []
             for nc in new_chars:
-                nc_name = nc.get("name", "")
+                nc_name = _get_char_ref(nc)
                 if nc_name and nc_name not in existing_names:
                     from app.domains.content.services.content_service import _new_char_id
                     s = nc.get("static") or {}

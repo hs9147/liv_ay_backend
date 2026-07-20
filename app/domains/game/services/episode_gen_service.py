@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from app.core.config import get_settings
 from app.domains.content.services.scene_event_extract_service import (
     _call_ai,
+    _get_char_ref,
     _parse_json,
 )
 
@@ -85,7 +86,10 @@ class _CharBehavioral(BaseModel):
     forbidden: str = ""
 
 class _NewCharacter(BaseModel):
-    name: str
+    full_name: str = ""
+    given_name: str = ""
+    surname: str = ""
+    alias: list[str] = []
     static: Optional[_CharStatic] = None
     behavioral: Optional[_CharBehavioral] = None
     is_protagonist: bool = False
@@ -131,6 +135,7 @@ Rules:
 - Structure the scene to follow the arc: introduction → development → crisis → climax → resolution.
 - Keep a balanced ratio of dialogue to narration; do not let either dominate.
 - Refer to characters by name instead of personal pronouns (he/she, etc.).
+- When a character not in the [Existing character list] appears for the first time in this episode, include a description of their appearance/impression (looks, expression, atmosphere) at that first appearance.
 - episode_title: write a subtitle within 15 characters that condenses the episode's content.
 - If the recent story contains separators in the form "### subtitle", each marks the boundary of a previous episode; use them to continue naturally into the new episode.
 - Carry over the characters and events of previous episodes naturally.
@@ -142,6 +147,8 @@ EPISODE_EXTRACT_SYSTEM = """You are an analyst who extracts events, new characte
 
 New character extraction rules:
 - From the given episode text, extract every character not present in the [Existing character list] (exclude existing characters).
+- Identity: extract only full_name (surname + given name, e.g., "김민준"), given_name (given name only), surname (surname only), and alias (list of nicknames/pet names — proper nouns that uniquely identify one specific individual). Omit keys not confirmed in the text. Do NOT extract forms of address (호칭).
+- Do not decide yourself whether a character is the same person as another one you extracted or an existing character — extract each name occurrence with its identity fields as observed; same-person matching is handled separately after extraction.
 - static: include only what is stated or strongly implied. Omit empty-string fields.
   - intro: a one-sentence character introduction within 100 characters. Do not state abilities or secrets directly.
   - gender: "male" | "female" | "unknown"
