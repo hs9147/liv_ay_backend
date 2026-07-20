@@ -80,3 +80,17 @@ async def get_admin_user(
     if not current_user.is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
+
+
+async def get_current_user_optional(
+    authorization: str | None = Header(default=None),
+) -> AuthenticatedUser | None:
+    """로그인 없이도 접근 가능한 엔드포인트용(웹 비로그인 홈 화면 등).
+    Authorization 헤더가 없거나 무효하면 None을 반환하고(차단하지 않음),
+    유효하면 get_current_user와 동일하게 검증된 유저 정보를 반환한다."""
+    if not authorization:
+        return None
+    try:
+        return await get_current_user(authorization=authorization)
+    except HTTPException:
+        return None
