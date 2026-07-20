@@ -88,6 +88,17 @@ class StudioNodeTranslateService:
         nodes = [self.graph.get_node(uid, r.get("node_id")) for r in work.get("refs") or []]
         translations = dict(work.get("translations") or {})
 
+        # E8 용어집 = 번역의 용어 기준 (v3.0 §2.5 — 소스 공용 데이터). 작고 저빈도라 직접 주입.
+        glossary_lines = [
+            f"- {term.get('term')}: {term.get('definition') or ''}"
+            for n in nodes if n.get("type") == "world"
+            for term in (n.get("glossary") or []) if term.get("term")
+        ]
+        glossary_block = (
+            "\n용어집(고유명사·세계관 용어는 반드시 이 목록의 표기·의미를 따르라):\n"
+            + "\n".join(glossary_lines) + "\n"
+        ) if glossary_lines else ""
+
         from app.shared.credit_engine import CreditEngine
         from app.shared.vertex_ai_service import VertexAIService
         credit = CreditEngine(self.db)
@@ -105,6 +116,7 @@ class StudioNodeTranslateService:
                     prompt = (
                         f"다음 JSON의 값들을 {_LANG_NAME.get(target, target)}로 번역하라. "
                         "키는 그대로 두고 값만 번역한 JSON만 출력하라. 고유명사는 자연스럽게 음차하라.\n"
+                        + glossary_block
                         + json.dumps(batch, ensure_ascii=False))
                     raw, _cost = await vertex.generate_summary(prompt, max_output_tokens=8192, max_chars=0)
                     for key, value in _parse_json(raw).items():

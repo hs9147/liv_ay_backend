@@ -6,7 +6,7 @@ top-level `studio_nodes` — 1급 노드(character/event/scene/world/asset/work)
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from app.core.dependencies import AuthenticatedUser
 from app.core.errors import error_detail
@@ -18,6 +18,7 @@ from app.domains.studio.services.node_extract_service import StudioNodeExtractSe
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
+from app.domains.studio.services.rag_index_service import StudioRagIndexService
 from app.models.studio import (
     StudioAssetGenerateRequest,
     StudioGraphNodeCreateRequest,
@@ -47,6 +48,15 @@ def _http_error(e: Exception) -> HTTPException:
     return HTTPException(status_code=status, detail=error_detail(e))
 
 
+def _schedule_rag_index(background_tasks: BackgroundTasks, uid: str, node: dict) -> None:
+    """scene/world 저장 시 임베딩 인덱싱 (v3.0 §5-5) — 응답을 막지 않는 부수 작업."""
+    rag = StudioRagIndexService()
+    if node.get("type") == "scene":
+        background_tasks.add_task(rag.index_scene_node, node["node_id"])
+    elif node.get("type") == "world":
+        background_tasks.add_task(rag.index_world_node, uid, node)
+
+
 @router.get("")
 async def list_nodes(
     type: str | None = Query(default=None),
@@ -61,22 +71,26 @@ async def list_nodes(
 @router.post("", status_code=201)
 async def create_node(
     req: StudioGraphNodeCreateRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
     try:
-        return get_graph_service().create_node(current_user.uid, req)
+        node = get_graph_service().create_node(current_user.uid, req)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+    _schedule_rag_index(background_tasks, current_user.uid, node)
+    return node
 
 
 @router.post("/extract", status_code=201)
 async def extract_to_nodes(
     req: StudioNodeExtractRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
     """원문 → 노드 시드 생성 (character/scene/event + Work). AI 생성이라 require_pro."""
     try:
-        return await StudioNodeExtractService(get_db()).extract_to_nodes(
+        result = await StudioNodeExtractService(get_db()).extract_to_nodes(
             current_user.uid,
             context=req.context,
             source_language=req.source_language,
@@ -86,6 +100,10 @@ async def extract_to_nodes(
         )
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+    rag = StudioRagIndexService()
+    for sid in result.get("scene_node_ids") or []:
+        background_tasks.add_task(rag.index_scene_node, sid)
+    return result
 
 
 @router.post("/assets/generate", status_code=201)
@@ -115,12 +133,16 @@ async def get_node(
 async def update_node(
     node_id: str,
     req: StudioGraphNodeUpdateRequest,
+    background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
     try:
-        return get_graph_service().update_node(current_user.uid, node_id, req)
+        node = get_graph_service().update_node(current_user.uid, node_id, req)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+    if req.data is not None:  # 내용 변경 시에만 재인덱싱 (order-only PATCH 제외)
+        _schedule_rag_index(background_tasks, current_user.uid, node)
+    return node
 
 
 @router.delete("/{node_id}")

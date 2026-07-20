@@ -77,6 +77,37 @@ def test_translate_writes_translations_layer(svc):
     assert "translations" not in svc.graph.get_node(UID, c1)
 
 
+def test_translate_prompt_includes_glossary_terms(svc):
+    """E8 용어집이 번역 프롬프트의 용어 기준으로 주입된다 (v3.0 §2.5)."""
+    g = svc.graph
+    world = g.create_node(UID, StudioGraphNodeCreateRequest(type="world", data={
+        "glossary": [{"id": "gl_1", "term": "에테르", "definition": "마력의 근원"}]}))
+    ev = g.create_node(UID, StudioGraphNodeCreateRequest(type="event", data={"name": "결전"}))
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "kind": "vn", "title": "달빛",
+        "refs": [{"node_id": world["node_id"]}, {"node_id": ev["node_id"]}]}))
+
+    prompts: list[str] = []
+
+    async def _capture(prompt, **kwargs):
+        prompts.append(prompt)
+        body = prompt[prompt.find("{"):]
+        return json.dumps({k: f"EN:{v}" for k, v in json.loads(body).items()},
+                          ensure_ascii=False), 0
+
+    credit = MagicMock()
+    credit.return_value.apply_gem = MagicMock(return_value={"balance_after": 90})
+    vertex = MagicMock()
+    vertex.return_value.generate_summary = AsyncMock(side_effect=_capture)
+
+    with patch("app.shared.credit_engine.CreditEngine", credit), \
+         patch("app.shared.vertex_ai_service.VertexAIService", vertex), \
+         patch("app.shared.credit_guard.refund_credit"):
+        asyncio.run(svc.translate_work(UID, work["node_id"], ["en"]))
+
+    assert prompts and all("에테르: 마력의 근원" in p for p in prompts)
+
+
 def test_translate_refunds_on_failure(svc):
     work, _, _ = _seed_work(svc.graph)
     credit = MagicMock()

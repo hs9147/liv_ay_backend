@@ -89,6 +89,7 @@ class StudioNodeExtractService:
             "work_node_id": work_id,
             "created": {"character": len(char_ids), "scene": len(scene_ids),
                         "event": len(event_ids), "work": 1},
+            "scene_node_ids": scene_ids,  # 호출측(라우트)의 RAG 인덱싱 스케줄용
             "warnings": list(result.get("warnings") or []),
         }
 
