@@ -251,7 +251,7 @@ async def list_contents(
     if q and q.strip():
         background_tasks.add_task(_record_search_query, q.strip().lower(), get_db())
 
-    return svc.get_content_list(
+    result = svc.get_content_list(
         page=page,
         size=size,
         featured_only=featured,
@@ -262,6 +262,21 @@ async def list_contents(
         play_mode=play_mode,
         lang=game_language,
     )
+
+    # 유저별 차단 필터 — 목록 캐시는 유저 공용이므로 캐시된 결과를 변형하지 않고
+    # 새 dict로 반환한다.
+    blocked_ids = set(user_data.get("blocked_content_ids") or [])
+    blocked_uids = set(user_data.get("blocked_uids") or [])
+    if blocked_ids or blocked_uids:
+        result = {
+            **result,
+            "items": [
+                it for it in result["items"]
+                if it["content_id"] not in blocked_ids
+                and it["author_uid"] not in blocked_uids
+            ],
+        }
+    return result
 
 
 def _is_complete_hangul_query(q: str) -> bool:
@@ -869,6 +884,37 @@ async def report_content(
     """저작권 침해 / 부적절 콘텐츠 신고"""
     svc = get_content_service()
     return svc.report_content(current_user.uid, content_id, body.reason, body.description)
+
+
+# ── 차단 ────────────────────────────────────
+
+@router.post("/{content_id}/block")
+async def block_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 차단 — 이후 이 유저의 콘텐츠 목록에서 숨겨진다."""
+    from google.cloud.firestore import ArrayUnion
+    db = get_db()
+    if not db.collection("contents_public").document(content_id).get().exists:
+        raise HTTPException(status_code=404, detail={"code": "CONTENT_NOT_FOUND", "params": {}})
+    db.collection("users").document(current_user.uid).update({
+        "blocked_content_ids": ArrayUnion([content_id]),
+    })
+    return {"blocked": True, "content_id": content_id}
+
+
+@router.delete("/{content_id}/block")
+async def unblock_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """콘텐츠 차단 해제"""
+    from google.cloud.firestore import ArrayRemove
+    get_db().collection("users").document(current_user.uid).update({
+        "blocked_content_ids": ArrayRemove([content_id]),
+    })
+    return {"blocked": False, "content_id": content_id}
 
 
 class MergeCharactersRequest(BaseModel):

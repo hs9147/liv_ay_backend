@@ -288,6 +288,8 @@ class UserService:
             "last_attendance_at": daily.get("last_daily_coin").isoformat()
                 if isinstance(daily.get("last_daily_coin"), datetime) else None,
             "has_achieved_90_score": has_achieved_90_score,
+            "blocked_uids": data.get("blocked_uids", []),
+            "blocked_content_ids": data.get("blocked_content_ids", []),
         }
 
     # ── 전화번호 정규화 ───────────────────────────────────

@@ -350,6 +350,40 @@ async def register_fcm_token(
     return {"message": "FCM token registered"}
 
 
+# ── 사용자 차단 ──────────────────────────────────────────
+
+@router.post("/block-user/{target_uid}")
+async def block_user(
+    target_uid: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """다른 유저 차단 — 차단한 유저의 콘텐츠는 목록에서 숨겨지고,
+    멀티플레이 채팅 메시지는 클라이언트에서 가려진다."""
+    from google.cloud.firestore import ArrayUnion
+    if target_uid == current_user.uid:
+        raise HTTPException(status_code=400, detail={"code": "CANNOT_BLOCK_SELF", "params": {}})
+    db = get_db()
+    if not db.collection("users").document(target_uid).get().exists:
+        raise HTTPException(status_code=404, detail={"code": "USER_NOT_FOUND", "params": {}})
+    db.collection("users").document(current_user.uid).update({
+        "blocked_uids": ArrayUnion([target_uid]),
+    })
+    return {"blocked": True, "target_uid": target_uid}
+
+
+@router.delete("/block-user/{target_uid}")
+async def unblock_user(
+    target_uid: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """유저 차단 해제"""
+    from google.cloud.firestore import ArrayRemove
+    get_db().collection("users").document(current_user.uid).update({
+        "blocked_uids": ArrayRemove([target_uid]),
+    })
+    return {"blocked": False, "target_uid": target_uid}
+
+
 class NotificationSettingRequest(BaseModel):
     enabled: bool
 
