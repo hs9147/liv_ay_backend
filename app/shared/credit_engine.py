@@ -33,7 +33,7 @@ COIN_TTL = {
 # ── 보상 지급액 ──────────────────────────────────────────
 REWARD_COINS = {
     TransactionType.DAILY_COIN:           20,
-    TransactionType.AD_WATCH:             20,
+    TransactionType.AD_WATCH:             10,
     TransactionType.PHONE_VERIFY_REWARD:  50,
     TransactionType.FIRST_CONTENT_REWARD: 100,
     TransactionType.VIRAL_CONTENT_REWARD: 200,
@@ -127,7 +127,7 @@ class CreditEngine:
         return result
 
     def grant_ad_coin(self, uid: str) -> dict:
-        """광고 시청 20코인 (모든 계정, 하루 3회, 유효기간 24시간)"""
+        """광고 시청 10코인 (모든 계정, 하루 3회, 유효기간 24시간)"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
         tx_ref = self._tx_ref()

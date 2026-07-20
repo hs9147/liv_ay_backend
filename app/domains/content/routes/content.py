@@ -3,7 +3,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Optional
 
-from app.core.dependencies import get_current_user, AuthenticatedUser
+from app.core.dependencies import get_current_user, get_current_user_optional, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -228,18 +228,23 @@ async def list_contents(
     q: Optional[str] = Query(default=None, description="키워드 검색 (제목/시노프시스 포함 여부)"),
     category: Optional[str] = Query(default=None, description="female|male"),
     play_mode: Optional[str] = Query(default=None, description="single|multi"),
-    current_user: AuthenticatedUser = Depends(get_current_user),
+    current_user: Optional[AuthenticatedUser] = Depends(get_current_user_optional),
 ):
-    """콘텐츠 목록 조회. q 파라미터로 제목·시노프시스 키워드 검색 가능."""
+    """콘텐츠 목록 조회. q 파라미터로 제목·시노프시스 키워드 검색 가능.
+    로그인 없이도 조회 가능(웹 비로그인 홈 화면 등) — 이 경우 게임 언어는 기본값(ko)을
+    쓰고, 성인 콘텐츠는 인증 여부를 확인할 수 없으므로 항상 제외한다."""
     svc = get_content_service()
 
     db = get_db()
-    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    user_data = (
+        db.collection("users").document(current_user.uid).get().to_dict() or {}
+        if current_user else {}
+    )
     game_language = user_data.get("game_language") or "ko"
 
     include_adult = False
     if adult:
-        if not user_data.get("is_adult_verified"):
+        if not current_user or not user_data.get("is_adult_verified"):
             raise HTTPException(status_code=403, detail="Adult verification required")
         include_adult = True
 

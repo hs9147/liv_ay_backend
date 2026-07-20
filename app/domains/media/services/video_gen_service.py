@@ -105,6 +105,23 @@ class VideoGenService:
 
         self.monitor.check_and_increment(uid, RequestType.SCENE_VIDEO_GEN)
 
+        # 1. AI 이미지+비디오 프롬프트 생성 (과금 전 — NSFW 비허용 시 모더레이션
+        # 확인 후에만 보석 차감·AI 호출로 진행한다)
+        from app.domains.media.services.image_gen_service import ImageGenService
+        img_svc = ImageGenService(self.db)
+        char_states = layer2_state.get("char_states", {})
+        all_chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
+        # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
+        chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
+        is_adult = self._get_is_adult(content_id)
+        image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
+            scene_data, chars_info, style,
+            is_adult=is_adult,
+            era=img_svc._get_era(content_id),
+            world_state=layer2_state.get("world_state", {}),
+        )
+        await img_svc._assert_prompt_moderation(uid, content_id, f"{image_prompt}\n{video_prompt}", is_adult)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-SCENE_VIDEO_GEM_COST,
@@ -113,24 +130,10 @@ class VideoGenService:
             content_id=content_id,
         )
         gem_balance = tx["balance_after"]
-        
+
         storage_path = f"media/videos/{uid}/{content_id}/{timestamp}.mp4"
 
         try:
-            # 1. AI 이미지+비디오 프롬프트 생성
-            from app.domains.media.services.image_gen_service import ImageGenService
-            img_svc = ImageGenService(self.db)
-            char_states = layer2_state.get("char_states", {})
-            all_chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
-            # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
-            chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
-            image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
-                scene_data, chars_info, style,
-                is_adult=self._get_is_adult(content_id),
-                era=img_svc._get_era(content_id),
-                world_state=layer2_state.get("world_state", {}),
-            )
-
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
             ref_urls = []

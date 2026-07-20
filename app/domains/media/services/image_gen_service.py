@@ -44,9 +44,9 @@ logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
-IMAGE_GEM_COST = 2
-CHARACTER_CLOSEUP_GEM_COST = 2
-SCENE_IMAGE_GEM_COST = 3
+IMAGE_GEM_COST = 1
+CHARACTER_CLOSEUP_GEM_COST = 1
+SCENE_IMAGE_GEM_COST = 2
 COVER_IMAGE_GEM_COST_MAX = 3
 ANIMAGINE_WIDTH = 832
 ANIMAGINE_HEIGHT = 1216
@@ -138,6 +138,23 @@ class ImageGenService:
         self.monitor = MonitorService(db)
         self.bg_pool = BackgroundImagePoolService(db)
 
+    async def _assert_prompt_moderation(
+        self, uid: str, content_id: str, prompt: str, is_adult: bool,
+    ) -> None:
+        """NSFW(성인) 비허용 생성만 모더레이션을 거친다 — 통과해야 보석 차감과
+        AI 호출로 진행한다(차단 시 과금 전이므로 환불할 것이 없다).
+        NSFW 허용(is_adult=True)은 모더레이션을 건너뛰고 AI 모델 자체 안전
+        필터(사진 안전가이드라인)에 맡긴다 — 그 경우 모델이 거부해도 이미 AI
+        호출 비용이 발생하므로 환불되지 않는다(호출부 UI에서 사전 안내)."""
+        if is_adult:
+            return
+        from app.domains.trust.services.moderation_service import check_text
+        mod = await check_text(self.db, uid, "content_context", prompt, is_adult=False, content_id=content_id)
+        if not mod.allowed:
+            raise AppError("CONTENT_MODERATION_BLOCKED", categories=mod.categories)
+        if mod.error:
+            raise AppError("MODERATION_UNAVAILABLE")
+
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
     async def generate_character(
         self,
@@ -149,6 +166,12 @@ class ImageGenService:
 
         self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
+        is_adult = self._get_is_adult(content_id)
+        positive, negative = await self._build_prompt(
+            content_id, ImageTarget.CHARACTER, character_id, style, uid=uid,
+        )
+        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-IMAGE_GEM_COST,
@@ -159,11 +182,8 @@ class ImageGenService:
         gem_balance = tx["balance_after"]
 
         try:
-            positive, negative = await self._build_prompt(
-                content_id, ImageTarget.CHARACTER, character_id, style, uid=uid,
-            )
             logger.debug("[prompt] character image: %s", positive)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style, is_adult=self._get_is_adult(content_id))
+            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style, is_adult=is_adult)
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
 
@@ -240,6 +260,12 @@ class ImageGenService:
 
         self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
+        is_adult = self._get_is_adult(content_id)
+        positive, negative = await self.prompt_gen.character_closeup_prompt(
+            static, is_adult=is_adult,
+        )
+        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-CHARACTER_CLOSEUP_GEM_COST,
@@ -250,13 +276,10 @@ class ImageGenService:
         gem_balance = tx["balance_after"]
 
         try:
-            positive, negative = await self.prompt_gen.character_closeup_prompt(
-                static, is_adult=self._get_is_adult(content_id),
-            )
             logger.debug("[prompt] character closeup image: %s", positive)
             raw_url = await self._call_provider(
                 positive, negative, ImageTarget.CLOSEUP, style,
-                ref_urls=[base_image_url], is_adult=self._get_is_adult(content_id),
+                ref_urls=[base_image_url], is_adult=is_adult,
             )
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
@@ -333,6 +356,19 @@ class ImageGenService:
 
         self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+        is_adult = pub_data.get("is_adult", False)
+        title = pub_data.get("title", "")
+        synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
+
+        positive, negative = await self.prompt_gen.cover_prompt(
+            title, synopsis, chars_static, style,
+            is_adult=is_adult,
+            era=self._get_era(content_id),
+        )
+        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-gem_cost,
@@ -343,18 +379,7 @@ class ImageGenService:
         gem_balance = tx["balance_after"]
 
         try:
-            pub_doc = self.db.collection("contents_public").document(content_id).get()
-            pub_data = pub_doc.to_dict() if pub_doc.exists else {}
-            title = pub_data.get("title", "")
-            synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")
-
-            positive, negative = await self.prompt_gen.cover_prompt(
-                title, synopsis, chars_static, style,
-                is_adult=pub_data.get("is_adult", False),
-                era=self._get_era(content_id),
-            )
-
-            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=pub_data.get("is_adult", False))
+            raw_url = await self._call_provider(positive, negative, ImageTarget.COVER, style, ref_urls=ref_urls, is_adult=is_adult)
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER)
 
@@ -404,6 +429,29 @@ class ImageGenService:
 
         self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
+        is_adult = self._get_is_adult(content_id)
+        char_states = layer2_state.get("char_states", {})
+        all_chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
+        # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
+        chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
+        # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
+        ref_urls = []
+        for c in chars_info:
+            if "front" in (c.get("position") or "").lower():
+                url = c.get("closeup_image_url") or c.get("base_image_url")
+            else:
+                url = c.get("base_image_url")
+            if url:
+                ref_urls.append(url)
+        positive, negative = await self.prompt_gen.scene_prompt(
+            scene_data, chars_info, style,
+            is_adult=is_adult,
+            era=self._get_era(content_id),
+            world_state=layer2_state.get("world_state", {}),
+            nationality=_UI_LANGUAGE_NATIONALITY.get(game_language, "Korean"),
+        )
+        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
+
         tx = self.credit.apply_gem(
             uid=uid,
             amount=-SCENE_IMAGE_GEM_COST,
@@ -414,28 +462,7 @@ class ImageGenService:
         gem_balance = tx["balance_after"]
 
         try:
-            char_states = layer2_state.get("char_states", {})
-            all_chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-            # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
-            chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
-            # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
-            ref_urls = []
-            for c in chars_info:
-                if "front" in (c.get("position") or "").lower():
-                    url = c.get("closeup_image_url") or c.get("base_image_url")
-                else:
-                    url = c.get("base_image_url")
-                if url:
-                    ref_urls.append(url)
-            positive, negative = await self.prompt_gen.scene_prompt(
-                scene_data, chars_info, style,
-                is_adult=self._get_is_adult(content_id),
-                era=self._get_era(content_id),
-                world_state=layer2_state.get("world_state", {}),
-                nationality=_UI_LANGUAGE_NATIONALITY.get(game_language, "Korean"),
-            )
-
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=self._get_is_adult(content_id))
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=is_adult)
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
 
