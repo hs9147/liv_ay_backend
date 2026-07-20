@@ -101,7 +101,7 @@ class VideoGenService:
 
         context_path = f"media/context/{uid}/{content_id}/{timestamp}.json"
         context_bytes = json.dumps(scene_data, ensure_ascii=False, default=str).encode()
-        await self._upload_to_storage(context_bytes, context_path, "application/json")
+        await self._upload_to_storage(context_bytes, "application/json", context_path)
 
         self.monitor.check_and_increment(uid, RequestType.SCENE_VIDEO_GEN)
 
@@ -159,8 +159,14 @@ class VideoGenService:
                 video_prompt, keyframe_url,
                 keyframe_gs_url=keyframe_gs_url, uid=uid, content_id=content_id,
             )
+            # Veo 등 GCS 직접 저장 프로바이더는 gs:// URI를 반환한다 — 이후 단계
+            # (TTS 합성 다운로드, 클라이언트 재생)는 HTTPS URL을 전제하므로 변환한다.
+            if video_url.startswith("gs://"):
+                video_url = await self._gs_to_https_url(video_url)
 
             # 5. 장면 대사 TTS 합성 → 비디오에 오디오 트랙으로 입히기
+            # (실패 시 오디오 없는 원본 영상으로 진행)
+            https_url = video_url
             try:
                 https_url = await self._merge_tts_audio(
                     video_url, scene_data, content_id, layer2_state, session_data, storage_path,
@@ -239,6 +245,25 @@ class VideoGenService:
         gs_url = self._firebase_url_to_gs(https_url)
 
         return https_url, gs_url
+
+    @staticmethod
+    async def _gs_to_https_url(gs_url: str) -> str:
+        """gs://bucket/path URI를 Firebase Storage HTTPS URL로 변환.
+        기존 블롭에 다운로드 토큰 메타데이터를 부여해 재업로드 없이 처리한다."""
+        bucket_name, blob_path = gs_url[len("gs://"):].split("/", 1)
+
+        def _patch_token() -> str:
+            blob = storage.Client().bucket(bucket_name).blob(blob_path)
+            token = str(uuid.uuid4())
+            blob.metadata = {"firebaseStorageDownloadTokens": token}
+            blob.patch()
+            return token
+
+        token = await asyncio.to_thread(_patch_token)
+        return (
+            f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/"
+            f"{quote(blob_path, safe='')}?alt=media&token={token}"
+        )
 
     @staticmethod
     def _firebase_url_to_gs(firebase_url: str) -> str:
