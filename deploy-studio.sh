@@ -22,10 +22,14 @@ CPU=1
 TIMEOUT=60s
 CONCURRENCY=80
 ENV_VARS_FILE="env.production.yaml"
-# studio-api에 필요한 최소 시크릿만 마운트 (Phase 1: Firestore/GCS. AI 연동은 M4에서 추가)
+# studio-api 시크릿. v3.0: 씬 원문·RAG가 Supabase라 SUPABASE_* 필수(node_graph_service가
+# self.sb를 하드 호출 — 미마운트 시 씬 생성/발행 크래시). AI 생성·번역 시 Vertex/이미지
+# provider 시크릿도 app-api와 동일하게 추가한다.
 SECRETS="\
 GCP_PROJECT_ID=liv-ay-project-id:latest,\
-GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest"
+GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
+SUPABASE_URL=supabase-url:latest,\
+SUPABASE_KEY=supabase-key:latest"
 
 step() { echo; echo "[$1] $2"; }
 

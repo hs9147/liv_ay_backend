@@ -51,6 +51,18 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ── studio_nodes (v3.0 노드 그래프) ─────────────────
+    // owner 읽기 전용 구독, 쓰기 전면 차단 — 쓰기는 studio-api 단일 경로
+    // (씬 원문은 Supabase, 여기엔 구조 그래프만)
+    match /studio_nodes/{nodeId} {
+      allow read:  if isAuth() && resource.data.owner_uid == request.auth.uid;
+      allow write: if false;
+      match /versions/{versionId} {
+        allow read:  if isAuth();
+        allow write: if false;
+      }
+    }
+
     // ── gameSessions ───────────────────────────────────
     // 본인 세션만 읽기 (Stream 구독용)
     // 쓰기 완전 차단 — 백엔드만 기록
