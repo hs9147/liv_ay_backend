@@ -121,7 +121,7 @@ def handle_generation_failure(
         logger.warning(f"{fail_label} blocked by safety filter (uid={uid}, content_id={content_id}, is_adult={is_adult})")
         code = "SAFETY_POLICY_REJECTED" if e.is_violation else (getattr(e, "code", None) or "GENERATION_FAILED")
     else:
-        logger.error(f"{fail_label} failed: {e}")
+        logger.error(f"{fail_label} failed: {e}", exc_info=True)
         code = getattr(e, "code", None) or "GENERATION_FAILED"
     params = getattr(e, "params", {}) if code == getattr(e, "code", None) else {}
 

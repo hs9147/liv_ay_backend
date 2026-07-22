@@ -232,6 +232,11 @@ class VideoGenService:
                 local_path = raw_url[7:]
                 with open(local_path, "rb") as f:
                     image_bytes = f.read()
+            elif raw_url.startswith("data:"):
+                # Vertex Imagen 등 base64 data URI 반환 프로바이더 — HTTP로 가져올 수
+                # 없으므로(URL로 취급 시 매우 긴 문자열이 되어 "URL too long" 오류 발생)
+                # base64 페이로드를 직접 디코드한다.
+                image_bytes = base64.b64decode(raw_url.split(",", 1)[1])
             else:
                 async with httpx.AsyncClient(timeout=60) as client:
                     resp = await client.get(https_url)
