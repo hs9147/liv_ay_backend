@@ -1022,12 +1022,14 @@ class GameService:
         # 커스텀 텍스트 입력 모더레이션 — 응답 지연을 만들지 않도록 판정을 백그라운드로
         # 시작해 과금·세션 갱신·한도 확인과 병렬 진행하고, AI 장면 생성 직전에 결과를
         # 확인한다. 차단 시 코인 환불 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과.
+        # NSFW 허용 콘텐츠(is_adult)는 모더레이션을 건너뛰고 장면 생성 AI 자체의
+        # 안전 설정에 맡긴다(이미지/비디오 생성과 동일한 정책).
         mod_task = None
-        if is_custom:
+        if is_custom and not pub_data.get("is_adult", False):
             from app.domains.trust.services.moderation_service import check_text
             mod_task = asyncio.create_task(check_text(
                 self.db, uid, "custom_text", choice_text,
-                is_adult=pub_data.get("is_adult", False), content_id=content_id,
+                is_adult=False, content_id=content_id,
             ))
 
         if is_custom or _resolved.choice_id is not None:
