@@ -1849,21 +1849,24 @@ class PartyService:
 
         # 커스텀 텍스트 입력 모더레이션 — 과금·기록 전에 입력 자체를 판정한다.
         # 차단 시 코인 미차감 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과(fail-open).
+        # NSFW 허용 콘텐츠(is_adult)는 모더레이션을 건너뛰고 장면 생성 AI 자체의
+        # 안전 설정에 맡긴다(이미지/비디오 생성과 동일한 정책).
         if req.custom_text:
-            from app.domains.trust.services.moderation_service import check_text
             pub_data, _ = load_content(self.db, room.content_id)
-            mod = await check_text(
-                self.db, uid, "custom_text", req.custom_text,
-                is_adult=pub_data.get("is_adult", False), content_id=room.content_id,
-            )
-            if not mod.allowed:
-                viol = record_safety_ban(self.db, uid)
-                return {
-                    "blocked": True,
-                    "coin_spent": 0,
-                    "warning_message": viol.get("warning") or _SAFETY_WARNING,
-                    "categories": mod.categories,
-                }
+            if not pub_data.get("is_adult", False):
+                from app.domains.trust.services.moderation_service import check_text
+                mod = await check_text(
+                    self.db, uid, "custom_text", req.custom_text,
+                    is_adult=False, content_id=room.content_id,
+                )
+                if not mod.allowed:
+                    viol = record_safety_ban(self.db, uid)
+                    return {
+                        "blocked": True,
+                        "coin_spent": 0,
+                        "warning_message": viol.get("warning") or _SAFETY_WARNING,
+                        "categories": mod.categories,
+                    }
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:

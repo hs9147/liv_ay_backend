@@ -609,6 +609,7 @@ class ContentDetail(BaseModel):
     author_uid: str
     title: str
     synopsis: str
+    thumbnail_url: Optional[str] = None
     status: ContentStatus = ContentStatus.SAVED
     context: str
     characters: list[Character]

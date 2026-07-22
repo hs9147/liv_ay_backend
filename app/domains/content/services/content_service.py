@@ -1207,6 +1207,7 @@ class ContentService:
             "author_nickname": author_data.get("nickname", ""),
             "title": pub_data["title"],
             "synopsis": pub_data["synopsis"],
+            "thumbnail_url": pub_data.get("thumbnail_url"),
             "status": pub_data.get("status", ContentStatus.PUBLISHED.value if pub_data.get("is_published") else ContentStatus.SAVED.value),
             "context": context,
             "characters": characters_out,
