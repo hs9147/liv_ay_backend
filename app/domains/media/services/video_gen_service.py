@@ -366,7 +366,7 @@ class VideoGenService:
         # 3. 비디오 생성 설정 조립
         config_params = {
             "aspect_ratio": "9:16",
-            "duration_seconds": 5,
+            "duration_seconds": 4,
             "output_gcs_uri": target_gcs_uri, # GCS 직접 저장 (로컬 다운로드 차단)
             "person_generation": "allow_adult",
         }
