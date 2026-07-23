@@ -18,6 +18,7 @@ class TransactionType(str, Enum):
     PRO_MONTHLY_GEM = "pro_monthly_gem"        # 프로 월정액 보석 60개
     CASH_PURCHASE_GEM = "cash_purchase_gem"    # 캐시로 보석 구매
     CASH_PURCHASE_COIN = "cash_purchase_coin"  # 캐시로 코인 구매
+    ADMIN_GRANT = "admin_grant"                # 관리자 일괄 지급 (보석/코인)
 
     # 지출
     IMAGE_GEN = "image_gen"                    # 캐릭터 이미지 생성 1보석

@@ -151,8 +151,8 @@ EVAL_MIN_FEATURED = 90
 CREATOR_CONDITIONS = {"attendance_days": 7, "eval_score": 80, "unique_users": 10}
 PRO_CREATOR_CONDITIONS = {"play_count": 100, "unique_users": 30, "rating_count": 15, "avg_rating": 3.5}
 EVAL_COOLDOWN_MINUTES: dict[str, int] = {
-    "user": 60,
-    "creator": 10,
+    "user": 10,
+    "creator": 3,
     "pro_user": 0,
     "pro_creator": 0,
 }

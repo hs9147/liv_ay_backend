@@ -278,6 +278,81 @@ class VertexAIService:
         text = raw.strip()[:max_chars] if max_chars else raw.strip()
         return text, cost
 
+    # ── v4.0 LLM 응답 분할 생성기 ────────────────────────────────────
+
+    async def stream_situation(
+        self,
+        system_prompt: str,
+        user_message: str,
+        is_adult: bool = False,
+    ):
+        """v4.0 Situation 스트리밍 생성기 — (chunk_text, None) yield 후 마지막에 (None, (full_text, cost_krw)) yield"""
+        from google.genai import types
+        from app.models.monitor import gemini_cost_krw
+
+        settings = get_settings()
+        client = _ensure_genai_init()
+        if client is None:
+            raise ImportError("google-genai client not available")
+
+        _all_categories = [
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+        ]
+        safety_settings = [
+            types.SafetySetting(
+                category=cat,
+                threshold="BLOCK_NONE" if is_adult else "BLOCK_LOW_AND_ABOVE",
+            )
+            for cat in _all_categories
+        ]
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.0,
+            max_output_tokens=2048,
+            response_mime_type="text/plain",
+            safety_settings=safety_settings,
+        )
+
+        import inspect
+        model = settings.ai_model_gameplay or settings.vertex_ai_model
+        res_or_stream = client.aio.models.generate_content_stream(
+            model=model,
+            contents=user_message,
+            config=config,
+        )
+        response_stream = await res_or_stream if inspect.isawaitable(res_or_stream) else res_or_stream
+
+        accumulated_text = ""
+        cost_krw = 0.0
+        async for chunk in response_stream:
+            if chunk.text:
+                accumulated_text += chunk.text
+                yield chunk.text, None
+            if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
+                cost_krw = gemini_cost_krw(chunk.usage_metadata)
+        yield None, (accumulated_text, cost_krw)
+
+    async def generate_split_mode(
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_schema=None,
+        is_adult: bool = False,
+        max_output_tokens: int = 2048,
+    ) -> tuple[str, float]:
+        """v4.0 분할 모드(OUTCOME, DIALOG, CHOICE, STATUS) 비동기 생성"""
+        return await self._call_gemini(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            max_output_tokens=max_output_tokens,
+            response_schema=response_schema,
+            is_adult=is_adult,
+        )
+
     # ── Vertex AI 호출 ────────────────────────────────────────────
 
     async def _call_gemini(
@@ -313,7 +388,7 @@ class VertexAIService:
             system_instruction=system_prompt,
             temperature=0.0,
             max_output_tokens=max_output_tokens,
-            response_mime_type="application/json",
+            response_mime_type="application/json" if response_schema is not None else "text/plain",
             response_schema=response_schema,
             safety_settings=safety_settings,
         )

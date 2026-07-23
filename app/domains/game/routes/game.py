@@ -124,6 +124,9 @@ async def ready_game(
         raise HTTPException(status_code=403, detail=error_detail(e))
 
 
+from fastapi.responses import StreamingResponse
+
+
 # ── 다음 장면 ────────────────────────────────────────
 
 @router.post("/next")
@@ -133,6 +136,30 @@ async def next_scene(
 ):
     try:
         return await get_game_service().next_scene(current_user.uid, body)
+    except ValueError as e:
+        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+
+
+@router.post("/next-stream")
+async def next_scene_stream(
+    body: GameNextRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """v4.0 LLM 응답 분할 스트리밍 (SSE) 엔드포인트"""
+    try:
+        svc = get_game_service()
+        return StreamingResponse(
+            svc.next_scene_split_stream(current_user.uid, body),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
     except ValueError as e:
         status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))

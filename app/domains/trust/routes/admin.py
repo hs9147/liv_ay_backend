@@ -343,3 +343,7 @@ async def delete_notice(
         
     doc_ref.delete()
     return {"message": f"Notice {notice_id} deleted"}
+
+
+
+

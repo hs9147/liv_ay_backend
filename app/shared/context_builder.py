@@ -179,6 +179,79 @@ class ContextBuilder:
         )
         return system, user_msg
 
+    def build_split_prompt(
+        self,
+        output_mode: str,
+        characters: list[dict],
+        background: dict,
+        is_adult: bool,
+        layer2_state: dict,
+        events: list[dict] | None = None,
+        choice_text: Optional[str] = None,
+        scene_chunks: list[dict] | None = None,
+        stage_summary: Optional[str] = None,
+        game_rules: str = "",
+        scenes_meta: list[dict] | None = None,
+        game_language: str = "ko",
+        is_multiplayer: bool = False,
+        player_character_ids: list[str] | None = None,
+        prev_characters_on_scene: list[dict] | None = None,
+    ) -> tuple[str, str]:
+        """v4.0 응답 분할 구조: 동일한 공통 Prompt Prefix + OUTPUT_MODE 접미사 생성"""
+        system, user_msg = self.build_game_prompt(
+            characters=characters,
+            background=background,
+            is_adult=is_adult,
+            layer2_state=layer2_state,
+            events=events,
+            choice_text=choice_text,
+            scene_chunks=scene_chunks,
+            stage_summary=stage_summary,
+            game_rules=game_rules,
+            scenes_meta=scenes_meta,
+            game_language=game_language,
+            is_multiplayer=is_multiplayer,
+            player_character_ids=player_character_ids,
+            prev_characters_on_scene=prev_characters_on_scene,
+        )
+
+        mode_str = str(output_mode.value if hasattr(output_mode, "value") else output_mode).upper()
+        mode_instruction = self._build_mode_instruction(mode_str, game_language)
+        full_user_msg = f"{user_msg}\n\nOUTPUT_MODE={mode_str}\n{mode_instruction}"
+        return system, full_user_msg
+
+    def _build_mode_instruction(self, mode_str: str, game_language: str) -> str:
+        if mode_str == "OUTCOME":
+            return (
+                f"Language: {game_language}.\n"
+                "Output ONLY the direct consequence/result of the player's previous choice in 1-3 sentences plain text.\n"
+                "Do NOT include current scene descriptions, dialogues, or choices."
+            )
+        elif mode_str == "SITUATION":
+            return (
+                f"Language: {game_language}.\n"
+                "Output ONLY the description of the current situation (background setting, atmosphere, character actions, environmental changes) in plain text.\n"
+                "Do NOT include character spoken dialogues, choices, or JSON metadata."
+            )
+        elif mode_str == "DIALOG":
+            return (
+                f"Language: {game_language}.\n"
+                "Output ONLY the spoken dialogue lines or monologues of characters present in the scene in plain text.\n"
+                "Format: CharacterName: Dialogue line text."
+            )
+        elif mode_str == "CHOICE":
+            return (
+                f"Language: {game_language}.\n"
+                "Output ONLY valid JSON matching schema: {\"choices\": [{\"choice_id\": 1, \"text\": \"Option text\", \"type\": \"normal\"}]}.\n"
+                "Provide 2 to 4 interactive options for the player's next move."
+            )
+        elif mode_str == "STATUS":
+            return (
+                "Output ONLY valid JSON matching schema: {\"state_changes\": {\"char_states\": {}, \"world_state\": {}}, \"referenced_scene_id\": \"...\", \"referenced_scene_position\": 0.5}.\n"
+                "Calculate character state changes, affection, trust, hp/mp, and world state updates based on the current turn."
+            )
+        return f"Output for mode {mode_str} in language {game_language}."
+
     def _resolve_active_characters(
         self,
         characters: list[dict],

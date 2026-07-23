@@ -928,8 +928,11 @@ class GameService:
             },
         }
 
-    # ── 다음 장면 ────────────────────────────────────────────
-    async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+    # ── 공통 전처리 (next_scene / next_scene_split_stream 공유) ─────
+
+    async def _prepare_next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        """next_scene / next_scene_split_stream 공통 전처리.
+        반환: 컨텍스트 dict. 'early_return' 키가 있으면 즉시 반환용 응답."""
         assert_not_banned(self.db, uid)
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
@@ -947,7 +950,7 @@ class GameService:
             current_scene = session_data.get("current_scene") or {}
             display_scene = session_data.get("display_scene") or current_scene
             _, priv_data = load_content(self.db, content_id)
-            return {
+            return {"early_return": {
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
@@ -962,7 +965,7 @@ class GameService:
                     game_language=session_data.get("game_language") or "ko",
                 ),
                 "debug": self._build_reload_debug(layer2, priv_data, current_scene),
-            }
+            }}
 
         # 통합 행동 라우팅 — 싱글/멀티 공통 진입점
         _action = PlayerAction(
@@ -977,12 +980,11 @@ class GameService:
         })
         _resolved = self.session_manager.apply_action(_game_session, uid, _action)
         if _resolved is None:
-            # 멀티: 행동이 큐에 저장됨, 다른 플레이어 대기 중
-            return {
+            return {"early_return": {
                 "status": "waiting",
                 "message": "다른 플레이어의 제출을 기다리는 중입니다.",
                 "coin_balance": self._get_coin_balance(uid),
-            }
+            }}
 
         pub_data, priv_data = load_content(self.db, content_id)
         layer2 = session_data.get("layer2_state", {})
@@ -1033,10 +1035,10 @@ class GameService:
             ))
 
         if is_custom or _resolved.choice_id is not None:
-            is_free_play = layer2.get("free_play", False)
+            is_free_play_for_coin = layer2.get("free_play", False)
             if is_custom:
                 coin_amount = CUSTOM_TEXT_COIN_COST
-            elif is_free_play:
+            elif is_free_play_for_coin:
                 coin_amount = FREE_PLAY_COIN_COST
             else:
                 coin_amount = TEXT_COIN_COST
@@ -1078,7 +1080,7 @@ class GameService:
                 viol = record_safety_ban(self.db, uid)
                 current_scene = session_data.get("current_scene") or {}
                 display_scene = session_data.get("display_scene") or current_scene
-                return {
+                return {"early_return": {
                     **display_scene,
                     "background_image_url": current_scene.get("background_image_url"),
                     "coin_balance": self._get_coin_balance(uid),
@@ -1087,26 +1089,62 @@ class GameService:
                     "categories": mod.categories,
                     "turn_count": layer2.get("turn_count", 0),
                     "char_states": layer2.get("char_states", {}),
-                }
+                }}
+
+        return {
+            "session_ref": session_ref,
+            "session_data": session_data,
+            "content_id": content_id,
+            "pub_data": pub_data,
+            "priv_data": priv_data,
+            "layer2": layer2,
+            "choice_text": choice_text,
+            "selected_choice_type": selected_choice_type,
+            "coin_tx": coin_tx,
+            "coin_spent": coin_spent,
+            "is_custom": is_custom,
+            "selected_estimated_change": selected_estimated_change,
+            "selected_estimated_risk": selected_estimated_risk,
+            "is_free_play": is_free_play,
+            "_resolved": _resolved,
+            "req_type": req_type,
+            "sess_ev_cost": sess_ev_cost,
+        }
+
+    # ── 공통 후처리 (next_scene / next_scene_split_stream 공유) ─────
+
+    async def _post_process_scene(
+        self,
+        uid: str,
+        req: GameNextRequest,
+        ctx: dict,
+        scene: dict,
+        raw_dialogue,
+        referenced_scene_id: Optional[str],
+        referenced_scene_position: Optional[float],
+        ai_cost_krw: float,
+        state_changes: dict,
+    ) -> dict:
+        """next_scene / next_scene_split_stream 공통 후처리.
+        state_changes 적용, history 갱신, Firestore 저장, 정산 등. 최종 result dict 반환."""
+        session_ref = ctx["session_ref"]
+        session_data = ctx["session_data"]
+        content_id = ctx["content_id"]
+        pub_data = ctx["pub_data"]
+        priv_data = ctx["priv_data"]
+        layer2 = ctx["layer2"]
+        coin_tx = ctx["coin_tx"]
+        coin_spent = ctx["coin_spent"]
+        is_custom = ctx["is_custom"]
+        is_free_play = ctx["is_free_play"]
+        _resolved = ctx["_resolved"]
+        req_type = ctx["req_type"]
+        selected_estimated_change = ctx["selected_estimated_change"]
+        selected_estimated_risk = ctx["selected_estimated_risk"]
+        choice_text = ctx["choice_text"]
 
         try:
-            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(
-                session_id=req.session_id,
-                content_id=content_id,
-                pub_data=pub_data,
-                priv_data=priv_data,
-                layer2_state=layer2,
-                choice_text=choice_text,
-                game_language=session_data.get("game_language") or "ko",
-                player_nickname=session_data.get("player_nickname", ""),
-                is_multiplayer=session_data.get("max_players", 1) > 1,
-                prev_background_image_url=(session_data.get("current_scene") or {}).get("background_image_url"),
-                prev_characters_on_scene=(session_data.get("current_scene") or {}).get("characters_on_scene"),
-                uid=uid,
-                free_play=is_free_play,
-            )
-
-            ai_cost_krw += sess_ev_cost
+            ai_cost_krw += ctx["sess_ev_cost"]
 
             if scene.get("warning_message") and coin_spent > 0:
                 refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
@@ -1158,7 +1196,7 @@ class GameService:
                     layer2["free_play"] = True
                     layer2["ending_story"] = ending_story
 
-            effective_type = "custom" if _resolved.custom_text else selected_choice_type
+            effective_type = "custom" if _resolved.custom_text else ctx["selected_choice_type"]
             self.story_manager.update_consecutive(layer2, uid, effective_type)
 
             turn = layer2.get("turn_count", 0) + 1
@@ -1240,7 +1278,7 @@ class GameService:
                 except Exception:
                     pass
 
-            coin_balance = coin_tx["balance_after"]
+            coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
             result = {
@@ -1273,15 +1311,65 @@ class GameService:
                     session_data.get("player_nickname", ""), session_data.get("game_language") or "ko",
                 )
             return result
+        except Exception as bg_err:
+            logger.error(f"Background post-processing failed: {bg_err}", exc_info=True)
+            return {}
+
+    # ── 다음 장면 (REST) ────────────────────────────────────────────
+
+    async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        ctx = await self._prepare_next_scene(uid, req)
+        if "early_return" in ctx:
+            return ctx["early_return"]
+
+        session_ref = ctx["session_ref"]
+        coin_tx = ctx["coin_tx"]
+        coin_spent = ctx["coin_spent"]
+        req_type = ctx["req_type"]
+
+        try:
+            scene, _, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes = await self._generate_scene(
+                session_id=req.session_id,
+                content_id=ctx["content_id"],
+                pub_data=ctx["pub_data"],
+                priv_data=ctx["priv_data"],
+                layer2_state=ctx["layer2"],
+                choice_text=ctx["choice_text"],
+                game_language=ctx["session_data"].get("game_language") or "ko",
+                player_nickname=ctx["session_data"].get("player_nickname", ""),
+                is_multiplayer=ctx["session_data"].get("max_players", 1) > 1,
+                prev_background_image_url=(ctx["session_data"].get("current_scene") or {}).get("background_image_url"),
+                prev_characters_on_scene=(ctx["session_data"].get("current_scene") or {}).get("characters_on_scene"),
+                uid=uid,
+                free_play=ctx["is_free_play"],
+            )
+
+            # 후처리 로직은 백그라운드 태스크로 비동기 실행
+            asyncio.create_task(
+                self._post_process_scene(
+                    uid, req, ctx, scene, raw_dialogue,
+                    referenced_scene_id, referenced_scene_position,
+                    ai_cost_krw, state_changes,
+                )
+            )
+
+            coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
+            return {
+                **scene,
+                "coin_balance": coin_balance,
+                "turn_count": ctx["layer2"].get("turn_count", 0) + 1,
+                "char_states": ctx["layer2"].get("char_states", {}),
+                "free_play": ctx["layer2"].get("free_play", False),
+            }
 
         except Exception as e:
-            self.monitor.log_request(uid, req_type, success=False, content_id=content_id)
+            self.monitor.log_request(uid, req_type, success=False, content_id=ctx["content_id"])
             if coin_tx:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
                         tx_type=TransactionType.CUSTOM_TEXT_REFUND,
-                        content_id=content_id,
+                        content_id=ctx["content_id"],
                     )
                 except Exception as refund_err:
                     logger.error(f"Coin rollback failed: {refund_err}")
@@ -2455,6 +2543,307 @@ class GameService:
             c.get("character_id", "") for c in _chars_to_show
         ]
         return display_scene, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes
+
+    # ── v4.0 LLM 응답 분할 생성기 (Split Pipeline) ──────────────────
+
+    async def next_scene_split_stream(self, uid: str, req: GameNextRequest):
+        """v4.0 SSE 스트리밍 — _prepare_next_scene / _post_process_scene 공통 로직 재사용"""
+        import json as _json
+        from app.models.game_split import OutputMode, SplitStreamPacket
+
+        ctx = await self._prepare_next_scene(uid, req)
+        if "early_return" in ctx:
+            yield f"data: {_json.dumps({'type': 'early_return', 'data': ctx['early_return']})}\n\n"
+            return
+
+        session_ref = ctx["session_ref"]
+        coin_tx = ctx["coin_tx"]
+        coin_spent = ctx["coin_spent"]
+        req_type = ctx["req_type"]
+
+        try:
+            # 5-split AI 생성 + SSE yield, 결과를 result_out에 수집
+            result_out: dict = {}
+            async for sse_packet in self._generate_split_ai(
+                ctx, req.session_id, result_out,
+            ):
+                yield sse_packet
+
+            # 공통 후처리 (state_changes, history, Firestore, 정산 등)를 백그라운드로 실행
+            asyncio.create_task(
+                self._post_process_scene(
+                    uid, req, ctx,
+                    result_out["scene_data"],
+                    result_out["raw_dialogue"],
+                    result_out.get("referenced_scene_id"),
+                    result_out.get("referenced_scene_position"),
+                    result_out["ai_cost_krw"],
+                    result_out["state_changes"],
+                )
+            )
+
+            # 최종 완료 패킷 (클라이언트는 후처리 DB 업데이트를 안 기다리고 스트림 즉시 수신)
+            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success'})}\n\n"
+
+        except Exception as e:
+            logger.error(f"Split stream error: {e}")
+            self.monitor.log_request(uid, req_type, success=False, content_id=ctx["content_id"])
+            if coin_tx:
+                try:
+                    self.credit.apply_coin(
+                        uid=uid, amount=coin_spent,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                        content_id=ctx["content_id"],
+                    )
+                except Exception as refund_err:
+                    logger.error(f"Coin rollback failed: {refund_err}")
+            session_ref.update({
+                "scene_status": SceneStatus.ERROR.value,
+                "updated_at": _now(),
+            })
+            yield f"data: {_json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    async def _generate_split_ai(
+        self,
+        ctx: dict,
+        session_id: str,
+        result_out: dict,
+    ):
+        """v4.0 5개 구성요소 분할 AI 생성 + SSE yield.
+
+        Phase 1: Situation(스트리밍) + Outcome(turn>1) + Dialog 병렬
+        Phase 2: Situation 완료 후 Choice + Status 병렬
+        결과를 result_out dict에 저장."""
+        import json as _json
+        from app.models.game_split import OutputMode, SplitStreamPacket
+
+        priv_data = ctx["priv_data"]
+        pub_data = ctx["pub_data"]
+        layer2_state = ctx["layer2"]
+        choice_text = ctx["choice_text"]
+        is_adult = pub_data.get("is_adult", False)
+        game_language = ctx["session_data"].get("game_language") or "ko"
+        is_multiplayer = ctx["session_data"].get("max_players", 1) > 1
+        prev_characters_on_scene = (ctx["session_data"].get("current_scene") or {}).get("characters_on_scene")
+        free_play = ctx["is_free_play"]
+
+        turn_id = str(uuid.uuid4())[:8]
+        turn_count = layer2_state.get("turn_count", 0) + 1
+
+        stage_summary = collect_stage_summaries(layer2_state) if turn_count > 1 else None
+        world_state_for_rag = layer2_state.setdefault("world_state", {})
+        active_event_ids_rag = world_state_for_rag.get("active_event_ids", [])
+        events_state = world_state_for_rag.setdefault("events", {})
+
+        # ── Scene Chunks (RAG) ──
+        if free_play:
+            query_parts = []
+            prev_scene = layer2_state.get("choices_history", [{}])[-1] if layer2_state.get("choices_history") else {}
+            if prev_scene.get("outcome_description"):
+                query_parts.append(prev_scene["outcome_description"])
+            dlg = prev_scene.get("dialogue") or []
+            if dlg:
+                query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
+            if choice_text:
+                query_parts.append(choice_text)
+            query = " ".join(query_parts)[:500]
+            scene_chunks = []
+            if query.strip():
+                from app.shared.embedding_service import search_similar_scenes
+                similar = await search_similar_scenes(ctx["content_id"], query, top_k=3)
+                scenes_by_id = {s.get("scene_id"): s for s in priv_data.get("scenes", [])}
+                context_text = priv_data.get("context", "")
+                for s in similar:
+                    sid = s.get("scene_id", "")
+                    scene_meta = scenes_by_id.get(sid)
+                    if not scene_meta:
+                        continue
+                    off = scene_meta.get("offset", 0)
+                    sz = scene_meta.get("size", 0)
+                    text = context_text[off:off + sz] if sz > 0 else ""
+                    scene_chunks.append({"scene_id": sid, "event_id": scene_meta.get("event_id"), "text": text, "role": "reference"})
+        else:
+            current_stage = float(max(
+                (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
+                default=1,
+            ))
+            last_scene_ids = {
+                eid: events_state[eid]["last_scene_id"]
+                for eid in active_event_ids_rag
+                if events_state.get(eid, {}).get("last_scene_id") is not None
+            }
+            force_advance_event_ids = {
+                eid for eid in active_event_ids_rag
+                if events_state.get(eid, {}).get("stuck_count", 0) >= 1
+            }
+            scene_chunks = await self.rag_service.fetch_scene_chunks(
+                content_id=ctx["content_id"],
+                event_ids=active_event_ids_rag,
+                current_stage=current_stage,
+                last_scene_ids=last_scene_ids,
+                force_advance_event_ids=force_advance_event_ids,
+            )
+            context_text = priv_data.get("context", "")
+            if context_text and scene_chunks:
+                for chunk in scene_chunks:
+                    off = chunk.get("offset", 0)
+                    sz = chunk.get("size", 0)
+                    if sz > 0:
+                        chunk["text"] = context_text[off:off + sz]
+
+        # ── 공통 Prompt Prefix 생성 ──
+        def _get_mode_prompt(mode: OutputMode):
+            return self.context_builder.build_split_prompt(
+                output_mode=mode.value,
+                characters=priv_data.get("characters", []),
+                background=priv_data.get("background", {}),
+                is_adult=is_adult,
+                layer2_state=layer2_state,
+                events=priv_data.get("events", []),
+                choice_text=choice_text,
+                scene_chunks=scene_chunks,
+                stage_summary=stage_summary,
+                game_rules=priv_data.get("game_rules", ""),
+                scenes_meta=priv_data.get("scenes", []),
+                game_language=game_language,
+                is_multiplayer=is_multiplayer,
+                prev_characters_on_scene=prev_characters_on_scene,
+            )
+
+        # ── [Phase 1] Situation(스트리밍) + Outcome + Dialog 병렬 ──
+
+        async def _gen_outcome():
+            if turn_count <= 1:
+                return "", 0.0
+            sys_p, usr_msg = _get_mode_prompt(OutputMode.OUTCOME)
+            try:
+                txt, cost = await self.ai_service.generate_split_mode(sys_p, usr_msg, is_adult=is_adult)
+                return txt.strip(), cost
+            except Exception as e:
+                logger.warning(f"Outcome split generation failed: {e}")
+                return "", 0.0
+
+        async def _gen_dialog():
+            sys_p, usr_msg = _get_mode_prompt(OutputMode.DIALOG)
+            try:
+                txt, cost = await self.ai_service.generate_split_mode(sys_p, usr_msg, is_adult=is_adult)
+                return txt.strip(), cost
+            except Exception as e:
+                logger.warning(f"Dialog split generation failed: {e}")
+                return "", 0.0
+
+        task_outcome = asyncio.create_task(_gen_outcome())
+        task_dialog = asyncio.create_task(_gen_dialog())
+
+        sys_p_sit, usr_msg_sit = _get_mode_prompt(OutputMode.SITUATION)
+        full_situation = ""
+        total_ai_cost = 0.0
+
+        try:
+            async for delta, final_res in self.ai_service.stream_situation(sys_p_sit, usr_msg_sit, is_adult=is_adult):
+                if delta:
+                    packet = SplitStreamPacket(
+                        sessionId=session_id,
+                        turnId=turn_id,
+                        outputMode=OutputMode.SITUATION,
+                        status="streaming",
+                        delta=delta,
+                    )
+                    yield f"data: {packet.model_dump_json()}\n\n"
+                elif final_res:
+                    full_situation, sit_cost = final_res
+                    total_ai_cost += sit_cost
+        except Exception as e:
+            logger.error(f"Situation streaming error: {e}")
+            full_situation = "상황을 불러오는 중입니다."
+
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.SITUATION, status='success', content=full_situation).model_dump_json()}\n\n"
+
+        raw_outcome, outcome_cost = await task_outcome
+        raw_dialog_txt, dialog_cost = await task_dialog
+        total_ai_cost += outcome_cost + dialog_cost
+
+        dialogue_list = []
+        if raw_dialog_txt:
+            for line in raw_dialog_txt.splitlines():
+                if ":" in line:
+                    cname, speech = line.split(":", 1)
+                    dialogue_list.append({"character_id": cname.strip(), "speech": speech.strip()})
+
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.OUTCOME, status='success', content=raw_outcome).model_dump_json()}\n\n"
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.DIALOG, status='success', content=dialogue_list).model_dump_json()}\n\n"
+
+        # ── [Phase 2] Choice & Status 병렬 생성 ──
+        async def _gen_choice():
+            sys_p, usr_msg = _get_mode_prompt(OutputMode.CHOICE)
+            for attempt in range(2):
+                try:
+                    txt, cost = await self.ai_service.generate_split_mode(sys_p, usr_msg, is_adult=is_adult)
+                    match = re.search(r"\{.*\}", txt, re.DOTALL)
+                    if match:
+                        data = _json.loads(match.group())
+                        choices_data = data.get("choices", [])
+                        if choices_data:
+                            return choices_data, cost
+                except Exception as e:
+                    logger.warning(f"Choice split generation attempt {attempt+1} failed: {e}")
+            return [
+                {"choice_id": 1, "text": "다음 상황을 지켜본다.", "type": "normal"},
+                {"choice_id": 2, "text": "대화를 이어간다.", "type": "normal"},
+            ], 0.0
+
+        async def _gen_status():
+            sys_p, usr_msg = _get_mode_prompt(OutputMode.STATUS)
+            for attempt in range(2):
+                try:
+                    txt, cost = await self.ai_service.generate_split_mode(sys_p, usr_msg, is_adult=is_adult)
+                    match = re.search(r"\{.*\}", txt, re.DOTALL)
+                    if match:
+                        data = _json.loads(match.group())
+                        return data, cost
+                except Exception as e:
+                    logger.warning(f"Status split generation attempt {attempt+1} failed: {e}")
+            return {"state_changes": {}}, 0.0
+
+        choices_res, status_res = await asyncio.gather(_gen_choice(), _gen_status())
+        choices_list, choice_cost = choices_res
+        status_data, status_cost = status_res
+        total_ai_cost += choice_cost + status_cost
+
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.CHOICE, status='success', content=choices_list).model_dump_json()}\n\n"
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.STATUS, status='success', content=status_data).model_dump_json()}\n\n"
+
+        # ── 결과 조립 (result_out에 저장) ──
+        state_changes = status_data.get("state_changes", status_data) if isinstance(status_data, dict) else {}
+        referenced_scene_id = status_data.get("referenced_scene_id") if isinstance(status_data, dict) else None
+        referenced_scene_position = status_data.get("referenced_scene_position") if isinstance(status_data, dict) else None
+
+        scene_data = {
+            "scene_id": turn_id,
+            "situation": full_situation,
+            "outcome_description": raw_outcome,
+            "dialogue": dialogue_list,
+            "choices": choices_list,
+            "characters_on_scene": [],
+            "npc_actions": [],
+        }
+
+        # Firestore에 current_scene 저장
+        self._session_ref(session_id).update({
+            "current_scene": scene_data,
+            "display_scene": scene_data,
+            "scene_status": SceneStatus.READY.value,
+            "updated_at": _now(),
+        })
+
+        result_out["scene_data"] = scene_data
+        result_out["raw_dialogue"] = dialogue_list
+        result_out["referenced_scene_id"] = referenced_scene_id
+        result_out["referenced_scene_position"] = referenced_scene_position
+        result_out["ai_cost_krw"] = total_ai_cost
+        result_out["state_changes"] = state_changes
+
+
 
     def _should_show_rating(self, session_id: str, uid: str, content_id: str, turn: int, pub_data: dict, layer2: dict) -> bool:
         # 저렴한 조건(팝업 횟수·턴 임계값·최소 경과시간)을 먼저 걸러 대부분의 턴에서
