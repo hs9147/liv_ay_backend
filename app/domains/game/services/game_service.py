@@ -2763,15 +2763,29 @@ class GameService:
         raw_dialog_txt, dialog_cost = await task_dialog
         total_ai_cost += outcome_cost + dialog_cost
 
+        labels = self._build_display_labels(
+            {}, priv_data.get("characters", []), layer2_state.get("char_states", {}),
+            ctx["session_data"].get("player_nickname", ""), game_language,
+        )
+
         dialogue_list = []
         if raw_dialog_txt:
             for line in raw_dialog_txt.splitlines():
-                if ":" in line:
-                    cname, speech = line.split(":", 1)
-                    dialogue_list.append({"character_id": cname.strip(), "speech": speech.strip()})
+                line_str = line.strip()
+                if not line_str:
+                    continue
+                if ":" in line_str:
+                    cname, speech = line_str.split(":", 1)
+                    raw_cid = cname.strip()
+                    display_name = labels.get(raw_cid, raw_cid)
+                    dialogue_list.append({"character_id": display_name, "raw_id": raw_cid, "speech": speech.strip()})
+                else:
+                    dialogue_list.append({"character_id": "", "speech": line_str})
 
         yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.OUTCOME, status='success', content=raw_outcome).model_dump_json()}\n\n"
         yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.DIALOG, status='success', content=dialogue_list).model_dump_json()}\n\n"
+
+
 
         # ── [Phase 2] Choice & Status 병렬 생성 ──
         async def _gen_choice():
@@ -2810,13 +2824,38 @@ class GameService:
         status_data, status_cost = status_res
         total_ai_cost += choice_cost + status_cost
 
-        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.CHOICE, status='success', content=choices_list).model_dump_json()}\n\n"
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")),
+            None,
+        )
+        _acl = lambda txt, **kw: self._apply_character_labels(
+            txt, {}, priv_data.get("characters", []), layer2_state.get("char_states", {}),
+            ctx["session_data"].get("player_nickname", ""), game_language,
+            labels=labels, protagonist_id=_protagonist_id, **kw,
+        )
+        formatted_choices = [
+            {
+                **c,
+                "text": (
+                    f"{labels.get(c['character_id'], c['character_id'])}: {_acl(c.get('text', ''))}"
+                    if c.get("character_id") and c.get("character_id") != _protagonist_id
+                    else _acl(c.get("text", ""))
+                )
+            }
+            for c in choices_list
+        ]
+
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.CHOICE, status='success', content=formatted_choices).model_dump_json()}\n\n"
         yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.STATUS, status='success', content=status_data).model_dump_json()}\n\n"
+
 
         # ── 결과 조립 (result_out에 저장) ──
         state_changes = status_data.get("state_changes", status_data) if isinstance(status_data, dict) else {}
         referenced_scene_id = status_data.get("referenced_scene_id") if isinstance(status_data, dict) else None
         referenced_scene_position = status_data.get("referenced_scene_position") if isinstance(status_data, dict) else None
+
+        prev_scene = ctx["session_data"].get("current_scene") or {}
+        prev_background_image_url = prev_scene.get("background_image_url")
 
         scene_data = {
             "scene_id": turn_id,
@@ -2827,21 +2866,57 @@ class GameService:
             "characters_on_scene": [],
             "npc_actions": [],
         }
+        if prev_background_image_url:
+            scene_data["background_image_url"] = prev_background_image_url
 
-        # Firestore에 current_scene 저장
+        content_char_ids = [
+            c.get("character_id", "") for c in priv_data.get("characters", [])
+        ]
+        scene_data = self.temp_char.resolve_scene_characters(
+            scene_data=scene_data,
+            content_character_ids=content_char_ids,
+        )
+
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")),
+            None,
+        )
+        display_scene = self._build_display_scene_sp(
+            scene_data, dialogue_list, priv_data.get("characters", []),
+            layer2_state.get("char_states", {}), _protagonist_id,
+            ctx["session_data"].get("player_nickname", ""), game_language,
+        )
+
+        audio_settings = priv_data.get("audio_settings", {})
+        bgm_hint = self._compute_bgm_hint(audio_settings, layer2_state, scene_data, priv_data.get("characters", []))
+        sfx_hints = self._compute_sfx_hints([], ctx["_resolved"].custom_text, audio_settings)
+        tts_configs = self._compute_tts_configs(
+            priv_data, layer2_state, scene_data, dialogue_list,
+            player_nickname=ctx["session_data"].get("player_nickname", ""),
+            game_language=game_language,
+        )
+
+        display_scene["bgm_hint"] = bgm_hint
+        display_scene["sfx_hints"] = sfx_hints
+        display_scene["tts_configs"] = tts_configs
+
+        # Firestore에 current_scene 및 display_scene 저장
         self._session_ref(session_id).update({
             "current_scene": scene_data,
-            "display_scene": scene_data,
+            "display_scene": display_scene,
             "scene_status": SceneStatus.READY.value,
             "updated_at": _now(),
         })
 
-        result_out["scene_data"] = scene_data
+        result_out["scene_data"] = display_scene
         result_out["raw_dialogue"] = dialogue_list
         result_out["referenced_scene_id"] = referenced_scene_id
         result_out["referenced_scene_position"] = referenced_scene_position
         result_out["ai_cost_krw"] = total_ai_cost
         result_out["state_changes"] = state_changes
+        result_out["bgm_hint"] = bgm_hint
+        result_out["sfx_hints"] = sfx_hints
+        result_out["tts_configs"] = tts_configs
 
 
 
