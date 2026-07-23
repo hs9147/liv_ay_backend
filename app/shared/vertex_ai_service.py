@@ -328,12 +328,36 @@ class VertexAIService:
 
         accumulated_text = ""
         cost_krw = 0.0
+        buffer = ""
+
         async for chunk in response_stream:
             if chunk.text:
                 accumulated_text += chunk.text
-                yield chunk.text, None
+                buffer += chunk.text
+
+                # 띄어쓰기(' ')나 줄바꿈('\n') 단위로 버퍼링하여 전달
+                while True:
+                    space_idx = buffer.find(' ')
+                    newline_idx = buffer.find('\n')
+
+                    if space_idx == -1 and newline_idx == -1:
+                        break
+
+                    if space_idx != -1 and (newline_idx == -1 or space_idx < newline_idx):
+                        cut_idx = space_idx + 1
+                    else:
+                        cut_idx = newline_idx + 1
+
+                    to_send = buffer[:cut_idx]
+                    buffer = buffer[cut_idx:]
+                    yield to_send, None
+
             if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
                 cost_krw = gemini_cost_krw(chunk.usage_metadata)
+
+        if buffer:
+            yield buffer, None
+
         yield None, (accumulated_text, cost_krw)
 
     async def generate_split_mode(

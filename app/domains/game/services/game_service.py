@@ -2737,21 +2737,39 @@ class GameService:
 
         sys_p_sit, usr_msg_sit = _get_mode_prompt(OutputMode.SITUATION)
         full_situation = ""
+        _protagonist_id = next(
+            (c.get("character_id") for c in priv_data.get("characters", []) if c.get("is_protagonist")),
+            None,
+        )
+        labels = self._build_display_labels(
+            {}, priv_data.get("characters", []), layer2_state.get("char_states", {}),
+            ctx["session_data"].get("player_nickname", ""), game_language,
+        )
+        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
+
+        _acl = lambda txt, **kw: self._apply_character_labels(
+            txt, {}, priv_data.get("characters", []), layer2_state.get("char_states", {}),
+            ctx["session_data"].get("player_nickname", ""), game_language,
+            labels=labels, char_map=char_map, protagonist_id=_protagonist_id, **kw,
+        )
+
         total_ai_cost = 0.0
 
         try:
             async for delta, final_res in self.ai_service.stream_situation(sys_p_sit, usr_msg_sit, is_adult=is_adult):
                 if delta:
+                    replaced_delta = _acl(delta)
                     packet = SplitStreamPacket(
                         sessionId=session_id,
                         turnId=turn_id,
                         outputMode=OutputMode.SITUATION,
                         status="streaming",
-                        delta=delta,
+                        delta=replaced_delta,
                     )
                     yield f"data: {packet.model_dump_json()}\n\n"
                 elif final_res:
-                    full_situation, sit_cost = final_res
+                    raw_sit, sit_cost = final_res
+                    full_situation = _acl(raw_sit)
                     total_ai_cost += sit_cost
         except Exception as e:
             logger.error(f"Situation streaming error: {e}")
