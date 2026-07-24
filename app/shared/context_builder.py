@@ -55,7 +55,12 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
 [Choice rules]
 - choices are the player's ({player_ref}) next possible reactions (speech/action) to situation and dialogue.
 - Each choices item must include the character_id of the player making the choice (one of {player_ref}).
-- For each player character_id, generate:
+- If the player character is mentioned in the situation or dialogue but does NOT physically appear in characters_on_scene (i.e., the player is absent from the current scene), the player cannot take physical actions. Instead, generate ONE single choice per player representing internal thoughts:
+  · text: An inner monologue or thought expressing the player's reaction to the situation (e.g., "혼잣말: '저 사람들은 무슨 일을 하는 걸까?'", "속마음: '이건 위험해 보이는데...'")
+  · choice_type: "conservative"
+  · estimated_change: 0, estimated_risk: 0
+  · The thought must be natural and context-appropriate, written in the game language
+- Otherwise, for each player character_id, generate:
   · 1 conservative choice: choice_type: "conservative", estimated_change 5-10, estimated_risk 5-10
   · 1 progressive choice: choice_type: "progressive", estimated_change 15-20, estimated_risk 10-25
   · 1 movement choice: choice_type: "move" (only when movement is possible)
@@ -102,12 +107,12 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
     {"character_id": "character_id", "speech": "line", "action": "description of expression/gesture (empty string if none)"}
   ],
   "choices": [
-    {"id": 1, "text": "choice", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8, "character_id": "player_character_id_1"},
-    {"id": 2, "text": "choice", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20, "character_id": "player_character_id_1"},
-    {"id": 3, "text": "movement choice", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_1"},
-    {"id": 4, "text": "choice", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6, "character_id": "player_character_id_2"},
-    {"id": 5, "text": "choice", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15, "character_id": "player_character_id_2"},
-    {"id": 6, "text": "movement choice", "is_custom": false, "choice_type": "move", "character_id": "player_character_id_2"}
+    {"id": 1, "character_id": "char_a1b2c3d4", "text": "choice", "is_custom": false, "choice_type": "conservative", "estimated_change": 7, "estimated_risk": 8},
+    {"id": 2, "character_id": "char_a1b2c3d4", "text": "choice", "is_custom": false, "choice_type": "progressive", "estimated_change": 16, "estimated_risk": 20},
+    {"id": 3, "character_id": "char_a1b2c3d4", "text": "movement choice", "is_custom": false, "choice_type": "move"},
+    {"id": 4, "character_id": "char_b2c3d4e5", "text": "choice", "is_custom": false, "choice_type": "conservative", "estimated_change": 8, "estimated_risk": 6},
+    {"id": 5, "character_id": "char_b2c3d4e5", "text": "choice", "is_custom": false, "choice_type": "progressive", "estimated_change": 18, "estimated_risk": 15},
+    {"id": 6, "character_id": "char_b2c3d4e5", "text": "movement choice", "is_custom": false, "choice_type": "move"}
   ],
   "state_changes": {
     "char_states": [
