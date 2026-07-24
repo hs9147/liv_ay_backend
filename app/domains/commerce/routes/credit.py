@@ -13,11 +13,21 @@ from app.models.settlement import (
     PurchaseRequest,
     CashPurchaseRequest,
     CASH_PURCHASE_PRODUCTS,
+    TossPrepareRequest,
+    TossPrepareResponse,
+    TossConfirmRequest,
+    TossConfirmResponse,
+    GemRefundRequest,
+    GemRefundResponse,
+    SubscriptionCancelRequest,
+    SubscriptionCancelResponse,
 )
 from app.models.transaction import TransactionType
 from app.shared.credit_engine import CreditEngine
 from app.domains.commerce.services.settlement_service import SettlementService
 from app.domains.commerce.services.purchase_service import PurchaseService
+from app.domains.commerce.services.toss_payment_service import TossPaymentService
+from app.domains.commerce.services.refund_service import RefundService, SubscriptionService
 
 router = APIRouter(prefix="/credit", tags=["credit"])
 
@@ -27,6 +37,15 @@ def get_settlement_service() -> SettlementService:
 
 def get_purchase_service() -> PurchaseService:
     return PurchaseService(get_db())
+
+def get_toss_payment_service() -> TossPaymentService:
+    return TossPaymentService(get_db())
+
+def get_refund_service() -> RefundService:
+    return RefundService(get_db())
+
+def get_subscription_service() -> SubscriptionService:
+    return SubscriptionService(get_db())
 
 
 # ── 상품 목록 ──────────────────────────────────────────────
@@ -38,7 +57,7 @@ async def get_products():
     return {"products": svc.get_products()}
 
 
-# ── 결제 처리 ──────────────────────────────────────────────
+# ── 결제 처리 (IAP) ──────────────────────────────────────────────
 
 @router.post("/purchase")
 async def purchase(
@@ -58,6 +77,95 @@ async def purchase(
             product_id=body.product_id,
             store=body.store,
             store_receipt=body.store_receipt,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+# ── 결제 처리 (토스페이먼츠 웹) ──────────────────────────────────────────────
+
+@router.post("/toss-prepare", response_model=TossPrepareResponse)
+async def toss_prepare(body: TossPrepareRequest):
+    """
+    토스페이먼츠 결제 준비 (비회원 접근 가능 - 토스 승인 심사용)
+    - 주문 ID 생성
+    - 금액 검증
+    - 프론트엔드에 결제 정보 반환
+    - 비회원의 경우 임시 UID 생성 (실제 젬 지급은 confirm 시 로그인 필요)
+    """
+    svc = get_toss_payment_service()
+    try:
+        # 비회원 접근 허용 (임시 UID는 'guest_' 접두)
+        uid = "guest_" + str(uuid.uuid4())
+        return await svc.prepare_payment(
+            uid=uid,
+            product_id=body.product_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+@router.post("/toss-confirm", response_model=TossConfirmResponse)
+async def toss_confirm(
+    body: TossConfirmRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    토스페이먼츠 결제 승인
+    - 토스 API 호출하여 결제 검증
+    - 중복 결제 방지
+    - 보석 지급
+    """
+    svc = get_toss_payment_service()
+    try:
+        return await svc.confirm_payment(
+            uid=current_user.uid,
+            order_id=body.order_id,
+            payment_key=body.payment_key,
+            amount=body.amount,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+# ── 환불 ──────────────────────────────────────────────────
+
+@router.post("/refund-gem", response_model=GemRefundResponse)
+async def refund_gem(
+    body: GemRefundRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    젬 구매 환불
+    - 7일 이내 구매
+    - 구매한 젬을 1개도 사용하지 않은 경우에만 환불 가능
+    """
+    svc = get_refund_service()
+    try:
+        return await svc.refund_gem_purchase(
+            uid=current_user.uid,
+            order_id=body.order_id,
+            reason=body.reason,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+@router.post("/subscription/cancel", response_model=SubscriptionCancelResponse)
+async def cancel_subscription(
+    body: SubscriptionCancelRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """
+    Pro 구독 해지
+    - 지급한 재화 종류가 다양하여 미사용분 금액 환산 어려움
+    - 익월부터 자동 갱신 중단 (당월 혜택은 유지)
+    """
+    svc = get_subscription_service()
+    try:
+        return await svc.cancel_subscription(
+            uid=current_user.uid,
+            subscription_id=body.subscription_id,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=error_detail(e))

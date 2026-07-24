@@ -209,6 +209,13 @@ class Settings(BaseSettings):
     payout_api_url: str = Field(default="https://cho-fam.web.app/api/payout", env="PAYOUT_API_URL")
     payout_api_key: str | None = Field(default=None, env="PAYOUT_API_KEY")
 
+    # Billing (chofam 토스 결제 승인 프록시 — 웹 젬 구매)
+    billing_api_url: str = Field(default="https://cho-fam.web.app/api", env="BILLING_API_URL")
+    billing_api_key: str | None = Field(default=None, env="BILLING_API_KEY")
+
+    # Toss Payments 클라이언트 키 (프론트엔드 전용)
+    toss_payments_client_key: str | None = Field(default=None, env="TOSS_PAYMENTS_CLIENT_KEY")
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

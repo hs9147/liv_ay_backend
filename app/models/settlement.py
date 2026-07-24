@@ -155,3 +155,64 @@ class CashRateResponse(BaseModel):
     expected_royalty_krw: float   # 예상 로열티 (보석 1개 소비 시 크리에이터 수익)
     date: str                     # 기준일 (YYYY-MM-DD)
     updated_at: str               # 마지막 업데이트 (ISO 8601)
+
+
+# ── 토스페이먼츠 (웹 결제) ─────────────────────────────────
+
+class TossPrepareRequest(BaseModel):
+    """POST /credit/toss-prepare 요청"""
+    product_id: str
+
+
+class TossPrepareResponse(BaseModel):
+    """POST /credit/toss-prepare 응답"""
+    order_id: str           # 주문 ID (UUID)
+    product_id: str
+    amount: int             # 결제 금액 (원)
+    order_name: str         # 주문명 (예: "보석 10개")
+    customer_email: str | None = None
+    customer_name: str | None = None
+
+
+class TossConfirmRequest(BaseModel):
+    """POST /credit/toss-confirm 요청"""
+    order_id: str           # 준비 단계에서 받은 주문 ID
+    payment_key: str        # 토스페이먼츠에서 발급한 결제 키
+    amount: int             # 결제 금액 (위변조 방지 검증용)
+
+
+class TossConfirmResponse(BaseModel):
+    """POST /credit/toss-confirm 응답"""
+    product_id: str
+    gem_balance: int
+    message: str
+
+
+# ── 환불 ──────────────────────────────────────────────────
+
+class GemRefundRequest(BaseModel):
+    """POST /credit/refund-gem 요청"""
+    order_id: str           # 환불할 주문 ID (toss_orders 또는 purchases)
+    reason: str | None = None
+
+
+class GemRefundResponse(BaseModel):
+    """POST /credit/refund-gem 응답"""
+    refunded: bool
+    refund_amount_krw: int
+    gem_deducted: int
+    gem_balance: int
+    message: str
+
+
+class SubscriptionCancelRequest(BaseModel):
+    """POST /subscription/cancel 요청"""
+    subscription_id: str | None = None  # 구독 ID (선택)
+
+
+class SubscriptionCancelResponse(BaseModel):
+    """POST /subscription/cancel 응답"""
+    canceled: bool
+    cancel_type: str        # "immediate" (즉시) 또는 "next_billing" (익월)
+    expires_at: str | None  # 혜택 만료 시점 (ISO 8601)
+    message: str
