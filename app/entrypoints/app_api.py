@@ -99,7 +99,10 @@ async def idempotency_middleware(request: Request, call_next):
         async for chunk in response.body_iterator:
             body += chunk
         try:
-            save_cached_response(db, key, response.status_code, json.loads(body))
+            save_cached_response(
+                db, key, response.status_code, json.loads(body),
+                endpoint=request.url.path  # 응답 검증용 엔드포인트 전달
+            )
         except Exception:
             pass
         return Response(

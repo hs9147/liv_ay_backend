@@ -7,11 +7,46 @@ Firestore를 공유 저장소로 사용한다.
 """
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "idempotency_cache"
 _TTL_SECONDS = 120
+
+
+def _validate_response_schema(body: Any, endpoint: str) -> bool:
+    """응답 스키마 검증: 필수 필드가 있는지 확인"""
+    if not isinstance(body, dict):
+        return True  # non-dict 응답은 그대로 통과
+
+    # 엔드포인트별 필수 필드 정의
+    required_fields_map = {
+        '/game/start': ['session_id'],
+        '/game/next': ['scene', 'turn_count'],
+        '/multi/room': ['instance_id'],
+        '/multi': ['waiting', 'queued'],  # submitMultiAction 등
+        '/image/generate': ['image_url'],
+        '/audio/bgm/generate': ['audio_url'],
+    }
+
+    # 엔드포인트 매칭
+    for path_prefix, required_fields in required_fields_map.items():
+        if path_prefix in endpoint:
+            # 필수 필드 중 하나라도 있으면 OK
+            if any(field in body for field in required_fields):
+                return True
+            # 에러 응답은 정상 (blocked, error 등)
+            if 'blocked' in body or 'error' in body or 'detail' in body:
+                return True
+            logger.warning(
+                f"Response validation failed for {endpoint}: "
+                f"missing required fields {required_fields}, got keys: {list(body.keys())}"
+            )
+            return False
+
+    # 매핑에 없는 엔드포인트는 통과
+    return True
 
 
 def _now() -> datetime:
@@ -36,15 +71,24 @@ def get_cached_response(db, key: str) -> dict | None:
         return None
 
 
-def save_cached_response(db, key: str, status_code: int, body) -> None:
+def save_cached_response(db, key: str, status_code: int, body, endpoint: str = "") -> None:
+    """응답을 캐시에 저장. 응답 스키마 검증 후 저장."""
     if not key:
         return
+
+    # 응답 검증 (실패 시에도 저장은 하지만 경고 로그)
+    if not _validate_response_schema(body, endpoint):
+        logger.warning(
+            f"⚠️ Saving potentially incomplete response for key={key}, endpoint={endpoint}"
+        )
+
     try:
         db.collection(_COLLECTION).document(key).set({
             "status_code": status_code,
             "body": body,
             "created_at": _now(),
             "expires_at": _now() + timedelta(seconds=_TTL_SECONDS),
+            "endpoint": endpoint,  # 디버깅용
         })
     except Exception as e:
         logger.warning(f"Idempotency cache write failed: {e}")
