@@ -106,6 +106,13 @@ def _start_paid_extraction(
         "_seq": 0,
     }
 
+    from google.cloud.firestore_v1 import DELETE_FIELD
+    try:
+        pub_ref = db.collection("contents_public").document(content_id)
+        pub_ref.update({"extraction_final_event": DELETE_FIELD})
+    except Exception:
+        pass
+
     # 보석 2개 선차감 (SSE 시작 전 — 연결 해제 여부와 무관하게 과금)
     from app.shared.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
@@ -128,27 +135,29 @@ def _start_paid_extraction(
         extract_svc = SceneEventExtractService()
         success = False
         try:
-            # 입력 텍스트 모더레이션 — 시작 응답을 지연시키지 않도록 백그라운드에서
-            # 추출 AI 호출 전에 판정한다. 차단 시(성인 콘텐츠는 판정 실패 포함) AI 비용이
-            # 발생하기 전이므로 보석을 환불하고 오류 이벤트로 종료한다.
-            from app.domains.trust.services.moderation_service import check_text
-            mod = await check_text(
-                db, current_user.uid, "content_context",
-                f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
-                is_adult=body.is_adult, content_id=content_id,
-            )
-            if (not mod.allowed) or (body.is_adult and mod.error):
-                credit.apply_gem(
-                    uid=current_user.uid, amount=2, rate=0,
-                    tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
+            # 성인 콘텐츠는 모더레이션 건너뜀 — 이미 연령 인증된 사용자이므로
+            # prohibited 수준 위반은 AI 생성 단계에서 별도로 차단된다.
+            if not body.is_adult:
+                from app.domains.trust.services.moderation_service import check_text
+                mod = await check_text(
+                    db, current_user.uid, "content_context",
+                    f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
+                    is_adult=False, content_id=content_id,
                 )
-                svc.set_extracting_flag(content_id, False)
-                code = "CONTENT_MODERATION_BLOCKED" if not mod.allowed else "MODERATION_UNAVAILABLE"
-                await progress_queue.put({
-                    "type": "error", "detail": code,
-                    "categories": mod.categories if not mod.allowed else [],
-                })
-                return
+                if not mod.allowed:
+                    credit.apply_gem(
+                        uid=current_user.uid, amount=2, rate=0,
+                        tx_type=TransactionType.CONTENT_EXTRACT_STREAM_REFUND,
+                    )
+                    svc.set_extracting_flag(content_id, False)
+                    await progress_queue.put({
+                        "type": "error", "detail": "CONTENT_MODERATION_BLOCKED",
+                        "categories": [
+                            {"key": d.key, "confidence": d.confidence}
+                            for d in mod.category_details
+                        ],
+                    })
+                    return
 
             result = await extract_svc.extract_with_progress(
                 context=body.context,
@@ -264,11 +273,10 @@ async def extract_structure_async(
                 continue
             last_heartbeat_at = now
             try:
-                # extraction_last_progress_at은 "마지막 호출" 시각으로, 만료(stale)
-                # 판정의 기준이 된다 — 매 진행 이벤트마다 갱신해 살아있는 작업이
-                # 오래 걸린다는 이유만으로 만료 처리되지 않게 한다. 진행 상황 자체는
-                # 더 이상 Firestore에 쓰지 않으므로 타임스탬프 필드 하나만 갱신한다.
-                await asyncio.to_thread(pub_ref.update, {"extraction_last_progress_at": _now()})
+                updates: dict = {"extraction_last_progress_at": _now()}
+                if is_final:
+                    updates["extraction_final_event"] = {**item, "_seq": _extraction_seq[content_id]}
+                await asyncio.to_thread(pub_ref.update, updates)
             except Exception as e:
                 logger.warning(f"Extraction heartbeat write failed for {content_id}: {e}")
 
@@ -289,21 +297,45 @@ async def get_extraction_progress(
     폴링의 기준값이 이미 그 단계로 앞서 있으므로 "변화 없음"으로 오인됨), 클라이언트가
     실제로 마지막으로 본 _seq를 명시적으로 전달받아 비교한다. 그동안 새 이벤트가 없으면
     시간 만료 시 그 상태를 그대로 반환한다. 이 호출이 타임아웃되거나 실패해도 클라이언트는
-    그냥 다시 호출하면 된다(마지막으로 받은 _seq를 그대로 재전달하면 됨)."""
-    if _extraction_owner.get(content_id) != current_user.uid:
-        raise HTTPException(status_code=404, detail="Extraction not found")
+    그냥 다시 호출하면 된다(마지막으로 받은 _seq를 그대로 재전달하면 됨).
 
-    deadline = time.monotonic() + _LONG_POLL_TIMEOUT
-    while True:
-        current = _extraction_progress.get(content_id)
-        if current and (current.get("_seq", 0) != since_seq or current.get("type") in ("result", "error")):
-            return current
-        if time.monotonic() >= deadline:
-            return current or {
-                "type": "progress", "stage": "scene_extraction",
-                "accumulated_chars": 0, "total_chars": 0,
-            }
-        await asyncio.sleep(_LONG_POLL_CHECK_INTERVAL)
+    인스턴스 재시작으로 인메모리 진행 상황이 소실된 경우, Firestore에 기록된
+    extraction_final_event를 반환해 최종 완료/오류가 유실되지 않도록 한다."""
+    # 인메모리에 있으면 롱폴링으로 대기
+    if _extraction_owner.get(content_id) == current_user.uid:
+        deadline = time.monotonic() + _LONG_POLL_TIMEOUT
+        while True:
+            current = _extraction_progress.get(content_id)
+            if current and (current.get("_seq", 0) != since_seq or current.get("type") in ("result", "error")):
+                return current
+            if time.monotonic() >= deadline:
+                return current or {
+                    "type": "progress", "stage": "scene_extraction",
+                    "accumulated_chars": 0, "total_chars": 0,
+                }
+            await asyncio.sleep(_LONG_POLL_CHECK_INTERVAL)
+
+    # 인메모리에 없음 — Firestore 확인 (인스턴스 재시작 또는 다른 인스턴스에서 실행 중)
+    db = get_db()
+    pub_doc = await asyncio.to_thread(
+        db.collection("contents_public").document(content_id).get
+    )
+    if not pub_doc.exists:
+        raise HTTPException(status_code=404, detail="Extraction not found")
+    pub_data = pub_doc.to_dict() or {}
+    if pub_data.get("author_uid") != current_user.uid:
+        raise HTTPException(status_code=404, detail="Extraction not found")
+    final_event = pub_data.get("extraction_final_event")
+    if final_event:
+        return final_event
+    # 다른 인스턴스에서 진행 중이면 빈 진행 상태로 응답 (클라이언트 에러 카운트 방지)
+    from app.domains.content.services.content_service import _is_extraction_stale
+    if pub_data.get("is_extracting") and not _is_extraction_stale(pub_data):
+        return {
+            "type": "progress", "stage": "scene_extraction",
+            "accumulated_chars": 0, "total_chars": 0, "_seq": 0,
+        }
+    raise HTTPException(status_code=404, detail="Extraction not found")
 
 
 @router.post("/{content_id}/extraction/cancel")

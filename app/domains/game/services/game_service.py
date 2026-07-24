@@ -1086,7 +1086,7 @@ class GameService:
                     "coin_balance": self._get_coin_balance(uid),
                     "coin_spent": 0,
                     "warning_message": viol.get("warning") or _SAFETY_WARNING,
-                    "categories": mod.categories,
+                    "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
                     "turn_count": layer2.get("turn_count", 0),
                     "char_states": layer2.get("char_states", {}),
                 }}
@@ -1344,23 +1344,12 @@ class GameService:
                 free_play=ctx["is_free_play"],
             )
 
-            # 후처리 로직은 백그라운드 태스크로 비동기 실행
-            asyncio.create_task(
-                self._post_process_scene(
-                    uid, req, ctx, scene, raw_dialogue,
-                    referenced_scene_id, referenced_scene_position,
-                    ai_cost_krw, state_changes,
-                )
+            result = await self._post_process_scene(
+                uid, req, ctx, scene, raw_dialogue,
+                referenced_scene_id, referenced_scene_position,
+                ai_cost_krw, state_changes,
             )
-
-            coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
-            return {
-                **scene,
-                "coin_balance": coin_balance,
-                "turn_count": ctx["layer2"].get("turn_count", 0) + 1,
-                "char_states": ctx["layer2"].get("char_states", {}),
-                "free_play": ctx["layer2"].get("free_play", False),
-            }
+            return result
 
         except Exception as e:
             self.monitor.log_request(uid, req_type, success=False, content_id=ctx["content_id"])
@@ -2547,7 +2536,9 @@ class GameService:
     # ── v4.0 LLM 응답 분할 생성기 (Split Pipeline) ──────────────────
 
     async def next_scene_split_stream(self, uid: str, req: GameNextRequest):
-        """v4.0 SSE 스트리밍 — _prepare_next_scene / _post_process_scene 공통 로직 재사용"""
+        """v4.0 SSE 스트리밍 — _prepare_next_scene / _post_process_scene 공통 로직 재사용.
+        각 구성요소는 항상 전체 텍스트(content)로 전달하며, 후처리는 동기로 실행해
+        complete 패킷 시점에 Firestore가 최종 상태임을 보장한다."""
         import json as _json
         from app.models.game_split import OutputMode, SplitStreamPacket
 
@@ -2562,28 +2553,25 @@ class GameService:
         req_type = ctx["req_type"]
 
         try:
-            # 5-split AI 생성 + SSE yield, 결과를 result_out에 수집
             result_out: dict = {}
             async for sse_packet in self._generate_split_ai(
                 ctx, req.session_id, result_out,
             ):
                 yield sse_packet
 
-            # 공통 후처리 (state_changes, history, Firestore, 정산 등)를 백그라운드로 실행
-            asyncio.create_task(
-                self._post_process_scene(
-                    uid, req, ctx,
-                    result_out["scene_data"],
-                    result_out["raw_dialogue"],
-                    result_out.get("referenced_scene_id"),
-                    result_out.get("referenced_scene_position"),
-                    result_out["ai_cost_krw"],
-                    result_out["state_changes"],
-                )
+            # 후처리 동기 실행 — 완료 후에야 complete 패킷 전송
+            yield f"data: {_json.dumps({'type': 'post_processing'})}\n\n"
+            post_result = await self._post_process_scene(
+                uid, req, ctx,
+                result_out["scene_data"],
+                result_out["raw_dialogue"],
+                result_out.get("referenced_scene_id"),
+                result_out.get("referenced_scene_position"),
+                result_out["ai_cost_krw"],
+                result_out["state_changes"],
             )
 
-            # 최종 완료 패킷 (클라이언트는 후처리 DB 업데이트를 안 기다리고 스트림 즉시 수신)
-            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success'})}\n\n"
+            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': post_result}, ensure_ascii=False)}\n\n"
 
         except Exception as e:
             logger.error(f"Split stream error: {e}")
@@ -2758,15 +2746,8 @@ class GameService:
         try:
             async for delta, final_res in self.ai_service.stream_situation(sys_p_sit, usr_msg_sit, is_adult=is_adult):
                 if delta:
-                    replaced_delta = _acl(delta)
-                    packet = SplitStreamPacket(
-                        sessionId=session_id,
-                        turnId=turn_id,
-                        outputMode=OutputMode.SITUATION,
-                        status="streaming",
-                        delta=replaced_delta,
-                    )
-                    yield f"data: {packet.model_dump_json()}\n\n"
+                    full_situation += delta
+                    yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.SITUATION, status='streaming', content=_acl(full_situation)).model_dump_json()}\n\n"
                 elif final_res:
                     raw_sit, sit_cost = final_res
                     full_situation = _acl(raw_sit)
@@ -2795,13 +2776,17 @@ class GameService:
                 if ":" in line_str:
                     cname, speech = line_str.split(":", 1)
                     raw_cid = cname.strip()
-                    display_name = labels.get(raw_cid, raw_cid)
-                    dialogue_list.append({"character_id": display_name, "raw_id": raw_cid, "speech": speech.strip()})
+                    dialogue_list.append({"character_id": raw_cid, "speech": speech.strip()})
                 else:
                     dialogue_list.append({"character_id": "", "speech": line_str})
 
+        formatted_dialogue = [
+            {**e, "character_id": labels.get(e["character_id"], e["character_id"])}
+            for e in dialogue_list
+        ]
+
         yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.OUTCOME, status='success', content=raw_outcome).model_dump_json()}\n\n"
-        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.DIALOG, status='success', content=dialogue_list).model_dump_json()}\n\n"
+        yield f"data: {SplitStreamPacket(sessionId=session_id, turnId=turn_id, outputMode=OutputMode.DIALOG, status='success', content=formatted_dialogue).model_dump_json()}\n\n"
 
 
 

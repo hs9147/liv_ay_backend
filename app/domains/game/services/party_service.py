@@ -1865,7 +1865,7 @@ class PartyService:
                         "blocked": True,
                         "coin_spent": 0,
                         "warning_message": viol.get("warning") or _SAFETY_WARNING,
-                        "categories": mod.categories,
+                        "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
                     }
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
@@ -1896,7 +1896,15 @@ class PartyService:
             # ── 실시간: 씬 처리 중이면 대기, 아니면 즉시 처리 ───────
             refreshed = self._get_room(instance_id)
             rp = refreshed.parties[party_id]
-            if (rp.current_scene or {}).get("status") == SceneStatus.PROCESSING.value:
+            current_scene = rp.current_scene or {}
+            if current_scene.get("status") == SceneStatus.PROCESSING.value:
+                # 인스턴스 재시작으로 백그라운드 태스크가 소실된 경우 복구
+                if refreshed.updated_at and (_now() - refreshed.updated_at).total_seconds() > 120:
+                    logger.warning(f"Stuck processing detected (instance={instance_id}, party={party_id}), re-triggering")
+                    return _filter_choices_for_player(
+                        await self._process_async_turn(uid, instance_id, party_id, refreshed, choice_text),
+                        my_cid,
+                    )
                 return {"queued": True, "message": "이전 행동 처리 중..."}
             return _filter_choices_for_player(
                 await self._process_async_turn(uid, instance_id, party_id, refreshed, choice_text),

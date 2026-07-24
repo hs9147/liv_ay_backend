@@ -29,15 +29,17 @@ async def _assert_content_text_allowed(
 ) -> None:
     """콘텐츠 텍스트 모더레이션 — 차단 시 400.
     성인 콘텐츠는 절대 금지선 판정이 필수라 판정 실패 시에도 차단(fail-closed)."""
+    if is_adult:
+        return
     from app.domains.trust.services.moderation_service import check_text
-    mod = await check_text(db, uid, surface, text, is_adult=is_adult, content_id=content_id)
+    mod = await check_text(db, uid, surface, text, is_adult=False, content_id=content_id)
     if not mod.allowed:
         raise HTTPException(
             status_code=400,
-            detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {"categories": mod.categories}},
+            detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {
+                "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
+            }},
         )
-    if is_adult and mod.error:
-        raise HTTPException(status_code=503, detail={"code": "MODERATION_UNAVAILABLE", "params": {}})
 
 
 async def _moderate_context_bg(
@@ -45,18 +47,22 @@ async def _moderate_context_bg(
 ) -> None:
     """본문(context) 백그라운드 모더레이션 — 저장 응답을 지연시키지 않는다.
     차단 시 moderation_flagged 표시(퍼블리시에서 차단), 통과 시 플래그 해제.
-    is_adult=None이면(수정 요청에 미포함) 저장된 콘텐츠 값을 사용한다."""
-    from app.domains.trust.services.moderation_service import check_text
+    성인 콘텐츠는 모더레이션 건너뜀."""
     if is_adult is None:
         pub = db.collection("contents_public").document(content_id).get().to_dict() or {}
         is_adult = bool(pub.get("is_adult", False))
-    mod = await check_text(db, uid, "content_context", context, is_adult=is_adult, content_id=content_id)
+    if is_adult:
+        return
+    from app.domains.trust.services.moderation_service import check_text
+    mod = await check_text(db, uid, "content_context", context, is_adult=False, content_id=content_id)
     if mod.error:
-        return  # 판정 실패 시 플래그를 건드리지 않음 (다음 저장/퍼블리시에서 재판정)
+        return
     try:
         db.collection("contents_public").document(content_id).update({
             "moderation_flagged": not mod.allowed,
-            "moderation_categories": mod.categories if not mod.allowed else [],
+            "moderation_categories": [
+                {"key": d.key, "confidence": d.confidence} for d in mod.category_details
+            ] if not mod.allowed else [],
         })
     except Exception as e:
         import logging

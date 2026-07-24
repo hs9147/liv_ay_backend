@@ -1041,6 +1041,18 @@ class SceneEventExtractService:
                     seen_ids.add(s["scene_id"])
             char_scenes[name] = deduped
 
+        # 동일 씬에 동시 등장한 캐릭터 쌍 → 별개 인물 확정 (병합 불가)
+        _scene_chars: dict[str, set[str]] = {}
+        for name, s_list in char_scenes.items():
+            for s in s_list:
+                _scene_chars.setdefault(s["scene_id"], set()).add(name)
+        co_occurring: set[tuple[str, str]] = set()
+        for chars in _scene_chars.values():
+            for a in chars:
+                for b in chars:
+                    if a != b:
+                        co_occurring.add((a, b))
+
         # 실명형 별칭(given_name/full_name/surname)이 정규 실명 캐릭터의 호칭으로 연결돼 있는데
         # 동일 이름(이름·성)이 독립 캐릭터로도 남아 중복되는 경우, 정규 캐릭터로 병합한다.
         # (일반 호칭은 다수 캐릭터가 공유할 수 있어 제외하고 실명형 별칭만 대상으로 한다.)
@@ -1066,6 +1078,12 @@ class SceneEventExtractService:
                 owner = merged_name_aliases[owner]
 
             if not owner or owner == name or owner not in char_scenes:
+                continue
+            # 대상이 독립적인 실명/별칭 정보를 가진 별개 캐릭터이면 병합하지 않음
+            if char_name_aliases.get(name):
+                continue
+            # 동일 씬에 동시 등장 → 별개 인물
+            if (name, owner) in co_occurring or (owner, name) in co_occurring:
                 continue
 
             owner, name = _pick_canonical(owner, name)
@@ -1108,6 +1126,12 @@ class SceneEventExtractService:
                 owner = merged_name_aliases[owner]
 
             if owner == name or owner not in char_scenes:
+                continue
+            # 대상이 독립적인 실명/별칭 정보를 가진 별개 캐릭터이면 병합하지 않음
+            if char_name_aliases.get(name):
+                continue
+            # 동일 씬에 동시 등장 → 별개 인물
+            if (name, owner) in co_occurring or (owner, name) in co_occurring:
                 continue
 
             owner, name = _pick_canonical(owner, name)

@@ -55,21 +55,28 @@ Rules:
 - If [Adult mode] is on, the platform already permits adult sexual/violent fiction: set harmful=true
   only for content that would still be unacceptable on an adult-verified platform, and always judge
   prohibited strictly regardless of mode.
-- categories: matched categories among
-  ["sexual_minors", "sexual", "violence", "hate_harassment", "self_harm", "crime", "personal_info",
-  "profanity", "copyright", "politics"] (or []).
+- categories: for EACH of the 10 categories below, report whether it is flagged and your confidence (0-100%).
+  Only include categories where flagged=true.
+  Category keys: sexual_minors, sexual, violence, hate_harassment, self_harm, crime, personal_info,
+  profanity, copyright, politics.
 - reason: one short sentence in Korean.
 
 Return JSON only.
 JSON Schema:
-{"prohibited": boolean, "harmful": boolean, "categories": [string], "reason": string}"""
+{"prohibited": boolean, "harmful": boolean, "categories": [{"key": string, "confidence": integer}], "reason": string}"""
 
+
+@dataclass
+class CategoryDetail:
+    key: str
+    confidence: int  # 0-100
 
 @dataclass
 class ModerationResult:
     allowed: bool = True
     prohibited: bool = False
     categories: list[str] = field(default_factory=list)
+    category_details: list[CategoryDetail] = field(default_factory=list)
     reason: str = ""
     error: bool = False      # 판정 자체가 실패해 fail-open된 경우
     cost_krw: float = 0.0
@@ -152,10 +159,24 @@ async def moderate(text: str, surface: str, is_adult: bool = False) -> Moderatio
 
     prohibited = bool(data.get("prohibited"))
     harmful = bool(data.get("harmful"))
+    raw_cats = data.get("categories") or []
+    category_details: list[CategoryDetail] = []
+    categories: list[str] = []
+    for c in raw_cats:
+        if isinstance(c, dict):
+            key = str(c.get("key", ""))
+            confidence = int(c.get("confidence", 0))
+            if key:
+                categories.append(key)
+                category_details.append(CategoryDetail(key=key, confidence=confidence))
+        else:
+            categories.append(str(c))
+            category_details.append(CategoryDetail(key=str(c), confidence=100))
     return ModerationResult(
         allowed=not (prohibited or harmful),
         prohibited=prohibited,
-        categories=[str(c) for c in (data.get("categories") or [])],
+        categories=categories,
+        category_details=category_details,
         reason=str(data.get("reason") or ""),
         cost_krw=cost_krw,
     )
