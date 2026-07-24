@@ -241,6 +241,16 @@ async def get_unread_counts(
 
 # ── SSE 스트림 ────────────────────────────────────────────────
 
+@router.options("/room/{instance_id}/stream")
+async def stream_room_options(instance_id: str):
+    """
+    CORS preflight 요청 처리.
+    브라우저가 SSE 연결 전에 OPTIONS 요청을 보낼 때 인증 없이 200 OK 반환.
+    """
+    from fastapi.responses import Response
+    return Response(status_code=200)
+
+
 @router.get("/room/{instance_id}/stream")
 async def stream_room(
     instance_id: str,
