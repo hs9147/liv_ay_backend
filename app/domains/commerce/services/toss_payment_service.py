@@ -26,8 +26,7 @@ class TossPaymentService:
 
     async def prepare_payment(self, uid: str, product_id: str) -> dict:
         """
-        결제 준비: 주문 ID 생성 및 금액 검증
-        비회원도 접근 가능 (uid가 'guest_'로 시작하면 비회원)
+        결제 준비: 주문 ID 생성 및 금액 검증 (인증 필요)
 
         Returns:
             {
@@ -53,7 +52,6 @@ class TossPaymentService:
         order_id = f"toss_{uid[:8]}_{uuid.uuid4().hex[:20]}"
 
         # 주문 정보 Firestore에 저장 (결제 승인 시 검증용)
-        is_guest = uid.startswith("guest_")
         order_ref = self.db.collection("toss_orders").document(order_id)
         order_ref.set({
             "order_id": order_id,
@@ -61,18 +59,14 @@ class TossPaymentService:
             "product_id": product_id,
             "amount": product["price_krw"],
             "status": "pending",
-            "is_guest": is_guest,
             "created_at": firestore.SERVER_TIMESTAMP,
         })
 
-        # 비회원의 경우 사용자 정보 조회 생략
-        customer_email = None
-        customer_name = None
-        if not is_guest:
-            user_doc = self.db.collection("users").document(uid).get()
-            user_data = user_doc.to_dict() if user_doc.exists else {}
-            customer_email = user_data.get("email")
-            customer_name = user_data.get("display_name")
+        # 사용자 정보 조회
+        user_doc = self.db.collection("users").document(uid).get()
+        user_data = user_doc.to_dict() if user_doc.exists else {}
+        customer_email = user_data.get("email")
+        customer_name = user_data.get("display_name")
 
         return {
             "order_id": order_id,
@@ -103,15 +97,9 @@ class TossPaymentService:
 
         order_data = order_doc.to_dict()
 
-        # 2. 주문 소유자 검증 (비회원 주문인 경우 uid 검증 생략)
+        # 2. 주문 소유자 검증
         order_uid = order_data.get("uid")
-        is_guest_order = order_data.get("is_guest", False)
-
-        if is_guest_order:
-            # 비회원 주문인 경우: 로그인한 사용자만 confirm 가능
-            # guest UID를 실제 uid로 교체
-            order_ref.update({"uid": uid, "is_guest": False, "confirmed_by_uid": uid})
-        elif order_uid != uid:
+        if order_uid != uid:
             raise AppError("UNAUTHORIZED_ORDER", "Order does not belong to user")
 
         # 3. 중복 결제 방지

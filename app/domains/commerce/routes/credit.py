@@ -85,20 +85,20 @@ async def purchase(
 # ── 결제 처리 (토스페이먼츠 웹) ──────────────────────────────────────────────
 
 @router.post("/toss-prepare", response_model=TossPrepareResponse)
-async def toss_prepare(body: TossPrepareRequest):
+async def toss_prepare(
+    body: TossPrepareRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     """
-    토스페이먼츠 결제 준비 (비회원 접근 가능 - 토스 승인 심사용)
+    토스페이먼츠 결제 준비 (인증 필요)
     - 주문 ID 생성
     - 금액 검증
     - 프론트엔드에 결제 정보 반환
-    - 비회원의 경우 임시 UID 생성 (실제 젬 지급은 confirm 시 로그인 필요)
     """
     svc = get_toss_payment_service()
     try:
-        # 비회원 접근 허용 (임시 UID는 'guest_' 접두)
-        uid = "guest_" + str(uuid.uuid4())
         return await svc.prepare_payment(
-            uid=uid,
+            uid=current_user.uid,
             product_id=body.product_id,
         )
     except ValueError as e:
