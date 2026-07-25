@@ -2892,7 +2892,11 @@ class GameService:
 
         audio_settings = priv_data.get("audio_settings", {})
         bgm_hint = self._compute_bgm_hint(audio_settings, layer2_state, scene_data, priv_data.get("characters", []))
-        sfx_hints = self._compute_sfx_hints([], ctx["_resolved"].custom_text, audio_settings)
+
+        # _resolved는 next_scene에서만 존재 (start_game에서는 None)
+        custom_text = ctx.get("_resolved", {}).get("custom_text") if ctx.get("_resolved") else None
+        sfx_hints = self._compute_sfx_hints([], custom_text, audio_settings)
+
         tts_configs = self._compute_tts_configs(
             priv_data, layer2_state, scene_data, dialogue_list,
             player_nickname=ctx["session_data"].get("player_nickname", ""),
