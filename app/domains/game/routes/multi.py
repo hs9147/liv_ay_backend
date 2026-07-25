@@ -209,6 +209,29 @@ async def start_game(
         raise HTTPException(status_code=400, detail=error_detail(e))
 
 
+@router.post("/room/{instance_id}/start-stream")
+async def start_game_stream(
+    instance_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    """멀티 게임 시작 (SSE 스트리밍 버전)"""
+    try:
+        return StreamingResponse(
+            svc.start_game_stream(current_user.uid, instance_id),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
 @router.delete("/room/{instance_id}")
 async def end_game(
     instance_id: str,
@@ -518,6 +541,31 @@ async def submit_action(
 ):
     try:
         return await svc.submit_action(current_user.uid, instance_id, party_id, req)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=error_detail(e))
+
+
+@router.post("/{instance_id}/party/{party_id}/next-stream")
+async def submit_action_stream(
+    instance_id: str,
+    party_id: str,
+    req: ActionSubmitRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    svc: PartyService = Depends(get_party_service),
+):
+    """행동 제출 (SSE 스트리밍 버전)"""
+    try:
+        return StreamingResponse(
+            svc.submit_action_stream(current_user.uid, instance_id, party_id, req),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:

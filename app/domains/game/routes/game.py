@@ -70,6 +70,28 @@ async def start_game(
         raise HTTPException(status_code=status, detail=error_detail(e))
 
 
+@router.post("/start-stream")
+async def start_game_stream(
+    body: GameStartRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """게임 시작 (SSE 스트리밍 버전)"""
+    try:
+        svc = get_game_service()
+        return StreamingResponse(
+            svc.start_game_stream(current_user.uid, body),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    except ValueError as e:
+        status = 409 if getattr(e, "code", None) == "SESSION_SLOTS_FULL" else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
+
+
 @router.post("/sessions/{session_id}/name")
 async def set_player_name(
     session_id: str,

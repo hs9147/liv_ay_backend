@@ -2628,3 +2628,25 @@ class PartyService:
                     if resp == VoteResponse.PENDING:
                         updates[f"parties.{party_id}.active_votes.{vote_id}.responses.{uid}"] = VoteResponse.ABSTAIN.value
         return updates
+
+    async def start_game_stream(self, uid: str, instance_id: str):
+        """멀티 게임 시작 SSE 스트리밍"""
+        import json as _json
+        # REST 버전 호출 후 complete 패킷 전송
+        try:
+            result = await self.start_game(uid, instance_id)
+            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': result})}\n\n"
+        except Exception as e:
+            yield f"data: {_json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    async def submit_action_stream(
+        self, uid: str, instance_id: str, party_id: str, req: ActionSubmitRequest
+    ):
+        """행동 제출 SSE 스트리밍"""
+        import json as _json
+        # REST 버전 호출 후 complete 패킷 전송
+        try:
+            result = await self.submit_action(uid, instance_id, party_id, req)
+            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': result})}\n\n"
+        except Exception as e:
+            yield f"data: {_json.dumps({'type': 'error', 'message': str(e)})}\n\n"

@@ -2986,3 +2986,124 @@ class GameService:
             #             pass
         except Exception as e:
             logger.warning(f"Play stats update failed: {e}")
+
+    async def start_game_stream(self, uid: str, req: GameStartRequest):
+        """게임 시작 SSE 스트리밍 버전"""
+        import json as _json
+        
+        try:
+            # start_game과 동일한 초기화
+            assert_not_banned(self.db, uid)
+            content_id = req.content_id
+            pub_data, priv_data = load_content(self.db, content_id)
+
+            user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+            slot_limit = _get_save_slot_limit(user_data)
+            game_language = user_data.get("game_language") or "ko"
+            
+            existing_count = len(
+                self.db.collection("gameSessions")
+                .where("players", "array_contains", uid)
+                .limit(slot_limit)
+                .get()
+            )
+            if existing_count >= slot_limit:
+                yield f"data: {_json.dumps({'type': 'error', 'message': 'SESSION_SLOTS_FULL'})}\n\n"
+                return
+
+            session_id = str(uuid.uuid4())
+            now = _now()
+
+            characters = priv_data.get("characters", [])
+            events = priv_data.get("events", [])
+            char_states = self.story_manager.init_char_states(
+                characters, priv_data.get("initial_relations", [])
+            )
+            protagonist = next((c for c in characters if c.get("is_protagonist")), None)
+            protagonist_name = (protagonist.get("static") or {}).get("name", "") if protagonist else ""
+            protagonist_id = protagonist.get("character_id", "") if protagonist else ""
+            intro_event = self.story_manager.find_intro_event(events, [protagonist_id])
+            intro_world = intro_event.get("world_state") if intro_event else None
+            world_state = self.story_manager.init_world_state(events, initial_world=intro_world)
+            self.story_manager.activate_intro_event(
+                events, world_state, char_states,
+                intro_event_id=intro_event.get("event_id") if intro_event else None,
+                active_char_ids=[protagonist_id] if protagonist_id else None,
+            )
+
+            player_nickname = user_data.get("nickname", "")
+            selected_character = protagonist_name if player_nickname and protagonist_name else None
+            
+            session_doc = {
+                "session_id": session_id,
+                "uid": uid,
+                "host_uid": uid,
+                "players": [uid],
+                "session_type": SessionType.SINGLE.value,
+                "lobby_status": "playing",
+                "action_queue": [],
+                "content_id": content_id,
+                "slot": req.slot,
+                "game_language": game_language,
+                "player_nickname": player_nickname,
+                "selected_character": selected_character,
+                "is_my_content": req.is_my_content,
+                "scene_status": SceneStatus.PROCESSING.value,
+                "current_scene": {},
+                "layer2_state": {
+                    "choices_history": [],
+                    "turn_count": 0,
+                    "session_started_at": now,
+                    "char_states": char_states,
+                    "world_state": world_state,
+                    "party_states": {
+                        uid: {
+                            "consecutive": {
+                                "last_type": None, "count": 0,
+                                "risk_modifier": 1.0, "change_modifier": 1.0,
+                            },
+                        },
+                    },
+                },
+                "updated_at": now,
+            }
+            self._session_ref(session_id).set(session_doc)
+
+            # 분할 스트리밍 생성 (_generate_split_ai 재사용)
+            ctx = {
+                "session_ref": self._session_ref(session_id),
+                "session_data": session_doc,
+                "content_id": content_id,
+                "pub_data": pub_data,
+                "priv_data": priv_data,
+                "layer2": session_doc["layer2_state"],
+                "choice_text": None,
+                "is_free_play": False,
+            }
+            
+            result_out: dict = {}
+            async for sse_packet in self._generate_split_ai(ctx, session_id, result_out):
+                yield sse_packet
+
+            # 후처리
+            yield f"data: {_json.dumps({'type': 'post_processing'})}\n\n"
+            
+            scene_data = result_out["scene_data"]
+            scene_data = self._build_display_scene_sp(
+                scene_data, {}, characters, char_states, player_nickname, game_language,
+            )
+            
+            self._session_ref(session_id).update({
+                "current_scene": scene_data,
+                "scene_status": SceneStatus.READY.value,
+                "updated_at": _now(),
+            })
+
+            # 플레이 통계 업데이트
+            self._update_play_stats(uid, content_id, is_new_session=True)
+
+            yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': {'session_id': session_id, 'first_scene': scene_data}})}\n\n"
+            
+        except Exception as e:
+            logger.error(f"Start game stream error: {e}")
+            yield f"data: {_json.dumps({'type': 'error', 'message': str(e)})}\n\n"
