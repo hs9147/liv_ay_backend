@@ -699,7 +699,7 @@ class GameService:
             first_scene["background_image_url"] = thumbnail_url
         self._session_ref(session_id).update(session_update)
 
-        self._increment_play_stats(uid, content_id, is_new_session=True)
+        self._update_play_stats(uid, content_id, is_new_session=True)
 
         layer2_after = session_doc["layer2_state"]
         return {
@@ -888,7 +888,7 @@ class GameService:
         )
         first_scene.pop("npc_actions", None)
 
-        self._increment_play_stats(uid, content_id, is_new_session=True)
+        self._update_play_stats(uid, content_id, is_new_session=True)
 
         first_scene["tts_configs"] = self._compute_tts_configs(
             priv_data, layer2_state, first_scene, raw_dialogue,
@@ -1264,7 +1264,7 @@ class GameService:
                 firestore_update["layer2_state.free_play"] = False
             session_ref.update(firestore_update)
 
-            self._increment_play_stats(uid, content_id, is_new_session=False)
+            self._update_play_stats(uid, content_id, is_new_session=False)
             self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
             self.monitor.log_request(uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw)
 
@@ -2960,7 +2960,7 @@ class GameService:
         except Exception:
             return 0
 
-    def _increment_play_stats(self, uid: str, content_id: str, is_new_session: bool = False) -> None:
+    def _update_play_stats(self, uid: str, content_id: str, is_new_session: bool = False) -> None:
         try:
             pub_ref = self._content_pub_ref(content_id)
             updates = {"plays_today": Increment(1), "updated_at": _now()}
@@ -3104,7 +3104,7 @@ class GameService:
             })
 
             # 플레이 통계 업데이트
-            self._increment_play_stats(uid, content_id, is_new_session=True)
+            self._update_play_stats(uid, content_id, is_new_session=True)
 
             yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': {'session_id': session_id, 'first_scene': scene_data}})}\n\n"
             
