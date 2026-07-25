@@ -3104,7 +3104,7 @@ class GameService:
             })
 
             # 플레이 통계 업데이트
-            self._update_play_stats(uid, content_id, is_new_session=True)
+            self._increment_play_stats(uid, content_id, is_new_session=True)
 
             yield f"data: {_json.dumps({'type': 'complete', 'status': 'success', 'data': {'session_id': session_id, 'first_scene': scene_data}})}\n\n"
             
