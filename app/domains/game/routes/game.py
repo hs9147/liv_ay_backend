@@ -75,7 +75,10 @@ async def start_game_stream(
     body: GameStartRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """게임 시작 (SSE 스트리밍 버전)"""
+    """[실험적 - 현재 미사용] 게임 시작 (SSE 스트리밍 버전).
+
+    /next-stream과 동일한 이슈. 현재는 /start (REST) 사용 중.
+    """
     try:
         svc = get_game_service()
         return StreamingResponse(
@@ -170,7 +173,11 @@ async def next_scene_stream(
     body: GameNextRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """v4.0 LLM 응답 분할 스트리밍 (SSE) 엔드포인트"""
+    """[실험적 - 현재 미사용] LLM 응답 분할 스트리밍 (SSE) 엔드포인트.
+
+    5개 구성요소를 병렬 생성하여 점진적으로 전송.
+    현재는 /next (REST) 사용 중. 향후 개선 예정.
+    """
     try:
         svc = get_game_service()
         return StreamingResponse(

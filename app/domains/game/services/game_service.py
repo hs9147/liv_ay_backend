@@ -2536,9 +2536,20 @@ class GameService:
     # ── v4.0 LLM 응답 분할 생성기 (Split Pipeline) ──────────────────
 
     async def next_scene_split_stream(self, uid: str, req: GameNextRequest):
-        """v4.0 SSE 스트리밍 — _prepare_next_scene / _post_process_scene 공통 로직 재사용.
-        각 구성요소는 항상 전체 텍스트(content)로 전달하며, 후처리는 동기로 실행해
-        complete 패킷 시점에 Firestore가 최종 상태임을 보장한다."""
+        """[실험적 기능 - 현재 미사용] SSE 스트리밍으로 5개 구성요소 분할 생성.
+
+        OUTCOME, SITUATION, DIALOG, CHOICE, STATUS를 병렬 생성하여 점진적으로 전송.
+
+        알려진 이슈:
+        - 응답 토큰이 작아 오버헤드 대비 성능 향상 체감 어려움
+        - 간헐적으로 구성요소 누락 발생 (파싱 실패)
+        - 현재 프론트엔드에서 REST API 사용 중
+
+        향후 개선:
+        - 재시도 로직 강화
+        - 파싱 안정성 개선
+        - 대용량 응답에서만 선택적 사용
+        """
         import json as _json
         from app.models.game_split import OutputMode, SplitStreamPacket
 
@@ -2597,11 +2608,22 @@ class GameService:
         session_id: str,
         result_out: dict,
     ):
-        """v4.0 5개 구성요소 분할 AI 생성 + SSE yield.
+        """[실험적 기능] 5개 구성요소 분할 AI 생성 + SSE yield.
 
         Phase 1: Situation(스트리밍) + Outcome(turn>1) + Dialog 병렬
         Phase 2: Situation 완료 후 Choice + Status 병렬
-        결과를 result_out dict에 저장."""
+        결과를 result_out dict에 저장.
+
+        알려진 이슈:
+        - JSON 파싱 실패 시 재시도(2회)하지만 간헐적 누락 발생
+        - CHOICE 생성 실패 시 기본 선택지 반환
+        - 작은 응답에서는 오버헤드가 더 큼
+
+        향후 개선 방향:
+        - 구조화된 출력(structured output) 적용으로 파싱 안정성 개선
+        - 응답 크기 기반 자동 분할/통합 선택
+        - 재시도 로직 강화
+        """
         import json as _json
         from app.models.game_split import OutputMode, SplitStreamPacket
 
@@ -2992,7 +3014,10 @@ class GameService:
             logger.warning(f"Play stats update failed: {e}")
 
     async def start_game_stream(self, uid: str, req: GameStartRequest):
-        """게임 시작 SSE 스트리밍 버전"""
+        """[실험적 기능 - 현재 미사용] 게임 시작 SSE 스트리밍 버전.
+
+        next_scene_split_stream과 동일한 이슈로 현재 프론트엔드에서 REST API 사용 중.
+        """
         import json as _json
         
         try:
