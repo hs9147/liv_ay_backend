@@ -757,16 +757,20 @@ class PartyService:
 
     def _id_to_nickname_map(self, room: "MultiInstance") -> dict[str, str]:
         """character_id → 플레이어 표시 라벨 매핑 (룸 전체 기준).
-        character_selection_public이면 "캐릭터이름(닉네임)", 아니면 닉네임만 표시."""
+        character_selection_public(닉네임 공개)이면 "캐릭터이름(닉네임)",
+        비공개면 캐릭터 이름만 표시."""
         mapping: dict[str, str] = {}
         for party in room.parties.values():
             for player_uid, member in party.members.items():
                 if member.character_id:
                     player = room.room_players.get(player_uid)
                     if player:
-                        label = player.nickname
-                        if room.character_selection_public and member.character_name:
-                            label = f"{member.character_name}({label})"
+                        if room.character_selection_public:
+                            label = player.nickname
+                            if member.character_name:
+                                label = f"{member.character_name}({label})"
+                        else:
+                            label = member.character_name or player.nickname
                         mapping[member.character_id] = label
         return mapping
 
