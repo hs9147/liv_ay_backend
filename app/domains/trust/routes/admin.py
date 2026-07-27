@@ -345,5 +345,20 @@ async def delete_notice(
     return {"message": f"Notice {notice_id} deleted"}
 
 
+@router.patch("/android-version")
+async def update_android_version(
+    body: dict,
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """안드로이드 최신/최소 지원 버전 설정 (앱 업데이트 안내용)"""
+    update = {
+        k: body[k]
+        for k in ("latest_version", "min_version", "store_url")
+        if k in body
+    }
+    if not update:
+        raise HTTPException(status_code=400, detail="No valid fields provided")
+    get_db().collection("app_config").document("android").set(update, merge=True)
+    return {"message": "Android version config updated"}
 
 

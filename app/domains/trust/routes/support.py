@@ -139,6 +139,19 @@ async def get_latest_notice(lang: str = Query(default="ko")):
     }
 
 
+@router.get("/android-version")
+async def get_android_version():
+    """안드로이드 최신/최소 지원 버전 조회 (앱 업데이트 안내용)"""
+    db = get_db()
+    doc = db.collection("app_config").document("android").get()
+    data = doc.to_dict() if doc.exists else {}
+    return {
+        "latest_version": data.get("latest_version"),
+        "min_version": data.get("min_version"),
+        "store_url": data.get("store_url"),
+    }
+
+
 @router.get("/notices/{notice_id}")
 async def get_notice_detail(notice_id: str, lang: str = Query(default="ko")):
     """공지사항 상세 조회"""

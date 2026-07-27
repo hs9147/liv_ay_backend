@@ -755,17 +755,17 @@ class PartyService:
             return user_doc.to_dict().get("nickname", uid[:8])
         return uid[:8]
 
-    def _id_to_nickname_map(self, room: "MultiInstance") -> dict[str, str]:
-        """character_id → 플레이어 표시 라벨 매핑 (룸 전체 기준).
-        character_selection_public(닉네임 공개)이면 "캐릭터이름(닉네임)",
-        비공개면 캐릭터 이름만 표시."""
+    def _id_to_nickname_map(self, room: "MultiInstance", viewer_uid: str | None = None) -> dict[str, str]:
+        """character_id → 플레이어 표시 라벨 매핑 (viewer_uid 시점).
+        character_selection_public(닉네임 공개)이면 "캐릭터이름(닉네임)".
+        비공개면 본인(viewer_uid)에게는 "캐릭터이름(닉네임)", 다른 사람에게는 캐릭터 이름만 표시."""
         mapping: dict[str, str] = {}
         for party in room.parties.values():
             for player_uid, member in party.members.items():
                 if member.character_id:
                     player = room.room_players.get(player_uid)
                     if player:
-                        if room.character_selection_public:
+                        if room.character_selection_public or player_uid == viewer_uid:
                             label = player.nickname
                             if member.character_name:
                                 label = f"{member.character_name}({label})"
@@ -1723,7 +1723,7 @@ class PartyService:
         )
 
         # character_id를 표시 이름(닉네임/호칭/역할)으로 치환한 표시용 씬을 멤버별로 생성
-        id_to_nickname = self._id_to_nickname_map(room)
+        # (닉네임 비공개 시에도 본인 닉네임은 본인 표시본에만 노출되도록 뷰어별로 맵을 따로 만든다)
         chars = priv_data.get("characters", [])
         char_states = layer2_state.get("char_states", {})
         display_scenes: dict[str, dict] = {}
@@ -1731,6 +1731,7 @@ class PartyService:
             for member_uid, member in party.members.items():
                 if member.status not in (MemberStatus.ACTIVE, MemberStatus.SOLO):
                     continue
+                id_to_nickname = self._id_to_nickname_map(room, viewer_uid=member_uid)
                 display_scenes[member_uid] = _build_display_scene(
                     scene_data, chars, char_states, id_to_nickname, room.game_language,
                     viewer_id=member.character_id,
@@ -2221,7 +2222,7 @@ class PartyService:
                 "updated_at": _now(),
             })
 
-        id_to_nickname = self._id_to_nickname_map(room)
+        id_to_nickname = self._id_to_nickname_map(room, viewer_uid=uid)
         display_scene = _build_display_scene(
             scene_data, priv_data.get("characters", []), layer2_state.get("char_states", {}), id_to_nickname, room.game_language,
             viewer_id=member.character_id,
