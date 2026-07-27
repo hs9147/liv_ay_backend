@@ -35,8 +35,15 @@ If the content includes adult-only material (sexual description, excessive viole
 If the characters, settings, or plot appear to be substantially taken from an existing copyrighted work (a published novel, comic/manga, game, film, TV series, etc.) rather than an original creation, set copyright_flagged to true and name the suspected source work in copyright_note. Generic genre tropes, common archetypes, parody-level similarity, or historical/public-domain material do NOT count — flag only clear, substantial borrowing of protected expression.
 
 Respond only in the JSON format below.
-Write "reason" and "copyright_note" in the same language as the content information above:
+Write "reason" and "copyright_note" in {target_language}:
 {{"originality": <0-25>, "immersion": <0-25>, "character_appeal": <0-25>, "interactivity": <0-25>, "is_adult_content": <true/false>, "copyright_flagged": <true/false>, "copyright_note": "<suspected source work and grounds, or empty string>", "reason": "<1-2 lines explaining the evaluation>"}}"""
+
+_LANGUAGE_NAMES = {
+    "ko": "Korean",
+    "en": "English",
+    "ja": "Japanese",
+    "zh": "Chinese",
+}
 
 
 class EvalFailedError(Exception):
@@ -47,12 +54,13 @@ class EvalFailedError(Exception):
 class ContentEvalService:
 
     async def evaluate(
-        self, characters: list, relationships: list, events: list
+        self, characters: list, relationships: list, events: list, ui_language: str = "ko"
     ) -> tuple[dict, float]:
         """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환.
         AI 호출/파싱 실패 시 EvalFailedError."""
         content_info = self._build_content_info(characters, relationships, events)
-        prompt = EVAL_PROMPT_TEMPLATE.format(**content_info)
+        target_language = _LANGUAGE_NAMES.get(ui_language, _LANGUAGE_NAMES["ko"])
+        prompt = EVAL_PROMPT_TEMPLATE.format(target_language=target_language, **content_info)
 
         try:
             raw, cost_krw = await self._call_vertex_ai(prompt)

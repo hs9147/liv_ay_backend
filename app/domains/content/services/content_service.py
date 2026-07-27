@@ -2013,6 +2013,8 @@ class ContentService:
         from app.models.monitor import RequestType
         monitor = MonitorService(self.db)
 
+        ui_language = author_data.get("ui_language", "ko")
+
         from app.domains.content.services.content_eval_service import ContentEvalService, EvalFailedError
         eval_svc = ContentEvalService()
         try:
@@ -2020,6 +2022,7 @@ class ContentService:
                 characters=priv_data.get("characters", []),
                 relationships=priv_data.get("initial_relations", []),
                 events=priv_data.get("events", []),
+                ui_language=ui_language,
             )
         except EvalFailedError:
             # 실패를 0점으로 위장하지 않는다: 기존 eval_detail/eval_score는
@@ -2094,7 +2097,6 @@ class ContentService:
             except Exception as e:
                 logger.warning(f"Viral reward failed: {e}")
 
-        ui_language = author_data.get("ui_language", "ko")
         eval_messages = _EVAL_MESSAGES.get(ui_language, _EVAL_MESSAGES["ko"])
         if is_featured:
             msg = eval_messages["featured"]
