@@ -160,6 +160,9 @@ class UserService:
         _locale_prefix = (device_locale or "").split("-")[0].split("_")[0].lower()
         default_lang = _LOCALE_MAP.get(_locale_prefix, "en") if _locale_prefix else "ko"
 
+        # 익명(테스트/심사용) 계정은 결제 흐름 확인용으로 코인/젬을 지급한다.
+        is_test_account = sign_in_provider == "anonymous"
+
         now = _now()
         profile = {
             "uid": uid,
@@ -172,7 +175,9 @@ class UserService:
             "is_reward_eligible": initial_eligible,  # 신뢰 점수 기반 초기값
             "trust_score": trust_result["trust_score"],
             "trust_flags": trust_result["flags"],
-            "credits": {"coin": 0, "gem": 0, "ad_no_expiry": None},
+            "credits": {"coin": 100, "gem": 10, "ad_no_expiry": None}
+            if is_test_account
+            else {"coin": 0, "gem": 0, "ad_no_expiry": None},
             "subscription": {
                 "plan": "free",
                 "started_at": None,
