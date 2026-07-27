@@ -541,6 +541,7 @@ class GameService:
                 "slot": None,
                 "session_id": None,
                 "instance_id": r.get("instance_id"),
+                "party_id": party_id,
                 "status": r.get("status"),
                 "content_id": r["content_id"],
                 "content_title": _localized_title(pub_docs.get(r["content_id"], {}), lang),
