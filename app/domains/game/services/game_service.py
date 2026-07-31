@@ -61,6 +61,16 @@ TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
 FREE_PLAY_COIN_COST = 5
 HINT_COIN_COST = 2
+
+
+def coin_costs(free_play: bool = False) -> dict:
+    """다음 행동 1회의 코인 단가(현재 free_play 상태 반영).
+    클라이언트가 로컬 잔액으로 지불 가능 여부를 먼저 판단하는 데 쓴다."""
+    return {
+        "choice": FREE_PLAY_COIN_COST if free_play else TEXT_COIN_COST,
+        "custom_text": CUSTOM_TEXT_COIN_COST,
+        "hint": HINT_COIN_COST,
+    }
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
@@ -685,6 +695,7 @@ class GameService:
         )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["coin_costs"] = coin_costs(layer2_init.get("free_play", False))
 
         # 초기화 후 변경된 char_states/world_state + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -902,6 +913,7 @@ class GameService:
         )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["coin_costs"] = coin_costs(layer2_state.get("free_play", False))
 
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
@@ -955,6 +967,7 @@ class GameService:
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
+                "coin_costs": coin_costs(layer2.get("free_play", False)),
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -985,6 +998,9 @@ class GameService:
                 "status": "waiting",
                 "message": "다른 플레이어의 제출을 기다리는 중입니다.",
                 "coin_balance": self._get_coin_balance(uid),
+                "coin_costs": coin_costs(
+                    (session_data.get("layer2_state") or {}).get("free_play", False)
+                ),
             }}
 
         pub_data, priv_data = load_content(self.db, content_id)
@@ -1085,6 +1101,7 @@ class GameService:
                     **display_scene,
                     "background_image_url": current_scene.get("background_image_url"),
                     "coin_balance": self._get_coin_balance(uid),
+                    "coin_costs": coin_costs(layer2.get("free_play", False)),
                     "coin_spent": 0,
                     "warning_message": viol.get("warning") or _SAFETY_WARNING,
                     "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
@@ -1147,9 +1164,16 @@ class GameService:
         try:
             ai_cost_krw += ctx["sess_ev_cost"]
 
+            # 환불 후 잔액을 보관해 응답에 싣는다. coin_tx["balance_after"]는 차감 직후
+            # 값이라, 여기서 환불하고도 그대로 내려보내면 클라이언트가 잔액을 실제보다
+            # 낮게 표시한다.
+            refunded_balance = None
             if scene.get("warning_message") and coin_spent > 0:
                 refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
-                self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
+                refund_tx = self.credit.apply_coin(
+                    uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id,
+                )
+                refunded_balance = refund_tx["balance_after"]
                 coin_spent = 0
 
             stage_advances = self.story_manager.apply_state_changes(
@@ -1279,12 +1303,16 @@ class GameService:
                 except Exception:
                     pass
 
-            coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
+            if refunded_balance is not None:
+                coin_balance = refunded_balance
+            else:
+                coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
             result = {
                 **scene,
                 "coin_balance": coin_balance,
+                "coin_costs": coin_costs(layer2.get("free_play", False)),
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
@@ -1358,7 +1386,8 @@ class GameService:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
-                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND
+                        if ctx["is_custom"] else TransactionType.TEXT_REFUND,
                         content_id=ctx["content_id"],
                     )
                 except Exception as refund_err:
@@ -2592,7 +2621,8 @@ class GameService:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
-                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND
+                        if ctx["is_custom"] else TransactionType.TEXT_REFUND,
                         content_id=ctx["content_id"],
                     )
                 except Exception as refund_err:
