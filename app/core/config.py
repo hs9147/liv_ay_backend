@@ -8,9 +8,6 @@ class Settings(BaseSettings):
     gcp_project_id: str = Field(..., env="GCP_PROJECT_ID")
     gcp_region: str = Field(default="us-central1", env="GCP_REGION")
 
-    # Firebase
-    firebase_credential_path: str | None = Field(default=None, env="FIREBASE_CREDENTIAL_PATH")
-
     # Firestore
     firestore_database: str = Field(default="(default)", env="FIRESTORE_DATABASE")
 

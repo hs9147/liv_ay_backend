@@ -476,7 +476,6 @@ unpublish (status=registered, 비공개 등록) → 수정 가능
 | `VERTEX_AI_LOCATION` | ✅ | Vertex AI 리전 |
 | `SUPABASE_URL` | ✅ | pgvector 엔드포인트 |
 | `SUPABASE_KEY` | ✅ | Supabase API 키 |
-| `FIREBASE_CREDENTIAL_PATH` | — | 로컬 개발용 (Cloud Run은 ADC) |
 | `GCP_REGION` | — | 기본값: asia-northeast3 |
 | `APP_ENV` | — | production / development |
 | `ALLOWED_ORIGINS` | — | CORS 허용 Origin |

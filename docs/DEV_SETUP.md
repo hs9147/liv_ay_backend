@@ -40,15 +40,20 @@ gcloud services enable \
   secretmanager.googleapis.com
 ```
 
-### 2-2. Firebase 프로젝트 연결
+### 2-2. Firebase 인증 = ADC (서비스 계정 키 파일 없음)
+
+Firebase Admin SDK는 **환경과 무관하게 ADC(Application Default Credentials)** 로 초기화한다
+(`app/core/firebase.py`). 서비스 계정 **키 JSON은 발급하지도, 저장하지도 않는다** — 키를
+만들지 않으면 유출·회수·로테이션 문제 자체가 없다.
 
 ```bash
-# Firebase 콘솔 → 프로젝트 설정 → 서비스 계정
-# → 새 비공개 키 생성 → JSON 다운로드
-
-mkdir -p secrets
-mv ~/Downloads/your-service-account.json secrets/serviceAccountKey.json
+# 로컬: 내 계정이 곧 ADC
+gcloud auth application-default login
+gcloud auth application-default set-quota-project YOUR_PROJECT_ID
 ```
+
+운영(Cloud Run)은 `deploy.sh`/`deploy-studio.sh`가 `--service-account`로 지정한 서비스 계정이
+그대로 ADC가 된다. 운영자 스크립트(`set_admin_claim.py`)도 같은 ADC를 쓴다.
 
 ### 2-3. Firestore 데이터베이스 생성
 
@@ -102,7 +107,6 @@ cp .env.example .env
 # 필수 입력
 GCP_PROJECT_ID=your-project-id
 GCS_BUCKET_NAME=liv-ay-assets-your-project-id
-FIREBASE_CREDENTIAL_PATH=./secrets/serviceAccountKey.json
 
 # 이미지 생성 (개발 단계)
 IMAGE_PROVIDER=replicate
@@ -119,15 +123,8 @@ DEBUG=true
 # MAIL_TEMPLATE_ID_VERIFY=d-xxxxxxxx
 ```
 
-> **Firebase / ADC**: `app/core/firebase.py`는 환경에 관계없이 항상 ADC(Application Default
-> Credentials)로 초기화합니다. `secrets/serviceAccountKey.json`(`FIREBASE_CREDENTIAL_PATH`)은
-> 현재 사용되지 않으므로, 로컬에서 서버를 띄우려면 아래 ADC 설정이 필수입니다.
-
-```bash
-# ADC 설정 (Firebase / Vertex AI 로컬 인증용 — 필수)
-gcloud auth application-default login
-gcloud auth application-default set-quota-project YOUR_PROJECT_ID
-```
+> **Firebase / Vertex AI 인증**: 둘 다 ADC를 쓴다(§2-2). 로컬에서 서버를 띄우려면
+> `gcloud auth application-default login`이 선행돼야 한다.
 
 > **Vertex AI**: `vertexai` 패키지는 `requirements.txt`에 포함되어 기본 설치되므로,
 > 위 ADC 설정을 마치면 Mock이 아닌 실제 Gemini 응답을 사용합니다.
