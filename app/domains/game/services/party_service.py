@@ -100,8 +100,11 @@ def _send_scene_push(
     exclude_uid: str | None = None,
     body: str = "새로운 장면이 도착했습니다.",
     notif_type: str = "scene_update",
+    coin_balances: dict[str, int] | None = None,
 ):
-    """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송 + 알림 이력 저장"""
+    """파티 멤버에게 장면 업데이트 FCM 푸시 알림 전송 + 알림 이력 저장.
+    coin_balances가 있으면 해당 멤버의 알림에 환불/차감 후 잔액을 실어, 씬 생성 실패로
+    display_scene이 갱신되지 않는 경우에도 클라이언트가 잔액을 맞출 수 있게 한다."""
     uids = [
         uid for uid, m in party.members.items()
         if m.status in (MemberStatus.ACTIVE, MemberStatus.SOLO) and uid != exclude_uid
@@ -120,6 +123,7 @@ def _send_scene_push(
             "body": body,
             "read": False,
             "created_at": now,
+            "coin_balance": (coin_balances or {}).get(uid),
         })
     batch.commit()
 
@@ -531,8 +535,8 @@ async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_te
 
 
 
-def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_play: bool = False) -> tuple[int, bool]:
-    """행동 코인 차감. (차감액, 커스텀여부) 반환 — 실패 시 환불에 사용."""
+def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_play: bool = False) -> tuple[int, bool, int]:
+    """행동 코인 차감. (차감액, 커스텀여부, 차감 후 잔액) 반환 — 실패 시 환불에 사용."""
     from app.shared.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
@@ -544,41 +548,71 @@ def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_pl
     else:
         coin_cost = TEXT_COIN_COST
     try:
-        credit.apply_coin(
+        tx = credit.apply_coin(
             uid=uid, amount=-coin_cost,
             tx_type=TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT,
             content_id=content_id,
         )
     except ValueError:
         raise AppError("INSUFFICIENT_COIN_BALANCE")
-    return coin_cost, is_custom
+    return coin_cost, is_custom, tx["balance_after"]
 
 
-def _refund_coin(db, uid: str, amount: int, is_custom: bool, content_id: str) -> None:
-    """씬 생성 실패 시 차감된 행동 코인을 환불한다."""
-    if amount <= 0:
-        return
-    from app.shared.credit_engine import CreditEngine
-    from app.models.transaction import TransactionType
-    try:
-        CreditEngine(db).apply_coin(
-            uid=uid, amount=amount,
-            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND,
-            content_id=content_id,
-        )
-    except Exception:
-        logger.error(f"Coin refund failed for uid={uid}, amount={amount}", exc_info=True)
-
-
-def _refund_party_members(db, members_actions: list, content_id: str) -> None:
-    """동기 턴 씬 생성 실패 시 해당 파티 멤버들의 행동 코인을 환불한다."""
+def _charge_party_members(db, members_actions: list, content_id: str, free_play: bool = False) -> dict[str, dict]:
+    """동기 턴 씬 생성 직전에 파티 멤버 전원의 행동 코인을 차감하고
+    {uid: {"amount", "is_custom", "balance"}} 차감 기록을 반환한다.
+    한 명이라도 실패하면 이미 차감된 멤버를 되돌린 뒤 예외를 전파한다."""
+    charges: dict[str, dict] = {}
     for ma in members_actions:
         muid = ma.get("uid")
         if not muid:  # 세계 변화 힌트 등 합성 항목(uid="")은 제외
             continue
-        ct = ma.get("choice_text")
-        is_custom = ct is not None and not ct.startswith("[")
-        _refund_coin(db, muid, CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST, is_custom, content_id)
+        try:
+            amount, is_custom, balance = _charge_coin(db, muid, ma.get("choice_text"), content_id, free_play=free_play)
+        except AppError:
+            _refund_party_members(db, charges, content_id)
+            raise
+        charges[muid] = {"amount": amount, "is_custom": is_custom, "balance": balance}
+    return charges
+
+
+def _refund_coin(db, uid: str, amount: int, is_custom: bool, content_id: str) -> int | None:
+    """씬 생성 실패 시 차감된 행동 코인을 환불하고 환불 후 잔액을 반환한다(실패 시 None)."""
+    if amount <= 0:
+        return None
+    from app.shared.credit_engine import CreditEngine
+    from app.models.transaction import TransactionType
+    try:
+        tx = CreditEngine(db).apply_coin(
+            uid=uid, amount=amount,
+            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND,
+            content_id=content_id,
+        )
+        return tx["balance_after"]
+    except Exception:
+        logger.error(f"Coin refund failed for uid={uid}, amount={amount}", exc_info=True)
+        return None
+
+
+def _coin_balance(db, uid: str) -> int | None:
+    """현재 코인 잔액 조회 (차감 실패 등 tx가 없는 경로에서 클라이언트 동기화용)."""
+    try:
+        data = db.collection("users").document(uid).get().to_dict() or {}
+        return data.get("credits", {}).get("coin", 0)
+    except Exception:
+        logger.error(f"Coin balance lookup failed for uid={uid}", exc_info=True)
+        return None
+
+
+def _refund_party_members(db, charges: dict[str, dict], content_id: str) -> dict[str, int]:
+    """동기 턴 씬 생성 실패 시 _charge_party_members의 차감 기록대로 환불하고 {uid: 잔액}을 반환한다.
+    (차감액을 기록에서 그대로 읽으므로 자유플레이 단가도 정확히 되돌아간다.)"""
+    balances: dict[str, int] = {}
+    for muid, charge in charges.items():
+        balance = _refund_coin(db, muid, charge["amount"], charge["is_custom"], content_id)
+        if balance is not None:
+            balances[muid] = balance
+    return balances
 
 
 def _party_leader_uid(party) -> str | None:
@@ -1595,11 +1629,14 @@ class PartyService:
         members_actions: list[dict],
         room: "MultiInstance",
         is_first: bool = False,
+        coin_balances: dict[str, int] | None = None,
     ) -> dict:
         """파티 전용 AI 장면 생성 → Firestore parties.{party_id}.current_scene 업데이트.
 
         members_actions: [{"uid", "character_id", "choice_text"}, ...]
         동기 모드에서는 파티 전원의 행동이 묶여 들어옴.
+        coin_balances: {uid: 차감 후 잔액}. 멤버별 display_scene에 실어 Room SSE로
+        전달한다(멀티는 행동 제출 응답에 잔액을 담을 수 없어 이 경로로 동기화한다).
         """
         from app.shared.context_builder import ContextBuilder
         from app.shared.vertex_ai_service import VertexAIService
@@ -1736,6 +1773,9 @@ class PartyService:
                     scene_data, chars, char_states, id_to_nickname, room.game_language,
                     viewer_id=member.character_id,
                 )
+                member_balance = (coin_balances or {}).get(member_uid)
+                if member_balance is not None:
+                    display_scenes[member_uid]["coin_balance"] = member_balance
 
         known_characters = _merge_known_characters(
             party.known_characters if party else [],
@@ -1882,12 +1922,9 @@ class PartyService:
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
-        # 동기(턴제) 모드는 제출 시점에 본인 행동 코인을 차감한다.
-        # (async/solo는 씬 처리 시점에 차감. 잔액 부족 시 ValueError로 기록 전 중단)
-        # 중복 제출 시 재차감하지 않도록 기존 제출 여부로 가드한다.
-        if room.game_mode != "async" and not member.action_submitted:
-            _is_fp = (room.layer2_state or {}).get("free_play", False) if isinstance(room.layer2_state, dict) else False
-            _charge_coin(self.db, uid, choice_text, room.content_id, free_play=_is_fp)
+        # 코인 차감은 모드와 무관하게 씬 처리 시점(백그라운드)으로 미룬다.
+        # 동기 모드는 파티 전원 제출 후 _maybe_trigger_sync의 생성 태스크에서 일괄 차감하고,
+        # async는 _process_async_turn의 생성 태스크에서 차감한다.
         self._room_ref(instance_id).update({
             f"parties.{party_id}.members.{uid}.action_submitted": True,
             f"parties.{party_id}.members.{uid}.submitted_action": {
@@ -1967,8 +2004,10 @@ class PartyService:
         room: "MultiInstance", choice_text: str | None,
     ) -> dict:
         """실시간 모드: 큐 순서대로 처리, 미응답 경과 시간만큼 변화 반영.
-        코인 차감과 processing 상태 반영까지만 동기로 처리하고, 실제 AI 생성/커밋은
+        processing 상태 반영까지만 동기로 처리하고, 코인 차감과 실제 AI 생성/커밋은
         백그라운드로 넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다.
+        차감은 환불 여부를 판단하는 지점(AI 생성 try) 이전에 완료하고, 환불은 그 자리에서
+        동기로 처리해 잔액을 SSE 페이로드에 실어 보낸다.
         결과는 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로 전달된다."""
         pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
@@ -1976,9 +2015,6 @@ class PartyService:
         # 호출부에서 제출 직후의 최신 room을 전달하므로 재조회 없이 사용한다.
         party = room.parties[party_id]
         member = party.members[uid]
-
-        # 코인 차감 (실패 시 환불을 위해 차감 정보 보관)
-        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False))
 
         # 경과 시간 기반 변화 힌트
         elapsed_secs = party.timer_state.elapsed_seconds()
@@ -2002,7 +2038,43 @@ class PartyService:
             {member_uid: {"status": SceneStatus.PROCESSING.value} for member_uid in party.members},
         )
 
+        def _restore_after_failure(body: str, coin_balance: int | None) -> None:
+            """이전 씬 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능) + 실패 알림.
+            coin_balance는 알림에 실어 보내 클라이언트가 로컬 잔액을 서버 값으로 맞추게 한다."""
+            error_restore: dict = {
+                f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
+                f"parties.{party_id}.timer_state.is_paused": False,
+                f"parties.{party_id}.timer_state.paused_at": None,
+                f"parties.{party_id}.members.{uid}.action_submitted": False,
+                f"parties.{party_id}.members.{uid}.submitted_action": None,
+            }
+            _commit_room_and_display_scenes(
+                self.db, instance_id, error_restore, party_id,
+                {
+                    member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
+                    for member_uid in party.members
+                },
+            )
+            _send_scene_push(
+                self.db, instance_id, party, pub_data.get("title", ""),
+                body=body,
+                notif_type="scene_error",
+                coin_balances={uid: coin_balance} if coin_balance is not None else None,
+            )
+
         async def _generate_and_commit() -> None:
+            # 환불 여부를 판단하는 AI 생성 구간에 들어가기 전에 차감을 먼저 확정한다.
+            try:
+                charged_amount, charged_is_custom, coin_balance = _charge_coin(
+                    self.db, uid, choice_text, room.content_id,
+                    free_play=layer2_state.get("free_play", False),
+                )
+            except AppError:
+                # 잔액 부족 등 차감 실패 — 프론트의 로컬 잔액과 서버 값이 어긋난 경우.
+                logger.warning(f"Async turn coin charge failed (instance={instance_id}, uid={uid})")
+                _restore_after_failure("코인이 부족합니다.", _coin_balance(self.db, uid))
+                return
+
             try:
                 result = await self._generate_party_scene(
                     instance_id=instance_id,
@@ -2013,33 +2085,16 @@ class PartyService:
                     layer2_state=layer2_state,
                     members_actions=members_actions,
                     room=room,
+                    coin_balances={uid: coin_balance},
                 )
             except Exception:
-                # 실패 복구: 차감 코인 환불 + 이전 씬 그대로 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능)
+                # 실패 복구: 차감 코인 환불(동기) 후 이전 씬 복원
                 logger.error(
                     f"Async scene generation failed (instance={instance_id}, party={party_id})",
                     exc_info=True,
                 )
-                _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
-                error_restore: dict = {
-                    f"parties.{party_id}.current_scene": party.current_scene or {"status": SceneStatus.ERROR.value},
-                    f"parties.{party_id}.timer_state.is_paused": False,
-                    f"parties.{party_id}.timer_state.paused_at": None,
-                    f"parties.{party_id}.members.{uid}.action_submitted": False,
-                    f"parties.{party_id}.members.{uid}.submitted_action": None,
-                }
-                _commit_room_and_display_scenes(
-                    self.db, instance_id, error_restore, party_id,
-                    {
-                        member_uid: _load_display_scene(self.db, instance_id, member_uid) or {"status": SceneStatus.ERROR.value}
-                        for member_uid in party.members
-                    },
-                )
-                _send_scene_push(
-                    self.db, instance_id, party, pub_data.get("title", ""),
-                    body="씬 생성에 실패했습니다. 다시 시도해 주세요.",
-                    notif_type="scene_error",
-                )
+                refunded_balance = _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
+                _restore_after_failure("씬 생성에 실패했습니다. 다시 시도해 주세요.", refunded_balance)
                 return
 
             scene, state_changes = result["scene"], result.get("state_changes", {})
@@ -2105,7 +2160,11 @@ class PartyService:
         # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
         choice_text = _resolve_ref_tokens(choice_text, room, party)
 
-        charged_amount, charged_is_custom = _charge_coin(self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False))
+        # 솔로 턴은 이 호출 안에서 생성까지 끝나므로 차감/환불 모두 요청 경로에서 동기 처리하고,
+        # 잔액은 응답에 실어 보낸다.
+        charged_amount, charged_is_custom, coin_balance = _charge_coin(
+            self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False),
+        )
 
         member = party.members[uid]
         actor_layer2 = _build_actor_layer2(layer2_state, uid)
@@ -2159,13 +2218,14 @@ class PartyService:
                 f"Solo scene generation failed (instance={instance_id}, party={party_id})",
                 exc_info=True,
             )
-            _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
+            refunded_balance = _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             prev = self.db.collection(_COLLECTION).document(instance_id)\
                 .collection("solo_scenes").document(uid).get()
             prev_display = prev.to_dict().get("display_scene") if prev.exists else _load_display_scene(self.db, instance_id, uid)
             return {
                 "display_scene": prev_display,
                 "is_solo": True,
+                "coin_balance": refunded_balance if refunded_balance is not None else coin_balance,
                 "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
             }
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
@@ -2248,7 +2308,7 @@ class PartyService:
                 "updated_at": _now(),
             })
 
-        return {**scene_data, "display_scene": display_scene, "is_solo": True}
+        return {**scene_data, "display_scene": display_scene, "is_solo": True, "coin_balance": coin_balance}
 
     async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
         """동기 모드: 모든 active actor 큐 적재 완료 시 일괄 처리.
@@ -2280,6 +2340,16 @@ class PartyService:
             async def gen_one(item: dict):
                 pid = item["actor_id"]
                 party = room.parties.get(pid)
+                members_actions = item.get("members_actions", [])
+                # 환불 여부를 판단하는 AI 생성 구간에 들어가기 전에 파티 전원 차감을 확정한다.
+                # (한 명이라도 잔액이 부족하면 이미 차감된 멤버까지 되돌리고 파티 턴을 실패 처리)
+                try:
+                    charges = _charge_party_members(
+                        self.db, members_actions, room.content_id,
+                        free_play=snapshot.get("free_play", False),
+                    )
+                except AppError as e:
+                    return pid, party, None, e, {}
                 try:
                     result = await self._generate_party_scene(
                         instance_id=instance_id,
@@ -2288,23 +2358,30 @@ class PartyService:
                         pub_data=pub_data,
                         priv_data=priv_data,
                         layer2_state=copy.deepcopy(snapshot),
-                        members_actions=item.get("members_actions", []),
+                        members_actions=members_actions,
                         room=room,
+                        coin_balances={u: c["balance"] for u, c in charges.items()},
                     )
-                    return pid, party, result, None
+                    return pid, party, result, None, charges
                 except Exception as e:
-                    return pid, party, None, e
+                    return pid, party, None, e, charges
 
             results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
 
             # 큐 순서대로 state_changes 순차 반영
-            for pid, party, result, err in results:
+            for pid, party, result, err, charges in results:
                 if err or result is None:
                     logger.error(f"Failed to generate scene for party {pid}: {err}", exc_info=err)
-                    _q_item = next((item for item in queue if item["actor_id"] == pid), None)
-                    # 실패 파티: 차감 코인 환불 + 제출 플래그/타이머 복구(고착 방지)
-                    if _q_item:
-                        _refund_party_members(self.db, _q_item.get("members_actions", []), room.content_id)
+                    # 실패 파티: 차감 코인 환불(동기) + 제출 플래그/타이머 복구(고착 방지)
+                    is_coin_error = getattr(err, "code", None) == "INSUFFICIENT_COIN_BALANCE"
+                    refunded = _refund_party_members(self.db, charges, room.content_id)
+                    if is_coin_error and party:
+                        # 차감 자체가 실패한 경우엔 환불 tx가 없으므로 현재 잔액을 조회해 알린다.
+                        refunded = {
+                            member_uid: balance
+                            for member_uid in party.members
+                            if (balance := _coin_balance(self.db, member_uid)) is not None
+                        }
                     # 이전 씬 그대로 복원 (에러 화면 대신 직전 씬 유지, 재시도 가능)
                     fail_update: dict = {
                         f"parties.{pid}.current_scene": (party.current_scene if party else None) or {"status": SceneStatus.ERROR.value},
@@ -2327,8 +2404,9 @@ class PartyService:
                     if party:
                         _send_scene_push(
                             self.db, instance_id, party, pub_data.get("title", ""),
-                            body="씬 생성에 실패했습니다. 다시 시도해 주세요.",
+                            body="코인이 부족합니다." if is_coin_error else "씬 생성에 실패했습니다. 다시 시도해 주세요.",
                             notif_type="scene_error",
+                            coin_balances=refunded,
                         )
                     continue
                 sc = result.get("state_changes", {})
@@ -2368,7 +2446,7 @@ class PartyService:
             update_payload: dict = {"layer2_state": _persistable_layer2(layer2_state), "updated_at": now2}
 
             _history_seq = 0
-            for pid, party, result, err in results:
+            for pid, party, result, err, _charges in results:
                 if result is None:
                     continue
                 scene = result["scene"]
@@ -2408,7 +2486,7 @@ class PartyService:
             self._room_ref(instance_id).update(update_payload)
 
             content_title = pub_data.get("title", "")
-            for pid, party, result, err in results:
+            for pid, party, result, err, _charges in results:
                 if result is not None:
                     _send_scene_push(self.db, instance_id, party, content_title)
 

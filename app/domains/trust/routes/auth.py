@@ -191,7 +191,7 @@ async def claim_daily_coin(
     try:
         result = credit.grant_daily_coin(current_user.uid)
         return {
-            "message": "20코인이 지급되었습니다.",
+            "message": f"{result['amount']}코인이 지급되었습니다.",
             "coin_balance": result["balance_after"],
         }
     except ValueError as e:
