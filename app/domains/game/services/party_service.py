@@ -35,7 +35,7 @@ from app.domains.content.services.content_service import _download_context_cache
 from app.domains.game.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
-    _merge_char_link_state, _update_char_goals_impl, _SAFETY_WARNING,
+    _merge_char_link_state, _update_char_goals_impl, _SAFETY_WARNING, PhaseTimer,
 )
 from app.utils.state_utils import collect_stage_summaries
 
@@ -2063,6 +2063,7 @@ class PartyService:
             )
 
         async def _generate_and_commit() -> None:
+            timer = PhaseTimer()
             # 환불 여부를 판단하는 AI 생성 구간에 들어가기 전에 차감을 먼저 확정한다.
             try:
                 charged_amount, charged_is_custom, coin_balance = _charge_coin(
@@ -2075,6 +2076,7 @@ class PartyService:
                 _restore_after_failure("코인이 부족합니다.", _coin_balance(self.db, uid))
                 return
 
+            timer.mark("charge")
             try:
                 result = await self._generate_party_scene(
                     instance_id=instance_id,
@@ -2119,10 +2121,15 @@ class PartyService:
                 ):
                     layer2_state["free_play"] = True
 
+            timer.mark("generate")
             self._commit_party_turn(
                 instance_id, party_id, party, layer2_state, scene, choice_text, priv_data,
                 display_scenes=result.get("display_scenes"),
                 uid=uid,
+            )
+            timer.mark("commit")
+            logger.info(
+                f"async turn timing (instance={instance_id}, party={party_id}): {timer.summary()}"
             )
 
             # 큐에 대기 중인 다음 행동 처리

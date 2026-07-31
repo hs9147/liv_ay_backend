@@ -13,6 +13,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 import random
 import re
+import time
 import uuid
 import hashlib
 import logging
@@ -61,6 +62,37 @@ TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
 FREE_PLAY_COIN_COST = 5
 HINT_COIN_COST = 2
+
+
+# 응답 이후 백그라운드 후처리 태스크의 강한 참조 유지 (GC로 인한 중도 소멸 방지)
+_BG_TASKS: set = set()
+
+
+def _run_in_background(coro) -> None:
+    """응답을 막지 않아도 되는 후처리를 이벤트 루프에 띄운다."""
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
+
+class PhaseTimer:
+    """턴 처리 구간별 소요 시간 계측. 성능 튜닝의 근거 데이터를 남기기 위한 것으로,
+    mark()한 순서대로 직전 mark 이후 경과 시간을 ms 단위로 기록한다."""
+
+    def __init__(self) -> None:
+        self._start = time.perf_counter()
+        self._last = self._start
+        self.phases: list[tuple[str, int]] = []
+
+    def mark(self, name: str) -> None:
+        now = time.perf_counter()
+        self.phases.append((name, round((now - self._last) * 1000)))
+        self._last = now
+
+    def summary(self) -> str:
+        total = round((time.perf_counter() - self._start) * 1000)
+        parts = " ".join(f"{name}={ms}" for name, ms in self.phases)
+        return f"total={total}ms {parts}"
 
 
 def coin_costs(free_play: bool = False) -> dict:
@@ -1195,6 +1227,9 @@ class GameService:
                     events_info={e.get("event_id", ""): e for e in priv_data.get("events", [])},
                     history_so_far=layer2.get("choices_history", []),
                 )
+            timer = ctx.get("timer")
+            if timer:
+                timer.mark("stage")
 
             # 자유 플레이 → 일반 모드 복귀: primary event 감지
             resumed_from_free_play = False
@@ -1289,19 +1324,34 @@ class GameService:
                 firestore_update["layer2_state.free_play"] = False
             session_ref.update(firestore_update)
 
-            self._update_play_stats(uid, content_id, is_new_session=False)
-            self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
-            self.monitor.log_request(uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw)
+            # 플레이 통계·사용량·정산은 클라이언트 응답에 쓰이지 않는 북키핑이다.
+            # 응답 경로에서 빼 Firestore 왕복(정산은 트랜잭션)만큼의 지연을 없앤다.
+            # 한도 검사는 이미 턴 시작 시 check_limit으로 끝났고, record_usage와의
+            # 간격은 원래도 AI 생성 시간만큼 벌어져 있었으므로 판정에 영향이 없다.
+            _settlement_gems = coin_spent / GEM_TO_COIN_RATE if coin_spent > 0 else 0.0
 
-            if coin_spent > 0:
+            def _bookkeeping() -> None:
                 try:
-                    self.settlement.distribute_revenue(
-                        content_id=content_id,
-                        consumer_uid=uid,
-                        gems_consumed=coin_spent / GEM_TO_COIN_RATE,
+                    self._update_play_stats(uid, content_id, is_new_session=False)
+                    self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
+                    self.monitor.log_request(
+                        uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw,
                     )
                 except Exception:
-                    pass
+                    logger.error(f"Turn bookkeeping failed (uid={uid})", exc_info=True)
+                if _settlement_gems > 0:
+                    try:
+                        self.settlement.distribute_revenue(
+                            content_id=content_id,
+                            consumer_uid=uid,
+                            gems_consumed=_settlement_gems,
+                        )
+                    except Exception:
+                        pass
+
+            _run_in_background(asyncio.to_thread(_bookkeeping))
+            if timer:
+                timer.mark("commit")
 
             if refunded_balance is not None:
                 coin_balance = refunded_balance
@@ -1347,9 +1397,12 @@ class GameService:
     # ── 다음 장면 (REST) ────────────────────────────────────────────
 
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        timer = PhaseTimer()
         ctx = await self._prepare_next_scene(uid, req)
         if "early_return" in ctx:
             return ctx["early_return"]
+        timer.mark("prepare")
+        ctx["timer"] = timer
 
         session_ref = ctx["session_ref"]
         coin_tx = ctx["coin_tx"]
@@ -1371,6 +1424,7 @@ class GameService:
                 prev_characters_on_scene=(ctx["session_data"].get("current_scene") or {}).get("characters_on_scene"),
                 uid=uid,
                 free_play=ctx["is_free_play"],
+                timer=timer,
             )
 
             result = await self._post_process_scene(
@@ -1378,6 +1432,7 @@ class GameService:
                 referenced_scene_id, referenced_scene_position,
                 ai_cost_krw, state_changes,
             )
+            logger.info(f"next_scene timing (session={req.session_id}): {timer.summary()}")
             return result
 
         except Exception as e:
@@ -2291,6 +2346,7 @@ class GameService:
         prev_characters_on_scene: Optional[list[dict]] = None,
         uid: str = "",
         free_play: bool = False,
+        timer: Optional[PhaseTimer] = None,
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -2396,6 +2452,9 @@ class GameService:
                 anchor["text"] = anchor_text[int(len(anchor_text) * position):]
                 adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
 
+        if timer:
+            timer.mark("rag")
+
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -2435,6 +2494,8 @@ class GameService:
                 # viol = record_safety_ban(self.db, uid)
                 # scene_data["warning_message"] = viol["warning"]
                 scene_data["warning_message"] = "콘텐츠 안전 정책에 의해 거부되었습니다."
+        if timer:
+            timer.mark("ai")
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
