@@ -1045,8 +1045,6 @@ class GameService:
 
         choice_text = None
         selected_choice_type = None
-        coin_tx = None
-        coin_spent = 0
         is_custom = False
 
         selected_estimated_change: int = 10
@@ -1083,27 +1081,56 @@ class GameService:
                 is_adult=False, content_id=content_id,
             ))
 
-        if is_custom or _resolved.choice_id is not None:
-            is_free_play_for_coin = layer2.get("free_play", False)
+        req_type = RequestType.GAME_NEXT
+
+        def _charge() -> tuple[Optional[dict], int]:
+            if not (is_custom or _resolved.choice_id is not None):
+                return None, 0
             if is_custom:
                 coin_amount = CUSTOM_TEXT_COIN_COST
-            elif is_free_play_for_coin:
+            elif layer2.get("free_play", False):
                 coin_amount = FREE_PLAY_COIN_COST
             else:
                 coin_amount = TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
-            coin_tx = self.credit.apply_coin(
+            tx = self.credit.apply_coin(
                 uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
             )
-            coin_spent = coin_amount
+            return tx, coin_amount
 
-        session_ref.update({
-            "scene_status": SceneStatus.PROCESSING.value,
-            "updated_at": _now(),
-        })
+        def _mark_processing() -> None:
+            session_ref.update({
+                "scene_status": SceneStatus.PROCESSING.value,
+                "updated_at": _now(),
+            })
 
-        req_type = RequestType.GAME_NEXT
-        self.monitor.check_limit(uid, req_type)
+        # 차감·processing 표시·한도 확인은 서로 독립인 Firestore 왕복인데, 동기로 두면
+        # 순차 대기가 쌓이는 데다 이벤트 루프를 막아 위에서 띄운 모더레이션 판정까지
+        # 이 구간 내내 진행되지 못한다. 스레드로 넘겨 서로도, 모더레이션과도 겹치게 한다.
+        charge_res, proc_res, limit_res = await asyncio.gather(
+            asyncio.to_thread(_charge),
+            asyncio.to_thread(_mark_processing),
+            asyncio.to_thread(self.monitor.check_limit, uid, req_type),
+            return_exceptions=True,
+        )
+        if isinstance(charge_res, BaseException):
+            raise charge_res
+        coin_tx, coin_spent = charge_res
+        # 한도 초과 등으로 턴을 시작할 수 없으면 이미 끝난 차감을 되돌린 뒤 전파한다.
+        # (병렬화 이전에는 차감 뒤 한도 확인이 실패하면 코인이 그대로 사라졌다.)
+        for _res in (proc_res, limit_res):
+            if isinstance(_res, BaseException):
+                if coin_spent > 0:
+                    try:
+                        self.credit.apply_coin(
+                            uid=uid, amount=coin_spent,
+                            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom
+                            else TransactionType.TEXT_REFUND,
+                            content_id=content_id,
+                        )
+                    except Exception:
+                        logger.error(f"Coin rollback failed on turn abort (uid={uid})", exc_info=True)
+                raise _res
 
         is_free_play = layer2.get("free_play", False)
 
