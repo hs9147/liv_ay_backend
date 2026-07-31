@@ -24,6 +24,19 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     order: Optional[float] = None
 
 
+class StudioClientErrorRequest(BaseModel):
+    """스튜디오 웹에서 발생한 오류 보고. 브라우저 콘솔에만 남던 것을 서버 로그로 올린다.
+
+    request_id는 클라이언트가 API 호출에 실어보낸 X-Request-Id — 같은 id로 서버 요청
+    로그와 맞춰 볼 수 있다. 길이 제한은 로그 한 건이 비대해지지 않도록 하는 상한이다.
+    """
+    message: str = Field(..., min_length=1, max_length=500)
+    stack: str | None = Field(default=None, max_length=4000)
+    code: str | None = Field(default=None, max_length=100)
+    path: str | None = Field(default=None, max_length=500)
+    request_id: str | None = Field(default=None, max_length=100)
+
+
 class StudioTranslateRequest(BaseModel):
     """Work의 원문을 대상 locale로 초벌 번역 (작업물 translations 레이어, E3)."""
     targets: list[str] = Field(default=["en", "ja", "zh"], min_length=1, max_length=3)

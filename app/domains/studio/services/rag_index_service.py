@@ -36,7 +36,11 @@ class StudioRagIndexService:
              .eq("node_id", node_id).execute())
             logger.info(f"[rag] scene indexed: {node_id}")
         except Exception as e:
-            logger.warning(f"[rag] scene index failed ({node_id}): {e}")
+            logger.warning(
+                f"[rag] scene index failed: {e}",
+                extra={"op": "rag.index.scene", "node_id": node_id},
+                exc_info=True,
+            )
 
     async def index_world_node(self, uid: str, node: dict) -> None:
         """world의 glossary/lore → studio_rag upsert (삭제된 항목 정리 포함)."""
@@ -71,4 +75,8 @@ class StudioRagIndexService:
                 }).execute()
             logger.info(f"[rag] world indexed: {node_id} ({len(units)} units)")
         except Exception as e:
-            logger.warning(f"[rag] world index failed ({node.get('node_id')}): {e}")
+            logger.warning(
+                f"[rag] world index failed: {e}",
+                extra={"op": "rag.index.world", "node_id": node.get("node_id")},
+                exc_info=True,
+            )
