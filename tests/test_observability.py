@@ -1,0 +1,135 @@
+"""구조화 로깅 + 요청 관측 미들웨어."""
+import json
+import logging
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.core.observability import (
+    CloudLoggingFormatter,
+    configure_logging,
+    install_request_observability,
+    request_id_var,
+    trace_var,
+)
+
+
+@pytest.fixture
+def app_client():
+    app = FastAPI()
+    install_request_observability(app, "test-api")
+
+    @app.get("/ok")
+    async def ok():
+        return {"ok": True}
+
+    @app.get("/health")
+    async def health():
+        return {"status": "healthy"}
+
+    @app.get("/boom")
+    async def boom():
+        raise HTTPException(status_code=503, detail="nope")
+
+    @app.get("/denied")
+    async def denied():
+        raise HTTPException(status_code=403, detail="no")
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _record(**extra) -> logging.LogRecord:
+    record = logging.LogRecord("svc.request", logging.INFO, "f.py", 1, "hello", None, None)
+    record.__dict__.update(extra)
+    return record
+
+
+def test_formatter_emits_one_json_line_with_severity():
+    line = CloudLoggingFormatter("studio-api").format(_record())
+    payload = json.loads(line)
+    assert payload["severity"] == "INFO"
+    assert payload["message"] == "hello"
+    assert payload["service"] == "studio-api"
+    assert "\n" not in line  # Cloud Run reads one line per log entry
+
+
+def test_formatter_carries_request_id_and_trace():
+    id_token = request_id_var.set("req-123")
+    trace_token = trace_var.set("abc123")
+    try:
+        payload = json.loads(CloudLoggingFormatter("studio-api", "liv-ay").format(_record()))
+    finally:
+        request_id_var.reset(id_token)
+        trace_var.reset(trace_token)
+    assert payload["requestId"] == "req-123"
+    assert payload["logging.googleapis.com/trace"] == "projects/liv-ay/traces/abc123"
+
+
+def test_formatter_passes_through_extra_fields():
+    payload = json.loads(CloudLoggingFormatter("s").format(_record(node_id="n1", durationMs=12.5)))
+    assert payload["node_id"] == "n1"
+    assert payload["durationMs"] == 12.5
+
+
+def test_formatter_includes_the_traceback_on_exception():
+    try:
+        raise ValueError("bad")
+    except ValueError:
+        import sys
+
+        record = _record()
+        record.exc_info = sys.exc_info()
+    payload = json.loads(CloudLoggingFormatter("s").format(record))
+    assert "ValueError: bad" in payload["exception"]
+
+
+def test_debug_logging_stays_human_readable():
+    configure_logging("test-api", debug=True)
+    handler = logging.getLogger().handlers[0]
+    assert not isinstance(handler.formatter, CloudLoggingFormatter)
+    configure_logging("test-api", debug=False, project_id="p")  # restore structured mode
+    assert isinstance(logging.getLogger().handlers[0].formatter, CloudLoggingFormatter)
+
+
+def test_response_carries_a_request_id(app_client):
+    res = app_client.get("/ok")
+    assert res.status_code == 200
+    assert len(res.headers["X-Request-Id"]) == 32  # generated
+
+
+def test_client_request_id_is_kept(app_client):
+    res = app_client.get("/ok", headers={"X-Request-Id": "from-client"})
+    assert res.headers["X-Request-Id"] == "from-client"
+
+
+def test_request_is_logged_once_with_duration(app_client, caplog):
+    with caplog.at_level(logging.INFO, logger="test-api.request"):
+        app_client.get("/ok", headers={"X-Request-Id": "req-9"})
+    records = [r for r in caplog.records if r.name == "test-api.request"]
+    assert len(records) == 1
+    assert records[0].httpRequest["status"] == 200
+    assert records[0].httpRequest["requestMethod"] == "GET"
+    assert records[0].durationMs >= 0
+
+
+def test_server_failures_are_logged_at_a_severity_error_reporting_picks_up(app_client, caplog):
+    with caplog.at_level(logging.INFO, logger="test-api.request"):
+        app_client.get("/boom")
+    record = next(r for r in caplog.records if r.name == "test-api.request")
+    assert record.levelname == "ERROR"  # 5xx is ours: it should page, and Error Reporting groups it
+    assert record.httpRequest["status"] == 503
+
+
+def test_client_errors_are_logged_below_error(app_client, caplog):
+    with caplog.at_level(logging.INFO, logger="test-api.request"):
+        app_client.get("/denied")
+    record = next(r for r in caplog.records if r.name == "test-api.request")
+    assert record.levelname == "WARNING"  # 4xx is the caller's problem, not an incident
+    assert record.httpRequest["status"] == 403
+
+
+def test_health_checks_do_not_fill_the_log(app_client, caplog):
+    with caplog.at_level(logging.INFO, logger="test-api.request"):
+        app_client.get("/health")
+    assert [r for r in caplog.records if r.name == "test-api.request"] == []

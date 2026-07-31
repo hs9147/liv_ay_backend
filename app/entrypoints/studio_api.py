@@ -11,14 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
+from app.core.observability import configure_logging, install_request_observability
 from app.domains.studio.routes import graph_nodes
 
-logging.basicConfig(
-    level=logging.DEBUG if get_settings().debug else logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger(__name__)
 settings = get_settings()
+configure_logging("studio-api", debug=settings.debug, project_id=settings.gcp_project_id)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -48,6 +46,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
 )
+
+# 요청 관측 — id·지연·상태코드를 구조화 로그로 (Cloud Logging/Trace 상관)
+install_request_observability(app, "studio-api")
 
 # v3.0 노드 그래프 (확정 모델) — top-level studio_nodes
 app.include_router(graph_nodes.router, prefix="/api/v1")

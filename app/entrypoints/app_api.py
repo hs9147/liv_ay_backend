@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from app.core.config import get_settings
 from app.core.firebase import init_firebase, get_db
 from app.core.idempotency import get_cached_response, save_cached_response
+from app.core.observability import configure_logging, install_request_observability
 from app.domains.game.routes import game, multi
 from app.domains.content.routes import content, content_stream, deeplink
 from app.domains.media.routes import image, media
@@ -17,12 +18,9 @@ from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
 from app.domains.trust.routes import auth, admin, support
 
-logging.basicConfig(
-    level=logging.DEBUG if get_settings().debug else logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger(__name__)
 settings = get_settings()
+configure_logging("app-api", debug=settings.debug, project_id=settings.gcp_project_id)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -54,6 +52,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
 )
+
+# 요청 관측 — id·지연·상태코드를 구조화 로그로 (Cloud Logging/Trace 상관)
+install_request_observability(app, "app-api")
 
 # AI 호출 등 처리 시간이 길어 백그라운드 전환 중 타임아웃/네트워크 오류가 나기 쉬운
 # 엔드포인트만 Idempotency-Key 캐싱 대상으로 삼는다.
