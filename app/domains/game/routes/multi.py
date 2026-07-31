@@ -15,6 +15,9 @@ from app.models.party import (
     VoteRespondRequest, VoteResponse, PartyRenameRequest, RoomRenameRequest,
 )
 from app.domains.game.services.party_service import PartyService
+from app.domains.game.services.game_service import (
+    TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
+)
 from app.domains.game.services.chat_service import ChatService
 from app.domains.trust.services.report_service import ReportService
 logger = logging.getLogger(__name__)
@@ -101,6 +104,20 @@ def _strip_other_parties(data: dict, uid: str, my_display_scene: Optional[dict] 
     return data
 
 
+def _coin_costs(data: dict) -> dict:
+    """다음 행동 1회의 코인 단가(현재 free_play 상태 반영).
+
+    멀티는 코인 차감이 백그라운드라 행동 제출 응답에 잔액을 담을 수 없다. 클라이언트가
+    로컬 잔액으로 지불 가능 여부를 판단할 수 있도록 확정 단가를 함께 내려보낸다.
+    _strip_other_parties가 layer2_state를 제거하므로 그 전에 계산해야 한다."""
+    layer2 = data.get("layer2_state")
+    free_play = bool(layer2.get("free_play", False)) if isinstance(layer2, dict) else False
+    return {
+        "choice": FREE_PLAY_COIN_COST if free_play else TEXT_COIN_COST,
+        "custom_text": CUSTOM_TEXT_COIN_COST,
+    }
+
+
 # ── Room ──────────────────────────────────────────────────────
 
 @router.post("/room/create")
@@ -132,7 +149,10 @@ async def get_room(
     def _fetch():
         room_data = svc.get_room(instance_id)
         my_display_scene = _load_display_scene(svc.db, instance_id, current_user.uid)
-        return _strip_other_parties(room_data, current_user.uid, my_display_scene)
+        coin_costs = _coin_costs(room_data)
+        stripped = _strip_other_parties(room_data, current_user.uid, my_display_scene)
+        stripped["coin_costs"] = coin_costs
+        return stripped
 
     return _handle(_fetch)
 
@@ -320,7 +340,9 @@ async def stream_room(
             if latest["room"] is None:
                 return
             serialized = _serialize(dict(latest["room"]))
+            coin_costs = _coin_costs(serialized)
             merged = _strip_other_parties(serialized, uid, latest["display_scene"])
+            merged["coin_costs"] = coin_costs
             merged["error_notification"] = latest["error_notification"]
             loop.call_soon_threadsafe(queue.put_nowait, merged)
 
@@ -339,7 +361,13 @@ async def stream_room(
             data = latest_doc.to_dict() if latest_doc and latest_doc.exists else None
             if data:
                 if data.get("type") == "scene_error":
-                    latest["error_notification"] = {"id": latest_doc.id, "body": data.get("body", "")}
+                    latest["error_notification"] = {
+                        "id": latest_doc.id,
+                        "body": data.get("body", ""),
+                        # 차감 실패/환불 후 잔액. 실패 시에는 display_scene이 갱신되지 않으므로
+                        # 클라이언트는 이 값으로 로컬 잔액을 서버 값에 맞춘다.
+                        "coin_balance": data.get("coin_balance"),
+                    }
                 else:
                     latest["error_notification"] = None
                 # 플레이 화면이 이 스트림을 열어둔 동안(=플레이 중) 도착한 알림은

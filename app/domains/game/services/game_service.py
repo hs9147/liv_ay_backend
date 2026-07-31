@@ -13,6 +13,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 import random
 import re
+import time
 import uuid
 import hashlib
 import logging
@@ -61,6 +62,47 @@ TEXT_COIN_COST = 3
 CUSTOM_TEXT_COIN_COST = 10
 FREE_PLAY_COIN_COST = 5
 HINT_COIN_COST = 2
+
+
+# 응답 이후 백그라운드 후처리 태스크의 강한 참조 유지 (GC로 인한 중도 소멸 방지)
+_BG_TASKS: set = set()
+
+
+def _run_in_background(coro) -> None:
+    """응답을 막지 않아도 되는 후처리를 이벤트 루프에 띄운다."""
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
+
+class PhaseTimer:
+    """턴 처리 구간별 소요 시간 계측. 성능 튜닝의 근거 데이터를 남기기 위한 것으로,
+    mark()한 순서대로 직전 mark 이후 경과 시간을 ms 단위로 기록한다."""
+
+    def __init__(self) -> None:
+        self._start = time.perf_counter()
+        self._last = self._start
+        self.phases: list[tuple[str, int]] = []
+
+    def mark(self, name: str) -> None:
+        now = time.perf_counter()
+        self.phases.append((name, round((now - self._last) * 1000)))
+        self._last = now
+
+    def summary(self) -> str:
+        total = round((time.perf_counter() - self._start) * 1000)
+        parts = " ".join(f"{name}={ms}" for name, ms in self.phases)
+        return f"total={total}ms {parts}"
+
+
+def coin_costs(free_play: bool = False) -> dict:
+    """다음 행동 1회의 코인 단가(현재 free_play 상태 반영).
+    클라이언트가 로컬 잔액으로 지불 가능 여부를 먼저 판단하는 데 쓴다."""
+    return {
+        "choice": FREE_PLAY_COIN_COST if free_play else TEXT_COIN_COST,
+        "custom_text": CUSTOM_TEXT_COIN_COST,
+        "hint": HINT_COIN_COST,
+    }
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
 SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
@@ -685,6 +727,7 @@ class GameService:
         )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["coin_costs"] = coin_costs(layer2_init.get("free_play", False))
 
         # 초기화 후 변경된 char_states/world_state + thumbnail을 한 번에 기록
         session_update: dict = {
@@ -902,6 +945,7 @@ class GameService:
         )
         first_scene["sfx_hints"] = self._compute_sfx_hints([], None, audio_settings)
         first_scene["coin_balance"] = self._get_coin_balance(uid)
+        first_scene["coin_costs"] = coin_costs(layer2_state.get("free_play", False))
 
         thumbnail_url = pub_data.get("thumbnail_url")
         if thumbnail_url:
@@ -955,6 +999,7 @@ class GameService:
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
+                "coin_costs": coin_costs(layer2.get("free_play", False)),
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -985,6 +1030,9 @@ class GameService:
                 "status": "waiting",
                 "message": "다른 플레이어의 제출을 기다리는 중입니다.",
                 "coin_balance": self._get_coin_balance(uid),
+                "coin_costs": coin_costs(
+                    (session_data.get("layer2_state") or {}).get("free_play", False)
+                ),
             }}
 
         pub_data, priv_data = load_content(self.db, content_id)
@@ -997,8 +1045,6 @@ class GameService:
 
         choice_text = None
         selected_choice_type = None
-        coin_tx = None
-        coin_spent = 0
         is_custom = False
 
         selected_estimated_change: int = 10
@@ -1035,27 +1081,56 @@ class GameService:
                 is_adult=False, content_id=content_id,
             ))
 
-        if is_custom or _resolved.choice_id is not None:
-            is_free_play_for_coin = layer2.get("free_play", False)
+        req_type = RequestType.GAME_NEXT
+
+        def _charge() -> tuple[Optional[dict], int]:
+            if not (is_custom or _resolved.choice_id is not None):
+                return None, 0
             if is_custom:
                 coin_amount = CUSTOM_TEXT_COIN_COST
-            elif is_free_play_for_coin:
+            elif layer2.get("free_play", False):
                 coin_amount = FREE_PLAY_COIN_COST
             else:
                 coin_amount = TEXT_COIN_COST
             tx_type = TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT
-            coin_tx = self.credit.apply_coin(
+            tx = self.credit.apply_coin(
                 uid=uid, amount=-coin_amount, tx_type=tx_type, content_id=content_id,
             )
-            coin_spent = coin_amount
+            return tx, coin_amount
 
-        session_ref.update({
-            "scene_status": SceneStatus.PROCESSING.value,
-            "updated_at": _now(),
-        })
+        def _mark_processing() -> None:
+            session_ref.update({
+                "scene_status": SceneStatus.PROCESSING.value,
+                "updated_at": _now(),
+            })
 
-        req_type = RequestType.GAME_NEXT
-        self.monitor.check_limit(uid, req_type)
+        # 차감·processing 표시·한도 확인은 서로 독립인 Firestore 왕복인데, 동기로 두면
+        # 순차 대기가 쌓이는 데다 이벤트 루프를 막아 위에서 띄운 모더레이션 판정까지
+        # 이 구간 내내 진행되지 못한다. 스레드로 넘겨 서로도, 모더레이션과도 겹치게 한다.
+        charge_res, proc_res, limit_res = await asyncio.gather(
+            asyncio.to_thread(_charge),
+            asyncio.to_thread(_mark_processing),
+            asyncio.to_thread(self.monitor.check_limit, uid, req_type),
+            return_exceptions=True,
+        )
+        if isinstance(charge_res, BaseException):
+            raise charge_res
+        coin_tx, coin_spent = charge_res
+        # 한도 초과 등으로 턴을 시작할 수 없으면 이미 끝난 차감을 되돌린 뒤 전파한다.
+        # (병렬화 이전에는 차감 뒤 한도 확인이 실패하면 코인이 그대로 사라졌다.)
+        for _res in (proc_res, limit_res):
+            if isinstance(_res, BaseException):
+                if coin_spent > 0:
+                    try:
+                        self.credit.apply_coin(
+                            uid=uid, amount=coin_spent,
+                            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom
+                            else TransactionType.TEXT_REFUND,
+                            content_id=content_id,
+                        )
+                    except Exception:
+                        logger.error(f"Coin rollback failed on turn abort (uid={uid})", exc_info=True)
+                raise _res
 
         is_free_play = layer2.get("free_play", False)
 
@@ -1085,6 +1160,7 @@ class GameService:
                     **display_scene,
                     "background_image_url": current_scene.get("background_image_url"),
                     "coin_balance": self._get_coin_balance(uid),
+                    "coin_costs": coin_costs(layer2.get("free_play", False)),
                     "coin_spent": 0,
                     "warning_message": viol.get("warning") or _SAFETY_WARNING,
                     "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
@@ -1147,9 +1223,16 @@ class GameService:
         try:
             ai_cost_krw += ctx["sess_ev_cost"]
 
+            # 환불 후 잔액을 보관해 응답에 싣는다. coin_tx["balance_after"]는 차감 직후
+            # 값이라, 여기서 환불하고도 그대로 내려보내면 클라이언트가 잔액을 실제보다
+            # 낮게 표시한다.
+            refunded_balance = None
             if scene.get("warning_message") and coin_spent > 0:
                 refund_type = TransactionType.CUSTOM_TEXT_REFUND if is_custom else TransactionType.TEXT_REFUND
-                self.credit.apply_coin(uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id)
+                refund_tx = self.credit.apply_coin(
+                    uid=uid, amount=coin_spent, tx_type=refund_type, content_id=content_id,
+                )
+                refunded_balance = refund_tx["balance_after"]
                 coin_spent = 0
 
             stage_advances = self.story_manager.apply_state_changes(
@@ -1171,6 +1254,9 @@ class GameService:
                     events_info={e.get("event_id", ""): e for e in priv_data.get("events", [])},
                     history_so_far=layer2.get("choices_history", []),
                 )
+            timer = ctx.get("timer")
+            if timer:
+                timer.mark("stage")
 
             # 자유 플레이 → 일반 모드 복귀: primary event 감지
             resumed_from_free_play = False
@@ -1265,26 +1351,45 @@ class GameService:
                 firestore_update["layer2_state.free_play"] = False
             session_ref.update(firestore_update)
 
-            self._update_play_stats(uid, content_id, is_new_session=False)
-            self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
-            self.monitor.log_request(uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw)
+            # 플레이 통계·사용량·정산은 클라이언트 응답에 쓰이지 않는 북키핑이다.
+            # 응답 경로에서 빼 Firestore 왕복(정산은 트랜잭션)만큼의 지연을 없앤다.
+            # 한도 검사는 이미 턴 시작 시 check_limit으로 끝났고, record_usage와의
+            # 간격은 원래도 AI 생성 시간만큼 벌어져 있었으므로 판정에 영향이 없다.
+            _settlement_gems = coin_spent / GEM_TO_COIN_RATE if coin_spent > 0 else 0.0
 
-            if coin_spent > 0:
+            def _bookkeeping() -> None:
                 try:
-                    self.settlement.distribute_revenue(
-                        content_id=content_id,
-                        consumer_uid=uid,
-                        gems_consumed=coin_spent / GEM_TO_COIN_RATE,
+                    self._update_play_stats(uid, content_id, is_new_session=False)
+                    self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
+                    self.monitor.log_request(
+                        uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw,
                     )
                 except Exception:
-                    pass
+                    logger.error(f"Turn bookkeeping failed (uid={uid})", exc_info=True)
+                if _settlement_gems > 0:
+                    try:
+                        self.settlement.distribute_revenue(
+                            content_id=content_id,
+                            consumer_uid=uid,
+                            gems_consumed=_settlement_gems,
+                        )
+                    except Exception:
+                        pass
 
-            coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
+            _run_in_background(asyncio.to_thread(_bookkeeping))
+            if timer:
+                timer.mark("commit")
+
+            if refunded_balance is not None:
+                coin_balance = refunded_balance
+            else:
+                coin_balance = coin_tx["balance_after"] if coin_tx else self._get_coin_balance(uid)
 
             debug_world = self._world_state_debug(layer2.get("world_state", {}))
             result = {
                 **scene,
                 "coin_balance": coin_balance,
+                "coin_costs": coin_costs(layer2.get("free_play", False)),
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
@@ -1319,9 +1424,12 @@ class GameService:
     # ── 다음 장면 (REST) ────────────────────────────────────────────
 
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
+        timer = PhaseTimer()
         ctx = await self._prepare_next_scene(uid, req)
         if "early_return" in ctx:
             return ctx["early_return"]
+        timer.mark("prepare")
+        ctx["timer"] = timer
 
         session_ref = ctx["session_ref"]
         coin_tx = ctx["coin_tx"]
@@ -1343,6 +1451,7 @@ class GameService:
                 prev_characters_on_scene=(ctx["session_data"].get("current_scene") or {}).get("characters_on_scene"),
                 uid=uid,
                 free_play=ctx["is_free_play"],
+                timer=timer,
             )
 
             result = await self._post_process_scene(
@@ -1350,6 +1459,7 @@ class GameService:
                 referenced_scene_id, referenced_scene_position,
                 ai_cost_krw, state_changes,
             )
+            logger.info(f"next_scene timing (session={req.session_id}): {timer.summary()}")
             return result
 
         except Exception as e:
@@ -1358,7 +1468,8 @@ class GameService:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
-                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND
+                        if ctx["is_custom"] else TransactionType.TEXT_REFUND,
                         content_id=ctx["content_id"],
                     )
                 except Exception as refund_err:
@@ -2262,6 +2373,7 @@ class GameService:
         prev_characters_on_scene: Optional[list[dict]] = None,
         uid: str = "",
         free_play: bool = False,
+        timer: Optional[PhaseTimer] = None,
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -2367,6 +2479,9 @@ class GameService:
                 anchor["text"] = anchor_text[int(len(anchor_text) * position):]
                 adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
 
+        if timer:
+            timer.mark("rag")
+
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
@@ -2406,6 +2521,8 @@ class GameService:
                 # viol = record_safety_ban(self.db, uid)
                 # scene_data["warning_message"] = viol["warning"]
                 scene_data["warning_message"] = "콘텐츠 안전 정책에 의해 거부되었습니다."
+        if timer:
+            timer.mark("ai")
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data.pop("status", None)
 
@@ -2592,7 +2709,8 @@ class GameService:
                 try:
                     self.credit.apply_coin(
                         uid=uid, amount=coin_spent,
-                        tx_type=TransactionType.CUSTOM_TEXT_REFUND,
+                        tx_type=TransactionType.CUSTOM_TEXT_REFUND
+                        if ctx["is_custom"] else TransactionType.TEXT_REFUND,
                         content_id=ctx["content_id"],
                     )
                 except Exception as refund_err:
