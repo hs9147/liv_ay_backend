@@ -198,6 +198,96 @@ async def claim_daily_coin(
         raise HTTPException(status_code=429, detail=error_detail(e))
 
 
+@router.post("/play-mission")
+async def claim_play_mission_coin(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """일일 플레이 미션 보상 10코인 (모든 계정, 하루 5턴 플레이 후 수령, 자정에 초기화)"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_play_mission_coin(current_user.uid)
+        return {
+            "message": f"{result['amount']}코인이 지급되었습니다.",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+
+@router.get("/missions")
+async def get_missions(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """미션 목록과 진행/수령 상태.
+
+    일일 미션(출석·플레이·광고)은 KST 자정 리셋, 달성 미션(첫 콘텐츠·90점·전화
+    인증)은 계정당 1회다. 달성 미션 보상은 각 이벤트 시점에 자동 지급되므로
+    여기서는 상태만 노출한다. 출석은 /auth/daily-coin, 플레이는
+    /auth/play-mission으로 수령한다."""
+    from app.shared.credit_engine import (
+        _kst_midnight_passed, _today_str,
+        REWARD_COINS, PRO_DAILY_COIN, MAX_AD_PER_DAY, PLAY_MISSION_TARGET_TURNS,
+    )
+
+    db = get_db()
+    data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    daily = data.get("daily_status", {})
+    flags = data.get("reward_flags", {})
+    today = _today_str()
+
+    last_coin = daily.get("last_daily_coin")
+    attendance_done = isinstance(last_coin, datetime) and not _kst_midnight_passed(last_coin)
+    is_pro = (data.get("subscription") or {}).get("plan") == "pro"
+
+    play_turns = daily.get("play_turns", 0) if daily.get("play_date") == today else 0
+    ad_count = daily.get("ad_watch_count", 0) if daily.get("last_ad_watch_date") == today else 0
+
+    return {
+        "daily": [
+            {
+                "id": "attendance",
+                "reward_coin": PRO_DAILY_COIN if is_pro else REWARD_COINS[TransactionType.DAILY_COIN],
+                "progress": 1 if attendance_done else 0,
+                "target": 1,
+                "claimed": attendance_done,
+            },
+            {
+                "id": "play_turns",
+                "reward_coin": REWARD_COINS[TransactionType.PLAY_MISSION],
+                "progress": min(play_turns, PLAY_MISSION_TARGET_TURNS),
+                "target": PLAY_MISSION_TARGET_TURNS,
+                "claimed": daily.get("last_play_mission_date") == today,
+            },
+            {
+                # 광고는 회당 지급이므로 reward_coin은 1회 시청 보상이다.
+                "id": "ad_watch",
+                "reward_coin": REWARD_COINS[TransactionType.AD_WATCH],
+                "progress": min(ad_count, MAX_AD_PER_DAY),
+                "target": MAX_AD_PER_DAY,
+                "claimed": ad_count >= MAX_AD_PER_DAY,
+            },
+        ],
+        "achievement": [
+            {
+                "id": "first_content",
+                "reward_coin": REWARD_COINS[TransactionType.FIRST_CONTENT_REWARD],
+                "claimed": flags.get("first_content_posted", False),
+            },
+            {
+                "id": "viral_90",
+                "reward_coin": REWARD_COINS[TransactionType.VIRAL_CONTENT_REWARD],
+                "claimed": bool(flags.get("has_achieved_90_score")),
+            },
+            {
+                "id": "phone_verify",
+                "reward_gem": 5,
+                "claimed": flags.get("phone_verified", False),
+            },
+        ],
+        "is_reward_eligible": data.get("is_reward_eligible", False),
+    }
+
+
 @router.post("/ad-watch")
 async def claim_ad_coin(
     current_user: AuthenticatedUser = Depends(get_current_user),

@@ -1927,6 +1927,15 @@ class ContentService:
             "updated_at": now,
         })
         logger.info(f"Content published manually: {content_id} by {uid}")
+
+        # 첫 콘텐츠 게시 보상 — viral 보상과 동일하게 best-effort 자동 지급.
+        # (수령 여부·자격 검사는 grant 트랜잭션 내부에서 처리된다)
+        if not (user_data.get("reward_flags") or {}).get("first_content_posted"):
+            try:
+                from app.shared.credit_engine import CreditEngine
+                CreditEngine(self.db).grant_first_content_reward(uid)
+            except Exception as e:
+                logger.warning(f"First content reward failed: {e}")
         return {
             "message": "콘텐츠가 퍼블리시되었습니다.",
             "content_id": content_id,

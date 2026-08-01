@@ -594,6 +594,15 @@ def _refund_coin(db, uid: str, amount: int, is_custom: bool, content_id: str) ->
         return None
 
 
+def _record_play_turns(db, uids: list[str]) -> None:
+    """씬 생성이 성공한 턴을 각 멤버의 플레이 미션 진행도에 누적한다 (best-effort)."""
+    from app.shared.credit_engine import CreditEngine
+    credit = CreditEngine(db)
+    for uid in uids:
+        if uid:
+            credit.record_play_turn(uid)
+
+
 def _coin_balance(db, uid: str) -> int | None:
     """현재 코인 잔액 조회 (차감 실패 등 tx가 없는 경로에서 클라이언트 동기화용)."""
     try:
@@ -2127,6 +2136,7 @@ class PartyService:
                 display_scenes=result.get("display_scenes"),
                 uid=uid,
             )
+            _record_play_turns(self.db, [uid])
             timer.mark("commit")
             logger.info(
                 f"async turn timing (instance={instance_id}, party={party_id}): {timer.summary()}"
@@ -2315,6 +2325,7 @@ class PartyService:
                 "updated_at": _now(),
             })
 
+        _record_play_turns(self.db, [uid])
         return {**scene_data, "display_scene": display_scene, "is_solo": True, "coin_balance": coin_balance}
 
     async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
@@ -2495,6 +2506,7 @@ class PartyService:
             content_title = pub_data.get("title", "")
             for pid, party, result, err, _charges in results:
                 if result is not None:
+                    _record_play_turns(self.db, list(_charges.keys()))
                     _send_scene_push(self.db, instance_id, party, content_title)
 
         task = asyncio.create_task(_generate_and_commit())

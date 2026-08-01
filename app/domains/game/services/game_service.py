@@ -1360,6 +1360,7 @@ class GameService:
             def _bookkeeping() -> None:
                 try:
                     self._update_play_stats(uid, content_id, is_new_session=False)
+                    self.credit.record_play_turn(uid)
                     self.monitor.record_usage(uid, req_type, actual_cost_krw=ai_cost_krw)
                     self.monitor.log_request(
                         uid, req_type, success=True, content_id=content_id, actual_cost_krw=ai_cost_krw,

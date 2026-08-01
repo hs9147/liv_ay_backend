@@ -44,6 +44,9 @@ class DailyStatus(BaseModel):
     ad_watch_count: int = 0                       # 오늘 광고 시청 횟수
     last_ad_watch_date: Optional[str] = None      # YYYY-MM-DD
     total_attendance_days: int = 0                # 누적 출석 일수
+    play_turns: int = 0                           # 오늘 플레이한 턴 수 (플레이 미션 진행도)
+    play_date: Optional[str] = None               # play_turns 기준 날짜 YYYY-MM-DD
+    last_play_mission_date: Optional[str] = None  # 플레이 미션 보상 수령 날짜 YYYY-MM-DD
 
 
 class UserProfile(BaseModel):
