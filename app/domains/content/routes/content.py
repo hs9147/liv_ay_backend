@@ -482,12 +482,18 @@ async def create_content(
     )
     if body.scenes:
         background_tasks.add_task(_index_scene_chunks_bg, db, content_id, body.scenes)
+    background_tasks.add_task(_record_tutorial_bg, db, current_user.uid, "first_content_create")
 
     return {
         "content_id": content_id,
         "status": "saved",
         "message": "콘텐츠가 저장되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
     }
+
+
+def _record_tutorial_bg(db, uid: str, step_id: str) -> None:
+    from app.shared.credit_engine import CreditEngine
+    CreditEngine(db).record_tutorial_step(uid, step_id)
 
 
 async def _index_scene_chunks_bg(db, content_id: str, scenes: list[dict]) -> None:

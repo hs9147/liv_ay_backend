@@ -109,6 +109,9 @@
   "/api/v1/auth/missions": [
     "GET"
   ],
+  "/api/v1/auth/missions/{mission_id}/claim": [
+    "POST"
+  ],
   "/api/v1/auth/nickname": [
     "PATCH"
   ],

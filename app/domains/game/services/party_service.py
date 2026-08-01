@@ -600,7 +600,7 @@ def _record_play_turns(db, uids: list[str]) -> None:
     credit = CreditEngine(db)
     for uid in uids:
         if uid:
-            credit.record_play_turn(uid)
+            credit.record_play_turn(uid, mode="multi")
 
 
 def _coin_balance(db, uid: str) -> int | None:

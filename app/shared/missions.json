@@ -1,0 +1,32 @@
+{
+  "daily": [
+    {
+      "id": "attendance",
+      "reward": { "currency": "coin", "amount": 20 },
+      "pro_amount": 150,
+      "target": 1
+    },
+    {
+      "id": "play_turns",
+      "reward": { "currency": "coin", "amount": 10 },
+      "target": 5
+    },
+    {
+      "id": "ad_watch",
+      "reward": { "currency": "coin", "amount": 10 },
+      "target": 3
+    }
+  ],
+  "tutorial": [
+    { "id": "first_single_play", "reward": { "currency": "coin", "amount": 20 } },
+    { "id": "first_multi_play", "reward": { "currency": "coin", "amount": 20 } },
+    { "id": "first_content_create", "reward": { "currency": "coin", "amount": 30 } },
+    { "id": "first_image_gen", "reward": { "currency": "gem", "amount": 1 } },
+    { "id": "first_bgm_gen", "reward": { "currency": "gem", "amount": 2 } }
+  ],
+  "achievement": [
+    { "id": "first_content", "reward": { "currency": "coin", "amount": 100 } },
+    { "id": "viral_90", "reward": { "currency": "coin", "amount": 200 } },
+    { "id": "phone_verify", "reward": { "currency": "gem", "amount": 5 } }
+  ]
+}

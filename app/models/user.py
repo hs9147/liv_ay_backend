@@ -62,6 +62,8 @@ class UserProfile(BaseModel):
     creator_grade: CreatorGradeInfo = Field(default_factory=CreatorGradeInfo)
     reward_flags: RewardFlags = Field(default_factory=RewardFlags)
     daily_status: DailyStatus = Field(default_factory=DailyStatus)
+    # 튜토리얼(첫 사용) 미션 상태 — {mission_id}: 완료, {mission_id}_claimed: 수령
+    tutorial_status: dict = Field(default_factory=dict)
 
     is_admin: bool = False
     is_adult_verified: bool = False      # 성인 인증 여부

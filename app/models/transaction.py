@@ -9,6 +9,7 @@ class TransactionType(str, Enum):
     DAILY_COIN = "daily_coin"                  # 매일 50코인
     AD_WATCH = "ad_watch"                      # 광고 시청 20코인
     PLAY_MISSION = "play_mission"              # 일일 플레이 미션 10코인
+    TUTORIAL_MISSION = "tutorial_mission"      # 튜토리얼(첫 사용) 미션 보상
     PHONE_VERIFY_REWARD = "phone_verify"       # 전화번호 인증 50코인
     FIRST_CONTENT_REWARD = "first_content"     # 첫 콘텐츠 게시 100코인
     VIRAL_CONTENT_REWARD = "viral_content"     # 흥행 기대치 90점+ 200코인
