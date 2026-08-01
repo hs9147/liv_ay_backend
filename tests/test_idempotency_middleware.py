@@ -102,7 +102,10 @@ def test_cache_miss_success(mocker):
     assert response.status_code == 200
     assert response.json() == {"status": "success", "data": "dummy"}
     mock_get_cached.assert_called_once_with(mock_db, "test-key")
-    mock_save_cached.assert_called_once_with(mock_db, "test-key", 200, {"status": "success", "data": "dummy"})
+    # endpoint는 어느 라우트의 응답을 캐시했는지 남기려고 나중에 추가된 인자다.
+    mock_save_cached.assert_called_once_with(
+        mock_db, "test-key", 200, {"status": "success", "data": "dummy"}, endpoint="/test/idempotent/next"
+    )
 
 def test_cache_miss_error(mocker):
     """Test that a cache miss on an idempotent request that returns an error does not save the result."""

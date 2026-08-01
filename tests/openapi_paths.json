@@ -2,6 +2,9 @@
   "/": [
     "GET"
   ],
+  "/api/v1/admin/android-version": [
+    "PATCH"
+  ],
   "/api/v1/admin/budget": [
     "GET"
   ],
@@ -70,6 +73,10 @@
     "POST"
   ],
   "/api/v1/auth/adult-verify/start": [
+    "POST"
+  ],
+  "/api/v1/auth/block-user/{target_uid}": [
+    "DELETE",
     "POST"
   ],
   "/api/v1/auth/claim-monthly-gem": [
@@ -157,6 +164,9 @@
   "/api/v1/content/rate": [
     "POST"
   ],
+  "/api/v1/content/regenerate-episode-stream": [
+    "POST"
+  ],
   "/api/v1/content/search/trending": [
     "GET"
   ],
@@ -165,8 +175,15 @@
     "GET",
     "PATCH"
   ],
+  "/api/v1/content/{content_id}/block": [
+    "DELETE",
+    "POST"
+  ],
   "/api/v1/content/{content_id}/characters/merge": [
     "POST"
+  ],
+  "/api/v1/content/{content_id}/characters/merge-candidates": [
+    "GET"
   ],
   "/api/v1/content/{content_id}/duplicate": [
     "POST"
@@ -232,8 +249,20 @@
   "/api/v1/credit/purchase": [
     "POST"
   ],
+  "/api/v1/credit/refund-gem": [
+    "POST"
+  ],
   "/api/v1/credit/revenue": [
     "GET"
+  ],
+  "/api/v1/credit/subscription/cancel": [
+    "POST"
+  ],
+  "/api/v1/credit/toss-confirm": [
+    "POST"
+  ],
+  "/api/v1/credit/toss-prepare": [
+    "POST"
   ],
   "/api/v1/credit/transactions": [
     "GET"
@@ -256,6 +285,9 @@
   "/api/v1/game/next": [
     "POST"
   ],
+  "/api/v1/game/next-stream": [
+    "POST"
+  ],
   "/api/v1/game/ready": [
     "POST"
   ],
@@ -269,6 +301,9 @@
     "POST"
   ],
   "/api/v1/game/start": [
+    "POST"
+  ],
+  "/api/v1/game/start-stream": [
     "POST"
   ],
   "/api/v1/image/generate/character": [
@@ -329,8 +364,12 @@
   "/api/v1/multi/room/{instance_id}/start": [
     "POST"
   ],
+  "/api/v1/multi/room/{instance_id}/start-stream": [
+    "POST"
+  ],
   "/api/v1/multi/room/{instance_id}/stream": [
-    "GET"
+    "GET",
+    "OPTIONS"
   ],
   "/api/v1/multi/{instance_id}/dm": [
     "POST"
@@ -365,6 +404,9 @@
     "POST"
   ],
   "/api/v1/multi/{instance_id}/party/{party_id}/next": [
+    "POST"
+  ],
+  "/api/v1/multi/{instance_id}/party/{party_id}/next-stream": [
     "POST"
   ],
   "/api/v1/multi/{instance_id}/party/{party_id}/ready": [
@@ -402,6 +444,9 @@
   ],
   "/api/v1/shop/purchase": [
     "POST"
+  ],
+  "/api/v1/support/android-version": [
+    "GET"
   ],
   "/api/v1/support/inquiry": [
     "POST"
