@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 COIN_TTL = {
     TransactionType.DAILY_COIN:           timedelta(hours=24),
     TransactionType.AD_WATCH:             timedelta(hours=24),
+    TransactionType.PLAY_MISSION:         timedelta(hours=24),
     TransactionType.PHONE_VERIFY_REWARD:  None,  # 영구
     TransactionType.FIRST_CONTENT_REWARD: None,  # 영구
     TransactionType.VIRAL_CONTENT_REWARD: None,  # 영구
@@ -34,6 +35,7 @@ COIN_TTL = {
 REWARD_COINS = {
     TransactionType.DAILY_COIN:           20,
     TransactionType.AD_WATCH:             10,
+    TransactionType.PLAY_MISSION:         10,
     TransactionType.PHONE_VERIFY_REWARD:  50,
     TransactionType.FIRST_CONTENT_REWARD: 100,
     TransactionType.VIRAL_CONTENT_REWARD: 200,
@@ -41,6 +43,7 @@ REWARD_COINS = {
 PRO_DAILY_COIN = 150  # 프로 구독자 매일 코인
 
 MAX_AD_PER_DAY = 3
+PLAY_MISSION_TARGET_TURNS = 5  # 일일 플레이 미션: 하루 5턴 플레이
 
 
 def _now() -> datetime:
@@ -124,6 +127,140 @@ class CreditEngine:
 
         result = _apply_daily_coin(transaction)
         logger.info(f"Daily coin granted: {uid}")
+        return result
+
+    def record_play_turn(self, uid: str, mode: str = "single") -> None:
+        """씬 생성이 성공한 턴을 플레이 미션 진행도에 누적한다 (KST 날짜 기준 리셋).
+        같은 읽기로 첫 싱글/멀티 플레이 튜토리얼 완료도 함께 기록한다.
+        진행도 카운터는 best-effort — 실패해도 턴 처리에 영향을 주지 않는다."""
+        try:
+            user_ref = self._user_ref(uid)
+            today = _today_str()
+            data = user_ref.get().to_dict() or {}
+            daily = data.get("daily_status", {})
+            if daily.get("play_date") == today:
+                updates: dict = {"daily_status.play_turns": Increment(1)}
+            else:
+                updates = {
+                    "daily_status.play_date": today,
+                    "daily_status.play_turns": 1,
+                }
+            step = "first_single_play" if mode == "single" else "first_multi_play"
+            if not (data.get("tutorial_status") or {}).get(step):
+                updates[f"tutorial_status.{step}"] = True
+            user_ref.update(updates)
+        except Exception:
+            logger.error(f"Play turn record failed: {uid}", exc_info=True)
+
+    def record_tutorial_step(self, uid: str, step_id: str) -> None:
+        """튜토리얼 미션 완료 기록 (best-effort, 이미 완료면 no-op)."""
+        try:
+            user_ref = self._user_ref(uid)
+            data = user_ref.get().to_dict() or {}
+            if not (data.get("tutorial_status") or {}).get(step_id):
+                user_ref.update({f"tutorial_status.{step_id}": True})
+        except Exception:
+            logger.error(f"Tutorial step record failed: {uid} {step_id}", exc_info=True)
+
+    def grant_tutorial_reward(self, uid: str, mission_id: str, currency: str, amount: int) -> dict:
+        """튜토리얼 미션 보상 (계정당 1회, 영구 재화, 첫 계정만).
+        완료 기록(tutorial_status.{id})이 있어야 수령할 수 있다."""
+        transaction = self.db.transaction()
+        user_ref = self._user_ref(uid)
+        tx_ref = self._tx_ref()
+        now = _now()
+
+        @firestore.transactional
+        def _apply_tutorial(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise AppError("USER_NOT_FOUND")
+
+            data = snapshot.to_dict()
+            self._assert_reward_eligible(data)
+            status = data.get("tutorial_status") or {}
+            if not status.get(mission_id):
+                raise AppError("TUTORIAL_MISSION_NOT_COMPLETED")
+            if status.get(f"{mission_id}_claimed"):
+                raise AppError("TUTORIAL_MISSION_ALREADY_CLAIMED")
+
+            field = "credits.gem" if currency == "gem" else "credits.coin"
+            current = data.get("credits", {}).get(
+                "gem" if currency == "gem" else "coin", 0,
+            )
+            new_balance = current + amount
+
+            transaction.update(user_ref, {
+                field: new_balance,
+                f"tutorial_status.{mission_id}_claimed": True,
+                "updated_at": now,
+            })
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.TUTORIAL_MISSION.value,
+                "currency": currency,
+                "amount": amount,
+                "balance_after": new_balance,
+                "mission_id": mission_id,
+                "expires_at": None,
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        result = _apply_tutorial(transaction)
+        logger.info(f"Tutorial mission reward granted: {uid} {mission_id}")
+        return result
+
+    def grant_play_mission_coin(self, uid: str) -> dict:
+        """일일 플레이 미션 보상 (모든 계정, 1회/일, KST 자정 초기화, 유효기간 24시간)"""
+        transaction = self.db.transaction()
+        user_ref = self._user_ref(uid)
+        tx_ref = self._tx_ref()
+        now = _now()
+        today = _today_str()
+
+        @firestore.transactional
+        def _apply_play_mission(transaction: FSTransaction) -> dict:
+            snapshot = user_ref.get(transaction=transaction)
+            if not snapshot.exists:
+                raise AppError("USER_NOT_FOUND")
+
+            data = snapshot.to_dict()
+            daily = data.get("daily_status", {})
+            turns = daily.get("play_turns", 0) if daily.get("play_date") == today else 0
+            if turns < PLAY_MISSION_TARGET_TURNS:
+                raise AppError(
+                    "PLAY_MISSION_NOT_COMPLETED",
+                    progress=turns, target=PLAY_MISSION_TARGET_TURNS,
+                )
+            if daily.get("last_play_mission_date") == today:
+                raise AppError("PLAY_MISSION_ALREADY_CLAIMED")
+
+            amount = REWARD_COINS[TransactionType.PLAY_MISSION]
+            new_balance = data.get("credits", {}).get("coin", 0) + amount
+
+            transaction.update(user_ref, {
+                "credits.coin": new_balance,
+                "daily_status.last_play_mission_date": today,
+                "updated_at": now,
+            })
+            tx_data = {
+                "tx_id": tx_ref.id,
+                "uid": uid,
+                "type": TransactionType.PLAY_MISSION.value,
+                "currency": CurrencyType.COIN.value,
+                "amount": amount,
+                "balance_after": new_balance,
+                "expires_at": now + COIN_TTL[TransactionType.PLAY_MISSION],
+                "created_at": now,
+            }
+            transaction.set(tx_ref, tx_data)
+            return tx_data
+
+        result = _apply_play_mission(transaction)
+        logger.info(f"Play mission coin granted: {uid}")
         return result
 
     def grant_ad_coin(self, uid: str) -> dict:

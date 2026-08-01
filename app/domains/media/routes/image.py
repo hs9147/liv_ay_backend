@@ -40,10 +40,16 @@ async def generate_character(
             style=body.style,
             character_id=body.character_id,
         )
+        _record_image_tutorial(current_user.uid)
         return result
     except ValueError as e:
         status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
         raise HTTPException(status_code=status, detail=error_detail(e))
+
+
+def _record_image_tutorial(uid: str) -> None:
+    from app.shared.credit_engine import CreditEngine
+    CreditEngine(get_db()).record_tutorial_step(uid, "first_image_gen")
 
 
 @router.post("/generate/character/closeup", response_model=ImageGenerateResponse)
@@ -64,6 +70,7 @@ async def generate_character_closeup(
             content_id=body.content_id,
             character_id=body.character_id,
         )
+        _record_image_tutorial(current_user.uid)
         return result
     except ValueError as e:
         status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400

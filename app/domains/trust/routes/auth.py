@@ -198,6 +198,131 @@ async def claim_daily_coin(
         raise HTTPException(status_code=429, detail=error_detail(e))
 
 
+@router.post("/play-mission")
+async def claim_play_mission_coin(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """일일 플레이 미션 보상 10코인 (모든 계정, 하루 5턴 플레이 후 수령, 자정에 초기화)"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_play_mission_coin(current_user.uid)
+        return {
+            "message": f"{result['amount']}코인이 지급되었습니다.",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+
+def _reward_fields(mission: dict, amount_override: int | None = None) -> dict:
+    """카탈로그 reward 정의를 응답 필드(reward_coin | reward_gem)로 변환."""
+    reward = mission["reward"]
+    amount = amount_override if amount_override is not None else reward["amount"]
+    key = "reward_gem" if reward["currency"] == "gem" else "reward_coin"
+    return {key: amount}
+
+
+@router.get("/missions")
+async def get_missions(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """미션 목록과 진행/수령 상태. 미션 구성은 missions.json 카탈로그가 정의한다.
+
+    - daily: KST 자정 리셋. 출석은 /auth/daily-coin, 플레이는 /auth/play-mission으로 수령.
+    - tutorial: 기능별 첫 사용 미션. 완료 후 /auth/missions/{id}/claim 으로 수령.
+    - achievement: 이벤트 시점 자동 지급 — 상태만 노출."""
+    from app.shared.credit_engine import _kst_midnight_passed, _today_str
+    from app.shared.mission_catalog import load_catalog
+
+    catalog = load_catalog()
+    db = get_db()
+    data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    daily = data.get("daily_status", {})
+    flags = data.get("reward_flags", {})
+    tutorial = data.get("tutorial_status") or {}
+    today = _today_str()
+
+    last_coin = daily.get("last_daily_coin")
+    attendance_done = isinstance(last_coin, datetime) and not _kst_midnight_passed(last_coin)
+    is_pro = (data.get("subscription") or {}).get("plan") == "pro"
+    play_turns = daily.get("play_turns", 0) if daily.get("play_date") == today else 0
+    ad_count = daily.get("ad_watch_count", 0) if daily.get("last_ad_watch_date") == today else 0
+
+    # 미션별 상태 결정 로직 — 진행도(progress)와 수령 여부(claimed)
+    daily_state = {
+        "attendance": lambda m: {
+            **_reward_fields(m, m["pro_amount"] if is_pro else None),
+            "progress": 1 if attendance_done else 0,
+            "claimed": attendance_done,
+        },
+        "play_turns": lambda m: {
+            **_reward_fields(m),
+            "progress": min(play_turns, m["target"]),
+            "claimed": daily.get("last_play_mission_date") == today,
+        },
+        # 광고는 회당 지급이므로 reward_coin은 1회 시청 보상이다.
+        "ad_watch": lambda m: {
+            **_reward_fields(m),
+            "progress": min(ad_count, m["target"]),
+            "claimed": ad_count >= m["target"],
+        },
+    }
+    achievement_claimed = {
+        "first_content": flags.get("first_content_posted", False),
+        "viral_90": bool(flags.get("has_achieved_90_score")),
+        "phone_verify": flags.get("phone_verified", False),
+    }
+
+    return {
+        "daily": [
+            {"id": m["id"], "target": m["target"], **daily_state[m["id"]](m)}
+            for m in catalog["daily"]
+        ],
+        "tutorial": [
+            {
+                "id": m["id"],
+                **_reward_fields(m),
+                "achieved": bool(tutorial.get(m["id"])),
+                "claimed": bool(tutorial.get(f"{m['id']}_claimed")),
+            }
+            for m in catalog["tutorial"]
+        ],
+        "achievement": [
+            {"id": m["id"], **_reward_fields(m), "claimed": achievement_claimed[m["id"]]}
+            for m in catalog["achievement"]
+        ],
+        "is_reward_eligible": data.get("is_reward_eligible", False),
+    }
+
+
+@router.post("/missions/{mission_id}/claim")
+async def claim_tutorial_mission(
+    mission_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """튜토리얼 미션 보상 수령 (계정당 1회, 완료 기록 필요, 첫 계정만)"""
+    from app.shared.mission_catalog import tutorial_mission
+
+    mission = tutorial_mission(mission_id)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="MISSION_NOT_FOUND")
+
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_tutorial_reward(
+            current_user.uid, mission_id,
+            currency=mission["reward"]["currency"],
+            amount=mission["reward"]["amount"],
+        )
+        balance_key = "gem_balance" if result["currency"] == "gem" else "coin_balance"
+        return {
+            "message": "보상이 지급되었습니다.",
+            balance_key: result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+
 @router.post("/ad-watch")
 async def claim_ad_coin(
     current_user: AuthenticatedUser = Depends(get_current_user),
