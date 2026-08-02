@@ -31,7 +31,7 @@ async def _assert_content_text_allowed(
     성인 콘텐츠는 절대 금지선 판정이 필수라 판정 실패 시에도 차단(fail-closed)."""
     if is_adult:
         return
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     mod = await check_text(db, uid, surface, text, is_adult=False, content_id=content_id)
     if not mod.allowed:
         raise HTTPException(
@@ -53,7 +53,7 @@ async def _moderate_context_bg(
         is_adult = bool(pub.get("is_adult", False))
     if is_adult:
         return
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     mod = await check_text(db, uid, "content_context", context, is_adult=False, content_id=content_id)
     if mod.error:
         return

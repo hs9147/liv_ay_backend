@@ -22,7 +22,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 async def _assert_nickname_allowed(uid: str, nickname: str) -> None:
     """닉네임 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     try:
         db = get_db()
     except Exception:

@@ -18,6 +18,7 @@ from google.cloud.firestore import Client, Increment
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
+from app.shared.content_publishing import register_content_creator
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
@@ -2413,3 +2414,14 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     _update_content_rating_flags(uid, new_grade, db, contents, now)
     logger.info(f"Creator grade upgraded: {uid} → {new_grade}")
     return new_grade
+
+
+# 스튜디오 발행이 도메인 경계를 넘지 않고 콘텐츠를 만들 수 있도록 구현을 등록한다.
+# (포트 설명은 app/shared/content_publishing.py 참고)
+def _create_content_for_publishing(
+    db: Client, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None,
+) -> str:
+    return ContentService(db).create_content(author_uid, req, user_data=user_data)
+
+
+register_content_creator(_create_content_for_publishing)

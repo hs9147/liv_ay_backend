@@ -138,7 +138,7 @@ def _start_paid_extraction(
             # 성인 콘텐츠는 모더레이션 건너뜀 — 이미 연령 인증된 사용자이므로
             # prohibited 수준 위반은 AI 생성 단계에서 별도로 차단된다.
             if not body.is_adult:
-                from app.domains.trust.services.moderation_service import check_text
+                from app.shared.moderation_service import check_text
                 mod = await check_text(
                     db, current_user.uid, "content_context",
                     f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
@@ -694,7 +694,7 @@ async def generate_episode_stream(
         # 의도적으로 환불하지 않음(AI 호출 비용 이미 발생). credit_guard 정책 참고.
         except Exception as e:
             from app.shared.vertex_ai_service import ContentSafetyError
-            # from app.domains.trust.services.report_service import record_safety_ban
+            # from app.shared.report_service import record_safety_ban
             if isinstance(e, ContentSafetyError):
                 logger.warning(f"Episode generation blocked by safety filter (uid={current_user.uid}, is_adult={content_is_adult})")
                 if e.is_violation:

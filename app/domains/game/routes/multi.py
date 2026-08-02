@@ -19,7 +19,7 @@ from app.domains.game.services.game_service import (
     TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
 )
 from app.domains.game.services.chat_service import ChatService
-from app.domains.trust.services.report_service import ReportService
+from app.shared.report_service import ReportService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/multi", tags=["multi"])
@@ -49,7 +49,7 @@ def _spawn_moderation_review(coro) -> None:
 
 async def _assert_name_allowed(db, uid: str, name: str) -> None:
     """닉네임/방·파티 이름 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     mod = await check_text(db, uid, "name", name)
     if not mod.allowed:
         raise HTTPException(status_code=400, detail={"code": "NAME_MODERATION_BLOCKED", "params": {}})
@@ -630,7 +630,7 @@ async def send_party_chat(
         current_user.uid, instance_id, party_id, content
     ))
     # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
-    from app.domains.trust.services.moderation_service import review_chat_message
+    from app.shared.moderation_service import review_chat_message
     _spawn_moderation_review(review_chat_message(
         chat.db, current_user.uid, instance_id, msg["message_id"], content
     ))
@@ -668,7 +668,7 @@ async def send_dm(
         current_user.uid, instance_id, target_uid, content
     ))
     # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
-    from app.domains.trust.services.moderation_service import review_chat_message
+    from app.shared.moderation_service import review_chat_message
     _spawn_moderation_review(review_chat_message(
         chat.db, current_user.uid, instance_id, msg["message_id"], content
     ))
