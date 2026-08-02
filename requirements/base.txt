@@ -14,6 +14,9 @@ google-cloud-storage==2.18.2
 # Supabase (vector store for RAG)
 supabase>=2.3.0
 
+# Print & Play PDF 조판 (studio-final-spec §5.4 — 같은 Definition에서 실물 출력)
+reportlab==5.0.0
+
 httpx==0.28.1
 
 # Utils

@@ -3,12 +3,14 @@
 게이트는 노드 그래프와 동일: 조회 = require_studio_read, 생성·편집·삭제 = require_pro.
 definition은 불투명 초안 — 서버 검증은 소유권·충돌·크기뿐 (서비스 참조).
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from app.core.dependencies import AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
+from app.domains.studio.services.boardgame_pnp_service import BoardgamePnpService
 from app.domains.studio.services.boardgame_service import StudioBoardgameService
 from app.models.studio import (
     StudioBoardgameCreateRequest,
@@ -71,6 +73,31 @@ async def update_game(
         return get_service().update_game(current_user.uid, game_id, req)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+
+
+@router.get("/{game_id}/print")
+async def print_and_play(
+    game_id: str,
+    locale: str = Query(default="ko"),
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """Print & Play PDF — 디지털과 실물이 같은 Definition에서 나온다 (상위 사양 §5.4).
+
+    조회 게이트인 이유: 이미 저장된 자기 정의를 인쇄하는 것이라 새로 만드는 것이 없다.
+    깨진 초안도 저장되는 저장소이므로 렌더러는 없는 절을 그냥 건너뛴다 — 인쇄가
+    실패하는 것보다 불완전한 시트가 나오는 편이 작가에게 쓸모 있다.
+    """
+    try:
+        game = get_service().get_game(current_user.uid, game_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    pdf = BoardgamePnpService(locale=locale).render(game.get("definition") or {})
+    filename = f"{game.get('name') or game_id}.pdf".replace('"', "")
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.delete("/{game_id}", status_code=204)
