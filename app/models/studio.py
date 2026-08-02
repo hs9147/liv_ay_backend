@@ -24,6 +24,19 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     order: Optional[float] = None
 
 
+class StudioBoardgameCreateRequest(BaseModel):
+    """보드게임 프로젝트 생성. definition은 불투명 초안 — 깨진 초안도 저장된다."""
+    name: str = Field(..., min_length=1, max_length=200)
+    definition: dict = Field(default_factory=dict)
+
+
+class StudioBoardgameUpdateRequest(BaseModel):
+    """보드게임 프로젝트 편집 — base_updated_at 조건부 쓰기(409)."""
+    base_updated_at: datetime
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    definition: Optional[dict] = None
+
+
 class StudioClientErrorRequest(BaseModel):
     """스튜디오 웹에서 발생한 오류 보고. 브라우저 콘솔에만 남던 것을 서버 로그로 올린다.
 
