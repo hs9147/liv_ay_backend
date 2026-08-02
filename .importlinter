@@ -48,6 +48,10 @@ ignore_imports =
     app.domains.game.services.party_service -> app.domains.trust.services.report_service
     app.domains.game.services.whatif_service -> app.domains.content.services.content_service
     app.domains.media.services.image_gen_service -> app.domains.game.services.party_service
+    ; 사후 동결(FIXME): 아래 2건은 동결 목록 갱신 없이 머지되어 CI를 막고 있었다.
+    ; 신규 승인이 아니라 이미 main에 존재하는 위반을 기록한 것이며, 해소 방향은
+    ; moderation을 shared로 승격 / studio→content 검증을 인터페이스화하는 것이다.
+    app.domains.media.services.image_gen_service -> app.domains.trust.services.moderation_service
     app.domains.media.services.video_gen_service -> app.domains.game.services.game_service
     app.domains.trust.routes.admin -> app.domains.content.services.content_service
     app.domains.trust.routes.auth -> app.domains.content.services.content_service
@@ -56,6 +60,8 @@ ignore_imports =
     ; Phase 1 한시 승인: studio 에셋 생성은 media provider를 in-process로 사용
     ; (아키텍처 §1 — ③ media-api 분리 시 위임 전환)
     app.domains.studio.services.node_asset_service -> app.domains.media.services.image_gen_service
+    ; 사후 동결(FIXME): 위 image_gen_service→moderation_service와 같은 경위.
+    app.domains.studio.services.node_publish_service -> app.domains.content.services.content_service
 
 [importlinter:contract:2]
 name = 공용 계층(core/shared/models/utils)은 domains/entrypoints를 모른다
