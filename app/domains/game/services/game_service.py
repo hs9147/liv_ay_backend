@@ -89,10 +89,23 @@ class PhaseTimer:
         self.phases.append((name, round((now - self._last) * 1000)))
         self._last = now
 
-    def summary(self) -> str:
-        total = round((time.perf_counter() - self._start) * 1000)
-        parts = " ".join(f"{name}={ms}" for name, ms in self.phases)
-        return f"total={total}ms {parts}"
+    def fields(self) -> dict:
+        """Cloud Logging 구조화 필드(logger의 extra=로 전달).
+
+        숫자를 메시지 문자열에만 남기면 Logs Explorer에서 필터·정렬만 되고
+        평균/분위수 집계나 로그 기반 지표·알림을 붙일 수 없다. 필드로 내보내면
+        jsonPayload.phaseMs.ai > 3000 같은 조건이 그대로 쓰인다."""
+        return {
+            "totalMs": round((time.perf_counter() - self._start) * 1000),
+            "phaseMs": dict(self.phases),
+        }
+
+    @staticmethod
+    def render(timing: dict) -> str:
+        """fields() 결과를 사람이 읽는 한 줄로. 메시지와 필드의 수치가 어긋나지
+        않도록 같은 dict에서 만든다."""
+        parts = " ".join(f"{name}={ms}" for name, ms in timing["phaseMs"].items())
+        return f"total={timing['totalMs']}ms {parts}"
 
 
 def coin_costs(free_play: bool = False) -> dict:
@@ -1463,7 +1476,11 @@ class GameService:
                 referenced_scene_id, referenced_scene_position,
                 ai_cost_krw, state_changes,
             )
-            logger.info(f"next_scene timing (session={req.session_id}): {timer.summary()}")
+            timing = timer.fields()
+            logger.info(
+                f"next_scene timing: {PhaseTimer.render(timing)}",
+                extra={"sessionId": req.session_id, "turnMode": "single", **timing},
+            )
             return result
 
         except Exception as e:

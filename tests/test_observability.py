@@ -133,3 +133,52 @@ def test_health_checks_do_not_fill_the_log(app_client, caplog):
     with caplog.at_level(logging.INFO, logger="test-api.request"):
         app_client.get("/health")
     assert [r for r in caplog.records if r.name == "test-api.request"] == []
+
+
+# ── 턴 구간 계측 (PhaseTimer) ────────────────────────────────
+
+
+def test_phase_timer_emits_numbers_as_queryable_fields():
+    """수치가 필드로 나가야 Logs Explorer에서 집계·알림을 붙일 수 있다.
+    메시지 문자열에만 있으면 필터링만 가능하다."""
+    from app.domains.game.services.game_service import PhaseTimer
+
+    timer = PhaseTimer()
+    timer.mark("prepare")
+    timer.mark("ai")
+    fields = timer.fields()
+
+    assert set(fields) == {"totalMs", "phaseMs"}
+    assert list(fields["phaseMs"]) == ["prepare", "ai"]  # mark 순서 유지
+    assert all(isinstance(v, int) for v in fields["phaseMs"].values())
+    assert isinstance(fields["totalMs"], int)
+
+
+def test_phase_timer_message_and_fields_agree():
+    """render()는 fields()와 같은 dict에서 만들어 메시지와 필드의 수치가
+    어긋나지 않는다."""
+    from app.domains.game.services.game_service import PhaseTimer
+
+    timer = PhaseTimer()
+    timer.mark("rag")
+    fields = timer.fields()
+    rendered = PhaseTimer.render(fields)
+
+    assert rendered.startswith(f"total={fields['totalMs']}ms ")
+    assert f"rag={fields['phaseMs']['rag']}" in rendered
+
+
+def test_phase_timer_fields_survive_the_formatter():
+    """extra=로 넘긴 계측 필드가 LogRecord 예약어와 충돌하지 않고 JSON에 실린다."""
+    from app.domains.game.services.game_service import PhaseTimer
+
+    timer = PhaseTimer()
+    timer.mark("ai")
+    record = logging.LogRecord("game", logging.INFO, "p", 1, "next_scene timing", None, None)
+    for key, value in {"sessionId": "s1", "turnMode": "single", **timer.fields()}.items():
+        setattr(record, key, value)
+
+    payload = json.loads(CloudLoggingFormatter("app-api").format(record))
+    assert payload["sessionId"] == "s1"
+    assert payload["turnMode"] == "single"
+    assert "ai" in payload["phaseMs"]

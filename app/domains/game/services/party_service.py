@@ -2138,8 +2138,15 @@ class PartyService:
             )
             _record_play_turns(self.db, [uid])
             timer.mark("commit")
+            timing = timer.fields()
             logger.info(
-                f"async turn timing (instance={instance_id}, party={party_id}): {timer.summary()}"
+                f"async turn timing: {PhaseTimer.render(timing)}",
+                extra={
+                    "instanceId": instance_id,
+                    "partyId": party_id,
+                    "turnMode": "multi",
+                    **timing,
+                },
             )
 
             # 큐에 대기 중인 다음 행동 처리
