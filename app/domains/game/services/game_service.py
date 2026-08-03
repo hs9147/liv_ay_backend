@@ -1117,32 +1117,43 @@ class GameService:
                 "updated_at": _now(),
             })
 
-        # 차감·processing 표시·한도 확인은 서로 독립인 Firestore 왕복인데, 동기로 두면
-        # 순차 대기가 쌓이는 데다 이벤트 루프를 막아 위에서 띄운 모더레이션 판정까지
-        # 이 구간 내내 진행되지 못한다. 스레드로 넘겨 서로도, 모더레이션과도 겹치게 한다.
-        charge_res, proc_res, limit_res = await asyncio.gather(
-            asyncio.to_thread(_charge),
+        # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
+        # AI 생성이 끝난 뒤 씬을 저장하기 직전에 확정한다(_generate_scene). 그러면
+        # 차감 왕복이 AI 시간에 가려 응답 경로에서 사라진다.
+        # processing 표시·한도 확인은 AI 호출을 가로막는 판정이라 여기서 끝낸다.
+        coin_task = asyncio.create_task(asyncio.to_thread(_charge))
+
+        async def _settle_charge() -> tuple[Optional[dict], int]:
+            """차감 결과 확정. 실패는 그대로 전파한다(과금 대상이 없으면 (None, 0))."""
+            return await coin_task
+
+        async def _rollback_charge() -> None:
+            """턴이 성립하지 않을 때 이미 끝난 차감을 되돌린다."""
+            try:
+                tx, spent = await coin_task
+            except Exception:
+                return  # 차감 자체가 실패 — 되돌릴 것이 없다
+            if not tx or spent <= 0:
+                return
+            try:
+                self.credit.apply_coin(
+                    uid=uid, amount=spent,
+                    tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom
+                    else TransactionType.TEXT_REFUND,
+                    content_id=content_id,
+                )
+            except Exception:
+                logger.error(f"Coin rollback failed on turn abort (uid={uid})", exc_info=True)
+
+        proc_res, limit_res = await asyncio.gather(
             asyncio.to_thread(_mark_processing),
             asyncio.to_thread(self.monitor.check_limit, uid, req_type),
             return_exceptions=True,
         )
-        if isinstance(charge_res, BaseException):
-            raise charge_res
-        coin_tx, coin_spent = charge_res
-        # 한도 초과 등으로 턴을 시작할 수 없으면 이미 끝난 차감을 되돌린 뒤 전파한다.
-        # (병렬화 이전에는 차감 뒤 한도 확인이 실패하면 코인이 그대로 사라졌다.)
+        # 한도 초과 등으로 턴을 시작할 수 없으면 차감을 되돌린 뒤 전파한다.
         for _res in (proc_res, limit_res):
             if isinstance(_res, BaseException):
-                if coin_spent > 0:
-                    try:
-                        self.credit.apply_coin(
-                            uid=uid, amount=coin_spent,
-                            tx_type=TransactionType.CUSTOM_TEXT_REFUND if is_custom
-                            else TransactionType.TEXT_REFUND,
-                            content_id=content_id,
-                        )
-                    except Exception:
-                        logger.error(f"Coin rollback failed on turn abort (uid={uid})", exc_info=True)
+                await _rollback_charge()
                 raise _res
 
         is_free_play = layer2.get("free_play", False)
@@ -1157,11 +1168,8 @@ class GameService:
         if mod_task is not None:
             mod = await mod_task
             if not mod.allowed:
-                if coin_spent > 0:
-                    self.credit.apply_coin(
-                        uid=uid, amount=coin_spent,
-                        tx_type=TransactionType.CUSTOM_TEXT_REFUND, content_id=content_id,
-                    )
+                # 입력이 차단되면 AI를 호출하지 않으므로 여기서 차감을 확정·취소한다.
+                await _rollback_charge()
                 session_ref.update({
                     "scene_status": SceneStatus.READY.value,
                     "updated_at": _now(),
@@ -1190,8 +1198,11 @@ class GameService:
             "layer2": layer2,
             "choice_text": choice_text,
             "selected_choice_type": selected_choice_type,
-            "coin_tx": coin_tx,
-            "coin_spent": coin_spent,
+            # 차감은 아직 진행 중일 수 있다. AI 생성 후 settle_charge로 확정한다.
+            "coin_task": coin_task,
+            "settle_charge": _settle_charge,
+            "coin_tx": None,
+            "coin_spent": 0,
             "is_custom": is_custom,
             "selected_estimated_change": selected_estimated_change,
             "selected_estimated_risk": selected_estimated_risk,
@@ -1449,8 +1460,7 @@ class GameService:
         ctx["timer"] = timer
 
         session_ref = ctx["session_ref"]
-        coin_tx = ctx["coin_tx"]
-        coin_spent = ctx["coin_spent"]
+        settle_charge = ctx["settle_charge"]
         req_type = ctx["req_type"]
 
         try:
@@ -1469,7 +1479,11 @@ class GameService:
                 uid=uid,
                 free_play=ctx["is_free_play"],
                 timer=timer,
+                settle_charge=settle_charge,
             )
+
+            # _generate_scene이 씬 저장 직전에 확정해 둔 결과(이미 완료된 태스크)
+            ctx["coin_tx"], ctx["coin_spent"] = await settle_charge()
 
             result = await self._post_process_scene(
                 uid, req, ctx, scene, raw_dialogue,
@@ -1485,6 +1499,12 @@ class GameService:
 
         except Exception as e:
             self.monitor.log_request(uid, req_type, success=False, content_id=ctx["content_id"])
+            # 차감 결과를 확정한 뒤 되돌린다. 차감 자체가 실패해 여기 온 경우엔
+            # 되돌릴 것이 없으므로 settle_charge가 예외를 내고 건너뛴다.
+            try:
+                coin_tx, coin_spent = await settle_charge()
+            except Exception:
+                coin_tx, coin_spent = None, 0
             if coin_tx:
                 try:
                     self.credit.apply_coin(
@@ -2395,6 +2415,7 @@ class GameService:
         uid: str = "",
         free_play: bool = False,
         timer: Optional[PhaseTimer] = None,
+        settle_charge=None,
     ) -> tuple[dict, str, str, Optional[str], Optional[float], float]:
         """반환: (scene_data, raw_situation, raw_dialogue, referenced_scene_id, referenced_scene_position, ai_cost_krw, state_changes).
         state_changes는 Firestore current_scene에 저장하지 않고 호출자가 apply_state_changes에 사용하도록 별도 반환한다."""
@@ -2658,6 +2679,11 @@ class GameService:
             scene_data, raw_dialogue, _chars, _states, _protagonist_id, player_nickname, game_language,
         )
 
+        # AI 호출과 겹쳐 돌던 코인 차감을 여기서 확정한다. 씬을 저장하기 전에 확인해야
+        # 차감이 실패한 턴의 씬이 세션에 남아 무료로 노출되지 않는다(실패는 전파).
+        if settle_charge is not None:
+            await settle_charge()
+
         # current_scene + display_scene을 한 번의 update로 저장 (왕복 절반으로 축소)
         self._session_ref(session_id).update({
             "current_scene": scene_data,
@@ -2698,8 +2724,7 @@ class GameService:
             return
 
         session_ref = ctx["session_ref"]
-        coin_tx = ctx["coin_tx"]
-        coin_spent = ctx["coin_spent"]
+        settle_charge = ctx["settle_charge"]
         req_type = ctx["req_type"]
 
         try:
@@ -2711,6 +2736,8 @@ class GameService:
 
             # 후처리 동기 실행 — 완료 후에야 complete 패킷 전송
             yield f"data: {_json.dumps({'type': 'post_processing'})}\n\n"
+            # AI 생성이 끝났으니 겹쳐 돌던 차감을 확정한다(실패는 아래 except로).
+            ctx["coin_tx"], ctx["coin_spent"] = await settle_charge()
             post_result = await self._post_process_scene(
                 uid, req, ctx,
                 result_out["scene_data"],
@@ -2726,6 +2753,10 @@ class GameService:
         except Exception as e:
             logger.error(f"Split stream error: {e}")
             self.monitor.log_request(uid, req_type, success=False, content_id=ctx["content_id"])
+            try:
+                coin_tx, coin_spent = await settle_charge()
+            except Exception:
+                coin_tx, coin_spent = None, 0
             if coin_tx:
                 try:
                     self.credit.apply_coin(
