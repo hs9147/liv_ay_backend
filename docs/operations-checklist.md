@@ -84,7 +84,10 @@ print('studio 포트 등록:', p._creator is not None)"
 # 턴 구간별 소요 — 성능 판단 근거
 resource.labels.service_name="liv-ay-backend"
 jsonPayload.totalMs > 0
-# 필드: jsonPayload.phaseMs.{prepare,rag,ai,stage,commit}, jsonPayload.turnMode
+
+# 멀티만 (partyMode로 경로 구분: async / sync / solo)
+jsonPayload.turnMode="multi"
+jsonPayload.partyMode="sync"
 
 # AI가 지배적인지 (2단계 최적화 판단)
 jsonPayload.phaseMs.ai > 3000
@@ -101,9 +104,28 @@ jsonPayload.message=~"CREDIT REFUND FAILED"
 jsonPayload.message=~"Turn bookkeeping failed"
 ```
 
+### `phaseMs` 구간 이름
+
+경로마다 키가 다르다. `totalMs`는 어느 경로든 턴 전체이므로 비교 가능하고,
+구간 합은 `totalMs`와 일치한다(마지막 마크 이후 꼬리만 빠진다).
+
+| 경로 | `turnMode` / `partyMode` | 구간 |
+|---|---|---|
+| 싱글 | `single` | `ban` `session` `content` `limit` `session_event` `moderation` `rag` `ai` `stage` `commit` |
+| 멀티 실시간 | `multi` / `async` | `prepare` `generate` `commit` |
+| 멀티 동기 | `multi` / `sync` | `prepare` `generate` `commit` (+`partyCount`) |
+| 멀티 솔로 | `multi` / `solo` | `prepare` `rag` `ai` `commit` |
+
+싱글의 앞 6개는 예전 `prepare` 한 덩어리를 쪼갠 것이다. `session_event`·`moderation`은
+조건부 실행이라 안 돌면 0ms로 찍힌다(0이 곧 "안 돌았다"는 근거).
+
+멀티 `generate`는 `_generate_party_scene` 전체(RAG+AI+표시 씬 구성)다. 동기 모드는
+파티 수만큼 동시 호출하므로 `partyCount`와 함께 읽어야 한다.
+
 - [ ] **추적**: `phaseMs` 수집 후 성능 2단계 결정
   - `ai`가 지배적 → SSE 스트리밍 / Gemini context caching
-  - `prepare`·`commit` 비중 유의미 → 세션 문서 쓰기 병합, Firestore 비동기화
+  - `commit` 비중 유의미 → 세션 문서 쓰기 병합
+  - 싱글 앞 6구간 합이 유의미 → 독립 조회 병렬화 + Firestore 비동기화
 
 ---
 

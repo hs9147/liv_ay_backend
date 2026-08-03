@@ -988,10 +988,19 @@ class GameService:
 
     # ── 공통 전처리 (next_scene / next_scene_split_stream 공유) ─────
 
-    async def _prepare_next_scene(self, uid: str, req: GameNextRequest) -> dict:
+    async def _prepare_next_scene(
+        self, uid: str, req: GameNextRequest, timer: Optional[PhaseTimer] = None,
+    ) -> dict:
         """next_scene / next_scene_split_stream 공통 전처리.
-        반환: 컨텍스트 dict. 'early_return' 키가 있으면 즉시 반환용 응답."""
+        반환: 컨텍스트 dict. 'early_return' 키가 있으면 즉시 반환용 응답.
+
+        timer를 넘기면 이 함수 안의 Firestore 왕복을 구간별로 나눠 기록한다.
+        전체를 prepare 한 덩어리로 재면 1.3초가 어디서 나오는지 알 수 없어,
+        병렬화 대상을 고르기 전에 근거를 남기기 위한 것이다. 조기 반환 경로는
+        타이밍 로그를 남기지 않으므로 마크가 중간에 끊겨도 무방하다."""
         assert_not_banned(self.db, uid)
+        if timer:
+            timer.mark("ban")
         session_ref = self._session_ref(req.session_id)
         session_data = session_ref.get().to_dict()
         if not session_data:
@@ -1001,6 +1010,8 @@ class GameService:
         if session_data.get("lobby_status", "playing") == "lobby":
             raise AppError("GAME_NOT_STARTED_HOST_MUST_READY")
         content_id = session_data["content_id"]
+        if timer:
+            timer.mark("session")
 
         # choice_id, custom_text 모두 없으면 AI 호출 없이 현재 장면 재반환
         if req.choice_id is None and not req.custom_text:
@@ -1049,6 +1060,8 @@ class GameService:
             }}
 
         pub_data, priv_data = load_content(self.db, content_id)
+        if timer:
+            timer.mark("content")
         layer2 = session_data.get("layer2_state", {})
 
         # 세션 전용 동적 사건을 콘텐츠 사건과 병합(콘텐츠 문서는 불변, 세션 메모리에만 존재).
@@ -1155,6 +1168,8 @@ class GameService:
             if isinstance(_res, BaseException):
                 await _rollback_charge()
                 raise _res
+        if timer:
+            timer.mark("limit")
 
         is_free_play = layer2.get("free_play", False)
 
@@ -1163,6 +1178,10 @@ class GameService:
         sess_ev_cost = 0.0
         if is_free_play and session_data.get("max_players", 1) == 1:
             sess_ev_cost = await self._maybe_generate_session_event(layer2, priv_data, session_data)
+        # 조건부로 도는 두 구간은 실행되지 않아도 마크한다 — 0ms가 곧 "안 돌았다"는
+        # 근거이고, 구간 합이 totalMs와 어긋나지 않는다.
+        if timer:
+            timer.mark("session_event")
 
         # 병렬 시작해 둔 커스텀 텍스트 판정 결과 확인 — 장면 생성 AI 호출 직전 지점
         if mod_task is not None:
@@ -1188,6 +1207,8 @@ class GameService:
                     "turn_count": layer2.get("turn_count", 0),
                     "char_states": layer2.get("char_states", {}),
                 }}
+        if timer:
+            timer.mark("moderation")
 
         return {
             "session_ref": session_ref,
@@ -1453,10 +1474,9 @@ class GameService:
 
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
         timer = PhaseTimer()
-        ctx = await self._prepare_next_scene(uid, req)
+        ctx = await self._prepare_next_scene(uid, req, timer)
         if "early_return" in ctx:
             return ctx["early_return"]
-        timer.mark("prepare")
         ctx["timer"] = timer
 
         session_ref = ctx["session_ref"]
