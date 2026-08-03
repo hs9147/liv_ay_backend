@@ -204,14 +204,15 @@ class StudioNodePublishService:
 
         from pydantic import ValidationError
 
-        from app.domains.content.services.content_service import ContentService
+        # 콘텐츠 생성은 도메인 경계를 넘지 않도록 shared 포트를 통해 호출한다.
+        from app.shared.content_publishing import create_content
         from app.models.content import ContentCreateRequest
         try:  # content 스키마 제약(synopsis≥10·context≥50 등) → 발행 검증 오류로 변환
             req = ContentCreateRequest(
                 content_id=existing["content_id"] if existing else None, **kwargs)
         except ValidationError as e:
             raise AppError("STUDIO_PUBLISH_VALIDATION", detail=str(e))
-        content_id = ContentService(self.db).create_content(uid, req, user_data=user_data)
+        content_id = create_content(self.db, uid, req, user_data=user_data)
         is_new = existing is None
 
         pub_ref = self.db.collection("contents_public").document(content_id)

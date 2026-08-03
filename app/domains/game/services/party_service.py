@@ -28,7 +28,7 @@ from app.models.party import (
 from app.domains.content.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
-from app.domains.trust.services.report_service import assert_not_banned, record_safety_ban
+from app.shared.report_service import assert_not_banned, record_safety_ban
 from app.domains.game.services.story_manager import StoryManager
 from app.shared.vertex_ai_service import ContentSafetyError
 from app.domains.content.services.content_service import _download_context_cached
@@ -1908,7 +1908,7 @@ class PartyService:
         if req.custom_text:
             pub_data, _ = load_content(self.db, room.content_id)
             if not pub_data.get("is_adult", False):
-                from app.domains.trust.services.moderation_service import check_text
+                from app.shared.moderation_service import check_text
                 mod = await check_text(
                     self.db, uid, "custom_text", req.custom_text,
                     is_adult=False, content_id=room.content_id,

@@ -246,7 +246,7 @@ async def review_chat_message(
                 "content": MASKED_MESSAGE,
                 "moderated": True,
             })
-        from app.domains.trust.services.report_service import record_safety_ban
+        from app.shared.report_service import record_safety_ban
         record_safety_ban(db, uid)
         logger.info(
             f"Chat message masked by moderation: uid={uid}, "

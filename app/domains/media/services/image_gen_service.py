@@ -148,7 +148,7 @@ class ImageGenService:
         호출 비용이 발생하므로 환불되지 않는다(호출부 UI에서 사전 안내)."""
         if is_adult:
             return
-        from app.domains.trust.services.moderation_service import check_text
+        from app.shared.moderation_service import check_text
         mod = await check_text(self.db, uid, "content_context", prompt, is_adult=False, content_id=content_id)
         if not mod.allowed:
             raise AppError("CONTENT_MODERATION_BLOCKED", categories=mod.categories)

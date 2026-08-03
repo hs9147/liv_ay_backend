@@ -32,7 +32,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.shared.context_builder import ContextBuilder
 from app.shared.vertex_ai_service import VertexAIService, ContentSafetyError
-from app.domains.trust.services.report_service import assert_not_banned, record_safety_ban
+from app.shared.report_service import assert_not_banned, record_safety_ban
 from app.domains.game.services.story_manager import StoryManager, build_id_to_name
 from app.shared.credit_engine import CreditEngine
 from app.domains.game.services.temp_char_service import TempCharService
@@ -1088,7 +1088,7 @@ class GameService:
         # 안전 설정에 맡긴다(이미지/비디오 생성과 동일한 정책).
         mod_task = None
         if is_custom and not pub_data.get("is_adult", False):
-            from app.domains.trust.services.moderation_service import check_text
+            from app.shared.moderation_service import check_text
             mod_task = asyncio.create_task(check_text(
                 self.db, uid, "custom_text", choice_text,
                 is_adult=False, content_id=content_id,

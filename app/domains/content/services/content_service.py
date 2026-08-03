@@ -2413,3 +2413,13 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     _update_content_rating_flags(uid, new_grade, db, contents, now)
     logger.info(f"Creator grade upgraded: {uid} → {new_grade}")
     return new_grade
+
+
+def create_content_for_publishing(
+    db: Client, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None,
+) -> str:
+    """스튜디오 발행용 콘텐츠 생성 구현 (app/shared/content_publishing 포트의 구현체).
+
+    등록은 조립 지점(entrypoints)이 담당한다 — 여기서 import 부수효과로 등록하면
+    content 라우터를 마운트하지 않는 배포 단위(studio-api)에서 미등록으로 깨진다."""
+    return ContentService(db).create_content(author_uid, req, user_data=user_data)

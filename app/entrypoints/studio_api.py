@@ -14,6 +14,14 @@ from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
 from app.domains.studio.routes import boardgames, client_errors, graph_nodes
 
+# 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
+# 도메인끼리 직접 import하지 않으므로 구현 연결은 이 조립 지점의 책임이다.
+# (이 배포 단위는 content 라우터를 마운트하지 않아 등록이 저절로 일어나지 않는다)
+from app.domains.content.services.content_service import create_content_for_publishing
+from app.shared.content_publishing import register_content_creator
+
+register_content_creator(create_content_for_publishing)
+
 settings = get_settings()
 configure_logging("studio-api", debug=settings.debug, project_id=settings.gcp_project_id)
 logger = logging.getLogger(__name__)

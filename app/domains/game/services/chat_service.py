@@ -8,7 +8,7 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
-from app.domains.trust.services.report_service import assert_not_banned
+from app.shared.report_service import assert_not_banned
 
 logger = logging.getLogger(__name__)
 
