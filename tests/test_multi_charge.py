@@ -173,3 +173,26 @@ class TestSubmitActionChecksLimit:
         assert "check_limit" in src, "멀티 행동 제출에 일일 한도 검사가 없다"
         assert src.index("check_limit") < src.index("moderation_service"), \
             "한도 검사가 모더레이션(자체 AI 호출)보다 뒤에 있다"
+
+
+class TestChargeErrorCodeIsPreserved:
+    """AppError는 ValueError의 하위 클래스라, except ValueError로 뭉뚱그리면
+    계정 문제까지 "코인이 부족합니다"로 바뀐다."""
+
+    def _raise_from_apply_coin(self, exc):
+        with patch("app.shared.credit_engine.CreditEngine") as engine:
+            engine.return_value.apply_coin.side_effect = exc
+            with pytest.raises(AppError) as caught:
+                _charge_coin(MagicMock(), "u1", False, "c1")
+        return caught.value.code
+
+    def test_user_not_found_keeps_its_code(self):
+        assert self._raise_from_apply_coin(AppError("USER_NOT_FOUND")) == "USER_NOT_FOUND"
+
+    def test_insufficient_balance_keeps_its_code(self):
+        assert self._raise_from_apply_coin(
+            AppError("INSUFFICIENT_COIN_BALANCE")
+        ) == "INSUFFICIENT_COIN_BALANCE"
+
+    def test_plain_value_error_becomes_insufficient_balance(self):
+        assert self._raise_from_apply_coin(ValueError("잔액 부족")) == "INSUFFICIENT_COIN_BALANCE"

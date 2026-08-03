@@ -567,6 +567,11 @@ def _charge_coin(db, uid: str, is_custom: bool, content_id: str, free_play: bool
             tx_type=TransactionType.CUSTOM_TEXT if is_custom else TransactionType.TEXT,
             content_id=content_id,
         )
+    except AppError:
+        # AppError는 ValueError의 하위 클래스다. except ValueError로 뭉뚱그리면
+        # apply_coin이 던진 USER_NOT_FOUND까지 INSUFFICIENT_COIN_BALANCE로
+        # 바뀌어 계정 문제가 "코인이 부족합니다"로 안내된다. 코드는 그대로 전파한다.
+        raise
     except ValueError:
         raise AppError("INSUFFICIENT_COIN_BALANCE")
     return coin_cost, is_custom, tx["balance_after"]
