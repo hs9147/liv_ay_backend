@@ -1030,6 +1030,12 @@ class GameService:
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
                 "coin_costs": coin_costs(layer2.get("free_play", False)),
+                # 이어하기에서도 잔여 횟수를 실어 준다 — 코인 잔액과 같은 이유로,
+                # 클라이언트가 첫 행동을 시도하기 전에 한도를 알아야 한다.
+                # 등급은 위에서 읽은 users 문서를 재사용하므로 읽기는 1회 늘어난다.
+                "daily_remaining": self.monitor.remaining_quota(
+                    uid, RequestType.GAME_NEXT, user_data,
+                ),
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),

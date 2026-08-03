@@ -166,3 +166,25 @@ class TestCheckLimitReusesUserDoc:
              patch.object(svc, "_check_user_limit_only", return_value=3):
             svc.check_limit("u1", RequestType.GAME_NEXT)
         from_db.assert_called_once()
+
+
+class TestRemainingQuota:
+    """이어하기 등 아직 요청을 쓰지 않는 지점에서 잔여만 알려준다."""
+
+    def _svc_with_count(self, count: int):
+        db = MagicMock()
+        snap = db.collection.return_value.document.return_value \
+            .collection.return_value.document.return_value.get.return_value
+        snap.exists = True
+        snap.to_dict.return_value = {"game_next_count": count}
+        return MonitorService(db)
+
+    def test_returns_limit_minus_used(self):
+        from app.models.monitor import get_tier_limits
+        limit = get_tier_limits("free", "player")[RequestType.GAME_NEXT]
+        svc = self._svc_with_count(3)
+        assert svc.remaining_quota("u1", RequestType.GAME_NEXT, user_data={}) == limit - 3
+
+    def test_never_negative_and_does_not_raise(self):
+        svc = self._svc_with_count(10_000)
+        assert svc.remaining_quota("u1", RequestType.GAME_NEXT, user_data={}) == 0

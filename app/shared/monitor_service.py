@@ -139,6 +139,23 @@ class MonitorService:
         )
         return self._check_user_limit_only(uid, today, request_type, limits)
 
+    def remaining_quota(
+        self, uid: str, request_type: RequestType, user_data: Optional[dict] = None,
+    ) -> int:
+        """남은 일일 횟수. 한도 검사와 달리 초과해도 예외를 던지지 않는다.
+
+        아직 요청을 쓰지 않는 지점(이어하기 등)에서 잔여만 알려주기 위한 것이다."""
+        _, limits = (
+            _tier_limits_from_user(user_data) if user_data is not None
+            else _get_user_tier_from_db(self.db, uid)
+        )
+        snap = (
+            self.db.collection("daily_usage").document(_today())
+            .collection("users").document(uid).get()
+        )
+        count = snap.to_dict().get(_COUNT_FIELD[request_type], 0) if snap.exists else 0
+        return max(0, limits[request_type] - count)
+
     def record_usage(self, uid: str, request_type: RequestType, actual_cost_krw: float = 0.0) -> None:
         """AI 정상 완료 후 카운터 증가 + 예산 누적 (best-effort)."""
         try:
