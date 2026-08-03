@@ -144,7 +144,7 @@ async def get_room(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
-    from app.domains.game.services.party_service import _load_display_scene
+    from app.domains.game.services.party_service import _coin_balance, _load_display_scene
 
     def _fetch():
         room_data = svc.get_room(instance_id)
@@ -152,6 +152,9 @@ async def get_room(
         coin_costs = _coin_costs(room_data)
         stripped = _strip_other_parties(room_data, current_user.uid, my_display_scene)
         stripped["coin_costs"] = coin_costs
+        # 게임 시작·이어하기(방 진입) 시점의 기준 잔액. 이후 턴 잔액은 display_scene으로
+        # 내려가므로, SSE 스냅숏마다 다시 읽지 않는다(스냅숏당 읽기 1회는 낭비).
+        stripped["coin_balance"] = _coin_balance(svc.db, current_user.uid)
         return stripped
 
     return _handle(_fetch)
