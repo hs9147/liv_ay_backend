@@ -156,6 +156,25 @@ class MonitorService:
         count = snap.to_dict().get(_COUNT_FIELD[request_type], 0) if snap.exists else 0
         return max(0, limits[request_type] - count)
 
+    def record_shared_usage(
+        self, uids: list[str], request_type: RequestType, actual_cost_krw: float = 0.0,
+    ) -> None:
+        """AI 호출 한 번을 여러 유저가 나눠 쓰는 턴(멀티 파티)용 기록.
+
+        한도 카운터는 유저마다 1건씩 올리고(각자 자기 턴을 소비했다), 서버 예산은
+        AI 호출 1건분만 누적한다. record_usage를 멤버 수만큼 부르면 예산이 인원수배로
+        과대계상된다."""
+        try:
+            today = _today()
+            for uid in {u for u in uids if u}:
+                _, limits = _get_user_tier_from_db(self.db, uid)
+                self._check_and_increment_user(uid, today, request_type, limits)
+            cost = actual_cost_krw if actual_cost_krw > 0 else COST_KRW.get(request_type, 0)
+            if cost > 0:
+                self._add_server_cost(today, cost, request_type)
+        except Exception as e:
+            logger.warning(f"Shared usage record failed (non-critical): {e}")
+
     def record_usage(self, uid: str, request_type: RequestType, actual_cost_krw: float = 0.0) -> None:
         """AI 정상 완료 후 카운터 증가 + 예산 누적 (best-effort)."""
         try:

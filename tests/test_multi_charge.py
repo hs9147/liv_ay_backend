@@ -10,6 +10,7 @@ from app.domains.game.services.game_service import (
 from app.domains.game.services.party_service import (
     _charge_coin, _charge_party_members, _is_custom_action,
 )
+from app.models.monitor import RequestType
 from app.models.party import ActionSubmitRequest
 
 
@@ -104,3 +105,54 @@ class TestChargePartyMembers:
         )
         refunded = refund.call_args[0][1]
         assert set(refunded) == {"a"}
+
+
+class TestMultiUsageAccounting:
+    """멀티에는 한도 검사·사용량 기록이 아예 없어서 한도를 무제한 우회할 수 있었고,
+    AI 비용이 서버 예산 캡에 집계되지 않았다."""
+
+    def test_shared_usage_counts_each_user_but_budget_once(self):
+        from app.shared.monitor_service import MonitorService
+
+        svc = MonitorService(MagicMock())
+        with patch.object(svc, "_check_and_increment_user") as inc, \
+             patch.object(svc, "_add_server_cost") as cost, \
+             patch("app.shared.monitor_service._get_user_tier_from_db",
+                   return_value=("free", {})):
+            svc.record_shared_usage(["a", "b", "c"], RequestType.GAME_NEXT, 9.0)
+
+        assert inc.call_count == 3, "한도는 멤버마다 1건씩"
+        assert cost.call_count == 1, "예산은 AI 호출 1건분만 — 인원수배로 부풀면 안 된다"
+        assert cost.call_args[0][1] == 9.0
+
+    def test_duplicate_uids_counted_once(self):
+        from app.shared.monitor_service import MonitorService
+
+        svc = MonitorService(MagicMock())
+        with patch.object(svc, "_check_and_increment_user") as inc, \
+             patch.object(svc, "_add_server_cost"), \
+             patch("app.shared.monitor_service._get_user_tier_from_db",
+                   return_value=("free", {})):
+            svc.record_shared_usage(["a", "a", ""], RequestType.GAME_NEXT, 1.0)
+        assert inc.call_count == 1
+
+    def test_failure_is_non_critical(self):
+        from app.shared.monitor_service import MonitorService
+
+        svc = MonitorService(MagicMock())
+        with patch.object(svc, "_check_and_increment_user", side_effect=RuntimeError("boom")), \
+             patch("app.shared.monitor_service._get_user_tier_from_db",
+                   return_value=("free", {})):
+            svc.record_shared_usage(["a"], RequestType.GAME_NEXT)  # 예외가 새지 않는다
+
+
+class TestSubmitActionChecksLimit:
+    def test_submit_action_calls_check_limit_before_moderation(self):
+        """모더레이션도 AI 호출이므로 한도 초과 유저에게 비용이 나가면 안 된다."""
+        import inspect
+        from app.domains.game.services.party_service import PartyService
+
+        src = inspect.getsource(PartyService.submit_action)
+        assert "check_limit" in src, "멀티 행동 제출에 일일 한도 검사가 없다"
+        assert src.index("check_limit") < src.index("moderation_service"), \
+            "한도 검사가 모더레이션(자체 AI 호출)보다 뒤에 있다"

@@ -28,7 +28,11 @@ from app.models.party import (
 from app.domains.content.services.content_helpers import load_content
 from app.core.errors import AppError, AppPermissionError
 from app.models.game import SceneStatus
-from app.shared.report_service import assert_not_banned, record_safety_ban
+from app.shared.report_service import (
+    assert_not_banned, assert_not_banned_data, record_safety_ban,
+)
+from app.shared.monitor_service import MonitorService
+from app.models.monitor import RequestType
 from app.domains.game.services.story_manager import StoryManager
 from app.shared.vertex_ai_service import ContentSafetyError
 from app.domains.content.services.content_service import _download_context_cached
@@ -755,6 +759,7 @@ class PartyService:
     def __init__(self, db: Client):
         self.db = db
         self.story_manager = StoryManager()
+        self.monitor = MonitorService(db)
 
     # ── 내부 헬퍼 ─────────────────────────────────────────────
 
@@ -1728,10 +1733,11 @@ class PartyService:
         )
 
         try:
-            scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, num_players=len(player_character_ids), is_adult=pub_data.get("is_adult", False))
+            scene_data, ai_cost_krw = await ai_service.generate_scene(system_prompt, user_msg, num_players=len(player_character_ids), is_adult=pub_data.get("is_adult", False))
         except ContentSafetyError as e:
             logger.warning(f"Party scene blocked by safety filter (instance={instance_id}, party={party_id}, is_adult={pub_data.get('is_adult', False)})")
             scene_data = _safety_fallback_scene()
+            ai_cost_krw = 0.0
             if e.is_violation and members_actions:
                 _custom_uids = [
                     ma["uid"] for ma in members_actions
@@ -1819,7 +1825,10 @@ class PartyService:
         }
         _commit_room_and_display_scenes(self.db, instance_id, update_payload, party_id, display_scenes)
 
-        return {"scene": scene_data, "display_scenes": display_scenes, "state_changes": state_changes}
+        return {
+            "scene": scene_data, "display_scenes": display_scenes,
+            "state_changes": state_changes, "ai_cost_krw": ai_cost_krw,
+        }
 
     def _resolve_style(self, room: "MultiInstance") -> "ImageStyle":
         """방 설정의 배경 이미지 스타일을 반환한다 (미설정/무효 시 GAME_CG)."""
@@ -1908,7 +1917,9 @@ class PartyService:
     async def submit_action(
         self, uid: str, instance_id: str, party_id: str, req: ActionSubmitRequest
     ) -> dict:
-        assert_not_banned(self.db, uid)
+        # 제재 확인과 등급 조회가 같은 users 문서를 쓰므로 한 번만 읽는다.
+        user_data = self.db.collection("users").document(uid).get().to_dict() or {}
+        assert_not_banned_data(user_data)
         room = self._get_room(instance_id)
         if room.status != InstanceStatus.ACTIVE:
             raise AppError("GAME_NOT_ACTIVE")
@@ -1920,6 +1931,11 @@ class PartyService:
 
         member = party.members[uid]
         my_cid = member.character_id
+
+        # 일일 한도 확인. 멀티에는 이 검사가 아예 없어서 한도를 무제한 우회할 수
+        # 있었고, 사용량·비용도 집계되지 않아 서버 예산 캡에 멀티 트래픽이
+        # 잡히지 않았다. 모더레이션(자체 AI 호출)보다 먼저 막는다.
+        self.monitor.check_limit(uid, RequestType.GAME_NEXT, user_data)
 
         # 커스텀 텍스트 입력 모더레이션 — 과금·기록 전에 입력 자체를 판정한다.
         # 차단 시 코인 미차감 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과(fail-open).
@@ -2173,6 +2189,9 @@ class PartyService:
                 uid=uid,
             )
             _record_play_turns(self.db, [uid])
+            self.monitor.record_shared_usage(
+                [uid], RequestType.GAME_NEXT, result.get("ai_cost_krw", 0.0),
+            )
             timer.mark("commit")
             timing = timer.fields()
             logger.info(
@@ -2271,10 +2290,11 @@ class PartyService:
             )
 
             try:
-                scene_data, _ = await ai_service.generate_scene(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
+                scene_data, ai_cost_krw = await ai_service.generate_scene(system_prompt, user_msg, is_adult=pub_data.get("is_adult", False))
             except ContentSafetyError as e:
                 logger.warning(f"Solo scene blocked by safety filter (instance={instance_id}, party={party_id}, is_adult={pub_data.get('is_adult', False)})")
                 scene_data = _safety_fallback_scene()
+                ai_cost_krw = 0.0
                 if e.is_violation:
                     # viol = record_safety_ban(self.db, uid)
                     # scene_data["warning_message"] = viol["warning"]
@@ -2385,6 +2405,7 @@ class PartyService:
             })
 
         _record_play_turns(self.db, [uid])
+        self.monitor.record_shared_usage([uid], RequestType.GAME_NEXT, ai_cost_krw)
         timer.mark("commit")
         timing = timer.fields()
         logger.info(
@@ -2592,6 +2613,11 @@ class PartyService:
             for pid, party, result, err, _charges in results:
                 if result is not None:
                     _record_play_turns(self.db, list(_charges.keys()))
+                    # 파티당 AI 호출 1건, 코인을 낸 멤버 전원이 한도 1건씩 소비.
+                    self.monitor.record_shared_usage(
+                        list(_charges.keys()), RequestType.GAME_NEXT,
+                        result.get("ai_cost_krw", 0.0),
+                    )
                     _send_scene_push(self.db, instance_id, party, content_title)
             timer.mark("commit")
             timing = timer.fields()
