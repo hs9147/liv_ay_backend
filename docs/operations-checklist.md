@@ -107,7 +107,84 @@ jsonPayload.message=~"Turn bookkeeping failed"
 
 ---
 
-## 4. 알려진 제약 / 부채
+## 4. 출시 전 검증 항목 (기능별 구현 상태)
+
+아래는 코드로 확인한 현재 상태다. **Mock/미검증으로 남아 있는 항목이 있으니 출시 전 반드시 확인**한다.
+
+### 4.1 별점 — 구현됨
+
+- 저장: `content_service.rate_content` (Firestore 트랜잭션으로 `rating_count`/평균 갱신)
+- 노출: 목록·상세 응답의 `rating_count`, 게임 종료 시 `should_show_rating`
+- 크리에이터 등급 승격 조건에 사용 (`PRO_CREATOR_CONDITIONS`: `rating_count 15`, `avg_rating 3.5`)
+
+중복 평가는 `ratings/{content_id}/reviews/{uid}` 문서 존재로 막는다(`ALREADY_RATED_CONTENT`).
+평가는 `ratings_enabled`가 켜진 콘텐츠에만 허용된다.
+
+- [ ] **중복 방지에 경합 구멍이 있다** — 존재 확인과 `set()`이 트랜잭션 밖이라, 동시 요청 시 두 번 기록되고 `rating_count`가 2 오를 수 있다. 평균 왜곡 리스크가 문제되면 리뷰 문서 생성을 트랜잭션 안으로 옮길 것
+- [ ] 평가 수정/삭제 경로가 없다 — 제품상 의도된 것인지 확인
+- [ ] 등급 승격 임계값(`rating_count 15`, `avg_rating 3.5`)이 실제 운영 데이터 기준으로 타당한지
+
+### 4.2 전화 인증 / 성인 인증 — ⚠️ 성인 인증이 실검증 없음
+
+**전화 인증은 실제 검증이다.** Firebase Phone Auth로 앱에서 OTP를 마치고 토큰 claim의 `phone_number`를 서버가 읽는다(`/auth/phone-verify`). 서버가 번호를 신뢰해도 되는 구조.
+
+**성인 인증은 Mock이다.**
+
+| 엔드포인트 | 상태 |
+|---|---|
+| `POST /auth/adult-verify/start` | placeholder URL 반환 (PASS/PG 미연동) |
+| `POST /auth/adult-verify` | **외부 검증 없이 `is_adult_verified=True`로 표시만 한다** (주석: "실제 외부 검증은 P2 백로그") |
+| `POST /auth/adult-verify/callback` | **인증 의존성이 없다** — 누구나 `verification_id`+`status="verified"`를 POST할 수 있다 |
+
+- [ ] **성인 콘텐츠를 노출하기 전에 반드시 해소.** 현 상태로는 인증된 사용자 누구나 스스로 성인 인증을 통과시킬 수 있다 (법적/컴플라이언스 리스크)
+- [ ] 콜백 엔드포인트에 서명 검증 또는 제공사 IP 제한 추가
+- [ ] `firestore.rules`의 `is_adult_verified` 게이트는 이 플래그를 신뢰하므로, 플래그 신뢰성이 곧 성인 콘텐츠 차단의 신뢰성이다
+
+### 4.3 안드로이드 상품 등록 / 인앱결제 — ⚠️ 영수증 검증이 Mock
+
+상품 카탈로그는 `app/models/settlement.py`의 `PRODUCTS`/`PRODUCT_MAP`에 코드로 정의돼 있다. 중복 결제는 `order_id` 멱등 락으로 막는다(구현됨).
+
+**영수증 검증은 운영 환경에서도 Mock이다** (`purchase_service.py`):
+
+```python
+async def _verify_google_play(...):
+    # TODO: ... Mock 유지
+    return True, order_id       # 비어 있지 않은 receipt면 무조건 통과
+```
+
+- Google Play 소비형/구독, App Store 모두 Mock (`_verify_google_play`, `_verify_google_subscription`, `_verify_app_store_v2`)
+- 비운영 환경은 `settings.is_production` 분기로 별도 mock — 그 아래 운영 경로도 Mock이라는 뜻
+
+- [ ] **결제를 열기 전에 반드시 해소.** 현 상태로는 임의 문자열을 영수증으로 보내 보석·프로 구독을 무료로 받을 수 있다
+- [ ] Google Play Developer API 연동 + 서비스계정 키를 Secret Manager에 등록 (`GOOGLE_PLAY_KEY_JSON` 시크릿은 이미 배포 설정에 있음)
+- [ ] Play Console에 `PRODUCTS`의 `product_id`가 동일하게 등록됐는지 대조
+- [ ] `ANDROID_PACKAGE_NAME` 시크릿이 실제 패키지명과 일치하는지
+
+### 4.4 유해어 필터링 / 개인정보 — 필터는 넓게 적용, 정책 확인 필요
+
+**유해어 필터(`app/shared/moderation_service.py`) 적용 지점** — 닉네임·방/파티 이름, 콘텐츠 제목·시놉시스·본문, 게임 커스텀 입력, 멀티 채팅, 커스텀 캐릭터명, 이미지 생성 프롬프트.
+
+정책: **기본 fail-open**(판정 실패 시 통과). 성인 콘텐츠 등 fail-closed가 필요한 표면은 호출부가 `result.error`로 직접 차단한다.
+
+- [ ] fail-open이 허용되는 표면과 아닌 표면이 의도대로 갈리는지 재확인 (특히 성인 콘텐츠 등록 경로)
+- [ ] 모더레이션 타임아웃(`MODERATION_TIMEOUT_SECONDS`) 초과 시 통과되는 것이 운영상 수용 가능한지
+- [ ] 채팅 모더레이션은 분리 태스크라 scale-to-zero 시 소실될 수 있다 (2절 참고)
+
+**개인정보**
+
+- `firestore.rules`: `users/{uid}`는 **본인만 읽기, 쓰기 전면 차단**(Admin SDK만). 적절함
+- 보관 항목: `phone_number`, `device_id`, `signup_ip`(어비징 탐지용), `email`
+- 로그: 현재 `phone_number`/`signup_ip`/`device_id`를 로그에 남기는 지점은 **없다**(확인 완료). 구조화 로그는 `uid`만 남긴다
+
+- [ ] 탈퇴(`request_withdraw`) 시 개인정보 파기 범위와 보관 기간이 방침과 일치하는지
+- [ ] `signup_ip`·`device_id` 보관 기간 정책 수립 (어비징 탐지 목적 대비 보관 기간이 과한지)
+- [ ] 회귀 점검 — 새 로그 추가 시 PII가 섞이지 않는지
+  `grep -rn "phone_number\|signup_ip\|device_id" app/ --include=*.py | grep "logger\."`
+- [ ] 개인정보처리방침 고지 항목과 실제 수집 항목 대조
+
+---
+
+## 5. 알려진 제약 / 부채
 
 - **Cloud Run `--timeout=60s`** — 싱글 턴은 AI 생성을 요청 안에서 처리한다. 긴 생성은 여기 걸릴 수 있다(멀티가 백그라운드로 도는 이유).
 - **잔액 부족 시 AI 비용** — 코인 차감 확정이 AI 호출 뒤로 갔다. 프론트가 로컬 잔액으로 사전 차단하지만 **서버 측 사전 방어는 없다.** 악의적 클라이언트가 AI 비용을 유발할 수 있다.
