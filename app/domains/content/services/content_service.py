@@ -18,7 +18,6 @@ from google.cloud.firestore import Client, Increment
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
-from app.shared.content_publishing import register_content_creator
 from app.models.content import (
     ContentCreateRequest, ContentDraftRequest, ContentStatus, ContentUpdateRequest,
     EvalScore, EvalResponse,
@@ -2416,12 +2415,11 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     return new_grade
 
 
-# 스튜디오 발행이 도메인 경계를 넘지 않고 콘텐츠를 만들 수 있도록 구현을 등록한다.
-# (포트 설명은 app/shared/content_publishing.py 참고)
-def _create_content_for_publishing(
+def create_content_for_publishing(
     db: Client, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None,
 ) -> str:
+    """스튜디오 발행용 콘텐츠 생성 구현 (app/shared/content_publishing 포트의 구현체).
+
+    등록은 조립 지점(entrypoints)이 담당한다 — 여기서 import 부수효과로 등록하면
+    content 라우터를 마운트하지 않는 배포 단위(studio-api)에서 미등록으로 깨진다."""
     return ContentService(db).create_content(author_uid, req, user_data=user_data)
-
-
-register_content_creator(_create_content_for_publishing)
