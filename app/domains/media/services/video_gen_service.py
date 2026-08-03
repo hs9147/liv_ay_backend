@@ -2,7 +2,7 @@
 비디오 생성 서비스
 - 장면 동영상: 10보석 (gameplay)
 - 흐름: AI 프롬프트 생성 → 장면 키프레임 이미지 생성 → 이미지로 비디오 생성 (img2vid)
-- 프로바이더: replicate, fal, veo, kling, runway, pika
+- 프로바이더: replicate, fal, seedance, veo, kling, runway, pika
 - 화풍별 모델 환경변수 라우팅
 - 실패 시 10보석 환불
 """
@@ -297,6 +297,8 @@ class VideoGenService:
             return await self._call_fal_img2vid(prompt, image_url)
         if provider == "veo":
             return await self._call_veo(prompt, keyframe_gs_url, uid, content_id)
+        if provider == "seedance":
+            return await self._call_seedance_img2vid(prompt, image_url)
         if provider == "kling":
             return await self._call_kling_img2vid(prompt, image_url, uid, content_id)
         if provider == "runway":
@@ -341,6 +343,26 @@ class VideoGenService:
                     "image_url": image_url,
                     "prompt": prompt,
                     "duration": 5,
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()["video"]["url"]
+
+    # ── ByteDance Seedance (img2vid, fal.ai 경유) ─────────────
+
+    async def _call_seedance_img2vid(self, prompt: str, image_url: str) -> str:
+        """Seedance는 fal.ai 호스팅을 쓰므로 fal 키를 그대로 사용한다.
+        모델 경로(pro/lite·버전)는 SEEDANCE_VIDEO_MODEL로 교체할 수 있다."""
+        if not settings.fal_api_key:
+            raise AppError("PROVIDER_NOT_CONFIGURED")
+        async with httpx.AsyncClient(timeout=180) as client:
+            resp = await client.post(
+                f"https://fal.run/{settings.seedance_video_model}",
+                headers={"Authorization": f"Key {settings.fal_api_key}"},
+                json={
+                    "image_url": image_url,
+                    "prompt": prompt,
+                    "duration": settings.seedance_video_duration,
                 },
             )
             resp.raise_for_status()
