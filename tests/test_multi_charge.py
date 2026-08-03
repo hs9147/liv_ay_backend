@@ -93,6 +93,23 @@ class TestChargePartyMembers:
         charges, _, _ = self._run([{"uid": "a", "choice_text": "문을 연다"}])
         assert charges["a"]["amount"] == TEXT_COIN_COST
 
+    def test_partial_failure_refunds_on_non_app_error(self):
+        """AppError만 잡으면 Firestore 오류에서 앞서 차감된 멤버가 유실된다."""
+        def flaky(db, uid, is_custom, cid, free_play=False):
+            if uid == "b":
+                raise RuntimeError("firestore deadline exceeded")
+            return TEXT_COIN_COST, is_custom, 0
+
+        with patch("app.domains.game.services.party_service._charge_coin", side_effect=flaky), \
+             patch("app.domains.game.services.party_service._refund_party_members") as refund:
+            with pytest.raises(RuntimeError):
+                _charge_party_members(
+                    MagicMock(),
+                    [{"uid": "a", "is_custom": False}, {"uid": "b", "is_custom": False}],
+                    "c1",
+                )
+        assert set(refund.call_args[0][1]) == {"a"}
+
     def test_partial_failure_refunds_already_charged(self):
         def flaky(db, uid, is_custom, cid, free_play=False):
             if uid == "b":

@@ -587,7 +587,10 @@ def _charge_party_members(db, members_actions: list, content_id: str, free_play:
             amount, is_custom, balance = _charge_coin(
                 db, muid, bool(ma.get("is_custom")), content_id, free_play=free_play,
             )
-        except AppError:
+        except Exception:
+            # AppError만 잡으면 Firestore 오류(DeadlineExceeded 등)가 그대로
+            # 빠져나가 앞서 차감된 멤버가 환불되지 않는다 — 코인 유실이다.
+            # 차감 실패 원인과 무관하게 되돌린 뒤 전파한다.
             _refund_party_members(db, charges, content_id)
             raise
         charges[muid] = {"amount": amount, "is_custom": is_custom, "balance": balance}
@@ -2152,6 +2155,18 @@ class PartyService:
                     logger.warning(f"Async turn coin charge failed (instance={instance_id}, uid={uid})")
                     _restore_after_failure("코인이 부족합니다.", _coin_balance(self.db, uid))
                     return
+                except Exception:
+                    # 잔액 부족이 아닌 오류(Firestore 장애 등). 여기서 빠져나가면
+                    # 파티가 PROCESSING에 갇혀 120초 stuck 복구를 기다려야 한다.
+                    logger.error(
+                        f"Async turn coin charge errored (instance={instance_id}, uid={uid})",
+                        exc_info=True,
+                    )
+                    _restore_after_failure(
+                        "일시적인 오류로 처리하지 못했습니다. 다시 시도해 주세요.",
+                        _coin_balance(self.db, uid),
+                    )
+                    return
                 logger.error(
                     f"Async scene generation failed (instance={instance_id}, party={party_id})",
                     exc_info=True,
@@ -2485,7 +2500,10 @@ class PartyService:
                     if not charges:
                         try:
                             charges = await charge_task
-                        except AppError as charge_err:
+                        except Exception as charge_err:
+                            # _charge_party_members가 이미 되돌렸으므로 charges는
+                            # 비워서 넘긴다(이중 환불 방지). AppError만 잡으면
+                            # Firestore 오류가 새어나가 파티가 고착된다.
                             return pid, party, None, charge_err, {}
                     return pid, party, None, e, charges
 
