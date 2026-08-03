@@ -32,7 +32,7 @@ from app.models.game import (
 from app.models.transaction import TransactionType
 from app.shared.context_builder import ContextBuilder
 from app.shared.vertex_ai_service import VertexAIService, ContentSafetyError
-from app.shared.report_service import assert_not_banned, record_safety_ban
+from app.shared.report_service import assert_not_banned, assert_not_banned_data, record_safety_ban
 from app.domains.game.services.story_manager import StoryManager, build_id_to_name
 from app.shared.credit_engine import CreditEngine
 from app.domains.game.services.temp_char_service import TempCharService
@@ -988,12 +988,29 @@ class GameService:
 
     # ── 공통 전처리 (next_scene / next_scene_split_stream 공유) ─────
 
-    async def _prepare_next_scene(self, uid: str, req: GameNextRequest) -> dict:
+    async def _prepare_next_scene(
+        self, uid: str, req: GameNextRequest, timer: Optional[PhaseTimer] = None,
+    ) -> dict:
         """next_scene / next_scene_split_stream 공통 전처리.
-        반환: 컨텍스트 dict. 'early_return' 키가 있으면 즉시 반환용 응답."""
-        assert_not_banned(self.db, uid)
+        반환: 컨텍스트 dict. 'early_return' 키가 있으면 즉시 반환용 응답.
+
+        timer를 넘기면 이 함수 안의 Firestore 왕복을 구간별로 나눠 기록한다.
+        전체를 prepare 한 덩어리로 재면 1.3초가 어디서 나오는지 알 수 없어,
+        병렬화 대상을 고르기 전에 근거를 남기기 위한 것이다. 조기 반환 경로는
+        타이밍 로그를 남기지 않으므로 마크가 중간에 끊겨도 무방하다."""
+        # 제재 확인용 users 문서와 세션 문서는 서로 독립인데 순차로 읽고 있었다.
+        # 게다가 users 문서는 뒤의 한도 검사(등급 조회)가 한 번 더 읽었다 —
+        # 같은 턴에 같은 문서를 두 번 읽은 셈이다. 한 번만 읽어 둘 다에 쓴다.
         session_ref = self._session_ref(req.session_id)
-        session_data = session_ref.get().to_dict()
+        user_data, session_data = await asyncio.gather(
+            asyncio.to_thread(
+                lambda: self.db.collection("users").document(uid).get().to_dict() or {}
+            ),
+            asyncio.to_thread(lambda: session_ref.get().to_dict()),
+        )
+        assert_not_banned_data(user_data)
+        if timer:
+            timer.mark("ban_session")
         if not session_data:
             raise AppError("SESSION_NOT_FOUND")
         if uid not in session_data.get("players", []) and session_data.get("host_uid") != uid:
@@ -1013,6 +1030,12 @@ class GameService:
                 "background_image_url": current_scene.get("background_image_url"),
                 "coin_balance": self._get_coin_balance(uid),
                 "coin_costs": coin_costs(layer2.get("free_play", False)),
+                # 이어하기에서도 잔여 횟수를 실어 준다 — 코인 잔액과 같은 이유로,
+                # 클라이언트가 첫 행동을 시도하기 전에 한도를 알아야 한다.
+                # 등급은 위에서 읽은 users 문서를 재사용하므로 읽기는 1회 늘어난다.
+                "daily_remaining": self.monitor.remaining_quota(
+                    uid, RequestType.GAME_NEXT, user_data,
+                ),
                 "should_show_rating": False,
                 "turn_count": layer2.get("turn_count", 0),
                 "char_states": layer2.get("char_states", {}),
@@ -1049,6 +1072,8 @@ class GameService:
             }}
 
         pub_data, priv_data = load_content(self.db, content_id)
+        if timer:
+            timer.mark("content")
         layer2 = session_data.get("layer2_state", {})
 
         # 세션 전용 동적 사건을 콘텐츠 사건과 병합(콘텐츠 문서는 불변, 세션 메모리에만 존재).
@@ -1147,7 +1172,7 @@ class GameService:
 
         proc_res, limit_res = await asyncio.gather(
             asyncio.to_thread(_mark_processing),
-            asyncio.to_thread(self.monitor.check_limit, uid, req_type),
+            asyncio.to_thread(self.monitor.check_limit, uid, req_type, user_data),
             return_exceptions=True,
         )
         # 한도 초과 등으로 턴을 시작할 수 없으면 차감을 되돌린 뒤 전파한다.
@@ -1155,6 +1180,11 @@ class GameService:
             if isinstance(_res, BaseException):
                 await _rollback_charge()
                 raise _res
+        # 이번 턴을 쓰고 남는 일일 횟수. 응답에 실어 보내 다음 턴을 고르기 전에
+        # 알 수 있게 한다(지금은 제출한 뒤에야 에러로 알게 된다).
+        daily_remaining = limit_res
+        if timer:
+            timer.mark("limit")
 
         is_free_play = layer2.get("free_play", False)
 
@@ -1163,6 +1193,10 @@ class GameService:
         sess_ev_cost = 0.0
         if is_free_play and session_data.get("max_players", 1) == 1:
             sess_ev_cost = await self._maybe_generate_session_event(layer2, priv_data, session_data)
+        # 조건부로 도는 두 구간은 실행되지 않아도 마크한다 — 0ms가 곧 "안 돌았다"는
+        # 근거이고, 구간 합이 totalMs와 어긋나지 않는다.
+        if timer:
+            timer.mark("session_event")
 
         # 병렬 시작해 둔 커스텀 텍스트 판정 결과 확인 — 장면 생성 AI 호출 직전 지점
         if mod_task is not None:
@@ -1188,6 +1222,8 @@ class GameService:
                     "turn_count": layer2.get("turn_count", 0),
                     "char_states": layer2.get("char_states", {}),
                 }}
+        if timer:
+            timer.mark("moderation")
 
         return {
             "session_ref": session_ref,
@@ -1210,6 +1246,7 @@ class GameService:
             "_resolved": _resolved,
             "req_type": req_type,
             "sess_ev_cost": sess_ev_cost,
+            "daily_remaining": daily_remaining,
         }
 
     # ── 공통 후처리 (next_scene / next_scene_split_stream 공유) ─────
@@ -1418,6 +1455,9 @@ class GameService:
                 **scene,
                 "coin_balance": coin_balance,
                 "coin_costs": coin_costs(layer2.get("free_play", False)),
+                # 이번 턴을 쓰고 남은 일일 횟수. 코인 잔액과 같은 방식으로
+                # 클라이언트가 들고 있다가 다음 턴 선택지를 미리 제한한다.
+                "daily_remaining": ctx.get("daily_remaining"),
                 "should_show_rating": should_show_rating,
                 "turn_count": turn,
                 "char_states": layer2.get("char_states", {}),
@@ -1453,10 +1493,9 @@ class GameService:
 
     async def next_scene(self, uid: str, req: GameNextRequest) -> dict:
         timer = PhaseTimer()
-        ctx = await self._prepare_next_scene(uid, req)
+        ctx = await self._prepare_next_scene(uid, req, timer)
         if "early_return" in ctx:
             return ctx["early_return"]
-        timer.mark("prepare")
         ctx["timer"] = timer
 
         session_ref = ctx["session_ref"]

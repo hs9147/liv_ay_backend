@@ -84,7 +84,10 @@ print('studio 포트 등록:', p._creator is not None)"
 # 턴 구간별 소요 — 성능 판단 근거
 resource.labels.service_name="liv-ay-backend"
 jsonPayload.totalMs > 0
-# 필드: jsonPayload.phaseMs.{prepare,rag,ai,stage,commit}, jsonPayload.turnMode
+
+# 멀티만 (partyMode로 경로 구분: async / sync / solo)
+jsonPayload.turnMode="multi"
+jsonPayload.partyMode="sync"
 
 # AI가 지배적인지 (2단계 최적화 판단)
 jsonPayload.phaseMs.ai > 3000
@@ -101,13 +104,33 @@ jsonPayload.message=~"CREDIT REFUND FAILED"
 jsonPayload.message=~"Turn bookkeeping failed"
 ```
 
-- [ ] **추적**: `phaseMs` 수집 후 성능 2단계 결정
+### `phaseMs` 구간 이름
+
+경로마다 키가 다르다. `totalMs`는 어느 경로든 턴 전체이므로 비교 가능하고,
+구간 합은 `totalMs`와 일치한다(마지막 마크 이후 꼬리만 빠진다).
+
+| 경로 | `turnMode` / `partyMode` | 구간 |
+|---|---|---|
+| 싱글 | `single` | `ban_session` `content` `limit` `session_event` `moderation` `rag` `ai` `stage` `commit` |
+| 멀티 실시간 | `multi` / `async` | `prepare` `generate` `commit` |
+| 멀티 동기 | `multi` / `sync` | `prepare` `generate` `commit` (+`partyCount`) |
+| 멀티 솔로 | `multi` / `solo` | `prepare` `rag` `ai` `commit` |
+
+싱글의 앞 5개는 예전 `prepare` 한 덩어리를 쪼갠 것이다. `session_event`·`moderation`은
+조건부 실행이라 안 돌면 0ms로 찍힌다(0이 곧 "안 돌았다"는 근거).
+`ban_session`은 제재 확인용 `users`와 세션 문서를 동시에 읽는 구간이다.
+
+멀티 `generate`는 `_generate_party_scene` 전체(RAG+AI+표시 씬 구성)다. 동기 모드는
+파티 수만큼 동시 호출하므로 `partyCount`와 함께 읽어야 한다.
+
+- [ ] **추적**: `phaseMs` 수집 후 성능 2단계 결정 → 측정값과 판단 항목은 **4.5절**에 모아 둔다
   - `ai`가 지배적 → SSE 스트리밍 / Gemini context caching
-  - `prepare`·`commit` 비중 유의미 → 세션 문서 쓰기 병합, Firestore 비동기화
+  - `commit` 비중 유의미 → 세션 문서 쓰기 병합
+  - 싱글 앞 6구간 합이 유의미 → 독립 조회 병렬화 + Firestore 비동기화
 
 ---
 
-## 4. 출시 전 검증 항목 (기능별 구현 상태)
+## 4. 출시 전 검증 항목 (구현 상태 · 성능)
 
 아래는 코드로 확인한 현재 상태다. **Mock/미검증으로 남아 있는 항목이 있으니 출시 전 반드시 확인**한다.
 
@@ -182,11 +205,54 @@ async def _verify_google_play(...):
   `grep -rn "phone_number\|signup_ip\|device_id" app/ --include=*.py | grep "logger\."`
 - [ ] 개인정보처리방침 고지 항목과 실제 수집 항목 대조
 
+### 4.5 성능 — ⚠️ 싱글만 측정됨, 멀티·콜드 스타트 미측정
+
+측정 기준: 2026-08-03, 리비전 `liv-ay-backend-00169-k2x`, **싱글 턴 15건**
+(한 세션·한 유저·한 인스턴스·3분 구간). 쿼리는 3절 참고.
+
+| 구간 | p50 | p50 비중 | 비고 |
+|---|---:|---:|---|
+| `ai` | 4887ms | **70%** | 최대 11141ms (Gemini 꼬리) |
+| `prepare` (현재 6구간으로 분리됨) | 1351ms | **19%** | Firestore 왕복 ~7회, 대부분 순차 |
+| `commit` | 226ms | 3% | |
+| `stage` | 209ms | 3% | 사건 진행 턴은 1300~1556ms |
+| `rag` | 183ms | 3% | 편차 ±3ms |
+| **`totalMs`** | **6989ms** | 100% | 최대 13092ms |
+
+**이 수치는 최선 조건이다.** 콜드 스타트·동시 부하·멀티가 전부 빠져 있다.
+표본이 15건이라 위 "최대"를 p95로 읽으면 안 된다.
+
+- [ ] **멀티 3경로 실측** — sync·solo·async 각각 한 턴 이상 돌린 뒤
+      `jsonPayload.turnMode="multi"`로 로그가 잡히는지 확인.
+      잡히지 않으면 남은 가설은 min-instances=0 CPU 스로틀링이다(2절).
+      멀티는 전 경로가 `create_task`로 응답 반환 후에 돌기 때문에,
+      로그 부재는 곧 **턴 자체가 소실됐다는 신호**일 수 있다
+      (`Stuck processing detected` 동반 여부로 구분)
+- [ ] **콜드 스타트 실측** — 15분 이상 유휴 후 첫 턴.
+      `labels.instanceId`가 바뀐 요청의 `jsonPayload.durationMs`를 본다
+- [ ] **동시 부하 실측** — 동시 턴에서 p95가 얼마나 밀리는지.
+      동기 모드는 한 턴에 `partyCount`만큼 AI를 동시 호출한다
+- [ ] **Log Analytics 업그레이드 여부 확인** — `_Default` 버킷.
+      켜지 않으면 분위수 집계가 불가하고, **켜기 이전 로그는 소급 조회되지 않는다**.
+      성능 데이터를 모을 계획이면 출시 전에 켜 둘 것
+- [ ] **`--timeout=60s` 여유 확인** — 관측 최대가 13.1초(그중 `ai` 11.1초)다.
+      싱글은 AI를 요청 안에서 돌리므로 AI 꼬리가 길어지면 요청이 그대로 죽는다.
+      `jsonPayload.durationMs > 30000` 이 잡히는지 주기적으로 확인
+- [ ] **목표치 합의** — p50/p95 허용선을 정한다. 현재 p50 7초가
+      출시 가능한 수준인지는 기술 판단이 아니라 제품 판단이다
+- [ ] **개선 착수 여부 결정** — 후보 두 갈래
+  - SSE 스트리밍: 총 시간은 그대로, **체감 7초 → 1~2초**. 효과는 크지만
+    min-instances=0 + 60초 타임아웃과 얽혀 별도 검토 필요
+  - `prepare` 병렬화(독립 조회 동시 실행 + `to_thread`): 총 -0.6~0.7초(~10%).
+    확실하지만 폭이 작다. 세분화된 6구간 데이터를 보고 대상을 고른다
+
 ---
 
 ## 5. 알려진 제약 / 부채
 
 - **Cloud Run `--timeout=60s`** — 싱글 턴은 AI 생성을 요청 안에서 처리한다. 긴 생성은 여기 걸릴 수 있다(멀티가 백그라운드로 도는 이유).
+- **서버 일일 예산 캡이 하드 컷이 아니다** — 턴 경로(`check_limit`)는 Firestore를 읽지 않고 프로세스 안 플래그(`_budget_blocked`)만 본다. 플래그는 비용 누적(`_add_server_cost`, 백그라운드)이 갱신한다. 사용자 요청을 예산 조회로 막지 않겠다는 결정이고, 대가는 **인스턴스마다 한 턴 늦게 안다**는 것이다(`max-instances=10`이면 최대 그만큼 초과 가능). 원래도 `_check_server_budget`이 Firestore 오류를 삼키고 통과시키는 fail-open이었다.
+  - 이미지/비디오/BGM 생성은 `check_and_increment` 경로라 예산을 여전히 동기로 확인한다 — 건당 비용이 큰 작업이라 그대로 뒀다.
 - **잔액 부족 시 AI 비용** — 코인 차감 확정이 AI 호출 뒤로 갔다. 프론트가 로컬 잔액으로 사전 차단하지만 **서버 측 사전 방어는 없다.** 악의적 클라이언트가 AI 비용을 유발할 수 있다.
 - **배포 단위별 조립 차이를 테스트가 구조적으로 못 잡는다** — 테스트는 한 프로세스에서 돈다. shared 포트가 늘면 `tests/test_content_publishing_port.py`처럼 배포 단위 기준 테스트를 함께 추가할 것.
 - **`apply_coin`/`apply_gem`이 동기 Firestore 트랜잭션** — `async` 안에서 호출되어 이벤트 루프를 막는다(코드베이스 전반 패턴).

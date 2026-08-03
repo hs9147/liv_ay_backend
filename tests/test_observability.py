@@ -1,6 +1,7 @@
 """구조화 로깅 + 요청 관측 미들웨어."""
 import json
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -182,3 +183,37 @@ def test_phase_timer_fields_survive_the_formatter():
     assert payload["sessionId"] == "s1"
     assert payload["turnMode"] == "single"
     assert "ai" in payload["phaseMs"]
+
+
+def test_every_turn_path_is_instrumented():
+    """턴을 처리하는 경로는 모두 계측돼 있어야 한다.
+
+    실제로 겪은 실패: 멀티 턴 경로가 셋(async/sync/solo)인데 async 하나에만
+    PhaseTimer가 있었다. game_mode 기본값이 sync라 정작 기본 경로는 로그가
+    한 건도 안 나왔고, 그걸 배포 후에야 알았다. 새 턴 경로를 추가하면서
+    계측을 빠뜨리면 여기서 걸린다."""
+    import ast
+
+    turn_paths = {
+        "app/domains/game/services/game_service.py": ["next_scene"],
+        "app/domains/game/services/party_service.py": [
+            "_process_async_turn",
+            "_process_solo_turn",
+            "_maybe_trigger_sync",
+        ],
+    }
+    for path, names in turn_paths.items():
+        tree = ast.parse(Path(path).read_text())
+        found = {
+            node.name: node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
+        }
+        for name in names:
+            assert name in found, f"{path}: {name} 이 없다 — 이름이 바뀌었으면 목록을 갱신할 것"
+            starts_timer = any(
+                isinstance(call.func, ast.Name) and call.func.id == "PhaseTimer"
+                for call in ast.walk(found[name])
+                if isinstance(call, ast.Call)
+            )
+            assert starts_timer, f"{path}:{name} 에 PhaseTimer가 없다 — 이 경로는 성능 로그를 남기지 않는다"

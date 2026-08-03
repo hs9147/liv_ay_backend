@@ -2024,6 +2024,9 @@ class PartyService:
         차감은 환불 여부를 판단하는 지점(AI 생성 try) 이전에 완료하고, 환불은 그 자리에서
         동기로 처리해 잔액을 SSE 페이로드에 실어 보낸다.
         결과는 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로 전달된다."""
+        # 타이머는 콘텐츠 로드 전부터 돌린다. 생성 태스크 안에서 시작하면 여기서
+        # 쓰는 Firestore 왕복이 totalMs에서 통째로 빠져 싱글 턴과 비교할 수 없다.
+        timer = PhaseTimer()
         pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
 
@@ -2052,6 +2055,7 @@ class PartyService:
             self.db, instance_id, processing_update, party_id,
             {member_uid: {"status": SceneStatus.PROCESSING.value} for member_uid in party.members},
         )
+        timer.mark("prepare")
 
         def _restore_after_failure(body: str, coin_balance: int | None) -> None:
             """이전 씬 복원 + 타이머 재개 + 제출 플래그 해제(재시도 가능) + 실패 알림.
@@ -2078,7 +2082,6 @@ class PartyService:
             )
 
         async def _generate_and_commit() -> None:
-            timer = PhaseTimer()
             # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
             # 씬을 커밋하기 직전(_generate_party_scene)에 확정한다.
             charge_task = asyncio.create_task(asyncio.to_thread(
@@ -2090,7 +2093,6 @@ class PartyService:
                 _amount, _is_custom, balance = await charge_task
                 return {uid: balance}
 
-            timer.mark("charge_started")
             try:
                 result = await self._generate_party_scene(
                     instance_id=instance_id,
@@ -2157,6 +2159,7 @@ class PartyService:
                     "instanceId": instance_id,
                     "partyId": party_id,
                     "turnMode": "multi",
+                    "partyMode": "async",
                     **timing,
                 },
             )
@@ -2190,6 +2193,7 @@ class PartyService:
         party: "Party", room: "MultiInstance", req: ActionSubmitRequest,
     ) -> dict:
         """솔로 행동: 개별 씬 생성, char_states/사건 stage는 공유 world에 반영, 시간/장소는 solo actor_state에 반영"""
+        timer = PhaseTimer()
         pub_data, priv_data = load_content(self.db, room.content_id)
         layer2_state = _load_layer2(self.db, instance_id, room)
         choice_text = _resolve_choice_text(req, party.current_scene)
@@ -2215,6 +2219,7 @@ class PartyService:
         ai_service = VertexAIService()
         rag_service = RagService(self.db)
         temp_char_svc = TempCharService()
+        timer.mark("prepare")
 
         # 생성 단계 실패 시 차감 코인을 환불한다.
         try:
@@ -2223,6 +2228,7 @@ class PartyService:
             else:
                 scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
                 _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
+            timer.mark("rag")
 
             system_prompt, user_msg = context_builder.build_game_prompt(
                 characters=priv_data.get("characters", []),
@@ -2249,6 +2255,7 @@ class PartyService:
                     # viol = record_safety_ban(self.db, uid)
                     # scene_data["warning_message"] = viol["warning"]
                     scene_data["warning_message"] = "콘텐츠 안전 정책에 의해 거부되었습니다."
+            timer.mark("ai")
         except Exception:
             # 실패 복구: 차감 코인 환불 + 이전 솔로 씬 그대로 응답 (재시도 가능)
             logger.error(
@@ -2354,6 +2361,18 @@ class PartyService:
             })
 
         _record_play_turns(self.db, [uid])
+        timer.mark("commit")
+        timing = timer.fields()
+        logger.info(
+            f"solo turn timing: {PhaseTimer.render(timing)}",
+            extra={
+                "instanceId": instance_id,
+                "partyId": party_id,
+                "turnMode": "multi",
+                "partyMode": "solo",
+                **timing,
+            },
+        )
         return {**scene_data, "display_scene": display_scene, "is_solo": True, "coin_balance": coin_balance}
 
     async def _maybe_trigger_sync(self, instance_id: str, party_id: str) -> dict:
@@ -2362,6 +2381,7 @@ class PartyService:
         넘겨 이 호출이 Cloud Run 요청 timeout에 걸리지 않게 한다. 결과는 각
         파티원에게 Room SSE 스트림(방 문서 + display_scene 서브컬렉션 watch)으로
         전달된다."""
+        timer = PhaseTimer()
         room = self._get_room(instance_id)
 
         # 활성 파티 (솔로 제외 — 솔로는 별도 처리)
@@ -2378,6 +2398,7 @@ class PartyService:
         async def _generate_and_commit() -> None:
             pub_data, priv_data = load_content(self.db, room.content_id)
             layer2_state = _load_layer2(self.db, instance_id, room)
+            timer.mark("prepare")
 
             # 스냅샷 기준 모든 파티 씬 병렬 생성
             import copy
@@ -2424,6 +2445,7 @@ class PartyService:
                     return pid, party, None, e, charges
 
             results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
+            timer.mark("generate")
 
             # 큐 순서대로 state_changes 순차 반영
             for pid, party, result, err, charges in results:
@@ -2547,6 +2569,20 @@ class PartyService:
                 if result is not None:
                     _record_play_turns(self.db, list(_charges.keys()))
                     _send_scene_push(self.db, instance_id, party, content_title)
+            timer.mark("commit")
+            timing = timer.fields()
+            logger.info(
+                f"sync turn timing: {PhaseTimer.render(timing)}",
+                extra={
+                    "instanceId": instance_id,
+                    "turnMode": "multi",
+                    "partyMode": "sync",
+                    # 동기 모드는 한 턴에 파티 수만큼 AI를 동시 호출한다.
+                    # generate 편차를 읽으려면 동시 호출 수가 함께 있어야 한다.
+                    "partyCount": len(results),
+                    **timing,
+                },
+            )
 
         task = asyncio.create_task(_generate_and_commit())
         _BG_TASKS.add(task)
