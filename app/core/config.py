@@ -152,6 +152,13 @@ class Settings(BaseSettings):
     fal_video_model_semi_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_SEMI_REALISTIC")
     fal_video_model_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_REALISTIC")
 
+    # Video Generation — ByteDance Seedance (fal.ai 경유, img2vid)
+    # 모델 경로는 env로 바꿀 수 있게 둔다(pro↔lite 전환, 버전 갱신).
+    seedance_video_model: str = Field(
+        default="fal-ai/bytedance/seedance/v1/pro/image-to-video", env="SEEDANCE_VIDEO_MODEL",
+    )
+    seedance_video_duration: int = Field(default=5, env="SEEDANCE_VIDEO_DURATION")
+
     # Video Generation — Google Veo (Vertex AI)
     veo_model: str = Field(default="veo-2.0-generate-001", env="VEO_MODEL")
 
