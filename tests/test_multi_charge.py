@@ -1,0 +1,106 @@
+"""멀티 행동 코인 과금 — 선택지와 커스텀 입력의 단가 구분."""
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.core.errors import AppError
+from app.domains.game.services.game_service import (
+    CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST, TEXT_COIN_COST,
+)
+from app.domains.game.services.party_service import (
+    _charge_coin, _charge_party_members, _is_custom_action,
+)
+from app.models.party import ActionSubmitRequest
+
+
+def _db_with_balance(balance: int = 1000):
+    db = MagicMock()
+    return db
+
+
+def _charged_amount(uid, is_custom, free_play=False) -> int:
+    """apply_coin에 넘어간 차감액(절댓값)을 돌려준다."""
+    with patch("app.shared.credit_engine.CreditEngine") as engine:
+        engine.return_value.apply_coin.return_value = {"balance_after": 0}
+        amount, _, _ = _charge_coin(
+            MagicMock(), uid, is_custom, "c1", free_play=free_play,
+        )
+        called = engine.return_value.apply_coin.call_args.kwargs["amount"]
+    assert amount == -called
+    return amount
+
+
+class TestChoiceIsNotChargedAsCustomText:
+    """실제로 겪은 버그: choice_text가 "["로 시작하는지로 커스텀을 추론했는데,
+    선택지를 골라도 선택지 본문이 그대로 넘어와 전부 커스텀으로 판정됐다.
+    3코인짜리 선택지가 10코인으로 청구됐다."""
+
+    def test_choice_costs_text_price(self):
+        assert _charged_amount("u1", is_custom=False) == TEXT_COIN_COST
+
+    def test_custom_text_costs_custom_price(self):
+        assert _charged_amount("u1", is_custom=True) == CUSTOM_TEXT_COIN_COST
+
+    def test_free_play_choice_costs_free_play_price(self):
+        assert _charged_amount("u1", is_custom=False, free_play=True) == FREE_PLAY_COIN_COST
+
+    def test_free_play_does_not_discount_custom_text(self):
+        assert _charged_amount("u1", is_custom=True, free_play=True) == CUSTOM_TEXT_COIN_COST
+
+
+class TestIsCustomAction:
+    def test_choice_id_is_not_custom(self):
+        assert _is_custom_action(ActionSubmitRequest(choice_id=2)) is False
+
+    def test_custom_text_is_custom(self):
+        assert _is_custom_action(ActionSubmitRequest(custom_text="문을 연다")) is True
+
+
+class TestChargePartyMembers:
+    def _run(self, members_actions, side_effect=None):
+        with patch("app.domains.game.services.party_service._charge_coin") as charge:
+            charge.side_effect = side_effect or (
+                lambda db, uid, is_custom, cid, free_play=False: (
+                    CUSTOM_TEXT_COIN_COST if is_custom else TEXT_COIN_COST, is_custom, 0,
+                )
+            )
+            with patch("app.domains.game.services.party_service._refund_party_members") as refund:
+                try:
+                    result = _charge_party_members(MagicMock(), members_actions, "c1")
+                except AppError:
+                    return None, charge, refund
+            return result, charge, refund
+
+    def test_uses_recorded_is_custom_per_member(self):
+        charges, _, _ = self._run([
+            {"uid": "a", "choice_text": "문을 연다", "is_custom": False},
+            {"uid": "b", "choice_text": "직접 쓴 행동", "is_custom": True},
+        ])
+        assert charges["a"]["amount"] == TEXT_COIN_COST
+        assert charges["b"]["amount"] == CUSTOM_TEXT_COIN_COST
+
+    def test_synthetic_hint_without_uid_is_skipped(self):
+        charges, charge, _ = self._run([
+            {"uid": "a", "choice_text": "문을 연다", "is_custom": False},
+            {"uid": "", "choice_text": "[3분 경과: 큰 변화]", "is_custom": False},
+        ])
+        assert set(charges) == {"a"}
+        assert charge.call_count == 1
+
+    def test_legacy_queue_item_without_flag_uses_choice_price(self):
+        """수정 이전에 큐에 쌓인 항목은 is_custom이 없다 — 과다청구보다 과소청구가 안전."""
+        charges, _, _ = self._run([{"uid": "a", "choice_text": "문을 연다"}])
+        assert charges["a"]["amount"] == TEXT_COIN_COST
+
+    def test_partial_failure_refunds_already_charged(self):
+        def flaky(db, uid, is_custom, cid, free_play=False):
+            if uid == "b":
+                raise AppError("INSUFFICIENT_COIN_BALANCE")
+            return TEXT_COIN_COST, is_custom, 0
+
+        _, _, refund = self._run(
+            [{"uid": "a", "is_custom": False}, {"uid": "b", "is_custom": False}],
+            side_effect=flaky,
+        )
+        refunded = refund.call_args[0][1]
+        assert set(refunded) == {"a"}

@@ -535,12 +535,22 @@ async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_te
 
 
 
-def _charge_coin(db, uid: str, choice_text: str | None, content_id: str, free_play: bool = False) -> tuple[int, bool, int]:
-    """행동 코인 차감. (차감액, 커스텀여부, 차감 후 잔액) 반환 — 실패 시 환불에 사용."""
+def _is_custom_action(req: "ActionSubmitRequest") -> bool:
+    """커스텀 입력인지. _resolve_choice_text가 어느 분기를 타는지와 같은 기준이라
+    과금 단가와 실제 사용된 텍스트가 항상 일치한다."""
+    return req.custom_text is not None
+
+
+def _charge_coin(db, uid: str, is_custom: bool, content_id: str, free_play: bool = False) -> tuple[int, bool, int]:
+    """행동 코인 차감. (차감액, 커스텀여부, 차감 후 잔액) 반환 — 실패 시 환불에 사용.
+
+    is_custom은 호출부가 요청에서 직접 판정해 넘긴다. 예전에는 choice_text가
+    "["로 시작하는지로 추론했는데, 선택지를 골라도 _resolve_choice_text가 선택지
+    본문을 그대로 돌려주므로 전부 커스텀으로 판정돼 3코인짜리 선택지가 10코인으로
+    청구됐다. "["로 시작하는 합성 힌트는 uid가 비어 있어 애초에 과금 대상이 아니다."""
     from app.shared.credit_engine import CreditEngine
     from app.models.transaction import TransactionType
     credit = CreditEngine(db)
-    is_custom = choice_text is not None and not choice_text.startswith("[")
     if is_custom:
         coin_cost = CUSTOM_TEXT_COIN_COST
     elif free_play:
@@ -568,7 +578,11 @@ def _charge_party_members(db, members_actions: list, content_id: str, free_play:
         if not muid:  # 세계 변화 힌트 등 합성 항목(uid="")은 제외
             continue
         try:
-            amount, is_custom, balance = _charge_coin(db, muid, ma.get("choice_text"), content_id, free_play=free_play)
+            # is_custom이 없는 항목은 이 수정 이전에 큐에 쌓인 것이다. 선택지
+            # 단가로 처리한다 — 과다청구보다 과소청구가 안전한 쪽이다.
+            amount, is_custom, balance = _charge_coin(
+                db, muid, bool(ma.get("is_custom")), content_id, free_play=free_play,
+            )
         except AppError:
             _refund_party_members(db, charges, content_id)
             raise
@@ -1937,6 +1951,7 @@ class PartyService:
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
+        is_custom = _is_custom_action(req)
         # 코인 차감은 모드와 무관하게 씬 처리 시점(백그라운드)으로 미룬다.
         # 동기 모드는 파티 전원 제출 후 _maybe_trigger_sync의 생성 태스크에서 일괄 차감하고,
         # async는 _process_async_turn의 생성 태스크에서 차감한다.
@@ -1959,12 +1974,14 @@ class PartyService:
                 if refreshed.updated_at and (_now() - refreshed.updated_at).total_seconds() > 120:
                     logger.warning(f"Stuck processing detected (instance={instance_id}, party={party_id}), re-triggering")
                     return _filter_choices_for_player(
-                        await self._process_async_turn(uid, instance_id, party_id, refreshed, choice_text),
+                        await self._process_async_turn(
+                            uid, instance_id, party_id, refreshed, choice_text, is_custom),
                         my_cid,
                     )
                 return {"queued": True, "message": "이전 행동 처리 중..."}
             return _filter_choices_for_player(
-                await self._process_async_turn(uid, instance_id, party_id, refreshed, choice_text),
+                await self._process_async_turn(
+                    uid, instance_id, party_id, refreshed, choice_text, is_custom),
                 my_cid,
             )
 
@@ -1988,6 +2005,11 @@ class PartyService:
                     ActionSubmitRequest(**(m.submitted_action or {})),
                     refreshed_party.current_scene,
                 ) if m.submitted_action else None,
+                # 과금 단가는 큐에 적재할 때 확정한다. 나중에 문자열만 보고
+                # 되짚으면 선택지와 커스텀 입력을 구분할 수 없다.
+                "is_custom": _is_custom_action(
+                    ActionSubmitRequest(**(m.submitted_action or {}))
+                ) if m.submitted_action else False,
             }
             for m in refreshed_party.members.values()
             if m.status == MemberStatus.ACTIVE
@@ -2016,7 +2038,7 @@ class PartyService:
 
     async def _process_async_turn(
         self, uid: str, instance_id: str, party_id: str,
-        room: "MultiInstance", choice_text: str | None,
+        room: "MultiInstance", choice_text: str | None, is_custom: bool,
     ) -> dict:
         """실시간 모드: 큐 순서대로 처리, 미응답 경과 시간만큼 변화 반영.
         processing 상태 반영까지만 동기로 처리하고, 코인 차감과 실제 AI 생성/커밋은
@@ -2085,7 +2107,7 @@ class PartyService:
             # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
             # 씬을 커밋하기 직전(_generate_party_scene)에 확정한다.
             charge_task = asyncio.create_task(asyncio.to_thread(
-                _charge_coin, self.db, uid, choice_text, room.content_id,
+                _charge_coin, self.db, uid, is_custom, room.content_id,
                 layer2_state.get("free_play", False),
             ))
 
@@ -2175,7 +2197,9 @@ class PartyService:
                     next_req = ActionSubmitRequest(**next_action)
                     next_text = _resolve_choice_text(next_req, rp.current_scene)
                     next_task = asyncio.create_task(
-                        self._process_async_turn(next_m.uid, instance_id, party_id, refreshed, next_text)
+                        self._process_async_turn(
+                            next_m.uid, instance_id, party_id, refreshed, next_text,
+                            _is_custom_action(next_req))
                     )
                     _BG_TASKS.add(next_task)
                     next_task.add_done_callback(_BG_TASKS.discard)
@@ -2203,7 +2227,7 @@ class PartyService:
         # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
         # 생성이 끝난 뒤(씬을 저장하기 전) 확정한다. 잔액은 응답에 실어 보낸다.
         charge_task = asyncio.create_task(asyncio.to_thread(
-            _charge_coin, self.db, uid, choice_text, room.content_id,
+            _charge_coin, self.db, uid, _is_custom_action(req), room.content_id,
             layer2_state.get("free_play", False),
         ))
 
@@ -2608,7 +2632,9 @@ class PartyService:
                 action = first.submitted_action or {}
                 req = ActionSubmitRequest(**action)
                 choice_text = _resolve_choice_text(req, party.current_scene)
-                return await self._process_async_turn(first.uid, instance_id, party_id, room, choice_text)
+                return await self._process_async_turn(
+                    first.uid, instance_id, party_id, room, choice_text,
+                    _is_custom_action(req))
 
             # 턴제: 제출된 행동으로 큐 적재 후 턴 처리
             members_actions = []
@@ -2618,12 +2644,15 @@ class PartyService:
                 if m.action_submitted and m.submitted_action:
                     req = ActionSubmitRequest(**m.submitted_action)
                     ct = _resolve_choice_text(req, party.current_scene)
+                    mc = _is_custom_action(req)
                 else:
                     ct = None
+                    mc = False
                 members_actions.append({
                     "uid": m.uid,
                     "character_id": m.character_id,
                     "choice_text": ct,
+                    "is_custom": mc,
                 })
 
             missed = party.consecutive_no_response
