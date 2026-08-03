@@ -1639,6 +1639,7 @@ class PartyService:
         room: "MultiInstance",
         is_first: bool = False,
         coin_balances: dict[str, int] | None = None,
+        settle_charge=None,
     ) -> dict:
         """파티 전용 AI 장면 생성 → Firestore parties.{party_id}.current_scene 업데이트.
 
@@ -1772,6 +1773,11 @@ class PartyService:
         # (닉네임 비공개 시에도 본인 닉네임은 본인 표시본에만 노출되도록 뷰어별로 맵을 따로 만든다)
         chars = priv_data.get("characters", [])
         char_states = layer2_state.get("char_states", {})
+        # AI 호출과 겹쳐 돌던 차감을 여기서 확정한다. 씬을 커밋하기 전에 확인해야
+        # 차감이 실패한 턴의 씬이 남지 않는다(실패는 호출부로 전파).
+        if settle_charge is not None:
+            coin_balances = await settle_charge()
+
         display_scenes: dict[str, dict] = {}
         if party:
             for member_uid, member in party.members.items():
@@ -2073,19 +2079,18 @@ class PartyService:
 
         async def _generate_and_commit() -> None:
             timer = PhaseTimer()
-            # 환불 여부를 판단하는 AI 생성 구간에 들어가기 전에 차감을 먼저 확정한다.
-            try:
-                charged_amount, charged_is_custom, coin_balance = _charge_coin(
-                    self.db, uid, choice_text, room.content_id,
-                    free_play=layer2_state.get("free_play", False),
-                )
-            except AppError:
-                # 잔액 부족 등 차감 실패 — 프론트의 로컬 잔액과 서버 값이 어긋난 경우.
-                logger.warning(f"Async turn coin charge failed (instance={instance_id}, uid={uid})")
-                _restore_after_failure("코인이 부족합니다.", _coin_balance(self.db, uid))
-                return
+            # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
+            # 씬을 커밋하기 직전(_generate_party_scene)에 확정한다.
+            charge_task = asyncio.create_task(asyncio.to_thread(
+                _charge_coin, self.db, uid, choice_text, room.content_id,
+                layer2_state.get("free_play", False),
+            ))
 
-            timer.mark("charge")
+            async def _settle() -> dict[str, int]:
+                _amount, _is_custom, balance = await charge_task
+                return {uid: balance}
+
+            timer.mark("charge_started")
             try:
                 result = await self._generate_party_scene(
                     instance_id=instance_id,
@@ -2096,10 +2101,17 @@ class PartyService:
                     layer2_state=layer2_state,
                     members_actions=members_actions,
                     room=room,
-                    coin_balances={uid: coin_balance},
+                    settle_charge=_settle,
                 )
             except Exception:
-                # 실패 복구: 차감 코인 환불(동기) 후 이전 씬 복원
+                # 차감 결과를 확정한 뒤 되돌린다. 차감 자체가 실패해 여기 온 경우엔
+                # 되돌릴 것이 없고, 프론트 로컬 잔액과 서버 값이 어긋난 상황이다.
+                try:
+                    charged_amount, charged_is_custom, _balance = await charge_task
+                except AppError:
+                    logger.warning(f"Async turn coin charge failed (instance={instance_id}, uid={uid})")
+                    _restore_after_failure("코인이 부족합니다.", _coin_balance(self.db, uid))
+                    return
                 logger.error(
                     f"Async scene generation failed (instance={instance_id}, party={party_id})",
                     exc_info=True,
@@ -2184,11 +2196,12 @@ class PartyService:
         # 직접 입력 주소록에서 삽입한 {npc:이름}/{nick:닉네임}/{이름} 토큰을 character_id로 치환
         choice_text = _resolve_ref_tokens(choice_text, room, party)
 
-        # 솔로 턴은 이 호출 안에서 생성까지 끝나므로 차감/환불 모두 요청 경로에서 동기 처리하고,
-        # 잔액은 응답에 실어 보낸다.
-        charged_amount, charged_is_custom, coin_balance = _charge_coin(
-            self.db, uid, choice_text, room.content_id, free_play=layer2_state.get("free_play", False),
-        )
+        # 차감은 AI 호출보다 항상 짧게 끝나므로 결과를 기다리지 않고 띄워만 두고,
+        # 생성이 끝난 뒤(씬을 저장하기 전) 확정한다. 잔액은 응답에 실어 보낸다.
+        charge_task = asyncio.create_task(asyncio.to_thread(
+            _charge_coin, self.db, uid, choice_text, room.content_id,
+            layer2_state.get("free_play", False),
+        ))
 
         member = party.members[uid]
         actor_layer2 = _build_actor_layer2(layer2_state, uid)
@@ -2242,6 +2255,11 @@ class PartyService:
                 f"Solo scene generation failed (instance={instance_id}, party={party_id})",
                 exc_info=True,
             )
+            # 차감 결과를 확정한 뒤 되돌린다(차감 자체가 실패했으면 되돌릴 것이 없다).
+            try:
+                charged_amount, charged_is_custom, coin_balance = await charge_task
+            except AppError:
+                raise
             refunded_balance = _refund_coin(self.db, uid, charged_amount, charged_is_custom, room.content_id)
             prev = self.db.collection(_COLLECTION).document(instance_id)\
                 .collection("solo_scenes").document(uid).get()
@@ -2252,6 +2270,9 @@ class PartyService:
                 "coin_balance": refunded_balance if refunded_balance is not None else coin_balance,
                 "warning_message": "씬 생성에 실패했습니다. 다시 시도해 주세요.",
             }
+        # 겹쳐 돌던 차감 확정 — 저장 전에 확인해야 차감 실패한 턴의 씬이 남지 않는다.
+        _amount, _is_custom, coin_balance = await charge_task
+
         scene_data["scene_id"] = str(uuid.uuid4())[:8]
         scene_data["status"] = SceneStatus.READY.value
         content_char_ids = [c.get("character_id", "") for c in priv_data.get("characters", [])]
@@ -2366,15 +2387,19 @@ class PartyService:
                 pid = item["actor_id"]
                 party = room.parties.get(pid)
                 members_actions = item.get("members_actions", [])
-                # 환불 여부를 판단하는 AI 생성 구간에 들어가기 전에 파티 전원 차감을 확정한다.
+                # 파티 전원 차감을 AI 호출과 겹쳐 돌리고, 씬 커밋 직전에 확정한다.
                 # (한 명이라도 잔액이 부족하면 이미 차감된 멤버까지 되돌리고 파티 턴을 실패 처리)
-                try:
-                    charges = _charge_party_members(
-                        self.db, members_actions, room.content_id,
-                        free_play=snapshot.get("free_play", False),
-                    )
-                except AppError as e:
-                    return pid, party, None, e, {}
+                charge_task = asyncio.create_task(asyncio.to_thread(
+                    _charge_party_members, self.db, members_actions, room.content_id,
+                    snapshot.get("free_play", False),
+                ))
+                charges: dict[str, dict] = {}
+
+                async def _settle() -> dict[str, int]:
+                    nonlocal charges
+                    charges = await charge_task
+                    return {u: c["balance"] for u, c in charges.items()}
+
                 try:
                     result = await self._generate_party_scene(
                         instance_id=instance_id,
@@ -2385,10 +2410,17 @@ class PartyService:
                         layer2_state=copy.deepcopy(snapshot),
                         members_actions=members_actions,
                         room=room,
-                        coin_balances={u: c["balance"] for u, c in charges.items()},
+                        settle_charge=_settle,
                     )
                     return pid, party, result, None, charges
                 except Exception as e:
+                    # 씬 생성이 차감 확정 전에 실패했다면 여기서 확정해 환불 대상으로 넘긴다
+                    # (안 그러면 차감만 되고 환불되지 않는다).
+                    if not charges:
+                        try:
+                            charges = await charge_task
+                        except AppError as charge_err:
+                            return pid, party, None, charge_err, {}
                     return pid, party, None, e, charges
 
             results = await asyncio.gather(*[gen_one(item) for item in queue if item["actor_type"] == "party"])
