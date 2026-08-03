@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
+from app.models.monitor import RequestType
 from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
     VoteRespondRequest, VoteResponse, PartyRenameRequest, RoomRenameRequest,
@@ -155,6 +156,11 @@ async def get_room(
         # 게임 시작·이어하기(방 진입) 시점의 기준 잔액. 이후 턴 잔액은 display_scene으로
         # 내려가므로, SSE 스냅숏마다 다시 읽지 않는다(스냅숏당 읽기 1회는 낭비).
         stripped["coin_balance"] = _coin_balance(svc.db, current_user.uid)
+        # 잔액과 같은 이유로 기준 잔여 횟수도 여기서 한 번 준다. 이후 갱신은
+        # 행동 제출 응답(submit_action)이 실어 보낸다.
+        stripped["daily_remaining"] = svc.monitor.remaining_quota(
+            current_user.uid, RequestType.GAME_NEXT,
+        )
         return stripped
 
     return _handle(_fetch)

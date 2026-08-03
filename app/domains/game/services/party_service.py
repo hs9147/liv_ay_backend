@@ -1943,7 +1943,12 @@ class PartyService:
         # 일일 한도 확인. 멀티에는 이 검사가 아예 없어서 한도를 무제한 우회할 수
         # 있었고, 사용량·비용도 집계되지 않아 서버 예산 캡에 멀티 트래픽이
         # 잡히지 않았다. 모더레이션(자체 AI 호출)보다 먼저 막는다.
-        self.monitor.check_limit(uid, RequestType.GAME_NEXT, user_data)
+        # 반환값은 이번 행동을 쓰고 남는 횟수다. 싱글과 같은 방식으로 응답에
+        # 실어, 클라이언트가 다음 행동을 고르기 전에 한도를 알 수 있게 한다.
+        daily_remaining = self.monitor.check_limit(uid, RequestType.GAME_NEXT, user_data)
+
+        def _with_quota(payload: dict) -> dict:
+            return {**payload, "daily_remaining": daily_remaining}
 
         # 커스텀 텍스트 입력 모더레이션 — 과금·기록 전에 입력 자체를 판정한다.
         # 차단 시 코인 미차감 + 안전 위반 제재 누적(입력 기준). 판정 실패는 통과(fail-open).
@@ -1968,10 +1973,10 @@ class PartyService:
 
         # ── 솔로 행동 (모드 무관, 항상 개별 처리) ────────────────
         if member.status == MemberStatus.SOLO:
-            return _filter_choices_for_player(
+            return _with_quota(_filter_choices_for_player(
                 await self._process_solo_turn(uid, instance_id, party_id, party, room, req),
                 my_cid,
-            )
+            ))
 
         # 행동 기록
         choice_text = _resolve_choice_text(req, party.current_scene)
@@ -1997,17 +2002,17 @@ class PartyService:
                 # 인스턴스 재시작으로 백그라운드 태스크가 소실된 경우 복구
                 if refreshed.updated_at and (_now() - refreshed.updated_at).total_seconds() > 120:
                     logger.warning(f"Stuck processing detected (instance={instance_id}, party={party_id}), re-triggering")
-                    return _filter_choices_for_player(
+                    return _with_quota(_filter_choices_for_player(
                         await self._process_async_turn(
                             uid, instance_id, party_id, refreshed, choice_text, is_custom),
                         my_cid,
-                    )
-                return {"queued": True, "message": "이전 행동 처리 중..."}
-            return _filter_choices_for_player(
+                    ))
+                return _with_quota({"queued": True, "message": "이전 행동 처리 중..."})
+            return _with_quota(_filter_choices_for_player(
                 await self._process_async_turn(
                     uid, instance_id, party_id, refreshed, choice_text, is_custom),
                 my_cid,
-            )
+            ))
 
         # ── 동기: 파티 전원 제출 대기 ────────────────────────────
         refreshed = self._get_room(instance_id)
@@ -2018,7 +2023,7 @@ class PartyService:
             if m.status == MemberStatus.ACTIVE
         )
         if not all_submitted:
-            return {"waiting": True, "message": "다른 파티원의 행동을 기다리는 중..."}
+            return _with_quota({"waiting": True, "message": "다른 파티원의 행동을 기다리는 중..."})
 
         # 파티 전원 제출 완료 → 큐에 파티 단위 항목 적재
         members_actions = [
@@ -2055,10 +2060,10 @@ class PartyService:
         })
 
         # 모든 파티/솔로 큐 적재 완료 여부 확인
-        return _filter_choices_for_player(
+        return _with_quota(_filter_choices_for_player(
             await self._maybe_trigger_sync(instance_id, party_id),
             my_cid,
-        )
+        ))
 
     async def _process_async_turn(
         self, uid: str, instance_id: str, party_id: str,
