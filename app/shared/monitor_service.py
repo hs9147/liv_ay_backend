@@ -46,10 +46,18 @@ _COUNT_FIELD = {
 }
 
 
-def _get_user_tier_from_db(db: Client, uid: str) -> tuple[str, dict]:
-    """Firestore에서 유저 등급 정보 조회, (tier_name, limits_dict) 반환"""
-    user_doc = db.collection("users").document(uid).get()
-    user_data = user_doc.to_dict() or {}
+# 서버 일일 예산 초과 여부. 요청 경로에서 Firestore를 읽지 않기 위해 프로세스 안에
+# 들고 있는다. 갱신은 비용 누적(_add_server_cost)이 도는 백그라운드에서만 한다.
+# (날짜, 초과여부) — 날짜가 바뀌면 초과 상태도 자동으로 풀린다.
+#
+# 인스턴스마다 독립이라 다른 인스턴스가 소진시킨 예산은 이 인스턴스가 자기 턴을
+# 한 번 처리한 뒤에야 안다. 예산 캡은 원래도 하드 컷이 아니었다 —
+# _check_server_budget이 Firestore 오류를 삼키고 요청을 통과시켰다.
+_budget_blocked: tuple[str, bool] = ("", False)
+
+
+def _tier_limits_from_user(user_data: dict) -> tuple[str, dict]:
+    """이미 읽어 둔 users 문서로 (tier_name, limits_dict) 계산."""
     sub = user_data.get("subscription", {}) or {}
     grade_info = user_data.get("creator_grade", {}) or {}
     subscription_plan = sub.get("plan", "free")
@@ -61,6 +69,18 @@ def _get_user_tier_from_db(db: Client, uid: str) -> tuple[str, dict]:
     tier = get_user_tier(subscription_plan, creator_grade)
     limits = get_tier_limits(subscription_plan, creator_grade)
     return tier, limits
+
+
+def _get_user_tier_from_db(db: Client, uid: str) -> tuple[str, dict]:
+    """Firestore에서 유저 등급 정보 조회, (tier_name, limits_dict) 반환"""
+    return _tier_limits_from_user(db.collection("users").document(uid).get().to_dict() or {})
+
+
+def _assert_budget_not_blocked(today: str) -> None:
+    """프로세스 안 플래그만 확인한다. Firestore 왕복 없음."""
+    date, blocked = _budget_blocked
+    if blocked and date == today:
+        raise AppError("SERVER_DAILY_BUDGET_EXCEEDED", budget_krw=SERVER_DAILY_BUDGET_KRW)
 
 
 class MonitorService:
@@ -96,12 +116,28 @@ class MonitorService:
         if cost > 0:
             self._add_server_cost(today, cost, request_type)
 
-    def check_limit(self, uid: str, request_type: RequestType) -> None:
-        """AI 요청 전 한도 확인만 (카운터 증가 없음). 초과 시 ValueError."""
+    def check_limit(
+        self, uid: str, request_type: RequestType, user_data: Optional[dict] = None,
+    ) -> int:
+        """AI 요청 전 한도 확인만 (카운터 증가 없음). 초과 시 AppError.
+
+        반환값은 **이번 요청을 쓰고 난 뒤** 남는 횟수다. 응답에 실어 보내면
+        클라이언트가 다음 턴을 시도하기 전에 한도를 알 수 있다 — 지금은 행동을
+        고르고 제출한 뒤에야 에러로 알게 된다.
+
+        서버 예산은 여기서 Firestore를 읽지 않는다. 프로세스 안 플래그만 본다
+        (갱신은 _add_server_cost가 도는 백그라운드에서). 비용 상한을 사용자
+        요청을 막는 데 쓰지 않겠다는 결정이다.
+
+        user_data를 넘기면 등급 조회용 users 문서 읽기를 건너뛴다 — 호출부가
+        제재 확인 때 이미 읽은 문서를 재사용하기 위한 것이다."""
         today = _today()
-        self._check_server_budget(today)
-        _, limits = _get_user_tier_from_db(self.db, uid)
-        self._check_user_limit_only(uid, today, request_type, limits)
+        _assert_budget_not_blocked(today)
+        _, limits = (
+            _tier_limits_from_user(user_data) if user_data is not None
+            else _get_user_tier_from_db(self.db, uid)
+        )
+        return self._check_user_limit_only(uid, today, request_type, limits)
 
     def record_usage(self, uid: str, request_type: RequestType, actual_cost_krw: float = 0.0) -> None:
         """AI 정상 완료 후 카운터 증가 + 예산 누적 (best-effort)."""
@@ -145,10 +181,18 @@ class MonitorService:
     # ── 서버 예산 캡 ──────────────────────────────────────
     def _check_server_budget(self, today: str) -> None:
         """서버 전체 일일 예산 초과 시 ValueError"""
+        global _budget_blocked
         try:
             doc = self.db.collection("server_budget").document(today).get()
             if doc.exists:
                 data = doc.to_dict()
+                # 여기서 알아낸 초과 상태를 프로세스 플래그에도 반영한다 —
+                # 턴 경로는 Firestore를 안 읽고 이 플래그만 보기 때문이다.
+                _budget_blocked = (
+                    today,
+                    data.get("is_blocked") is True
+                    or data.get("total_cost_krw", 0) >= SERVER_DAILY_BUDGET_KRW,
+                )
                 if data.get("is_blocked"):
                     raise AppError("SERVER_DAILY_BUDGET_EXCEEDED", budget_krw=SERVER_DAILY_BUDGET_KRW)
                 total = data.get("total_cost_krw", 0)
@@ -169,27 +213,42 @@ class MonitorService:
     ) -> None:
         """서버 예산 누적 (best-effort). request_type이 있으면 유형별 롤업도 누적 —
         대시보드가 ai_logs 전체를 스캔하지 않고 하루 1문서로 유형별 비용을 읽게 한다."""
+        global _budget_blocked
         try:
             budget_ref = self.db.collection("server_budget").document(today)
             payload: dict = {
                 "date": today,
                 "total_cost_krw": firestore.Increment(cost),
-                "is_blocked": False,
             }
+            # is_blocked를 여기서 False로 쓰지 않는다. 매 누적마다 썼더니 초과로
+            # 세워둔 차단 플래그가 다음 턴에 그대로 지워졌다.
             if request_type is not None:
                 payload["by_type"] = {
                     f"{request_type.value}_krw": firestore.Increment(cost),
                     f"{request_type.value}_count": firestore.Increment(1),
                 }
             budget_ref.set(payload, merge=True)
+
+            # 누적 결과를 되읽어 프로세스 플래그를 갱신한다. 이 함수는 응답을
+            # 보낸 뒤 백그라운드에서 도므로 사용자 대기 시간에 들어가지 않는다.
+            data = budget_ref.get().to_dict() or {}
+            over = data.get("is_blocked") is True or data.get("total_cost_krw", 0) >= SERVER_DAILY_BUDGET_KRW
+            _budget_blocked = (today, over)
+            if over and data.get("is_blocked") is not True:
+                budget_ref.update({"is_blocked": True})
+                logger.error(
+                    "Server daily budget exceeded — blocking AI requests",
+                    extra={"budgetKrw": SERVER_DAILY_BUDGET_KRW,
+                           "totalKrw": data.get("total_cost_krw", 0)},
+                )
         except Exception as e:
             logger.warning(f"Budget update failed: {e}")
 
     def _check_user_limit_only(
         self, uid: str, today: str, request_type: RequestType,
         limits: dict,
-    ) -> None:
-        """한도 확인만 (카운터 증가 없음, 트랜잭션 불필요)."""
+    ) -> int:
+        """한도 확인만 (카운터 증가 없음, 트랜잭션 불필요). 이번 건을 쓴 뒤 남는 횟수 반환."""
         usage_ref = (
             self.db.collection("daily_usage")
             .document(today)
@@ -202,6 +261,7 @@ class MonitorService:
         limit = limits[request_type]
         if count >= limit:
             raise AppError("DAILY_USAGE_LIMIT_EXCEEDED", limit=limit)
+        return limit - count - 1
 
     def _check_and_increment_user(
         self, uid: str, today: str, request_type: RequestType,

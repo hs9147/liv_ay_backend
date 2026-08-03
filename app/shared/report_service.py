@@ -40,15 +40,22 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def assert_not_banned(db: Client, uid: str) -> None:
-    """신고 누적 제재 중이면 PermissionError. 멀티플레이 진입 액션에서 호출."""
-    data = (db.collection(_USERS).document(uid).get().to_dict() or {})
+def assert_not_banned_data(data: dict) -> None:
+    """이미 읽어 둔 users 문서로 제재 여부만 판정한다.
+
+    턴 처리 경로는 같은 문서를 제재 확인과 등급 조회로 두 번 읽고 있었다.
+    호출부가 한 번 읽어 두 판정에 나눠 쓸 수 있도록 조회와 판정을 분리한다."""
     rb = data.get("report_ban") or {}
     if rb.get("permanent"):
         raise AppPermissionError("ACCOUNT_SUSPENDED_MULTIPLAYER")
     until = rb.get("banned_until")
     if until and until > _now():
         raise AppPermissionError("REPORT_RESTRICTED_MULTIPLAYER", until=until.isoformat())
+
+
+def assert_not_banned(db: Client, uid: str) -> None:
+    """신고 누적 제재 중이면 PermissionError. 멀티플레이 진입 액션에서 호출."""
+    assert_not_banned_data(db.collection(_USERS).document(uid).get().to_dict() or {})
 
 
 def _next_level(level: int, last_ban_at, now: datetime) -> int:

@@ -111,13 +111,14 @@ jsonPayload.message=~"Turn bookkeeping failed"
 
 | 경로 | `turnMode` / `partyMode` | 구간 |
 |---|---|---|
-| 싱글 | `single` | `ban` `session` `content` `limit` `session_event` `moderation` `rag` `ai` `stage` `commit` |
+| 싱글 | `single` | `ban_session` `content` `limit` `session_event` `moderation` `rag` `ai` `stage` `commit` |
 | 멀티 실시간 | `multi` / `async` | `prepare` `generate` `commit` |
 | 멀티 동기 | `multi` / `sync` | `prepare` `generate` `commit` (+`partyCount`) |
 | 멀티 솔로 | `multi` / `solo` | `prepare` `rag` `ai` `commit` |
 
-싱글의 앞 6개는 예전 `prepare` 한 덩어리를 쪼갠 것이다. `session_event`·`moderation`은
+싱글의 앞 5개는 예전 `prepare` 한 덩어리를 쪼갠 것이다. `session_event`·`moderation`은
 조건부 실행이라 안 돌면 0ms로 찍힌다(0이 곧 "안 돌았다"는 근거).
+`ban_session`은 제재 확인용 `users`와 세션 문서를 동시에 읽는 구간이다.
 
 멀티 `generate`는 `_generate_party_scene` 전체(RAG+AI+표시 씬 구성)다. 동기 모드는
 파티 수만큼 동시 호출하므로 `partyCount`와 함께 읽어야 한다.
@@ -250,6 +251,8 @@ async def _verify_google_play(...):
 ## 5. 알려진 제약 / 부채
 
 - **Cloud Run `--timeout=60s`** — 싱글 턴은 AI 생성을 요청 안에서 처리한다. 긴 생성은 여기 걸릴 수 있다(멀티가 백그라운드로 도는 이유).
+- **서버 일일 예산 캡이 하드 컷이 아니다** — 턴 경로(`check_limit`)는 Firestore를 읽지 않고 프로세스 안 플래그(`_budget_blocked`)만 본다. 플래그는 비용 누적(`_add_server_cost`, 백그라운드)이 갱신한다. 사용자 요청을 예산 조회로 막지 않겠다는 결정이고, 대가는 **인스턴스마다 한 턴 늦게 안다**는 것이다(`max-instances=10`이면 최대 그만큼 초과 가능). 원래도 `_check_server_budget`이 Firestore 오류를 삼키고 통과시키는 fail-open이었다.
+  - 이미지/비디오/BGM 생성은 `check_and_increment` 경로라 예산을 여전히 동기로 확인한다 — 건당 비용이 큰 작업이라 그대로 뒀다.
 - **잔액 부족 시 AI 비용** — 코인 차감 확정이 AI 호출 뒤로 갔다. 프론트가 로컬 잔액으로 사전 차단하지만 **서버 측 사전 방어는 없다.** 악의적 클라이언트가 AI 비용을 유발할 수 있다.
 - **배포 단위별 조립 차이를 테스트가 구조적으로 못 잡는다** — 테스트는 한 프로세스에서 돈다. shared 포트가 늘면 `tests/test_content_publishing_port.py`처럼 배포 단위 기준 테스트를 함께 추가할 것.
 - **`apply_coin`/`apply_gem`이 동기 Firestore 트랜잭션** — `async` 안에서 호출되어 이벤트 루프를 막는다(코드베이스 전반 패턴).
