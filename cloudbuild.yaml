@@ -51,7 +51,6 @@ steps:
       # 인앱결제 검증 (Google Play / App Store)
       - --set-secrets=ANDROID_PACKAGE_NAME=android-package-name:latest
       - --set-secrets=GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest
-      - --set-secrets=APPLE_SHARED_SECRET=apple-shared-secret:latest
       - --set-secrets=APPLE_BUNDLE_ID=apple-bundle-id:latest
       - --set-secrets=APPLE_API_KEY_ID=apple-api-key-id:latest
       - --set-secrets=APPLE_API_ISSUER_ID=apple-api-issuer-id:latest

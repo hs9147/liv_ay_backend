@@ -25,6 +25,13 @@ from app.shared.credit_engine import CreditEngine
 logger = logging.getLogger(__name__)
 
 
+# 지급해도 되는 구독 상태. 유예기간(결제 재시도 중)까지는 서비스를 유지한다.
+_ACTIVE_SUBSCRIPTION_STATES = {
+    "SUBSCRIPTION_STATE_ACTIVE",
+    "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
+}
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -135,9 +142,14 @@ class PurchaseService:
         from app.core.config import get_settings
         settings = get_settings()
 
-        if not settings.is_production:
-            mock_order_id = f"mock_{product_id}_{receipt[:8]}"
-            return True, mock_order_id
+        # QA 우회는 명시적으로 켠 경우에만. app_env로만 판단하면 기본값이
+        # "development"라 운영에서 APP_ENV가 빠졌을 때 전부 통과한다.
+        if settings.iap_mock_receipts and not settings.is_production:
+            logger.warning(
+                "IAP receipt verification bypassed (IAP_MOCK_RECEIPTS)",
+                extra={"productId": product_id},
+            )
+            return True, f"mock_{product_id}_{receipt[:8]}"
 
         if store == "google_play":
             if product_id == "pro_monthly":
@@ -150,28 +162,100 @@ class PurchaseService:
 
     # ── Google Play ──────────────────────────────────────────────
 
+    async def _google_config(self):
+        """검증에 필요한 설정. 하나라도 없으면 검증이 불가능하므로 통과시키지 않는다."""
+        from app.core.config import get_settings
+        settings = get_settings()
+        if not settings.google_play_key_json or not settings.android_package_name:
+            raise AppError("PURCHASE_VERIFICATION_UNAVAILABLE")
+        return settings
+
     async def _verify_google_play(self, receipt: str, product_id: str) -> tuple[bool, str]:
-        """Google Play Developer API — 소비형 상품 검증"""
-        # TODO: 별도 백로그 이슈로 분리 (Google Play Developer API + 서비스계정 키 시크릿 매니저 등록)
-        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
+        """Google Play Developer API — 소비형 상품 검증.
+
+        purchases.products.get은 productId와 token이 함께 맞아야 200을 준다.
+        다른 상품의 토큰을 비싼 상품에 붙여 보내는 시도는 404로 걸린다."""
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
             return False, ""
+        settings = await self._google_config()
+        headers = await self._google_auth_headers(settings.google_play_key_json)
 
-        logger.info(f"[_verify_google_play MOCK] receipt: {receipt[:30]}..., product_id: {product_id}")
-        order_id = f"gp_mock_{purchase_token[:16]}"
+        url = (
+            "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/"
+            f"{settings.android_package_name}/purchases/products/{product_id}"
+            f"/tokens/{purchase_token}"
+        )
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code != 200:
+            logger.warning(
+                "Google Play verification rejected",
+                extra={"status": resp.status_code, "productId": product_id},
+            )
+            return False, ""
+
+        data = resp.json()
+        # 0=구매완료. 1=취소, 2=보류(결제 미완료)는 지급하면 안 된다.
+        if data.get("purchaseState") != 0:
+            logger.warning(
+                "Google Play purchase not in purchased state",
+                extra={"purchaseState": data.get("purchaseState"), "productId": product_id},
+            )
+            return False, ""
+
+        # orderId가 멱등 락의 키가 된다. 없으면 재생 공격을 막을 수 없으므로 거부한다.
+        order_id = data.get("orderId") or ""
+        if not order_id:
+            logger.warning("Google Play response has no orderId", extra={"productId": product_id})
+            return False, ""
         return True, order_id
 
     async def _verify_google_subscription(self, receipt: str, product_id: str) -> tuple[bool, str]:
-        """Google Play Developer API — 구독 상품 검증 (subscriptions v2)"""
-        # TODO: 별도 백로그 이슈로 분리 (Google Play Developer API + 서비스계정 키 시크릿 매니저 등록)
-        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
+        """Google Play Developer API — 구독 검증 (subscriptionsv2)."""
         purchase_token = self._extract_google_token(receipt)
         if not purchase_token:
             return False, ""
+        settings = await self._google_config()
+        headers = await self._google_auth_headers(settings.google_play_key_json)
 
-        logger.info(f"[_verify_google_subscription MOCK] receipt: {receipt[:30]}..., product_id: {product_id}")
-        order_id = f"gpsub_mock_{purchase_token[:16]}"
+        url = (
+            "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/"
+            f"{settings.android_package_name}/purchases/subscriptionsv2/tokens/{purchase_token}"
+        )
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code != 200:
+            logger.warning(
+                "Google subscription verification rejected",
+                extra={"status": resp.status_code, "productId": product_id},
+            )
+            return False, ""
+
+        data = resp.json()
+        if data.get("subscriptionState") not in _ACTIVE_SUBSCRIPTION_STATES:
+            logger.warning(
+                "Google subscription not active",
+                extra={"subscriptionState": data.get("subscriptionState")},
+            )
+            return False, ""
+
+        # subscriptionsv2는 URL에 productId가 없다. 응답의 lineItems로 직접 대조하지
+        # 않으면 싼 구독 토큰으로 비싼 구독을 받을 수 있다.
+        line_products = {
+            item.get("productId") for item in (data.get("lineItems") or [])
+        }
+        if product_id not in line_products:
+            logger.warning(
+                "Google subscription product mismatch",
+                extra={"expected": product_id, "actual": sorted(p for p in line_products if p)},
+            )
+            return False, ""
+
+        order_id = data.get("latestOrderId") or ""
+        if not order_id:
+            logger.warning("Google subscription response has no latestOrderId")
+            return False, ""
         return True, order_id
 
     @staticmethod
@@ -198,22 +282,51 @@ class PurchaseService:
     # ── Apple App Store Server API v2 ────────────────────────────
 
     async def _verify_app_store_v2(self, receipt: str) -> tuple[bool, str]:
-        """
-        Apple StoreKit 2 JWS 트랜잭션 검증.
-        """
-        # TODO: 별도 백로그 이슈로 분리 (App Store Server API JWT 서명 등)
-        # 본 지시서(docs/work-order-v1.md)에 따라 Mock 유지
+        """Apple StoreKit 2 JWS 트랜잭션 검증.
+
+        서명 없이 payload만 읽으면 아무나 JWT를 만들어 보낼 수 있다. x5c 체인을
+        Apple Root CA에 고정해 검증하고, leaf 공개키로 서명을 확인한 뒤, 다시
+        App Store Server API로 트랜잭션 실재를 확인한다."""
+        from app.core.config import get_settings
+        settings = get_settings()
+        if not settings.apple_root_cert_path or not settings.apple_bundle_id:
+            raise AppError("PURCHASE_VERIFICATION_UNAVAILABLE")
+
         try:
-            payload = jwt.decode(receipt, options={"verify_signature": False})
-            transaction_id = payload.get("transactionId", "")
+            header = jwt.get_unverified_header(receipt)
+            x5c = header.get("x5c") or []
+            if not x5c:
+                logger.warning("App Store JWS has no x5c chain")
+                return False, ""
+            leaf = self._verify_apple_cert_chain(x5c, settings.apple_root_cert_path)
+            payload = jwt.decode(
+                receipt,
+                key=leaf.public_key(),
+                algorithms=[header.get("alg", "ES256")],
+                options={"verify_aud": False},
+            )
+        except AppError:
+            raise
         except Exception:
-            transaction_id = ""
+            logger.warning("App Store JWS signature verification failed", exc_info=True)
+            return False, ""
 
+        # 다른 앱의 유효한 영수증을 그대로 가져다 쓰는 것을 막는다.
+        if payload.get("bundleId") != settings.apple_bundle_id:
+            logger.warning(
+                "App Store bundleId mismatch",
+                extra={"expected": settings.apple_bundle_id},
+            )
+            return False, ""
+
+        transaction_id = payload.get("transactionId") or ""
         if not transaction_id:
-            # Mock transaction id if receipt is not valid JWT
-            transaction_id = f"as_mock_{receipt[:16]}"
+            logger.warning("App Store JWS has no transactionId")
+            return False, ""
 
-        logger.info(f"[_verify_app_store_v2 MOCK] receipt: {receipt[:30]}...")
+        # 서명이 맞아도 환불·취소된 트랜잭션일 수 있다. 애플에 직접 되묻는다.
+        if not await self._verify_transaction_via_api(transaction_id, settings):
+            return False, ""
         return True, transaction_id
 
     @staticmethod
@@ -305,43 +418,6 @@ class PurchaseService:
         }
         private_key = settings.apple_api_private_key.replace("\\n", "\n")
         return jwt.encode(payload, private_key, algorithm="ES256", headers=headers)
-
-    # ── Apple Legacy (StoreKit 1 호환) ───────────────────────────
-
-    async def _verify_app_store_legacy(self, receipt: str) -> tuple[bool, str]:
-        """Apple verifyReceipt API (StoreKit 1 호환, deprecated)"""
-        from app.core.config import get_settings
-        settings = get_settings()
-
-        payload = {
-            "receipt-data": receipt,
-            "password": settings.apple_shared_secret,
-            "exclude-old-transactions": True,
-        }
-
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post("https://buy.itunes.apple.com/verifyReceipt", json=payload)
-            data = resp.json()
-
-            if data.get("status") == 21007:
-                resp = await client.post("https://sandbox.itunes.apple.com/verifyReceipt", json=payload)
-                data = resp.json()
-
-        if data.get("status") != 0:
-            logger.warning(f"App Store verification failed: status={data.get('status')}")
-            return False, ""
-
-        latest = data.get("latest_receipt_info") or []
-        if isinstance(latest, list) and latest:
-            order_id = latest[-1].get("transaction_id", "")
-        else:
-            in_app = (data.get("receipt") or {}).get("in_app") or []
-            order_id = in_app[-1].get("transaction_id", "") if in_app else ""
-
-        if not order_id:
-            return False, ""
-
-        return True, order_id
 
     # ── 공통 ─────────────────────────────────────────────────────
 

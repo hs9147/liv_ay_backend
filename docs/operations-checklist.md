@@ -172,25 +172,28 @@ jsonPayload.message=~"Turn bookkeeping failed"
 - [ ] `firestore.rules`의 `is_adult_verified` 게이트는 이 플래그를 신뢰한다. `users/{uid}`는 클라이언트 쓰기가 전면 차단(Admin SDK만)이므로, 서버 경로만 막으면 플래그 신뢰성이 확보된다
 - [ ] 중복 인증 방지: `adult_identity_key`(CI/DI)를 저장하지만 **아직 중복 검사는 하지 않는다**. 한 사람이 여러 계정을 성인 인증할 수 있다
 
-### 4.3 안드로이드 상품 등록 / 인앱결제 — ⚠️ 영수증 검증이 Mock
+### 4.3 안드로이드 상품 등록 / 인앱결제 — ⚠️ 검증은 구현됨, 시크릿 등록 필요
 
-상품 카탈로그는 `app/models/settlement.py`의 `PRODUCTS`/`PRODUCT_MAP`에 코드로 정의돼 있다. 중복 결제는 `order_id` 멱등 락으로 막는다(구현됨).
+상품 카탈로그는 `app/models/settlement.py`의 `PRODUCTS`/`PRODUCT_MAP`에 코드로 정의돼 있다. 중복 결제는 `order_id` 멱등 락으로 막는다.
 
-**영수증 검증은 운영 환경에서도 Mock이다** (`purchase_service.py`):
+**영수증 검증이 실제로 동작한다**(이전에는 운영에서도 Mock이라 임의 문자열로 무료 획득이 가능했다).
 
-```python
-async def _verify_google_play(...):
-    # TODO: ... Mock 유지
-    return True, order_id       # 비어 있지 않은 receipt면 무조건 통과
-```
+| 스토어 | 검증 |
+|---|---|
+| Google Play 소비형 | `purchases.products.get` — `purchaseState==0`만 통과. `productId`가 URL에 들어가 다른 상품 토큰은 404 |
+| Google Play 구독 | `purchases.subscriptionsv2.get` — ACTIVE/IN_GRACE_PERIOD만 통과. **URL에 productId가 없어 `lineItems`로 직접 대조**한다 |
+| App Store | JWS `x5c` 체인을 Apple Root CA에 고정 → leaf 공개키로 서명 검증 → `bundleId` 대조 → Server API v2로 트랜잭션 재확인 |
 
-- Google Play 소비형/구독, App Store 모두 Mock (`_verify_google_play`, `_verify_google_subscription`, `_verify_app_store_v2`)
-- 비운영 환경은 `settings.is_production` 분기로 별도 mock — 그 아래 운영 경로도 Mock이라는 뜻
+`orderId`/`transactionId`가 멱등 락의 키다. 응답에 없으면 재생 공격을 막을 수 없으므로 거부한다.
 
-- [ ] **결제를 열기 전에 반드시 해소.** 현 상태로는 임의 문자열을 영수증으로 보내 보석·프로 구독을 무료로 받을 수 있다
-- [ ] Google Play Developer API 연동 + 서비스계정 키를 Secret Manager에 등록 (`GOOGLE_PLAY_KEY_JSON` 시크릿은 이미 배포 설정에 있음)
+**미설정은 통과가 아니라 거부다.** 시크릿이 빠지면 `PURCHASE_VERIFICATION_UNAVAILABLE`로 결제가 실패한다.
+
+- [ ] **`APPLE_ROOT_CERT_PATH`가 배포 설정에 없다.** 컨테이너에 Apple Root CA - G3 인증서를 넣고 경로를 지정해야 App Store 결제가 열린다 (https://www.apple.com/certificateauthority/)
 - [ ] Play Console에 `PRODUCTS`의 `product_id`가 동일하게 등록됐는지 대조
 - [ ] `ANDROID_PACKAGE_NAME` 시크릿이 실제 패키지명과 일치하는지
+- [ ] 서비스계정에 Play Console "재무 데이터 보기" 권한이 있는지 (없으면 401/403)
+- [ ] **`IAP_MOCK_RECEIPTS`를 운영에 절대 켜지 말 것.** `APP_ENV=production`이면 값과 무관하게 무시되지만, 두 겹으로 막는 게 안전하다
+- [ ] 샌드박스 결제로 각 스토어 1회씩 실거래 확인 (Apple은 프로덕션 404 → 샌드박스 재조회로 자동 폴백한다)
 
 ### 4.4 유해어 필터링 / 개인정보 — 필터는 넓게 적용, 정책 확인 필요
 
