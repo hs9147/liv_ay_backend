@@ -194,7 +194,6 @@ jsonPayload.message=~"Turn bookkeeping failed"
 - [ ] 서비스계정에 Play Console "재무 데이터 보기" 권한이 있는지 (없으면 401/403)
 - [ ] **`IAP_MOCK_RECEIPTS`를 운영에 절대 켜지 말 것.** `APP_ENV=production`이면 값과 무관하게 무시되지만, 두 겹으로 막는 게 안전하다
 - [ ] 샌드박스 결제로 각 스토어 1회씩 실거래 확인 (Apple은 프로덕션 404 → 샌드박스 재조회로 자동 폴백한다)
-- [ ] `_verify_app_store_legacy`(StoreKit 1 `verifyReceipt`)는 호출부가 없는 기존 미사용 코드다. 정리 여부 판단 필요
 
 ### 4.4 유해어 필터링 / 개인정보 — 필터는 넓게 적용, 정책 확인 필요
 

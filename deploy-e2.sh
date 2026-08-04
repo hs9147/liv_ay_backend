@@ -40,7 +40,6 @@ SUPABASE_URL=supabase-url:latest,\
 SUPABASE_KEY=supabase-key:latest,\
 ANDROID_PACKAGE_NAME=android-package-name:latest,\
 GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest,\
-APPLE_SHARED_SECRET=apple-shared-secret:latest,\
 APPLE_BUNDLE_ID=apple-bundle-id:latest,\
 APPLE_API_KEY_ID=apple-api-key-id:latest,\
 APPLE_API_ISSUER_ID=apple-api-issuer-id:latest,\

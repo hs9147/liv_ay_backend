@@ -419,43 +419,6 @@ class PurchaseService:
         private_key = settings.apple_api_private_key.replace("\\n", "\n")
         return jwt.encode(payload, private_key, algorithm="ES256", headers=headers)
 
-    # ── Apple Legacy (StoreKit 1 호환) ───────────────────────────
-
-    async def _verify_app_store_legacy(self, receipt: str) -> tuple[bool, str]:
-        """Apple verifyReceipt API (StoreKit 1 호환, deprecated)"""
-        from app.core.config import get_settings
-        settings = get_settings()
-
-        payload = {
-            "receipt-data": receipt,
-            "password": settings.apple_shared_secret,
-            "exclude-old-transactions": True,
-        }
-
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post("https://buy.itunes.apple.com/verifyReceipt", json=payload)
-            data = resp.json()
-
-            if data.get("status") == 21007:
-                resp = await client.post("https://sandbox.itunes.apple.com/verifyReceipt", json=payload)
-                data = resp.json()
-
-        if data.get("status") != 0:
-            logger.warning(f"App Store verification failed: status={data.get('status')}")
-            return False, ""
-
-        latest = data.get("latest_receipt_info") or []
-        if isinstance(latest, list) and latest:
-            order_id = latest[-1].get("transaction_id", "")
-        else:
-            in_app = (data.get("receipt") or {}).get("in_app") or []
-            order_id = in_app[-1].get("transaction_id", "") if in_app else ""
-
-        if not order_id:
-            return False, ""
-
-        return True, order_id
-
     # ── 공통 ─────────────────────────────────────────────────────
 
     def _claim_order(
