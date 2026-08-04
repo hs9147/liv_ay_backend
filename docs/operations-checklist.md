@@ -147,21 +147,30 @@ jsonPayload.message=~"Turn bookkeeping failed"
 - [ ] 평가 수정/삭제 경로가 없다 — 제품상 의도된 것인지 확인
 - [ ] 등급 승격 임계값(`rating_count 15`, `avg_rating 3.5`)이 실제 운영 데이터 기준으로 타당한지
 
-### 4.2 전화 인증 / 성인 인증 — ⚠️ 성인 인증이 실검증 없음
+### 4.2 전화 인증 / 성인 인증 — ⚠️ 본인확인 제공사 미계약 (현재 차단 상태)
 
 **전화 인증은 실제 검증이다.** Firebase Phone Auth로 앱에서 OTP를 마치고 토큰 claim의 `phone_number`를 서버가 읽는다(`/auth/phone-verify`). 서버가 번호를 신뢰해도 되는 구조.
 
-**성인 인증은 Mock이다.**
+**성인 인증은 자가 신고 구멍을 막고 fail closed로 전환했다.** 다만 제공사 연동 전까지는 **성인 인증 자체가 불가능하다**(의도된 상태).
 
 | 엔드포인트 | 상태 |
 |---|---|
-| `POST /auth/adult-verify/start` | placeholder URL 반환 (PASS/PG 미연동) |
-| `POST /auth/adult-verify` | **외부 검증 없이 `is_adult_verified=True`로 표시만 한다** (주석: "실제 외부 검증은 P2 백로그") |
-| `POST /auth/adult-verify/callback` | **인증 의존성이 없다** — 누구나 `verification_id`+`status="verified"`를 POST할 수 있다 |
+| `POST /auth/adult-verify/start` | 제공사 미등록이면 501. 등록 시 제공사가 발급한 URL 반환 |
+| `POST /auth/adult-verify` | `verification_id`+`method` 필수. 세션 소유자 대조 후 **제공사에 생년월일을 되물어 서버가 나이를 판정**한다 |
+| `POST /auth/adult-verify/callback` | 제공사 서명 검증(원문 기준). 실패 시 401. **콜백은 플래그를 세우지 않는다** |
 
-- [ ] **성인 콘텐츠를 노출하기 전에 반드시 해소.** 현 상태로는 인증된 사용자 누구나 스스로 성인 인증을 통과시킬 수 있다 (법적/컴플라이언스 리스크)
-- [ ] 콜백 엔드포인트에 서명 검증 또는 제공사 IP 제한 추가
-- [ ] `firestore.rules`의 `is_adult_verified` 게이트는 이 플래그를 신뢰하므로, 플래그 신뢰성이 곧 성인 콘텐츠 차단의 신뢰성이다
+핵심 설계:
+- 클라이언트가 보낸 값은 어느 것도 인증 성공의 근거가 되지 않는다
+- 콜백은 "결과가 나왔다"는 신호일 뿐, 확정은 서버가 제공사에 되물어 한다 — 콜백 위조가 곧 통과가 되지 않도록
+- 나이는 제공사의 "성인이다" 값이 아니라 **생년월일로 서버가 계산**한다(연 나이 기준 만 19세). 판정 결과가 아니라 근거(`adult_birth_date`)를 저장해 나중에 재계산할 수 있다
+- 세션은 1회용(`consumed`) — 같은 인증 결과를 재사용할 수 없다
+
+- [ ] **본인확인 제공사 계약 후 `app/shared/adult_verification.py`의 `AdultVerificationProvider`를 구현해 `register_provider`로 등록.** 등록 전까지 성인 콘텐츠는 아무도 볼 수 없다(fail closed)
+  - 구현할 것: `start()` 인증 URL 발급 / `fetch_result()` 생년월일 조회 / `verify_callback_signature()` 서명 검증
+  - 등록 위치는 entrypoint(`app_api.py`) — 포트 등록을 import 부수효과로 두면 배포 단위에 따라 누락된다(1절 참고)
+- [ ] 프론트의 제공사 화면 복귀 처리는 제공사별로 다르다(리다이렉트 파라미터 / JS 브리지 / 폴링). 현재는 외부 브라우저로 열고 돌아오면 확정 호출만 한다 — 계약 후 실제 복귀 방식에 맞춰야 한다
+- [ ] `firestore.rules`의 `is_adult_verified` 게이트는 이 플래그를 신뢰한다. `users/{uid}`는 클라이언트 쓰기가 전면 차단(Admin SDK만)이므로, 서버 경로만 막으면 플래그 신뢰성이 확보된다
+- [ ] 중복 인증 방지: `adult_identity_key`(CI/DI)를 저장하지만 **아직 중복 검사는 하지 않는다**. 한 사람이 여러 계정을 성인 인증할 수 있다
 
 ### 4.3 안드로이드 상품 등록 / 인앱결제 — ⚠️ 영수증 검증이 Mock
 

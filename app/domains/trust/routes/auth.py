@@ -1,3 +1,4 @@
+import logging
 import re
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -15,7 +16,9 @@ from app.domains.trust.services.email_verify_service import (
     EmailVerifyService, RateLimitError, CodeInvalidError, CodeExpiredError, AttemptsExceededError,
 )
 from app.models.transaction import TransactionType, CurrencyType
+from app.shared.adult_verification import get_provider as get_adult_verification_provider
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -57,6 +60,11 @@ class LanguageUpdateRequest(BaseModel):
 
 
 class AdultVerifyStartRequest(BaseModel):
+    method: str  # "pass" | "card"
+
+
+class AdultVerifyConfirmRequest(BaseModel):
+    verification_id: str
     method: str  # "pass" | "card"
 
 
@@ -390,25 +398,61 @@ async def start_adult_verify(
 
 @router.post("/adult-verify")
 async def adult_verify(
+    body: AdultVerifyConfirmRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    성인 인증 완료 처리
-    - 외부 PASS/NICE 인증 SDK 완료 후 앱에서 호출
-    - 현재는 플래그만 업데이트 (실제 외부 검증은 P2 백로그)
-    - 이미 인증된 경우 멱등 처리 (200)
+    성인 인증 완료 처리 — 외부 인증 SDK를 마친 뒤 앱이 호출한다.
+
+    본문의 어떤 값도 인증 성공의 근거가 되지 않는다. verification_id는 세션
+    소유자 대조에만 쓰고, 생년월일은 서버가 제공사에 되물어 받아 나이를
+    직접 계산한다.
     """
     svc = get_user_service()
-    svc.mark_adult_verified(current_user.uid)
-    return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
+    try:
+        result = svc.confirm_adult_verification(
+            current_user.uid, body.verification_id, body.method,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        status = 501 if getattr(e, "code", None) == "ADULT_VERIFICATION_UNAVAILABLE" else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
+    return {"message": "성인 인증이 완료되었습니다.", **result}
 
 
 @router.post("/adult-verify/callback")
-async def adult_verify_callback(body: AdultVerifyCallbackRequest):
+async def adult_verify_callback(request: Request):
     """
-    PASS/카드 인증 제공사 콜백/웹훅 수신
-    - 인증 세션의 결과(verified|failed)를 기록한다.
+    본인확인 제공사 콜백/웹훅 수신 — 서명을 검증한 뒤 결과 도착 사실만 기록한다.
+
+    이 엔드포인트는 유저 인증을 걸 수 없다(제공사가 호출한다). 대신 제공사
+    서명으로 발신자를 확인한다. 서명 검증 없이 열어 두면 verification_id만
+    아는 외부인이 status="verified"를 밀어넣어 성인 인증을 통과시킬 수 있다.
+
+    콜백이 성인 여부를 결정하지는 않는다 — 확정은 /adult-verify가 제공사에
+    되물어 처리한다.
     """
+    provider = get_adult_verification_provider()
+    if provider is None:
+        raise HTTPException(
+            status_code=501,
+            detail={"code": "ADULT_VERIFICATION_UNAVAILABLE", "params": {}},
+        )
+
+    raw = await request.body()
+    if not provider.verify_callback_signature(raw, dict(request.headers)):
+        logger.warning("Adult verification callback signature rejected")
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "INVALID_CALLBACK_SIGNATURE", "params": {}},
+        )
+
+    try:
+        body = AdultVerifyCallbackRequest.model_validate_json(raw)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_CALLBACK_BODY", "params": {}})
+
     svc = get_user_service()
     try:
         svc.handle_adult_verification_callback(body.verification_id, body.status)
