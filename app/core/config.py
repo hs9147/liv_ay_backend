@@ -220,6 +220,12 @@ class Settings(BaseSettings):
     # Toss Payments 클라이언트 키 (프론트엔드 전용)
     toss_payments_client_key: str | None = Field(default=None, env="TOSS_PAYMENTS_CLIENT_KEY")
 
+    # 인앱결제 영수증 검증을 건너뛰고 통과시킨다(QA 전용). 기본값은 False다 —
+    # app_env 기본값이 "development"라, 검증 우회를 app_env로만 판단하면 운영에서
+    # APP_ENV가 누락됐을 때 모든 영수증이 통과한다. 설정 실수가 곧 무료 결제가
+    # 되지 않도록 명시적으로 켜야만 우회한다.
+    iap_mock_receipts: bool = Field(default=False, env="IAP_MOCK_RECEIPTS")
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
