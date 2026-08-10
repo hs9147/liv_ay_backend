@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
     supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")
+    # 벡터 저장소 Postgres 접속 문자열. Supabase의 직접 접속 DSN도, GCP VM의
+    # 내부 IP도 같은 형식이라 이 값 하나로 대상을 바꾼다.
+    #   postgresql://user:pw@10.0.0.5:5432/livay
+    # 비어 있으면 기존 Supabase 클라이언트(PostgREST) 경로를 쓴다.
+    postgres_dsn: str | None = Field(default=None, env="POSTGRES_DSN")
 
     # Upstash Redis (optional scene cache)
     upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")

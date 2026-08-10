@@ -89,6 +89,11 @@ jsonPayload.totalMs > 0
 jsonPayload.turnMode="multi"
 jsonPayload.partyMode="sync"
 
+# RAG 경로 구분 — 벡터 검색은 자유 플레이에서만 돈다
+jsonPayload.ragMode="vector"     # 자유 플레이 비중 + 벡터 검색 실측
+jsonPayload.vectorStore="postgres"   # supabase / postgres / unavailable
+jsonPayload.vectorStore="unavailable"  # DSN은 있는데 풀이 없음 = 검색 비활성
+
 # AI가 지배적인지 (2단계 최적화 판단)
 jsonPayload.phaseMs.ai > 3000
 
@@ -122,6 +127,10 @@ jsonPayload.message=~"Turn bookkeeping failed"
 
 멀티 `generate`는 `_generate_party_scene` 전체(RAG+AI+표시 씬 구성)다. 동기 모드는
 파티 수만큼 동시 호출하므로 `partyCount`와 함께 읽어야 한다.
+
+**`ragMode`는 네 로그 모두에 붙는다.** `event`면 Firestore 이벤트 기반 조회,
+`vector`면 임베딩+벡터 검색이고 이때만 `vectorStore`가 함께 나온다. 이 판별자
+없이 `phaseMs.rag`를 집계하면 성격이 다른 두 경로가 한 숫자로 섞인다.
 
 - [ ] **추적**: `phaseMs` 수집 후 성능 2단계 결정 → 측정값과 판단 항목은 **4.5절**에 모아 둔다
   - `ai`가 지배적 → SSE 스트리밍 / Gemini context caching
@@ -257,6 +266,41 @@ jsonPayload.message=~"Turn bookkeeping failed"
     min-instances=0 + 60초 타임아웃과 얽혀 별도 검토 필요
   - `prepare` 병렬화(독립 조회 동시 실행 + `to_thread`): 총 -0.6~0.7초(~10%).
     확실하지만 폭이 작다. 세분화된 6구간 데이터를 보고 대상을 고른다
+
+---
+
+## 4.6 벡터 저장소 Postgres 전환 (RAG) — ⚠️ VPC 이그레스 미설정
+
+`scene_embeddings`(자유 플레이 RAG)를 Supabase 대신 Postgres로 직접 붙일 수 있다.
+`POSTGRES_DSN`이 있으면 asyncpg, 없으면 기존 Supabase 클라이언트를 쓴다.
+Supabase도 직접 접속 DSN을 주므로 **두 대상이 같은 코드로 동작**한다.
+
+- [ ] **Cloud Run에 VPC 이그레스가 설정돼 있지 않다.** 외부 IP 없는 VM의 내부 IP는
+      지금 상태로 도달 불가다. `cloudbuild.yaml`·`deploy.sh`·`deploy-e2.sh`에 아래 중
+      하나를 추가해야 한다 (VPC/서브넷 이름은 실제 값으로):
+  ```
+  # Direct VPC egress (권장 — 커넥터 불필요, 비용 낮음)
+  --network=<VPC> --subnet=<SUBNET> --vpc-egress=private-ranges-only
+  # 또는 Serverless VPC Access 커넥터
+  --vpc-connector=<CONNECTOR> --vpc-egress=private-ranges-only
+  ```
+  설정 없이 DSN만 넣으면 연결이 매달린다. 그래서 풀 생성 timeout을 5초로 두어
+  조용한 지연이 아니라 기동 로그의 오류로 드러나게 했다.
+- [ ] VM에 `supabase_migrations/001~003`을 순서대로 적용 (pgvector 확장 포함).
+      `match_scene_embeddings` 함수는 만들지 않아도 된다 — asyncpg 경로는 함수 대신
+      쿼리를 직접 쓴다
+- [ ] 방화벽에서 서브넷 → VM:5432 허용
+- [ ] 전환 후 임베딩 재인덱싱. 기존 Supabase 데이터는 옮겨지지 않는다
+- [ ] **`studio_scene_nodes`·`studio_rag`는 아직 Supabase에 남는다.** `node_graph_service`가
+      동기 메서드로 그 테이블을 쓰는데 asyncpg는 async 전용이라, 그쪽을 async로
+      바꾸는 것이 선행돼야 한다. 테이블 단위로 통째로 옮겨야 데이터가 갈리지 않는다
+- [ ] **성능 비교는 배포 후 데이터로 한다.** 첫 수집분(`phaseMs.rag` p50 183ms)은
+      전부 이벤트 기반 경로(Firestore)였다 — 벡터 검색은 `free_play`에서만 돈다.
+      이제 `ragMode`/`vectorStore`가 붙으므로 아래 순서로 비교한다:
+  1. 현행(Supabase)에서 `ragMode="vector"` 수집 — 자유 플레이 비중과 지연 확인
+  2. `POSTGRES_DSN` 적용 후 같은 쿼리로 `vectorStore="postgres"` 수집
+  3. 두 집합의 `phaseMs.rag` p50/p95 비교
+  - 자유 플레이 비중이 낮으면 전체 턴 평균 영향은 작다. 비중부터 보고 판단할 것
 
 ---
 

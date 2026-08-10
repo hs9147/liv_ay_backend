@@ -46,33 +46,31 @@ async def generate_embedding(text: str) -> list[float]:
 
 async def index_one_scene_embedding(content_id: str, scene_id: str, embedding: list[float]) -> None:
     """씬 1개의 임베딩을 Supabase scene_embeddings에 upsert. 결과를 디버그 로그로 남긴다."""
-    from app.core.supabase_client import get_supabase
-    sb = get_supabase()
-    if not sb:
-        logger.warning(f"[embedding] Supabase not configured — skip upsert (content_id={content_id}, scene_id={scene_id})")
+    from app.shared.vector_store import get_vector_store
+    store = get_vector_store()
+    if not store:
+        logger.warning(f"[embedding] Vector store not configured — skip upsert (content_id={content_id}, scene_id={scene_id})")
         return
     if not embedding or not any(embedding):
         logger.warning(f"[embedding] Empty/zero embedding — skip upsert (content_id={content_id}, scene_id={scene_id})")
         return
     try:
-        resp = (
-            sb.table("scene_embeddings")
-            .upsert({"content_id": content_id, "scene_id": scene_id, "embedding": embedding}, on_conflict="content_id,scene_id")
-            .execute()
+        n = await store.upsert_scene_embeddings(
+            [{"content_id": content_id, "scene_id": scene_id, "embedding": embedding}]
         )
-        logger.info(f"[embedding] Supabase upsert ok (content_id={content_id}, scene_id={scene_id}, rows={len(resp.data or [])})")
+        logger.info(f"[embedding] upsert ok (content_id={content_id}, scene_id={scene_id}, rows={n})")
     except Exception as e:
-        logger.warning(f"[embedding] Supabase upsert failed (content_id={content_id}, scene_id={scene_id}): {e}")
+        logger.warning(f"[embedding] upsert failed (content_id={content_id}, scene_id={scene_id}): {e}")
 
 
 async def delete_scene_embeddings(content_id: str) -> None:
     """해당 콘텐츠의 기존 씬 임베딩을 모두 삭제 (재추출 시 이전 씬 구성의 잔재 방지)."""
-    from app.core.supabase_client import get_supabase
-    sb = get_supabase()
-    if not sb:
+    from app.shared.vector_store import get_vector_store
+    store = get_vector_store()
+    if not store:
         return
     try:
-        sb.table("scene_embeddings").delete().eq("content_id", content_id).execute()
+        await store.delete_scene_embeddings(content_id)
         logger.info(f"[embedding] Deleted existing scene embeddings (content_id={content_id})")
     except Exception as e:
         logger.warning(f"[embedding] Failed to delete existing scene embeddings (content_id={content_id}): {e}")
@@ -83,9 +81,9 @@ async def index_scene_embeddings(
     scenes: list,
     context_text: str = "",
 ) -> None:
-    from app.core.supabase_client import get_supabase
-    sb = get_supabase()
-    if not sb:
+    from app.shared.vector_store import get_vector_store
+    store = get_vector_store()
+    if not store:
         return
 
     texts = []
@@ -119,9 +117,7 @@ async def index_scene_embeddings(
         })
 
     try:
-        sb.table("scene_embeddings").upsert(
-            rows, on_conflict="content_id,scene_id"
-        ).execute()
+        await store.upsert_scene_embeddings(rows)
         logger.info(f"Indexed {len(rows)} scene embeddings for content={content_id}")
     except Exception as e:
         logger.warning(f"Embedding upsert failed: {e}")
@@ -132,9 +128,9 @@ async def search_similar_scenes(
     query_text: str,
     top_k: int = 3,
 ) -> list[dict]:
-    from app.core.supabase_client import get_supabase
-    sb = get_supabase()
-    if not sb:
+    from app.shared.vector_store import get_vector_store
+    store = get_vector_store()
+    if not store:
         return []
 
     embeddings = await generate_embeddings([query_text[:2000]])
@@ -142,12 +138,7 @@ async def search_similar_scenes(
         return []
 
     try:
-        resp = sb.rpc("match_scene_embeddings", {
-            "query_embedding": embeddings[0],
-            "match_count": top_k,
-            "filter_content_id": content_id,
-        }).execute()
-        return resp.data or []
+        return await store.match_scene_embeddings(content_id, embeddings[0], top_k)
     except Exception as e:
         logger.warning(f"Vector search failed: {e}")
         return []

@@ -30,3 +30,4 @@ pytest-asyncio==0.24.0
 pytest-mock==3.14.0
 freezegun==1.5.1
 PyJWT[crypto]>=2.9.0
+asyncpg>=0.29.0

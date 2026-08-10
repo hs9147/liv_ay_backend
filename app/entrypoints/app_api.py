@@ -29,7 +29,11 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting Liv-ay backend [{settings.app_env}]")
     init_firebase()
     logger.info("Firebase initialized")
+    # POSTGRES_DSN이 있을 때만 풀을 만든다(없으면 Supabase 경로).
+    from app.core.database import close_db, init_db
+    await init_db()
     yield
+    await close_db()
     logger.info("Shutting down Liv-ay backend")
 
 
