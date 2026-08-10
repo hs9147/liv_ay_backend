@@ -141,3 +141,16 @@ def get_vector_store() -> Optional[VectorStore]:
     from app.core.supabase_client import get_supabase
     sb = get_supabase()
     return SupabaseVectorStore(sb) if sb else None
+
+
+def active_backend() -> str:
+    """지금 어느 저장소가 벡터 검색을 처리하는지. 계측 로그에 실어
+    Supabase↔Postgres 지연을 같은 기준으로 비교하기 위한 것이다."""
+    from app.core.database import dsn_configured, get_pool
+
+    if get_pool() is not None:
+        return "postgres"
+    if dsn_configured():
+        return "unavailable"
+    from app.core.supabase_client import get_supabase
+    return "supabase" if get_supabase() else "none"

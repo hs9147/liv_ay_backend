@@ -108,6 +108,19 @@ class PhaseTimer:
         return f"total={timing['totalMs']}ms {parts}"
 
 
+def rag_fields(free_play: bool) -> dict:
+    """RAG 경로 판별자를 계측 로그용 필드로.
+
+    벡터 검색은 자유 플레이에서만 돌고 그 외에는 Firestore 이벤트 기반 조회다.
+    두 경로를 phaseMs.rag 한 이름으로 재면 값이 섞여 저장소 비교가 성립하지 않는다.
+    실제로 첫 수집분(p50 183ms)은 전부 이벤트 경로였고 벡터 검색은 한 번도
+    실행되지 않았는데, 로그만 봐서는 그 사실을 알 수 없었다."""
+    if not free_play:
+        return {"ragMode": "event"}
+    from app.shared.vector_store import active_backend
+    return {"ragMode": "vector", "vectorStore": active_backend()}
+
+
 def coin_costs(free_play: bool = False) -> dict:
     """다음 행동 1회의 코인 단가(현재 free_play 상태 반영).
     클라이언트가 로컬 잔액으로 지불 가능 여부를 먼저 판단하는 데 쓴다."""
@@ -1532,7 +1545,10 @@ class GameService:
             timing = timer.fields()
             logger.info(
                 f"next_scene timing: {PhaseTimer.render(timing)}",
-                extra={"sessionId": req.session_id, "turnMode": "single", **timing},
+                extra={
+                    "sessionId": req.session_id, "turnMode": "single",
+                    **rag_fields(ctx["is_free_play"]), **timing,
+                },
             )
             return result
 

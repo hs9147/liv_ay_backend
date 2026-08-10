@@ -40,6 +40,7 @@ from app.domains.game.services.game_service import (
     _select_josa, _normalize_josa, _DEFAULT_ADDRESS_TERM, _weighted_npc_choice, _dlg_entries_to_str,
     _rating_eligible, TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
     _merge_char_link_state, _update_char_goals_impl, _SAFETY_WARNING, PhaseTimer,
+    rag_fields,
 )
 from app.utils.state_utils import collect_stage_summaries
 
@@ -2226,6 +2227,7 @@ class PartyService:
                     "partyId": party_id,
                     "turnMode": "multi",
                     "partyMode": "async",
+                    **rag_fields(layer2_state.get("free_play", False)),
                     **timing,
                 },
             )
@@ -2440,6 +2442,7 @@ class PartyService:
                 "partyId": party_id,
                 "turnMode": "multi",
                 "partyMode": "solo",
+                **rag_fields(layer2_state.get("free_play", False)),
                 **timing,
             },
         )
@@ -2658,6 +2661,8 @@ class PartyService:
                     # 동기 모드는 한 턴에 파티 수만큼 AI를 동시 호출한다.
                     # generate 편차를 읽으려면 동시 호출 수가 함께 있어야 한다.
                     "partyCount": len(results),
+                    # 생성에 실제로 쓰인 스냅숏 기준(파티마다 같은 값이다)
+                    **rag_fields(snapshot.get("free_play", False)),
                     **timing,
                 },
             )
