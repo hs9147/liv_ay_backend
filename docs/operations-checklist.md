@@ -260,6 +260,37 @@ jsonPayload.message=~"Turn bookkeeping failed"
 
 ---
 
+## 4.6 벡터 저장소 Postgres 전환 (RAG) — ⚠️ VPC 이그레스 미설정
+
+`scene_embeddings`(자유 플레이 RAG)를 Supabase 대신 Postgres로 직접 붙일 수 있다.
+`POSTGRES_DSN`이 있으면 asyncpg, 없으면 기존 Supabase 클라이언트를 쓴다.
+Supabase도 직접 접속 DSN을 주므로 **두 대상이 같은 코드로 동작**한다.
+
+- [ ] **Cloud Run에 VPC 이그레스가 설정돼 있지 않다.** 외부 IP 없는 VM의 내부 IP는
+      지금 상태로 도달 불가다. `cloudbuild.yaml`·`deploy.sh`·`deploy-e2.sh`에 아래 중
+      하나를 추가해야 한다 (VPC/서브넷 이름은 실제 값으로):
+  ```
+  # Direct VPC egress (권장 — 커넥터 불필요, 비용 낮음)
+  --network=<VPC> --subnet=<SUBNET> --vpc-egress=private-ranges-only
+  # 또는 Serverless VPC Access 커넥터
+  --vpc-connector=<CONNECTOR> --vpc-egress=private-ranges-only
+  ```
+  설정 없이 DSN만 넣으면 연결이 매달린다. 그래서 풀 생성 timeout을 5초로 두어
+  조용한 지연이 아니라 기동 로그의 오류로 드러나게 했다.
+- [ ] VM에 `supabase_migrations/001~003`을 순서대로 적용 (pgvector 확장 포함).
+      `match_scene_embeddings` 함수는 만들지 않아도 된다 — asyncpg 경로는 함수 대신
+      쿼리를 직접 쓴다
+- [ ] 방화벽에서 서브넷 → VM:5432 허용
+- [ ] 전환 후 임베딩 재인덱싱. 기존 Supabase 데이터는 옮겨지지 않는다
+- [ ] **`studio_scene_nodes`·`studio_rag`는 아직 Supabase에 남는다.** `node_graph_service`가
+      동기 메서드로 그 테이블을 쓰는데 asyncpg는 async 전용이라, 그쪽을 async로
+      바꾸는 것이 선행돼야 한다. 테이블 단위로 통째로 옮겨야 데이터가 갈리지 않는다
+- [ ] **성능 비교 근거가 아직 없다.** 측정된 `phaseMs.rag`(p50 183ms)는 전부
+      이벤트 기반 경로(Firestore)였다 — 벡터 검색은 `free_play`에서만 돈다.
+      `ragMode` 판별자를 붙여 두 경로를 갈라야 Supabase↔Postgres 비교가 성립한다
+
+---
+
 ## 5. 알려진 제약 / 부채
 
 - **Cloud Run `--timeout=60s`** — 싱글 턴은 AI 생성을 요청 안에서 처리한다. 긴 생성은 여기 걸릴 수 있다(멀티가 백그라운드로 도는 이유).
