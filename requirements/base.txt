@@ -17,6 +17,9 @@ supabase>=2.3.0
 # Print & Play PDF 조판 (studio-final-spec §5.4 — 같은 Definition에서 실물 출력)
 reportlab==5.0.0
 
+# 보드게임 발행 게이트 — 벤더링된 계약 스키마(draft-07) 검증 전용
+jsonschema==4.26.0
+
 httpx==0.28.1
 
 # Utils

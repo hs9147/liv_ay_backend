@@ -1,0 +1,1112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://liv-ay.dev/schema/game-definition-1.0.0.json",
+  "title": "Game Definition",
+  "description": "v1 Game Definition. The only contract between studio, backend, and runtime. Runtime executes this JSON; game rules are declared as data, never coded per game (boardgame-runtime-final §3.1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "metadata",
+    "players",
+    "turn",
+    "moves",
+    "winConditions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$",
+      "description": "Major 1. Loader rejects unsupported majors (B7)."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Localized display name (ko/en/...)."
+        }
+      }
+    },
+    "board": {
+      "description": "Element axis A (Space). One of the supported topologies.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "nodes",
+            "edges"
+          ],
+          "properties": {
+            "type": {
+              "const": "nodeGraph"
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "edges": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "description": "Undirected adjacency; each pair connects two board nodes."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "type": {
+              "const": "hex"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "type": {
+              "const": "squareGrid"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "adjacency": {
+              "enum": [
+                "orthogonal",
+                "king"
+              ],
+              "description": "Neighbour set (default orthogonal)."
+            }
+          }
+        }
+      ]
+    },
+    "players": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      },
+      "description": "One entry is a solo game (interaction:solo, beat-the-challenge form): the same triggers, played against the clock and the record instead of an opponent."
+    },
+    "turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order",
+        "mode"
+      ],
+      "properties": {
+        "order": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "orderBy": {
+          "enum": [
+            "initiative"
+          ],
+          "description": "Element axis D. Turn order for the next round is decided in play: players are sorted by the `value` of the card each played this round (lowest first), ties keeping the declared order."
+        },
+        "mode": {
+          "enum": [
+            "sequential",
+            "simultaneous"
+          ],
+          "description": "simultaneous: every living player who hasn't yet acted this round may act (voting), resolved once all have."
+        }
+      }
+    },
+    "pieces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "owner"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string",
+            "description": "Starting board node. Omit to start in reserve (off-board), placeable via a place action."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Element axis G. Where this piece stands is visible only to its owner (view() masks it from everyone else)."
+          }
+        }
+      }
+    },
+    "moves": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rule"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rule": {
+            "enum": [
+              "slide-adjacent-empty",
+              "place",
+              "step",
+              "jump-capture",
+              "gain",
+              "buy",
+              "roll",
+              "hold",
+              "draw",
+              "play",
+              "vote",
+              "questVote",
+              "propose",
+              "approve",
+              "playSequence",
+              "bid",
+              "trade",
+              "pass"
+            ],
+            "description": "Element axis E. Board: slide-adjacent-empty, place, step, jump-capture. Economy: gain, buy. Press-luck: roll, hold. Deck: draw, play. Social (Tier 3): vote (open plurality-target ballot). questVote (secret succeed/fail ballot; any fail present -> the round fails, contributing to a running team score; who may vote fail is governed by questFailTeams). propose (the current leader picks questTeamSize players). approve (open majority vote on the proposed team; rejection rotates leadership and grows the rejection streak). Cooperative: playSequence (play a hand card, addressed by position, onto the shared ascending stack; a wrong rank is a strike). Auction: bid (commit an amount of the auction currency for the market's front lot; the amount is the one payload a player names rather than selects, so the legal set is the ladder from the standing bid up to the bidder's purse)."
+          },
+          "give": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Trade rule: what the mover hands over."
+          },
+          "get": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Trade rule: what the partner hands back. The deal is on offer with any partner who can cover it."
+          },
+          "lastMoveThrough": {
+            "type": "boolean",
+            "description": "Element axis E (lastMoveGuard). The rule offers only destinations the last-moved piece passed over; the window closes when the next move overwrites lastMove. En passant."
+          },
+          "unmovedOnly": {
+            "type": "boolean",
+            "description": "Element axis E. The rule is open only to pieces that have never moved (pawn double step, castling). The engine keeps the moved ledger."
+          },
+          "withinNodes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "Element axis E (zoneRestricted). Confine this rule's destinations to a fixed node set. The board does not shrink — other rules roam it freely; this rule alone is walled in. Janggi/xiangqi palace."
+          },
+          "throughSafety": {
+            "type": "boolean",
+            "description": "Element axis E (throughSafety). Every square strictly between from and to must be empty and out of the enemy's capturing reach, and the mover may not start from an attacked square; the landing square is the royal filter's job. Castling's through-check rule."
+          },
+          "chainCapture": {
+            "type": "boolean",
+            "description": "Element axis E (chainCapture). After this rule captures, if the same piece can capture again the turn stays with it, pinned to that piece until its captures run out — checkers' multi-jump. The engine keeps the chained ledger."
+          },
+          "requiresEmpty": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "Guard config, not a cell: the rule is on offer only while every named node is empty. Queenside castling's b1 — the rook's path square the king's line does not cover."
+          },
+          "stack": {
+            "type": "boolean",
+            "description": "Element axis B. Let this placement share a node with pieces already there (disease cubes pile up). Omit for placements that claim the node."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Restrict this rule to pieces of one kind (typed movement). Omit to apply to all of the mover's pieces."
+          },
+          "requiresDie": {
+            "type": "string",
+            "description": "Element axis H. Require and consume a die of this face from the rolled action pool (dice allocation)."
+          },
+          "cost": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Element axis I. Resources the mover pays to take this action; the rule is unavailable while they cannot pay, and the cost returns to supply. The exchange `buy` makes for a market card, generalised to any action. Charged on place, piece moves and play."
+          },
+          "into": {
+            "enum": [
+              "discard",
+              "hand"
+            ],
+            "description": "Element axis E. Where a bought card goes: `discard` shuffles it into the buyer's deck and back to hand (deck building); `hand` puts it straight in hand to be played later (a research step). Deck building is `buy` with a destination."
+          },
+          "effects": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op"
+              ],
+              "properties": {
+                "op": {
+                  "enum": [
+                    "gain",
+                    "score",
+                    "deckInsert",
+                    "addModule",
+                    "transformKind",
+                    "removePiece",
+                    "movePiece"
+                  ]
+                },
+                "target": {
+                  "enum": [
+                    "lastMoved"
+                  ],
+                  "description": "Required by op `removePiece`: which piece it removes."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "Required by op `gain`."
+                },
+                "amount": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "module": {
+                  "type": "string",
+                  "description": "Required by op `addModule`."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "Required by op `transformKind`: the moved piece's new kind."
+                },
+                "piece": {
+                  "type": "string",
+                  "description": "Required by op `movePiece`: the displaced piece (castling's rook)."
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Required by op `movePiece`: where the displaced piece lands."
+                }
+              }
+            },
+            "description": "Element axis E (moveEffects). Fired when this move executes, applied to the mover with the moved piece in context. Gated by `when`; absent gate = every execution. Promotion = transformKind when.farRank."
+          },
+          "when": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "farRank": {
+                "type": "boolean",
+                "description": "The destination is the mover's far rank (raceToGoal geometry, squareGrid only)."
+              }
+            },
+            "description": "Condition gating this move's effects. Every present field must hold."
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Element axis K. Restrict this rule to specific players (variable player powers / asymmetric factions). Omit to make it available to whoever is acting."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Config for the step rule.",
+            "properties": {
+              "vectors": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "forward": {
+                "type": "boolean"
+              },
+              "target": {
+                "enum": [
+                  "empty",
+                  "enemy",
+                  "move-or-capture"
+                ]
+              },
+              "capture": {
+                "enum": [
+                  "replace",
+                  "byRank"
+                ],
+                "description": "replace: the mover takes the square, the occupant is removed. byRank (element axis E, captureByRank): ranks of the two effective kinds are compared via def.ranks and the lower is removed — the attacker advances only by winning, dies in place by losing, and a tie removes both."
+              },
+              "range": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "screens": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Screen slide (the cannon): the piece must fly over exactly this many intervening pieces before landing."
+              },
+              "through": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "description": "Element axis E (legBlock). Per-vector leg squares, parallel to `vectors`: offsets that must all be empty for that vector to fire. The blockable leaper — janggi/xiangqi horse (one leg) and elephant (two)."
+              },
+              "screenNotKinds": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Guard config: kinds that cannot serve as this rule's screen (janggi: a cannon may not jump a cannon)."
+              },
+              "captureNotKinds": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Guard config: kinds this rule may not capture (janggi: a cannon may not take a cannon)."
+              }
+            }
+          }
+        }
+      }
+    },
+    "winConditions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "primitive",
+          "subject",
+          "outcome"
+        ],
+        "description": "Element axis J. A victory is a general primitive (or an `all` combination of primitives) evaluated for a subject player (B2). Evaluated in declaration order (determinism). checkmate = all(isThreatened, noLegalMoves).",
+        "properties": {
+          "primitive": {
+            "enum": [
+              "noLegalMoves",
+              "lineOfN",
+              "elimination",
+              "raceToGoal",
+              "isThreatened",
+              "threshold",
+              "teamElimination",
+              "teamParity",
+              "teamThreshold",
+              "rejectionLimit",
+              "sequenceComplete",
+              "strikeLimit",
+              "roundLimit",
+              "pileLimit",
+              "allPassed",
+              "setCollection",
+              "majority",
+              "all"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "description": "\"active\", \"lastMoved\", or a literal player id."
+          },
+          "outcome": {
+            "enum": [
+              "activeLoses",
+              "subjectWins",
+              "draw",
+              "mostPointsWins"
+            ],
+            "description": "How the game resolves once the primitive holds. Trigger and resolution are orthogonal. mostPointsWins compares final points (ties -> no winner)."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "n": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "of": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Sub-conditions for the `all` combinator (AND).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "primitive"
+              ],
+              "properties": {
+                "primitive": {
+                  "enum": [
+                    "noLegalMoves",
+                    "lineOfN",
+                    "elimination",
+                    "raceToGoal",
+                    "isThreatened",
+                    "threshold",
+                    "teamElimination",
+                    "teamParity",
+                    "teamThreshold",
+                    "rejectionLimit",
+                    "sequenceComplete",
+                    "strikeLimit",
+                    "roundLimit",
+                    "pileLimit",
+                    "allPassed",
+                    "setCollection",
+                    "majority"
+                  ]
+                },
+                "not": {
+                  "type": "boolean"
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "n": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "royal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "description": "Declares a royal piece kind whose safety constrains movement (check). Omit for games without check.",
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      }
+    },
+    "mandatoryCapture": {
+      "type": "boolean",
+      "description": "Element axis E (mandatoryCapture). When any capturing move is legal, only capturing moves are legal — checkers' forced capture, a legality policy of the royal filter's shape."
+    },
+    "resourceTypes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "description": "Element axis I (economy, Tier 2). Resource/token types players accumulate."
+    },
+    "supply": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "description": "Shared token supply per resource type."
+    },
+    "cards": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "points"
+        ],
+        "properties": {
+          "cost": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "points": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bonus": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Rank within a sequence stack (playSequence), or the initiative it declares under turn.orderBy."
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Element axis I (tech tree). Card ids the buyer must already own; the card is not on offer until they do."
+          },
+          "effects": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op"
+              ],
+              "properties": {
+                "op": {
+                  "enum": [
+                    "gain",
+                    "score",
+                    "deckInsert",
+                    "addModule"
+                  ]
+                },
+                "module": {
+                  "type": "string",
+                  "description": "Required by op `addModule`: which entry of `modules` joins the board."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "Required by op `gain`."
+                },
+                "amount": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "description": "Element axis E (card-driven). Applied to the player who plays this card. The engine dispatches on `op` and never reads a card id, so what a card does is data (B2)."
+          }
+        }
+      },
+      "description": "Cards by id: points, optional cost (market cards) + permanent bonus (discount) + effects when played."
+    },
+    "market": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "deck"
+      ],
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shuffle": {
+          "type": "boolean",
+          "description": "Shuffle the deck at setup with the seeded PRNG (requires rngSeed)."
+        }
+      },
+      "description": "Face-up market: the first `size` of `deck` start face-up; the rest refill on purchase."
+    },
+    "rngSeed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Element axis H. Seed for the deterministic PRNG (dice/shuffle). Same seed + commands => same states (B4)."
+    },
+    "playerDecks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "Element axis B/G (deck games). Per-player starting deck of card-type ids (duplicates allowed)."
+    },
+    "playerRoles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Element axis G (Tier 3). Secret role assigned to each player; redacted for non-owners by view()."
+    },
+    "roleTeams": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Element axis K (Tier 3). Maps each role name (from playerRoles) to its team, for team-victory primitives."
+    },
+    "questFailTeams": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Element axis F/K (Tier 3). Teams permitted to vote \"fail\" on a questVote round. Omit to let every team vote either option."
+    },
+    "questOutcomeTeams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "succeed",
+        "fail"
+      ],
+      "properties": {
+        "succeed": {
+          "type": "string"
+        },
+        "fail": {
+          "type": "string"
+        }
+      },
+      "description": "Element axis J (Tier 3). Which team a questVote round's outcome credits. Omit to key teamScore by the outcome itself."
+    },
+    "questTeamSize": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Element axis E (Tier 3). Enables the propose/approve phase: the leader picks this many players; only they then vote the quest. Omit for no proposal phase (every living player quests directly)."
+    },
+    "maxRejections": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Element axis J (Tier 3). Consecutive rejected proposals allowed before rejectionLimit can trigger."
+    },
+    "initialHandSize": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Element axis C (Setup). Cards dealt to each player's hand from their own deck at setup."
+    },
+    "handVisibility": {
+      "enum": [
+        "own",
+        "others"
+      ],
+      "description": "Element axis G. \"own\" (default): a viewer sees only their own hand. \"others\": a viewer sees every hand except their own (Hanabi); such hands are addressed by position, never by card id."
+    },
+    "objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "primitive",
+          "points"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "primitive": {
+            "enum": [
+              "noLegalMoves",
+              "lineOfN",
+              "elimination",
+              "raceToGoal",
+              "isThreatened",
+              "threshold",
+              "teamElimination",
+              "teamParity",
+              "teamThreshold",
+              "rejectionLimit",
+              "sequenceComplete",
+              "strikeLimit",
+              "roundLimit",
+              "pileLimit",
+              "allPassed",
+              "setCollection",
+              "majority",
+              "adjacencyScoring"
+            ],
+            "description": "A win primitive (pays points once when it holds) or adjacencyScoring, which pays points per adjacent pair of the player's own pieces. adjacencyScoring has no truth value and is not accepted in winConditions."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "n": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "points": {
+            "type": "integer"
+          },
+          "player": {
+            "type": "string",
+            "description": "Element axis J. Score this objective for the named player alone. A shared goal is the default; a personal one is what makes a cooperative game semi-cooperative — the table can succeed while one player still fails."
+          }
+        }
+      },
+      "description": "Element axis J. End-game scoring: when the game ends on a mostPointsWins resolution, every player satisfying an objective gains its points before totals are compared. Conditions reuse the ordinary primitive library."
+    },
+    "actionDice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "faces"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Element axis H. Roll `count` dice from `faces` at setup and again each round; moves with requiresDie consume matching faces. What you rolled decides what you may do."
+    },
+    "production": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "from"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Element axis I. At each round boundary every player gains `resource` equal to their `from` stock. Output is created, not drawn from supply — that is what makes a production track worth more than taking the resource once."
+    },
+    "nodeEffects": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op"
+          ],
+          "properties": {
+            "op": {
+              "enum": [
+                "gain",
+                "score",
+                "deckInsert",
+                "addModule"
+              ]
+            },
+            "module": {
+              "type": "string",
+              "description": "Required by op `addModule`: which entry of `modules` joins the board."
+            },
+            "resource": {
+              "type": "string",
+              "description": "Required by op `gain`."
+            },
+            "amount": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "description": "Element axis E (worker placement). What a board node gives the player who places on it. Placing already blocks the node for everyone else; `recall` frees it again."
+    },
+    "actionPoints": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Element axis D. How many actions a player takes before the turn passes (action-point allowance)."
+    },
+    "randomSetup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pieces",
+        "nodes"
+      ],
+      "properties": {
+        "pieces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Element axis H. The listed nodes are shuffled with the seeded PRNG and dealt to the listed pieces: where the game starts is drawn rather than written, and the same seed always deals the same board (B4)."
+    },
+    "modules": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "description": "Element axis C (modular boards). Named node/edge groups that an addModule effect joins to the board during play."
+    },
+    "initialState": {
+      "type": "object",
+      "description": "Element axis C (campaign). Starting state carried in from a previous session, merged over the setup this definition would otherwise produce."
+    },
+    "phases": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "moves"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "moves": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "MoveDef ids available during this phase."
+          }
+        }
+      },
+      "description": "Element axis D. A round runs through these phases in order; within a phase every player takes one turn and only the listed moves exist. The round completes when the last phase wraps, so production, recall and the action-die re-roll stay once-per-round."
+    },
+    "passHands": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction"
+      ],
+      "properties": {
+        "direction": {
+          "type": "integer",
+          "description": "Seats to move each hand along the turn order at every round boundary."
+        }
+      },
+      "description": "Element axis E (drafting). Hands rotate at the round boundary, so what a player did not take is what the next player chooses from. Drafting is playing from hand plus this rotation."
+    },
+    "recall": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Only pieces of this kind return; omit to recall every piece."
+        }
+      },
+      "description": "Element axis E (worker placement). Return placed pieces to reserve at each round boundary."
+    },
+    "rounds": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Element axis D. Fixed-length play: a round completes when the turn order wraps, and roundLimit fires at this count."
+    },
+    "sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max"
+      ],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "description": "Element axis J (cooperative). Shared ascending stack built by playSequence; sequenceComplete holds at max."
+    },
+    "diceSetup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pieces",
+        "faces"
+      ],
+      "description": "Element axis B (dice as pieces). At setup each named piece's kind is rolled from `faces` with the seeded PRNG, so a piece's identity is dealt rather than written; the rolled kind then flows through every kind-filtered rule. Requires rngSeed.",
+      "properties": {
+        "pieces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "faces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "auction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resource"
+      ],
+      "description": "Element axis E (auction). The market's front card is the lot; `bid` commits an amount of `resource` and the lot is charged and awarded when the turn order wraps (once-around). Only the winner pays — that is what separates an auction from a cost.",
+      "properties": {
+        "resource": {
+          "type": "string"
+        }
+      }
+    },
+    "kindVisibility": {
+      "enum": [
+        "own"
+      ],
+      "description": "Element axis G (hidden kind). Masks every piece's kind from players who do not own it: the board stays fully visible, the identities on it do not. Stratego-likes are called fog of war but hide no space — only which piece is which. The engine resolves rules on the true kind; only view() redacts."
+    },
+    "ranks": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Element axis E (captureByRank): each kind's combat rank, consumed by capture byRank. A kind with a high rank and no move rule is a bomb. Cyclic exceptions (spy>marshal, miner>bomb) are not expressible by a scalar rank — an honest reduction."
+    }
+  }
+}

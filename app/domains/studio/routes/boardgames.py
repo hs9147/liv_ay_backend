@@ -11,6 +11,7 @@ from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.deps import require_pro, require_studio_read
 from app.domains.studio.services.boardgame_pnp_service import BoardgamePnpService
+from app.domains.studio.services.boardgame_publish_service import BoardgamePublishService
 from app.domains.studio.services.boardgame_service import StudioBoardgameService
 from app.models.studio import (
     StudioBoardgameCreateRequest,
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/studio/boardgames", tags=["studio-boardgames"])
 _STATUS_BY_CODE = {
     "STUDIO_BOARDGAME_NOT_FOUND": 404,
     "STUDIO_BOARDGAME_CONFLICT": 409,
+    "STUDIO_BOARDGAME_INVALID": 422,
 }
 
 
@@ -98,6 +100,19 @@ async def print_and_play(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/{game_id}/publish", status_code=201)
+async def publish_game(game_id: str, current_user: AuthenticatedUser = Depends(require_pro)):
+    """초안을 불변 패키지 버전으로 굳힌다 — 런타임이 받는 것은 이것뿐이다.
+
+    초안 저장과 달리 여기서는 계약 스키마를 검사하고, 위반이 있으면 422로 거절한다
+    (서비스 참조). 다시 발행하면 버전이 하나 올라가고, 이전 버전 문서는 그대로 남는다.
+    """
+    try:
+        return BoardgamePublishService(get_db()).publish(current_user.uid, game_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
 
 
 @router.delete("/{game_id}", status_code=204)

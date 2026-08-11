@@ -17,6 +17,9 @@ from app.domains.media.routes import audio as audio_router
 from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
 from app.domains.trust.routes import auth, admin, support
+# 발행된 보드게임 패키지를 받는 쪽은 플레이어 클라이언트라 app-api에 붙는다.
+# 라우터가 studio 도메인에 있는 이유는 그 모듈 주석 참조.
+from app.domains.studio.routes import boardgame_packages
 
 settings = get_settings()
 configure_logging("app-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -132,6 +135,7 @@ app.include_router(shop_router.router,  prefix="/api/v1")
 app.include_router(multi.router,        prefix="/api/v1")
 app.include_router(content_stream.router, prefix="/api/v1")
 app.include_router(support.router,        prefix="/api/v1")
+app.include_router(boardgame_packages.router, prefix="/api/v1")
 app.include_router(deeplink.router)
 
 
