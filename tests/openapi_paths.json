@@ -140,6 +140,9 @@
     "DELETE",
     "POST"
   ],
+  "/api/v1/boardgames": [
+    "GET"
+  ],
   "/api/v1/boardgames/{game_id}": [
     "GET"
   ],

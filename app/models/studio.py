@@ -4,7 +4,7 @@
 단일 언어(K5) — 노드 필드에 *_i18n 맵 없음. i18n은 후속 작업물 레이어(E3).
 """
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -35,6 +35,11 @@ class StudioBoardgameUpdateRequest(BaseModel):
     base_updated_at: datetime
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     definition: Optional[dict] = None
+
+
+class StudioBoardgameVisibilityRequest(BaseModel):
+    """공개 전환 — 발행과 별개다(발행은 판을 굳히고, 이건 게임 섹션에 내보낸다)."""
+    visibility: Literal["private", "public"]
 
 
 class StudioClientErrorRequest(BaseModel):

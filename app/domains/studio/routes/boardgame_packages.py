@@ -27,6 +27,12 @@ def _http_error(e: Exception) -> HTTPException:
     return HTTPException(status_code=status, detail=error_detail(e))
 
 
+@router.get("")
+async def list_public_games(current_user: AuthenticatedUser = Depends(get_current_user)):
+    """게임 섹션의 목록 — 공개로 전환된 작업만. 기본값은 비공개다."""
+    return BoardgamePublishService(get_db()).list_public()
+
+
 @router.get("/{game_id}")
 async def get_latest_package(
     game_id: str,
@@ -34,7 +40,7 @@ async def get_latest_package(
 ):
     """최신 발행 버전. 클라이언트가 처음 게임을 열 때 쓴다."""
     try:
-        return BoardgamePublishService(get_db()).get_package(game_id)
+        return BoardgamePublishService(get_db()).get_package(game_id, current_user.uid)
     except ValueError as e:
         raise _http_error(e)
 
@@ -48,6 +54,6 @@ async def get_package_version(
     """특정 버전. 저장된 판·리플레이는 자기가 만들어진 버전을 지목해야 재현된다 —
     최신으로 자동 이동시키면 규칙이 바뀐 판을 옛 커맨드 열로 재생하게 된다."""
     try:
-        return BoardgamePublishService(get_db()).get_package(game_id, version)
+        return BoardgamePublishService(get_db()).get_package(game_id, current_user.uid, version)
     except ValueError as e:
         raise _http_error(e)

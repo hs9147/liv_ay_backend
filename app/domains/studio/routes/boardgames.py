@@ -16,6 +16,7 @@ from app.domains.studio.services.boardgame_service import StudioBoardgameService
 from app.models.studio import (
     StudioBoardgameCreateRequest,
     StudioBoardgameUpdateRequest,
+    StudioBoardgameVisibilityRequest,
 )
 
 router = APIRouter(prefix="/studio/boardgames", tags=["studio-boardgames"])
@@ -24,6 +25,7 @@ _STATUS_BY_CODE = {
     "STUDIO_BOARDGAME_NOT_FOUND": 404,
     "STUDIO_BOARDGAME_CONFLICT": 409,
     "STUDIO_BOARDGAME_INVALID": 422,
+    "STUDIO_BOARDGAME_NOT_PUBLISHED": 409,
 }
 
 
@@ -111,6 +113,22 @@ async def publish_game(game_id: str, current_user: AuthenticatedUser = Depends(r
     """
     try:
         return BoardgamePublishService(get_db()).publish(current_user.uid, game_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.put("/{game_id}/visibility")
+async def set_visibility(
+    game_id: str,
+    req: StudioBoardgameVisibilityRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """공개 전환. 발행과 별개다 — 발행해도 기본은 비공개이고, 게임 섹션에 뜨는 것은
+    여기서 공개로 바꾼 작업뿐이다. 발행하지 않은 작업은 가리킬 판이 없어 공개할 수 없다.
+    """
+    try:
+        return BoardgamePublishService(get_db()).set_visibility(
+            current_user.uid, game_id, req.visibility)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

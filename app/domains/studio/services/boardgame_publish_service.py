@@ -18,6 +18,7 @@ import logging
 from datetime import datetime, timezone
 
 from google.cloud.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 from jsonschema import Draft7Validator
 
 from app.core.errors import AppError, AppPermissionError
@@ -26,6 +27,9 @@ from app.domains.studio.contract import CONTRACT_VERSION, game_definition_schema
 logger = logging.getLogger(__name__)
 
 PACKAGES = "boardgame_packages"
+
+# 기본값은 비공개다. 발행은 판을 굳히는 일이지 내보내는 일이 아니다.
+VISIBILITIES = ("private", "public")
 
 # 오류를 몇 개까지 돌려줄지. 전부 실어 보내면 스키마 하나 틀렸을 때 수백 줄이 나온다.
 MAX_FAULTS = 20
@@ -87,17 +91,73 @@ class BoardgamePublishService:
         logger.info("boardgame published game_id=%s version=%s", game_id, version)
         return package
 
-    def get_package(self, game_id: str, version: int | None = None) -> dict:
+    def set_visibility(self, uid: str, game_id: str, visibility: str) -> dict:
+        """공개 전환. 발행과 별개다 — 발행은 판을 굳히는 일이고, 이건 게임 섹션에
+        내보내는 일이다.
+
+        발행하지 않은 작업은 공개할 수 없다. 공개 목록이 가리킬 대상이 없기 때문이지,
+        정책이 아니다.
+        """
+        if visibility not in VISIBILITIES:
+            raise AppError("STUDIO_BOARDGAME_BAD_VISIBILITY", visibility=visibility)
+
+        doc_ref = self.db.collection("studio_boardgames").document(game_id)
+        snapshot = doc_ref.get()
+        if not snapshot.exists:
+            raise AppError("STUDIO_BOARDGAME_NOT_FOUND")
+        game = snapshot.to_dict() or {}
+        if game.get("owner_uid") != uid:
+            raise AppPermissionError("ACCESS_DENIED")
+        if visibility == "public" and not int(game.get("published_version") or 0):
+            raise AppError("STUDIO_BOARDGAME_NOT_PUBLISHED")
+
+        doc_ref.update({"visibility": visibility})
+        logger.info("boardgame visibility game_id=%s visibility=%s", game_id, visibility)
+        return {"game_id": game_id, "visibility": visibility}
+
+    def list_public(self) -> list[dict]:
+        """게임 섹션에 뜨는 목록 — 공개로 전환된 작업만.
+
+        비공개가 기본값이므로 여기 없는 것이 정상 상태다.
+        """
+        query = self.db.collection("studio_boardgames").where(
+            filter=FieldFilter("visibility", "==", "public"))
+        games = []
+        for doc in query.stream():
+            game = doc.to_dict() or {}
+            version = int(game.get("published_version") or 0)
+            if not version:
+                # 발행을 되돌린 경우. 가리킬 판이 없으면 목록에 낼 것도 없다.
+                continue
+            games.append({
+                "game_id": game.get("game_id"),
+                "name": game.get("name"),
+                "owner_uid": game.get("owner_uid"),
+                "version": version,
+                "published_at": game.get("published_at"),
+            })
+        games.sort(key=lambda g: g["published_at"] or "", reverse=True)
+        return games
+
+    def get_package(self, game_id: str, requester_uid: str, version: int | None = None) -> dict:
         """발행된 패키지. version 생략 시 최신.
+
+        비공개 작업은 주인만 받는다 — 그러지 않으면 "비공개"가 id를 모르기만 바라는
+        상태가 된다. 주인이 통과하는 것은 공개 전에 런타임에서 자기 게임을 돌려봐야
+        하기 때문이다.
 
         최신 포인터는 초안 문서가 들고 있다 — 정렬 질의를 쓰지 않는 것은 버전이
         단조 증가하는 정수라 좌표를 계산할 수 있기 때문이고, 그래야 읽기가 문서
         하나로 끝난다.
         """
+        snapshot = self.db.collection("studio_boardgames").document(game_id).get()
+        game = (snapshot.to_dict() or {}) if snapshot.exists else {}
+        if game.get("visibility") != "public" and game.get("owner_uid") != requester_uid:
+            # 존재 여부까지 감춘다: 남의 비공개 작업은 "없는 것"으로 보인다.
+            raise AppError("STUDIO_BOARDGAME_NOT_PUBLISHED")
+
         if version is None:
-            snapshot = self.db.collection("studio_boardgames").document(game_id).get()
-            game = snapshot.to_dict() if snapshot.exists else None
-            version = int((game or {}).get("published_version") or 0)
+            version = int(game.get("published_version") or 0)
             if not version:
                 raise AppError("STUDIO_BOARDGAME_NOT_PUBLISHED")
 

@@ -54,12 +54,23 @@ class FakeDb:
         return _FakeCollection(self.collections.setdefault(name, {}))
 
 
+class _FakeQuery:
+    def __init__(self, docs):
+        self._docs = docs
+
+    def stream(self):
+        return [FakeSnapshot(d) for d in self._docs]
+
+
 class _FakeCollection:
     def __init__(self, docs):
         self.docs = docs
 
     def document(self, doc_id):
         return FakeDocRef(self.docs, doc_id)
+
+    def where(self, filter):
+        return _FakeQuery([d for d in self.docs.values() if d.get(filter.field_path) == filter.value])
 
 
 def _valid_definition():
@@ -126,7 +137,7 @@ def test_publish_freezes_the_definition(db, svc):
 
     # 초안을 계속 고쳐도 발행된 버전은 움직이지 않는다 — 이게 발행의 전부다.
     db.collections["studio_boardgames"][game_id]["definition"]["id"] = "edited-after-publish"
-    assert svc.get_package(game_id, 1)["definition"]["id"] != "edited-after-publish"
+    assert svc.get_package(game_id, "u1", 1)["definition"]["id"] != "edited-after-publish"
 
 
 @pytest.mark.skipif(not FIXTURES.exists(), reason="liv_ay_contract가 옆에 없다")
@@ -139,8 +150,8 @@ def test_republish_adds_a_version_and_keeps_the_old_one(db, svc):
     db.collections["studio_boardgames"][game_id]["definition"] = second
     assert svc.publish("u1", game_id)["version"] == 2
 
-    assert svc.get_package(game_id)["definition"]["id"] == "v2"          # 최신
-    assert svc.get_package(game_id, 1)["definition"]["id"] != "v2"       # 옛 버전 그대로
+    assert svc.get_package(game_id, "u1")["definition"]["id"] == "v2"        # 최신
+    assert svc.get_package(game_id, "u1", 1)["definition"]["id"] != "v2"     # 옛 버전 그대로
 
 
 def test_broken_draft_cannot_be_published(db, svc):
@@ -167,12 +178,76 @@ def test_missing_game(svc):
 def test_unpublished_game_has_no_package(db, svc):
     game_id = _draft(db, {"id": "draft"})
     with pytest.raises(AppError) as e:
-        svc.get_package(game_id)
+        svc.get_package(game_id, "u1")
     assert e.value.code == "STUDIO_BOARDGAME_NOT_PUBLISHED"
 
 
 def test_unknown_version(db, svc):
     game_id = _draft(db, {"id": "draft"})
     with pytest.raises(AppError) as e:
-        svc.get_package(game_id, 7)
+        svc.get_package(game_id, "u1", 7)
     assert e.value.code == "STUDIO_BOARDGAME_NOT_PUBLISHED"
+
+
+# ── 공개 전환 ────────────────────────────────────────────────────
+
+@pytest.mark.skipif(not FIXTURES.exists(), reason="liv_ay_contract가 옆에 없다")
+def test_publishing_does_not_make_a_game_public(db, svc):
+    # 발행은 판을 굳히는 일이지 내보내는 일이 아니다. 작업은 비공개가 기본이다.
+    game_id = _draft(db, _valid_definition())
+    svc.publish("u1", game_id)
+    assert svc.list_public() == []
+    with pytest.raises(AppError) as e:
+        svc.get_package(game_id, "someone-else")
+    assert e.value.code == "STUDIO_BOARDGAME_NOT_PUBLISHED"
+
+
+@pytest.mark.skipif(not FIXTURES.exists(), reason="liv_ay_contract가 옆에 없다")
+def test_going_public_puts_it_in_the_games_section(db, svc):
+    game_id = _draft(db, _valid_definition(), name="공개할 게임")
+    svc.publish("u1", game_id)
+    svc.set_visibility("u1", game_id, "public")
+
+    listed = svc.list_public()
+    assert [g["game_id"] for g in listed] == [game_id]
+    assert listed[0]["name"] == "공개할 게임"
+    assert listed[0]["version"] == 1
+    assert "definition" not in listed[0]          # 목록은 가볍다
+
+    assert svc.get_package(game_id, "someone-else")["version"] == 1
+
+
+@pytest.mark.skipif(not FIXTURES.exists(), reason="liv_ay_contract가 옆에 없다")
+def test_going_private_again_takes_it_back_out(db, svc):
+    game_id = _draft(db, _valid_definition())
+    svc.publish("u1", game_id)
+    svc.set_visibility("u1", game_id, "public")
+    svc.set_visibility("u1", game_id, "private")
+
+    assert svc.list_public() == []
+    with pytest.raises(AppError):
+        svc.get_package(game_id, "someone-else")
+    # 주인은 계속 받는다 — 공개 전에 자기 게임을 런타임에서 돌려봐야 한다.
+    assert svc.get_package(game_id, "u1")["version"] == 1
+
+
+def test_an_unpublished_game_cannot_go_public(db, svc):
+    game_id = _draft(db, {"id": "draft"})
+    with pytest.raises(AppError) as e:
+        svc.set_visibility("u1", game_id, "public")
+    assert e.value.code == "STUDIO_BOARDGAME_NOT_PUBLISHED"
+
+
+@pytest.mark.skipif(not FIXTURES.exists(), reason="liv_ay_contract가 옆에 없다")
+def test_only_the_owner_switches_visibility(db, svc):
+    game_id = _draft(db, _valid_definition(), uid="u1")
+    svc.publish("u1", game_id)
+    with pytest.raises(AppPermissionError):
+        svc.set_visibility("u2", game_id, "public")
+
+
+def test_unknown_visibility_is_refused(db, svc):
+    game_id = _draft(db, {"id": "draft"})
+    with pytest.raises(AppError) as e:
+        svc.set_visibility("u1", game_id, "unlisted")
+    assert e.value.code == "STUDIO_BOARDGAME_BAD_VISIBILITY"
