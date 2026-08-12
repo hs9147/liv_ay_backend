@@ -12,6 +12,8 @@
 - **작가는 자기 게임에 못 매긴다.** 자기 평점을 자기가 올릴 수 있으면 공개 평점이라는
   숫자가 아무 뜻도 없어진다.
 - 한 사람당 한 번이고, 고쳐 쓸 수 있다. 고치면 집계에서 이전 값을 빼고 새 값을 넣는다.
+- **평균은 MIN_PUBLIC_RATINGS명을 넘어야 나온다.** 표는 처음부터 받되 숫자는 그때까지
+  내보내지 않는다.
 """
 import logging
 from datetime import datetime, timezone
@@ -25,6 +27,11 @@ logger = logging.getLogger(__name__)
 RATINGS = "boardgame_ratings"
 AXES = ("fun", "function", "difficulty")
 
+# 이 인원을 넘기 전에는 평균을 공개하지 않는다. 한두 명이 매긴 4.8은 그 게임에 대해
+# 아무것도 말해주지 않으면서 숫자처럼 보이고, 작가가 지인 둘에게 부탁하면 만들 수 있다.
+# 표를 받는 것은 처음부터 받는다 — 감추는 것은 평균뿐이다.
+MIN_PUBLIC_RATINGS = 5
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -35,13 +42,20 @@ def _rating_id(game_id: str, uid: str) -> str:
 
 
 def aggregate_of(game: dict) -> dict:
-    """게임 문서에 얹힌 합계를 평균으로 편다. 표를 한 번도 안 받았으면 count 0."""
+    """게임 문서에 얹힌 합계를 평균으로 편다.
+
+    **MIN_PUBLIC_RATINGS 미만이면 평균은 None이다.** 인원수는 그대로 보인다 — 몇 명이
+    매겼는지는 점수가 아니고, 클라이언트가 "몇 명 남았는지"를 말하려면 필요하다.
+    기준선도 같이 실어 보낸다. 상수를 앱마다 베껴 두면 서버가 바꿔도 화면이 옛 숫자를
+    말한다.
+    """
     count = int(game.get("rating_count") or 0)
+    public = count >= MIN_PUBLIC_RATINGS
     averages = {}
     for axis in AXES:
         total = float(game.get(f"rating_{axis}_sum") or 0)
-        averages[axis] = round(total / count, 1) if count else None
-    return {"count": count, **averages}
+        averages[axis] = round(total / count, 1) if public else None
+    return {"count": count, "min_count": MIN_PUBLIC_RATINGS, **averages}
 
 
 class BoardgameRatingService:
