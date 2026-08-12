@@ -355,3 +355,103 @@ gcloud firestore indexes composite list
 | 이메일 인증 | `MAIL_API_KEY` 미설정 | 코드 생성/저장은 정상, 이메일 미발송 |
 
 > Vertex AI 실제 호출 테스트: `gcloud auth application-default login` 필요 (`vertexai`는 기본 설치됨)
+
+---
+
+## 7. 보드게임 발행 → 런타임 수신 흐름 로컬 구동
+
+Unity 런타임이 발행된 게임을 실제로 받아 보려면(runtime 작업지시서 S-C·F2) **두 프로세스**가
+필요하다. 발행·공개 전환은 studio-api에, 패키지 수신·평가는 app-api에 있다.
+
+### 7-1. 최소 환경 변수
+
+`Settings`에서 **필수**는 두 개뿐이다. 이 흐름은 AI·TTS·이미지·결제를 하나도 건드리지
+않으므로 나머지는 비워 둬도 된다.
+
+```bash
+# .env
+GCP_PROJECT_ID=your-gcp-project-id
+GCS_BUCKET_NAME=your-bucket-name.appspot.com   # 이 흐름에선 안 쓰지만 필수 필드다
+APP_ENV=development
+STUDIO_ALLOWED_ORIGINS=http://localhost:5173   # Studio 웹 dev 서버
+```
+
+인증은 **ADC뿐이다**(§2-2). 서비스 계정 키 JSON은 발급하지도 저장하지도 않는다.
+
+```bash
+gcloud auth application-default login
+gcloud auth application-default set-quota-project YOUR_PROJECT_ID
+```
+
+### 7-2. 두 프로세스 띄우기
+
+```bash
+# ① app-api — 패키지 수신·목록·평가 (Unity가 붙는 쪽)
+uvicorn app.main:app --reload --port 8000
+
+# ② studio-api — 초안 CRUD·발행·공개 전환 (Studio 웹이 붙는 쪽)
+uvicorn app.entrypoints.studio_api:app --reload --port 8001
+```
+
+`app.main:app`은 `entrypoints/app_api.py`로 가는 셔틀이다. 두 배포 단위가 분리돼 있으므로
+**한 프로세스로는 이 흐름이 완성되지 않는다.**
+
+### 7-3. Pro 게이트 — 여기서 제일 많이 막힌다
+
+studio 라우트는 전부 Pro 게이트를 지난다(A-1). **custom claim이 아니라 Firestore 사용자
+문서를 본다** — `users/{uid}.subscription.plan`이 `"pro"`여야 한다. 발행·공개 전환은
+`require_pro`라 만료되지 않은 것까지 요구한다.
+
+```
+users/{uid}
+  subscription: { plan: "pro" }        # expires_at 없으면 만료 없음으로 본다
+```
+
+Firebase 콘솔에서 직접 넣어도 되고 스크립트로 넣어도 된다. 이 값이 없으면 저장은커녕
+목록 조회부터 403 `STUDIO_PRO_REQUIRED`가 난다.
+
+### 7-4. Studio 웹을 로컬 studio-api로 붙이기
+
+```bash
+# liv_ay_studio/.env
+VITE_STUDIO_API_URL=http://localhost:8001
+VITE_FIREBASE_API_KEY=...        # 로그인용 (웹 API 키)
+VITE_FIREBASE_AUTH_DOMAIN=...
+VITE_FIREBASE_PROJECT_ID=...
+```
+
+`APP_ENV`가 production이 아니면 studio-api CORS가 localhost를 정규식으로 허용한다.
+
+에디터에서 게임을 하나 저장 → **발행** → **게임 섹션에 공개**. 발행만으로는 남이 못 받는다.
+발행 뒤 목록에 `v1 발행됨`, 공개 뒤 `공개됨`이 뜨는지로 확인한다.
+
+### 7-5. Unity에 넘길 값
+
+```
+BaseUrl   http://localhost:8000        ← app-api. 경로(/api/v1/...)는 런타임이 붙인다
+GameId    bg_xxxxxxxxxxxx              ← Studio 목록/주소창에서 확인
+AuthToken <Firebase ID 토큰>            ← §5-1의 identitytoolkit REST로 발급
+Version   0                            ← 최신. 특정 버전을 받으려면 그 번호
+```
+
+- **에디터에서만 `localhost`가 통한다.** 실기기에 올리면 개발 PC의 LAN IP로 바꿔야 하고,
+  iOS는 ATS 때문에 평문 http가 기본 차단이다.
+- ID 토큰은 **1시간짜리**다. 인스펙터에 적어 두고 오래 쓰면 401이 난다 — 만료를 의심하라.
+
+### 7-6. 거절 경로 확인 (F2)
+
+정상 흐름보다 이쪽이 중요하다. 세 경우가 **서로 다른 이유로, 즉시** 나와야 한다.
+
+| 넣는 값 | 서버 응답 | 화면에 기대하는 것 |
+|---|---|---|
+| 없는 `GameId` | 404 `STUDIO_BOARDGAME_NOT_PUBLISHED` | 게임 없이 사유 한 줄 |
+| 공개 전환 안 한 남의 게임 | 404 (존재도 알려주지 않는다) | 위와 같되 사유가 구분될 것 |
+| `AuthToken` 비움 | 401 | 인증 실패임이 드러날 것 |
+
+지금은 셋 다 30초 뒤 `timeout waiting for game`으로 도착한다 — 그게 F2가 고칠 대상이다.
+
+### 7-7. 배포된 백엔드를 쓸 경우
+
+로컬 구동 대신 배포본을 봐도 된다. `deploy.sh`(app-api)·`deploy-studio.sh`(studio-api)가
+`--service-account`로 지정한 서비스 계정이 그대로 ADC가 된다. `BaseUrl`을 배포된 app-api
+URL로 바꾸고 나머지는 동일하다.
