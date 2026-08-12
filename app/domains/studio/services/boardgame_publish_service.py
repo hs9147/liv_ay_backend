@@ -23,6 +23,7 @@ from jsonschema import Draft7Validator
 
 from app.core.errors import AppError, AppPermissionError
 from app.domains.studio.contract import CONTRACT_VERSION, game_definition_schema
+from app.domains.studio.services.boardgame_rating_service import aggregate_of
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,9 @@ class BoardgamePublishService:
                 "owner_uid": game.get("owner_uid"),
                 "version": version,
                 "published_at": game.get("published_at"),
+                # 사람이 매긴 평가는 공개다. 에디터의 자동 평가는 여기 없다 — 그건
+                # 작가만 보는 것이고 서버로 오지도 않는다.
+                "rating": aggregate_of(game),
             })
         games.sort(key=lambda g: g["published_at"] or "", reverse=True)
         return games

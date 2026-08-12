@@ -15,11 +15,15 @@ from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.services.boardgame_publish_service import BoardgamePublishService
+from app.domains.studio.services.boardgame_rating_service import BoardgameRatingService
+from app.models.studio import BoardgameRatingRequest
 
 router = APIRouter(prefix="/boardgames", tags=["boardgames"])
 
 
 def _http_error(e: Exception) -> HTTPException:
+    if isinstance(e, PermissionError):
+        return HTTPException(status_code=403, detail=error_detail(e))
     status = 404 if getattr(e, "code", None) in {
         "STUDIO_BOARDGAME_NOT_FOUND",
         "STUDIO_BOARDGAME_NOT_PUBLISHED",
@@ -42,6 +46,29 @@ async def get_latest_package(
     try:
         return BoardgamePublishService(get_db()).get_package(game_id, current_user.uid)
     except ValueError as e:
+        raise _http_error(e)
+
+
+@router.get("/{game_id}/rating")
+async def get_rating(game_id: str, current_user: AuthenticatedUser = Depends(get_current_user)):
+    """공개 집계와 내가 매긴 값. 에디터의 자동 평가는 여기 없다 — 작가만 보는 것이다."""
+    try:
+        return BoardgameRatingService(get_db()).read(current_user.uid, game_id)
+    except ValueError as e:
+        raise _http_error(e)
+
+
+@router.put("/{game_id}/rating")
+async def put_rating(
+    game_id: str,
+    req: BoardgameRatingRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """재미·기능·난이도. 공개된 게임에만, 한 사람당 한 번(고쳐 쓸 수 있다)."""
+    try:
+        return BoardgameRatingService(get_db()).rate(
+            current_user.uid, game_id, req.model_dump())
+    except (ValueError, PermissionError) as e:
         raise _http_error(e)
 
 

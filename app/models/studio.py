@@ -42,6 +42,13 @@ class StudioBoardgameVisibilityRequest(BaseModel):
     visibility: Literal["private", "public"]
 
 
+class BoardgameRatingRequest(BaseModel):
+    """공개 게임 평가 — 플레이한 사람이 매기는 세 축. 자동 평가와 별개다."""
+    fun: int = Field(ge=1, le=5)
+    function: int = Field(ge=1, le=5)
+    difficulty: int = Field(ge=1, le=5)
+
+
 class StudioClientErrorRequest(BaseModel):
     """스튜디오 웹에서 발생한 오류 보고. 브라우저 콘솔에만 남던 것을 서버 로그로 올린다.
 

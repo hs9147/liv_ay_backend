@@ -146,6 +146,10 @@
   "/api/v1/boardgames/{game_id}": [
     "GET"
   ],
+  "/api/v1/boardgames/{game_id}/rating": [
+    "GET",
+    "PUT"
+  ],
   "/api/v1/boardgames/{game_id}/versions/{version}": [
     "GET"
   ],
