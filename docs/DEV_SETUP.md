@@ -450,8 +450,38 @@ Version   0                            ← 최신. 특정 버전을 받으려면
 
 지금은 셋 다 30초 뒤 `timeout waiting for game`으로 도착한다 — 그게 F2가 고칠 대상이다.
 
-### 7-7. 배포된 백엔드를 쓸 경우
+### 7-7. 배포된 백엔드를 쓸 경우 (현재 이쪽이 기본)
 
-로컬 구동 대신 배포본을 봐도 된다. `deploy.sh`(app-api)·`deploy-studio.sh`(studio-api)가
-`--service-account`로 지정한 서비스 계정이 그대로 ADC가 된다. `BaseUrl`을 배포된 app-api
-URL로 바꾸고 나머지는 동일하다.
+로컬 두 프로세스 대신 배포본을 쓴다. `deploy.sh`(app-api)·`deploy-studio.sh`(studio-api)가
+`--service-account`로 지정한 서비스 계정이 그대로 ADC가 된다 — 여기서도 키 파일은 없다.
+
+| 배포 단위 | Cloud Run 서비스 | 쓰는 쪽 |
+|---|---|---|
+| app-api | `liv-ay-backend` (us-central1) | Unity `NetworkBoot.BaseUrl`, universe 앱 |
+| studio-api | `liv-ay-studio-api` (us-central1) | Studio 웹 `VITE_STUDIO_API_URL` |
+
+URL은 배포 스크립트가 마지막에 찍는다. 나중에 다시 찾으려면:
+
+```bash
+gcloud run services describe liv-ay-backend    --region=us-central1 --format='value(status.url)'
+gcloud run services describe liv-ay-studio-api --region=us-central1 --format='value(status.url)'
+```
+
+**배포본에 이 흐름의 코드가 실제로 올라갔는지부터 확인한다.** 배포가 끝났다는 것과 새
+라우트가 그 안에 있다는 것은 다른 말이다.
+
+```bash
+APP=$(gcloud run services describe liv-ay-backend --region=us-central1 --format='value(status.url)')
+
+curl -s "$APP/health"                       # {"status":"healthy"}
+curl -s -o /dev/null -w '%{http_code}\n' "$APP/api/v1/boardgames"        # 401 (403이어도 됨)
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" "$APP/api/v1/boardgames"
+```
+
+마지막 줄이 **200**이면 새 라우트가 올라간 것이다(목록이 비어 `[]`여도 200이다).
+**404면 배포본이 이 코드보다 낡은 것**이므로 재배포부터 해야 한다 — 그 상태로 Unity를
+붙이면 "게임이 안 뜬다"의 원인이 하나 더 늘어난다.
+
+나머지(§7-3 Pro 게이트, §7-5 Unity 값, §7-6 거절 경로)는 로컬과 동일하다. `BaseUrl`만
+배포된 app-api URL로 바꾼다. 실기기에서도 되는 것은 이쪽뿐이다 — 배포본은 https라
+iOS ATS에도 걸리지 않는다.
