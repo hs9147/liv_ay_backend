@@ -361,7 +361,10 @@ gcloud firestore indexes composite list
 ## 7. 보드게임 발행 → 런타임 수신 흐름 로컬 구동
 
 Unity 런타임이 발행된 게임을 실제로 받아 보려면(runtime 작업지시서 S-C·F2) **두 프로세스**가
-필요하다. 발행·공개 전환은 studio-api에, 패키지 수신·평가는 app-api에 있다.
+필요하다. 발행·공개 전환은 studio-api에, 패키지 수신·평가는 **universe-api**에 있다.
+
+app-api(`liv-ay-backend`)에는 **없다.** 상용 개시로 들어가는 단위라 universe 반복이
+그 서비스를 다시 배포하게 만들지 않으려고 분리했다(분산 체제 v1.0 §5 — 판정 4/4).
 
 ### 7-1. 최소 환경 변수
 
@@ -386,15 +389,16 @@ gcloud auth application-default set-quota-project YOUR_PROJECT_ID
 ### 7-2. 두 프로세스 띄우기
 
 ```bash
-# ① app-api — 패키지 수신·목록·평가 (Unity가 붙는 쪽)
-uvicorn app.main:app --reload --port 8000
+# ⑤ universe-api — 패키지 수신·목록·평가 (Unity·universe 앱이 붙는 쪽)
+uvicorn app.entrypoints.universe_api:app --reload --port 8000
 
 # ② studio-api — 초안 CRUD·발행·공개 전환 (Studio 웹이 붙는 쪽)
 uvicorn app.entrypoints.studio_api:app --reload --port 8001
 ```
 
-`app.main:app`은 `entrypoints/app_api.py`로 가는 셔틀이다. 두 배포 단위가 분리돼 있으므로
-**한 프로세스로는 이 흐름이 완성되지 않는다.**
+배포 단위가 나뉘어 있으므로 **한 프로세스로는 이 흐름이 완성되지 않는다.** app-api
+(`app.main:app`)는 이 흐름에 등장하지 않는다 — VN 앱·재화·결제가 거기 있고, universe 앱도
+상점·지갑을 쓸 때는 그쪽을 직접 부른다.
 
 ### 7-3. Pro 게이트 — 여기서 제일 많이 막힌다
 
@@ -428,7 +432,7 @@ VITE_FIREBASE_PROJECT_ID=...
 ### 7-5. Unity에 넘길 값
 
 ```
-BaseUrl   http://localhost:8000        ← app-api. 경로(/api/v1/...)는 런타임이 붙인다
+BaseUrl   http://localhost:8000        ← universe-api. 경로(/api/v1/...)는 런타임이 붙인다
 GameId    bg_xxxxxxxxxxxx              ← Studio 목록/주소창에서 확인
 AuthToken <Firebase ID 토큰>            ← §5-1의 identitytoolkit REST로 발급
 Version   0                            ← 최신. 특정 버전을 받으려면 그 번호
@@ -452,26 +456,30 @@ Version   0                            ← 최신. 특정 버전을 받으려면
 
 ### 7-7. 배포된 백엔드를 쓸 경우 (현재 이쪽이 기본)
 
-로컬 두 프로세스 대신 배포본을 쓴다. `deploy.sh`(app-api)·`deploy-studio.sh`(studio-api)가
-`--service-account`로 지정한 서비스 계정이 그대로 ADC가 된다 — 여기서도 키 파일은 없다.
+로컬 두 프로세스 대신 배포본을 쓴다. 각 `deploy-*.sh`가 `--service-account`로 지정한
+서비스 계정이 그대로 ADC가 된다 — 여기서도 키 파일은 없다.
 
 | 배포 단위 | Cloud Run 서비스 | 쓰는 쪽 |
 |---|---|---|
-| app-api | `liv-ay-backend` (us-central1) | Unity `NetworkBoot.BaseUrl`, universe 앱 |
-| studio-api | `liv-ay-studio-api` (us-central1) | Studio 웹 `VITE_STUDIO_API_URL` |
+| ① app-api | `liv-ay-backend` | VN 앱, 재화·결제 (universe도 상점은 여기) |
+| ② studio-api | `liv-ay-studio-api` | Studio 웹 `VITE_STUDIO_API_URL` |
+| ⑤ universe-api | `liv-ay-universe-api` | **Unity `NetworkBoot.BaseUrl`**, universe 앱 열람 |
+
+전부 us-central1.
 
 URL은 배포 스크립트가 마지막에 찍는다. 나중에 다시 찾으려면:
 
 ```bash
-gcloud run services describe liv-ay-backend    --region=us-central1 --format='value(status.url)'
-gcloud run services describe liv-ay-studio-api --region=us-central1 --format='value(status.url)'
+gcloud run services describe liv-ay-universe-api --region=us-central1 --format='value(status.url)'
+gcloud run services describe liv-ay-studio-api   --region=us-central1 --format='value(status.url)'
+gcloud run services describe liv-ay-backend      --region=us-central1 --format='value(status.url)'
 ```
 
 **배포본에 이 흐름의 코드가 실제로 올라갔는지부터 확인한다.** 배포가 끝났다는 것과 새
 라우트가 그 안에 있다는 것은 다른 말이다.
 
 ```bash
-APP=$(gcloud run services describe liv-ay-backend --region=us-central1 --format='value(status.url)')
+APP=$(gcloud run services describe liv-ay-universe-api --region=us-central1 --format='value(status.url)')
 
 curl -s "$APP/health"                       # {"status":"healthy"}
 curl -s -o /dev/null -w '%{http_code}\n' "$APP/api/v1/boardgames"        # 401 (403이어도 됨)
@@ -483,5 +491,5 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" "$APP
 붙이면 "게임이 안 뜬다"의 원인이 하나 더 늘어난다.
 
 나머지(§7-3 Pro 게이트, §7-5 Unity 값, §7-6 거절 경로)는 로컬과 동일하다. `BaseUrl`만
-배포된 app-api URL로 바꾼다. 실기기에서도 되는 것은 이쪽뿐이다 — 배포본은 https라
+배포된 universe-api URL로 바꾼다. 실기기에서도 되는 것은 이쪽뿐이다 — 배포본은 https라
 iOS ATS에도 걸리지 않는다.
