@@ -77,3 +77,20 @@ class WorldRegisterRequest(BaseModel):
     worldId: str = Field(min_length=1)
     visibility: str = WorldVisibility.PRIVATE
     parentWorldId: str | None = None
+
+
+class WorldOccupancy(BaseModel):
+    """어느 사용자가 어느 세계에 있는가.
+
+    **한 사용자의 재실은 한 세계뿐이다** — 이것이 R-13(비아토레는 유일하다)의 서버 측
+    표현이다. 문서 ID를 uid로 두어 그 불변식을 저장 구조가 강제한다: 진입은 문서 1건
+    덮어쓰기이므로 "두 세계에 동시에 있는" 중간 상태가 존재하지 않는다.
+    """
+    uid: str = Field(min_length=1)
+    worldId: str = Field(min_length=1)
+
+
+class WorldEnterResult(BaseModel):
+    """진입 결과. `leftWorldId`가 있으면 그 세계에서 빠져나온 것이다 (= 이동)."""
+    worldId: str
+    leftWorldId: str | None = None

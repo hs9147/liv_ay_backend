@@ -11,11 +11,19 @@ studio의 `world` 노드가 `worldId`의 원본이고, 여기 레코드는 **런
 """
 import logging
 
-from app.models.world import WorldLifecycle, WorldRecord, WorldVisibility
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+from app.models.world import (
+    WorldEnterResult,
+    WorldLifecycle,
+    WorldRecord,
+    WorldVisibility,
+)
 
 logger = logging.getLogger(__name__)
 
 COLLECTION = "worlds"
+OCCUPANCY = "world_occupancy"
 
 
 class WorldNotFound(Exception):
@@ -24,6 +32,21 @@ class WorldNotFound(Exception):
 
 class WorldForbidden(Exception):
     code = "WORLD_FORBIDDEN"
+
+
+class WorldUnloaded(Exception):
+    """하역된 세계에는 바로 들어갈 수 없다 — 부활이 먼저다 (D-3 ②)."""
+    code = "WORLD_UNLOADED"
+
+
+class WorldOccupied(Exception):
+    """재실자가 있는 세계는 하역할 수 없다 — 유일한 존재가 함께 사라진다."""
+    code = "WORLD_OCCUPIED"
+
+
+class WorldOccupancyMismatch(Exception):
+    """나가려는 세계와 서버가 아는 재실이 다르다 — 낡은 클라이언트의 요청이다."""
+    code = "WORLD_OCCUPANCY_MISMATCH"
 
 
 class WorldRegistryService:
@@ -77,4 +100,78 @@ class WorldRegistryService:
         record = self.get(world_id)
         if not self.may_enter(record, uid):
             raise WorldForbidden(world_id)
+        return record
+
+    # ── 재실 (occupancy) ──
+    #
+    # 저장 구조가 R-13을 강제한다: 문서 ID가 uid이므로 한 사용자의 재실은 한 세계뿐이다.
+    # 진입은 **문서 1건 덮어쓰기**이므로 "A에서 빠졌지만 B에 아직 없는" 창도, "두 세계에
+    # 동시에 있는" 창도 생기지 않는다 — D-3 ①(B 진입 성공 → A 제거)이 구조로 성립한다.
+
+    def where_is(self, uid: str) -> str | None:
+        doc = self._db.collection(OCCUPANCY).document(uid).get()
+        return (doc.to_dict() or {}).get("worldId") if doc.exists else None
+
+    def occupants(self, world_id: str) -> list[str]:
+        query = self._db.collection(OCCUPANCY).where(
+            filter=FieldFilter("worldId", "==", world_id))
+        return [d.id for d in query.stream()]
+
+    def enter(self, world_id: str, uid: str) -> WorldEnterResult:
+        """세계에 들어간다. 다른 세계에 있었으면 그 세계에서 빠진다 (= 이동).
+
+        판정·하역 확인을 **먼저** 하므로 실패하면 이전 재실이 그대로 남는다 —
+        되돌릴 수 없는 쪽을 나중에 두는 순서다.
+        """
+        record = self.require_may_enter(world_id, uid)
+        if record.lifecycle != WorldLifecycle.LIVE:
+            raise WorldUnloaded(world_id)
+
+        previous = self.where_is(uid)
+        if previous == world_id:
+            return WorldEnterResult(worldId=world_id, leftWorldId=None)
+
+        self._db.collection(OCCUPANCY).document(uid).set(
+            {"uid": uid, "worldId": world_id})
+        return WorldEnterResult(worldId=world_id, leftWorldId=previous)
+
+    def leave(self, world_id: str, uid: str) -> str | None:
+        """세계에서 나간다. 이미 없으면 아무 일도 하지 않는다 (멱등).
+
+        나가려는 세계와 서버가 아는 재실이 다르면 거절한다 — 낡은 클라이언트가 A를
+        떠난다고 보고했는데 실제로는 이미 B에 들어가 있는 경우, 그 요청대로 B에서
+        빼면 잘못된 믿음에 따라 행동하는 것이 된다.
+        """
+        previous = self.where_is(uid)
+        if previous is None:
+            return None
+        if previous != world_id:
+            raise WorldOccupancyMismatch(f"{uid}: in {previous}, asked to leave {world_id}")
+        self._db.collection(OCCUPANCY).document(uid).delete()
+        return previous
+
+    # ── lifecycle 전이 (하역·부활) ──
+    #
+    # 결정은 서버가 주관하지만 **실행은 런타임**이다 — 스냅샷을 들고 있는 쪽이 클라이언트다
+    # (WorldArchive.Unload/Revive). 그래서 이 전이는 클라이언트가 보고하고 서버가 불변식을
+    # 검증하는 형태다. 서버가 "무엇을 내릴지" 고르는 정책은 별건이다 (K-11 예산).
+
+    def unload(self, world_id: str, uid: str) -> WorldRecord:
+        record = self.get(world_id)
+        if record.ownerUid != uid and uid not in record.ministers:
+            raise WorldForbidden(world_id)
+        occupants = self.occupants(world_id)
+        if occupants:
+            # 안에 있는 비아토레가 함께 사라진다 — 먼저 내보내야 한다
+            raise WorldOccupied(f"{world_id}: {len(occupants)} occupant(s)")
+        record.lifecycle = WorldLifecycle.UNLOADED
+        self._db.collection(COLLECTION).document(world_id).set(record.model_dump())
+        return record
+
+    def revive(self, world_id: str, uid: str) -> WorldRecord:
+        record = self.get(world_id)
+        if not self.may_enter(record, uid):
+            raise WorldForbidden(world_id)
+        record.lifecycle = WorldLifecycle.LIVE
+        self._db.collection(COLLECTION).document(world_id).set(record.model_dump())
         return record
