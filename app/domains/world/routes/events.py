@@ -12,7 +12,13 @@ from app.core.dependencies import AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.world.deps import require_world_actor
+from app.domains.world.routes.worlds import get_registry_service, http_error
 from app.domains.world.services.event_report_service import WorldEventReportService
+from app.domains.world.services.registry_service import (
+    WorldForbidden,
+    WorldNotFound,
+    WorldRegistryService,
+)
 from app.models.world import WorldEventReport, WorldEventReportResult
 
 logger = logging.getLogger(__name__)
@@ -28,12 +34,18 @@ async def post_event_report(
     report: WorldEventReport,
     user: AuthenticatedUser = Depends(require_world_actor),
     service: WorldEventReportService = Depends(get_event_report_service),
+    registry: WorldRegistryService = Depends(get_registry_service),
 ):
     if report.toSeq < report.fromSeq:
         raise HTTPException(
             status_code=400,
             detail={"code": "WORLD_REPORT_RANGE_INVALID", "params": {}},
         )
+    # 세계 안에 있을 수 있는 자만 그 세계의 사건을 보고한다 (D-3 ③)
+    try:
+        registry.require_may_enter(report.worldId, user.uid)
+    except (WorldNotFound, WorldForbidden) as e:
+        raise http_error(e)
     try:
         return service.ingest(report, user.uid)
     except Exception as e:

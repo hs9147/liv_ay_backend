@@ -43,3 +43,37 @@ class WorldEventReportResult(BaseModel):
     storedToSeq: int
     gapDetected: bool = False
     duplicate: bool = False
+
+
+# ── 세계 레지스트리 (D-3) ──────────────────────────────────────────
+#
+# studio의 `world` 노드가 worldId의 **원본**이고, 여기 레코드는 그 세계의 **런타임 상태**다
+# (살아 있나 · 누가 소유·위임받았나 · 어디서 분기됐나). 둘은 같은 목록이 아니다.
+
+class WorldVisibility:
+    PRIVATE = "private"      # 소유자와 미니스터만
+    PUBLIC = "public"        # 비아토레가 들어올 수 있다
+    ALL = (PRIVATE, PUBLIC)
+
+
+class WorldLifecycle:
+    LIVE = "live"            # 메모리에 있다
+    UNLOADED = "unloaded"     # 하역됨 — 부활 후 진입 (D-3 ②)
+    ALL = (LIVE, UNLOADED)
+
+
+class WorldRecord(BaseModel):
+    worldId: str = Field(min_length=1)
+    ownerUid: str = Field(min_length=1)
+    """위임받은 관리자(미니스터)의 uid. 소유자는 포함하지 않는다."""
+    ministers: list[str] = Field(default_factory=list)
+    visibility: str = WorldVisibility.PRIVATE
+    lifecycle: str = WorldLifecycle.LIVE
+    """분기 부모의 worldId. 최초 세계는 None (R-5 계보)."""
+    parentWorldId: str | None = None
+
+
+class WorldRegisterRequest(BaseModel):
+    worldId: str = Field(min_length=1)
+    visibility: str = WorldVisibility.PRIVATE
+    parentWorldId: str | None = None

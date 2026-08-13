@@ -7,8 +7,7 @@ studio-api 선례를 따른다: 코드는 이 모노레포에 두고 entrypoint�
 필요해지는 시점은 studio가 WebGL 프리뷰로 연계할 때이고, 그때 studio 오리진 규칙을
 그대로 가져온다.
 
-세계 레지스트리(목록·소유·계보·하역/부활·이동 허용)는 아직 없다. 지금 있는 것은
-이벤트 보고 수신 하나다.
+세계 레지스트리는 등록·조회·접근 판정까지 있다. 하역·부활·이동은 뒤 슬라이스다.
 """
 import logging
 from contextlib import asynccontextmanager
@@ -17,7 +16,7 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.domains.world.routes import events
+from app.domains.world.routes import events, worlds
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -45,6 +44,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(worlds.router, prefix="/api/v1")
 app.include_router(events.router, prefix="/api/v1")
 
 
