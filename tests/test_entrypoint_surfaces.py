@@ -1,6 +1,6 @@
 """배포 단위별 라우트 표면 — 무엇이 어디에 붙어 있는가.
 
-세 엔트리포인트가 같은 코드베이스에서 조립되므로, 라우터 등록 한 줄이면 경계가 조용히
+네 엔트리포인트가 같은 코드베이스에서 조립되므로, 라우터 등록 한 줄이면 경계가 조용히
 무너진다. 분산 체제 v1.0 §5로 나눈 이유(스케일·배포주기·의존성·격리)는 전부 "같은
 프로세스에 있지 않다"에 걸려 있어서, 그 사실 자체를 검사한다.
 """
@@ -17,11 +17,13 @@ def surfaces():
     from app.entrypoints.app_api import app as app_api
     from app.entrypoints.studio_api import app as studio_api
     from app.entrypoints.universe_api import app as universe_api
+    from app.entrypoints.world_api import app as world_api
 
     return {
         "app": _paths(app_api),
         "studio": _paths(studio_api),
         "universe": _paths(universe_api),
+        "world": _paths(world_api),
     }
 
 
@@ -52,6 +54,21 @@ def test_the_wallet_did_not_follow_universe(surfaces):
     assert any(p.startswith("/api/v1/credit") for p in surfaces["app"])
     assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/credit")]
     assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/shop")]
+
+
+def test_world_surface_stays_on_world_api(surfaces):
+    # 호출자가 Unity 앱 하나뿐이고 배포 주기가 게임 클라이언트에 묶인다 —
+    # 상용 개시로 들어가는 app-api를 세계 런타임 사정으로 다시 배포하게 만들면
+    # 나눈 의미가 없다 (liv_ay_world ADR-019).
+    assert "/api/v1/world/event-reports" in surfaces["world"]
+    for name in ("app", "studio", "universe"):
+        assert not [p for p in surfaces[name] if p.startswith("/api/v1/world")], name
+
+
+def test_world_api_carries_nothing_else(surfaces):
+    # 반대 방향도 막는다. world-api는 인증을 자체 검증하고 Firestore를 직접 읽는
+    # 최소 단위다 — 재화·발행·보드게임 표면이 따라 들어오면 그 최소성이 깨진다.
+    assert not [p for p in surfaces["world"] if not p.startswith(("/api/v1/world", "/health"))]
 
 
 def test_every_unit_answers_health(surfaces):
