@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.domains.trust.services.moderation_service import (
+from app.shared.moderation_service import (
     MASKED_MESSAGE, ModerationResult, check_text, moderate, review_chat_message,
 )
 
@@ -81,7 +81,7 @@ async def test_moderate_fails_open_on_timeout():
     client = MagicMock()
     client.aio.models.generate_content = slow_call
     with patch("app.shared.vertex_ai_service._ensure_genai_init", return_value=client), \
-         patch("app.domains.trust.services.moderation_service.MODERATION_TIMEOUT_SECONDS", 0.01):
+         patch("app.shared.moderation_service.MODERATION_TIMEOUT_SECONDS", 0.01):
         result = await moderate("text", "chat")
     assert result.allowed is True
     assert result.error is True
@@ -107,7 +107,7 @@ async def test_moderate_empty_text_allowed_without_ai_call():
 @pytest.mark.asyncio
 async def test_check_text_writes_moderation_log():
     db = MagicMock()
-    with patch("app.domains.trust.services.moderation_service.moderate",
+    with patch("app.shared.moderation_service.moderate",
                new=AsyncMock(return_value=ModerationResult(allowed=False, categories=["sexual"]))), \
          patch("app.shared.monitor_service.MonitorService"):
         result = await check_text(db, "uid1", "chat", "bad text")
@@ -124,9 +124,9 @@ async def test_check_text_writes_moderation_log():
 async def test_review_chat_message_masks_and_bans_on_block():
     db = MagicMock()
     blocked = ModerationResult(allowed=False, categories=["hate_harassment"])
-    with patch("app.domains.trust.services.moderation_service.check_text",
+    with patch("app.shared.moderation_service.check_text",
                new=AsyncMock(return_value=blocked)), \
-         patch("app.domains.trust.services.report_service.record_safety_ban") as ban:
+         patch("app.shared.report_service.record_safety_ban") as ban:
         await review_chat_message(db, "uid1", "inst1", "msg1", "bad text")
     update = (db.collection.return_value.document.return_value
               .collection.return_value.document.return_value.update)
@@ -141,9 +141,9 @@ async def test_review_chat_message_leaves_message_on_allow_and_error():
     for result in (ModerationResult(allowed=True),
                    ModerationResult(allowed=True, error=True)):
         db = MagicMock()
-        with patch("app.domains.trust.services.moderation_service.check_text",
+        with patch("app.shared.moderation_service.check_text",
                    new=AsyncMock(return_value=result)), \
-             patch("app.domains.trust.services.report_service.record_safety_ban") as ban:
+             patch("app.shared.report_service.record_safety_ban") as ban:
             await review_chat_message(db, "uid1", "inst1", "msg1", "text")
         update = (db.collection.return_value.document.return_value
                   .collection.return_value.document.return_value.update)

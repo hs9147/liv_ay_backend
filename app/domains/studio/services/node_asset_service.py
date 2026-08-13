@@ -65,7 +65,11 @@ class StudioNodeAssetService:
             return {**node, "gem_balance": tx["balance_after"]}
         except Exception as e:
             from app.shared.credit_guard import refund_credit
-            logger.error(f"Studio asset generation failed (uid={uid}): {e}")
+            logger.error(
+                f"Studio asset generation failed: {e}",
+                extra={"op": "asset.generate", "uid": uid, "kind": req.kind},
+                exc_info=True,
+            )
             refund_credit(credit, uid, STUDIO_ASSET_GEM_COST, "gem",
                           TransactionType.STUDIO_ASSET_GEN_REFUND)
             code = getattr(e, "code", None) or "GENERATION_FAILED"

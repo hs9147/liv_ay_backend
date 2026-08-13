@@ -1,3 +1,4 @@
+import logging
 import re
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -15,14 +16,16 @@ from app.domains.trust.services.email_verify_service import (
     EmailVerifyService, RateLimitError, CodeInvalidError, CodeExpiredError, AttemptsExceededError,
 )
 from app.models.transaction import TransactionType, CurrencyType
+from app.shared.adult_verification import get_provider as get_adult_verification_provider
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 async def _assert_nickname_allowed(uid: str, nickname: str) -> None:
     """닉네임 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     try:
         db = get_db()
     except Exception:
@@ -57,6 +60,11 @@ class LanguageUpdateRequest(BaseModel):
 
 
 class AdultVerifyStartRequest(BaseModel):
+    method: str  # "pass" | "card"
+
+
+class AdultVerifyConfirmRequest(BaseModel):
+    verification_id: str
     method: str  # "pass" | "card"
 
 
@@ -198,6 +206,131 @@ async def claim_daily_coin(
         raise HTTPException(status_code=429, detail=error_detail(e))
 
 
+@router.post("/play-mission")
+async def claim_play_mission_coin(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """일일 플레이 미션 보상 10코인 (모든 계정, 하루 5턴 플레이 후 수령, 자정에 초기화)"""
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_play_mission_coin(current_user.uid)
+        return {
+            "message": f"{result['amount']}코인이 지급되었습니다.",
+            "coin_balance": result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+
+def _reward_fields(mission: dict, amount_override: int | None = None) -> dict:
+    """카탈로그 reward 정의를 응답 필드(reward_coin | reward_gem)로 변환."""
+    reward = mission["reward"]
+    amount = amount_override if amount_override is not None else reward["amount"]
+    key = "reward_gem" if reward["currency"] == "gem" else "reward_coin"
+    return {key: amount}
+
+
+@router.get("/missions")
+async def get_missions(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """미션 목록과 진행/수령 상태. 미션 구성은 missions.json 카탈로그가 정의한다.
+
+    - daily: KST 자정 리셋. 출석은 /auth/daily-coin, 플레이는 /auth/play-mission으로 수령.
+    - tutorial: 기능별 첫 사용 미션. 완료 후 /auth/missions/{id}/claim 으로 수령.
+    - achievement: 이벤트 시점 자동 지급 — 상태만 노출."""
+    from app.shared.credit_engine import _kst_midnight_passed, _today_str
+    from app.shared.mission_catalog import load_catalog
+
+    catalog = load_catalog()
+    db = get_db()
+    data = db.collection("users").document(current_user.uid).get().to_dict() or {}
+    daily = data.get("daily_status", {})
+    flags = data.get("reward_flags", {})
+    tutorial = data.get("tutorial_status") or {}
+    today = _today_str()
+
+    last_coin = daily.get("last_daily_coin")
+    attendance_done = isinstance(last_coin, datetime) and not _kst_midnight_passed(last_coin)
+    is_pro = (data.get("subscription") or {}).get("plan") == "pro"
+    play_turns = daily.get("play_turns", 0) if daily.get("play_date") == today else 0
+    ad_count = daily.get("ad_watch_count", 0) if daily.get("last_ad_watch_date") == today else 0
+
+    # 미션별 상태 결정 로직 — 진행도(progress)와 수령 여부(claimed)
+    daily_state = {
+        "attendance": lambda m: {
+            **_reward_fields(m, m["pro_amount"] if is_pro else None),
+            "progress": 1 if attendance_done else 0,
+            "claimed": attendance_done,
+        },
+        "play_turns": lambda m: {
+            **_reward_fields(m),
+            "progress": min(play_turns, m["target"]),
+            "claimed": daily.get("last_play_mission_date") == today,
+        },
+        # 광고는 회당 지급이므로 reward_coin은 1회 시청 보상이다.
+        "ad_watch": lambda m: {
+            **_reward_fields(m),
+            "progress": min(ad_count, m["target"]),
+            "claimed": ad_count >= m["target"],
+        },
+    }
+    achievement_claimed = {
+        "first_content": flags.get("first_content_posted", False),
+        "viral_90": bool(flags.get("has_achieved_90_score")),
+        "phone_verify": flags.get("phone_verified", False),
+    }
+
+    return {
+        "daily": [
+            {"id": m["id"], "target": m["target"], **daily_state[m["id"]](m)}
+            for m in catalog["daily"]
+        ],
+        "tutorial": [
+            {
+                "id": m["id"],
+                **_reward_fields(m),
+                "achieved": bool(tutorial.get(m["id"])),
+                "claimed": bool(tutorial.get(f"{m['id']}_claimed")),
+            }
+            for m in catalog["tutorial"]
+        ],
+        "achievement": [
+            {"id": m["id"], **_reward_fields(m), "claimed": achievement_claimed[m["id"]]}
+            for m in catalog["achievement"]
+        ],
+        "is_reward_eligible": data.get("is_reward_eligible", False),
+    }
+
+
+@router.post("/missions/{mission_id}/claim")
+async def claim_tutorial_mission(
+    mission_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """튜토리얼 미션 보상 수령 (계정당 1회, 완료 기록 필요, 첫 계정만)"""
+    from app.shared.mission_catalog import tutorial_mission
+
+    mission = tutorial_mission(mission_id)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="MISSION_NOT_FOUND")
+
+    credit = get_credit_engine()
+    try:
+        result = credit.grant_tutorial_reward(
+            current_user.uid, mission_id,
+            currency=mission["reward"]["currency"],
+            amount=mission["reward"]["amount"],
+        )
+        balance_key = "gem_balance" if result["currency"] == "gem" else "coin_balance"
+        return {
+            "message": "보상이 지급되었습니다.",
+            balance_key: result["balance_after"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=error_detail(e))
+
+
 @router.post("/ad-watch")
 async def claim_ad_coin(
     current_user: AuthenticatedUser = Depends(get_current_user),
@@ -265,25 +398,61 @@ async def start_adult_verify(
 
 @router.post("/adult-verify")
 async def adult_verify(
+    body: AdultVerifyConfirmRequest,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """
-    성인 인증 완료 처리
-    - 외부 PASS/NICE 인증 SDK 완료 후 앱에서 호출
-    - 현재는 플래그만 업데이트 (실제 외부 검증은 P2 백로그)
-    - 이미 인증된 경우 멱등 처리 (200)
+    성인 인증 완료 처리 — 외부 인증 SDK를 마친 뒤 앱이 호출한다.
+
+    본문의 어떤 값도 인증 성공의 근거가 되지 않는다. verification_id는 세션
+    소유자 대조에만 쓰고, 생년월일은 서버가 제공사에 되물어 받아 나이를
+    직접 계산한다.
     """
     svc = get_user_service()
-    svc.mark_adult_verified(current_user.uid)
-    return {"message": "성인 인증이 완료되었습니다.", "is_adult_verified": True}
+    try:
+        result = svc.confirm_adult_verification(
+            current_user.uid, body.verification_id, body.method,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
+    except ValueError as e:
+        status = 501 if getattr(e, "code", None) == "ADULT_VERIFICATION_UNAVAILABLE" else 400
+        raise HTTPException(status_code=status, detail=error_detail(e))
+    return {"message": "성인 인증이 완료되었습니다.", **result}
 
 
 @router.post("/adult-verify/callback")
-async def adult_verify_callback(body: AdultVerifyCallbackRequest):
+async def adult_verify_callback(request: Request):
     """
-    PASS/카드 인증 제공사 콜백/웹훅 수신
-    - 인증 세션의 결과(verified|failed)를 기록한다.
+    본인확인 제공사 콜백/웹훅 수신 — 서명을 검증한 뒤 결과 도착 사실만 기록한다.
+
+    이 엔드포인트는 유저 인증을 걸 수 없다(제공사가 호출한다). 대신 제공사
+    서명으로 발신자를 확인한다. 서명 검증 없이 열어 두면 verification_id만
+    아는 외부인이 status="verified"를 밀어넣어 성인 인증을 통과시킬 수 있다.
+
+    콜백이 성인 여부를 결정하지는 않는다 — 확정은 /adult-verify가 제공사에
+    되물어 처리한다.
     """
+    provider = get_adult_verification_provider()
+    if provider is None:
+        raise HTTPException(
+            status_code=501,
+            detail={"code": "ADULT_VERIFICATION_UNAVAILABLE", "params": {}},
+        )
+
+    raw = await request.body()
+    if not provider.verify_callback_signature(raw, dict(request.headers)):
+        logger.warning("Adult verification callback signature rejected")
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "INVALID_CALLBACK_SIGNATURE", "params": {}},
+        )
+
+    try:
+        body = AdultVerifyCallbackRequest.model_validate_json(raw)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_CALLBACK_BODY", "params": {}})
+
     svc = get_user_service()
     try:
         svc.handle_adult_verification_callback(body.verification_id, body.status)

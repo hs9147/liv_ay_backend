@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
+from app.models.monitor import RequestType
 from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
     VoteRespondRequest, VoteResponse, PartyRenameRequest, RoomRenameRequest,
@@ -19,7 +20,7 @@ from app.domains.game.services.game_service import (
     TEXT_COIN_COST, CUSTOM_TEXT_COIN_COST, FREE_PLAY_COIN_COST,
 )
 from app.domains.game.services.chat_service import ChatService
-from app.domains.trust.services.report_service import ReportService
+from app.shared.report_service import ReportService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/multi", tags=["multi"])
@@ -49,7 +50,7 @@ def _spawn_moderation_review(coro) -> None:
 
 async def _assert_name_allowed(db, uid: str, name: str) -> None:
     """닉네임/방·파티 이름 모더레이션 — 차단 시 400. 판정 실패는 통과(fail-open)."""
-    from app.domains.trust.services.moderation_service import check_text
+    from app.shared.moderation_service import check_text
     mod = await check_text(db, uid, "name", name)
     if not mod.allowed:
         raise HTTPException(status_code=400, detail={"code": "NAME_MODERATION_BLOCKED", "params": {}})
@@ -144,7 +145,7 @@ async def get_room(
     current_user: AuthenticatedUser = Depends(get_current_user),
     svc: PartyService = Depends(get_party_service),
 ):
-    from app.domains.game.services.party_service import _load_display_scene
+    from app.domains.game.services.party_service import _coin_balance, _load_display_scene
 
     def _fetch():
         room_data = svc.get_room(instance_id)
@@ -152,6 +153,14 @@ async def get_room(
         coin_costs = _coin_costs(room_data)
         stripped = _strip_other_parties(room_data, current_user.uid, my_display_scene)
         stripped["coin_costs"] = coin_costs
+        # 게임 시작·이어하기(방 진입) 시점의 기준 잔액. 이후 턴 잔액은 display_scene으로
+        # 내려가므로, SSE 스냅숏마다 다시 읽지 않는다(스냅숏당 읽기 1회는 낭비).
+        stripped["coin_balance"] = _coin_balance(svc.db, current_user.uid)
+        # 잔액과 같은 이유로 기준 잔여 횟수도 여기서 한 번 준다. 이후 갱신은
+        # 행동 제출 응답(submit_action)이 실어 보낸다.
+        stripped["daily_remaining"] = svc.monitor.remaining_quota(
+            current_user.uid, RequestType.GAME_NEXT,
+        )
         return stripped
 
     return _handle(_fetch)
@@ -630,7 +639,7 @@ async def send_party_chat(
         current_user.uid, instance_id, party_id, content
     ))
     # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
-    from app.domains.trust.services.moderation_service import review_chat_message
+    from app.shared.moderation_service import review_chat_message
     _spawn_moderation_review(review_chat_message(
         chat.db, current_user.uid, instance_id, msg["message_id"], content
     ))
@@ -668,7 +677,7 @@ async def send_dm(
         current_user.uid, instance_id, target_uid, content
     ))
     # 비동기 사후 모더레이션 — 전송 지연 없이 유해 판정 시 마스킹 + 제재 신호 누적
-    from app.domains.trust.services.moderation_service import review_chat_message
+    from app.shared.moderation_service import review_chat_message
     _spawn_moderation_review(review_chat_message(
         chat.db, current_user.uid, instance_id, msg["message_id"], content
     ))

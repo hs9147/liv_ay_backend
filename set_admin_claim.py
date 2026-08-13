@@ -1,13 +1,13 @@
-import sys
 import os
+import sys
 import firebase_admin
 from firebase_admin import auth, credentials
 
-# -------------------------------------------------------------
-# 설정: 서비스 계정 키(JSON) 파일 경로를 아래에 입력하세요.
-# 예: "C:/path/to/serviceAccountKey.json"
-# -------------------------------------------------------------
-CREDENTIAL_PATH = "E:/projects/liv_ay_backend/serviceAccountKey.json" 
+# 인증은 ADC 하나로 통일한다 (app/core/firebase.py와 동일).
+#   gcloud auth application-default login
+#   gcloud auth application-default set-quota-project <PROJECT_ID>
+PROJECT_ID = os.getenv("GCP_PROJECT_ID", "liv-ay")
+
 
 def main():
     if len(sys.argv) < 2:
@@ -17,26 +17,14 @@ def main():
 
     target_email = sys.argv[1].strip()
 
-    # Firebase SDK 초기화 (ADC 우선 사용)
+    # Firebase SDK 초기화 — ADC 전용
     try:
-        cred = credentials.ApplicationDefault()
-        firebase_admin.initialize_app(cred, {
-            "projectId": "liv-ay"
-        })
-        print("Firebase Admin SDK 초기화 성공 (GCP ADC 사용).")
+        firebase_admin.initialize_app(credentials.ApplicationDefault(), {"projectId": PROJECT_ID})
+        print(f"Firebase Admin SDK 초기화 성공 (ADC, project={PROJECT_ID}).")
     except Exception as e:
-        print(f"GCP ADC 초기화 실패: {e}. 서비스 계정 파일 검사 진행...")
-        if not os.path.exists(CREDENTIAL_PATH):
-            print(f"오류: 서비스 계정 키 파일을 찾을 수 없습니다: {CREDENTIAL_PATH}")
-            print("Tip: gcloud auth application-default login 을 실행하거나 serviceAccountKey.json 경로를 확인해 주세요.")
-            sys.exit(1)
-        try:
-            cred = credentials.Certificate(CREDENTIAL_PATH)
-            firebase_admin.initialize_app(cred)
-            print("Firebase Admin SDK 초기화 성공 (서비스 계정 키 사용).")
-        except Exception as ex:
-            print(f"Firebase Admin SDK 초기화 실패: {ex}")
-            sys.exit(1)
+        print(f"Firebase Admin SDK 초기화 실패 (ADC): {e}")
+        print("Tip: gcloud auth application-default login 을 실행했는지 확인해 주세요.")
+        sys.exit(1)
 
     try:
         # 이메일로 사용자 조회

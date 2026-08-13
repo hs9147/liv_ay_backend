@@ -1,0 +1,59 @@
+"""배포 단위별 라우트 표면 — 무엇이 어디에 붙어 있는가.
+
+세 엔트리포인트가 같은 코드베이스에서 조립되므로, 라우터 등록 한 줄이면 경계가 조용히
+무너진다. 분산 체제 v1.0 §5로 나눈 이유(스케일·배포주기·의존성·격리)는 전부 "같은
+프로세스에 있지 않다"에 걸려 있어서, 그 사실 자체를 검사한다.
+"""
+import pytest
+
+
+def _paths(app) -> set[str]:
+    app.openapi_schema = None
+    return {p for p in app.openapi()["paths"] if not p.startswith("/test/")}
+
+
+@pytest.fixture(scope="module")
+def surfaces():
+    from app.entrypoints.app_api import app as app_api
+    from app.entrypoints.studio_api import app as studio_api
+    from app.entrypoints.universe_api import app as universe_api
+
+    return {
+        "app": _paths(app_api),
+        "studio": _paths(studio_api),
+        "universe": _paths(universe_api),
+    }
+
+
+def test_universe_serves_the_published_boardgame_surface(surfaces):
+    assert "/api/v1/boardgames" in surfaces["universe"]
+    assert "/api/v1/boardgames/{game_id}" in surfaces["universe"]
+    assert "/api/v1/boardgames/{game_id}/rating" in surfaces["universe"]
+    assert "/api/v1/boardgames/{game_id}/versions/{version}" in surfaces["universe"]
+
+
+def test_app_api_no_longer_carries_them(surfaces):
+    # 상용 개시로 들어가는 단위다. universe 반복이 이 서비스를 다시 배포하게 만들면
+    # 나눈 의미가 없다.
+    assert not [p for p in surfaces["app"] if "boardgame" in p]
+
+
+def test_publishing_stays_on_studio_api(surfaces):
+    # 발행·공개 전환은 작가의 동작이고 Pro 게이트를 지난다. 플레이어가 보는 단위에
+    # 그게 있으면 안 된다.
+    assert "/api/v1/studio/boardgames/{game_id}/publish" in surfaces["studio"]
+    assert "/api/v1/studio/boardgames/{game_id}/visibility" in surfaces["studio"]
+    assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/studio/")]
+
+
+def test_the_wallet_did_not_follow_universe(surfaces):
+    # 재화·결제는 app-api에 남는다. 지갑에 네트워크 경계를 넣는 순간 분산 트랜잭션이
+    # 되고, 그건 분산 체제 검토서가 마이크로서비스를 기각한 이유다(§1.3).
+    assert any(p.startswith("/api/v1/credit") for p in surfaces["app"])
+    assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/credit")]
+    assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/shop")]
+
+
+def test_every_unit_answers_health(surfaces):
+    for name, paths in surfaces.items():
+        assert "/health" in paths, name

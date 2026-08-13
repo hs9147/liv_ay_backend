@@ -1,8 +1,14 @@
-"""씬 추출 동일 인물 병합의 대표 이름(canonical) 선정 테스트
+"""씬 추출 동일 인물 병합 — 무엇을 병합하고, 무엇을 병합하지 않는가.
 
-대표 이름은 길이가 아니라 유형 랭크(실명 > 이름 > 성씨 > 고유명사 별칭)로 골라야
-하며, 호칭(title)은 대표 이름 후보가 아니다 (호칭만 관측된 객체는 추출 제외).
-길이 기준일 때 실명보다 긴 고유명사 별칭이 대표 이름으로 남는 버그가 있었다.
+두 가지를 함께 고정한다.
+
+1) **병합 여부**: 문맥 근거(같은 씬에서 AI가 실명/이름/별칭을 함께 등록)로 이어진
+   것만 병합한다. 단순히 한 이름이 다른 이름의 부분 문자열이라는 이유로는 병합하지
+   않는다 — 서로 다른 인물이 이름 일부만 겹쳐도 합쳐지는 오병합이 있어 그 규칙을
+   제거했다(scene_event_extract_service의 해당 주석 참조).
+2) **대표 이름**: 병합된 경우 대표는 길이가 아니라 유형 랭크(실명 > 이름 > 성씨 >
+   고유명사 별칭)로 고른다. 호칭(title)은 대표 후보가 아니며, 호칭만 관측된 객체는
+   추출 자체에서 제외된다.
 """
 from unittest.mock import AsyncMock, patch
 
@@ -66,44 +72,60 @@ async def test_real_name_wins_over_longer_alias():
 
 
 @pytest.mark.asyncio
-async def test_given_name_wins_over_longer_alias_substring():
-    """이름이 더 긴 고유명사 별칭에 포함(포함관계 병합)돼도 이름이 대표."""
+async def test_alias_containing_a_name_is_not_merged_by_itself():
+    """"민준"과 "민준바라기"는 별개 인물로 남는다 — 문자열 포함은 근거가 아니다.
+
+    '민준바라기'는 민준을 좋아하는 다른 사람일 수 있다. 문맥 없이 합치면 두 인물의
+    설정이 한 캐릭터로 뭉개진다.
+    """
     scenes = [
         _scene("scene_001", {"given_name": "민준"}),
         _scene("scene_002", {"alias": ["민준바라기"]}),
     ]
     _, characters, _, *_ = await _run_second_pass(scenes)
 
-    names = [c.name for c in characters]
-    assert names == ["민준"]
-    assert "민준바라기" in characters[0].titles
+    assert sorted(c.name for c in characters) == ["민준", "민준바라기"]
 
 
 @pytest.mark.asyncio
-async def test_full_name_still_wins_substring_merge():
-    """기존 동작 유지: 이름 ⊂ 실명이면 더 완전한 실명이 대표."""
+async def test_a_name_inside_a_full_name_is_not_merged_by_itself():
+    """"민준"과 "김민준"도 마찬가지 — 같은 사람이라는 근거가 문자열뿐이면 합치지 않는다."""
     scenes = [
         _scene("scene_001", {"given_name": "민준"}),
         _scene("scene_002", {"full_name": "김민준"}),
     ]
     _, characters, _, *_ = await _run_second_pass(scenes)
 
-    names = [c.name for c in characters]
-    assert names == ["김민준"]
-    assert "민준" in characters[0].titles
+    assert sorted(c.name for c in characters) == ["김민준", "민준"]
 
 
 @pytest.mark.asyncio
-async def test_surname_wins_over_alias():
-    """성씨 vs 고유명사 별칭(포함관계 병합) — 성씨가 대표 (실명>이름>성씨>고유명사)."""
+async def test_but_a_contextual_link_merges_and_the_fuller_name_wins():
+    """같은 씬에서 실명과 이름이 함께 등록되면(문맥 근거) 병합하고, 대표는 실명이다.
+
+    위 두 테스트와 짝을 이룬다 — 병합을 막은 것은 근거 없는 포함 관계이지, 병합 자체가
+    아니다.
+    """
     scenes = [
-        _scene("scene_001", {"surname": "남궁"}),
+        _scene("scene_001", {"full_name": "김민준", "given_name": "민준"}),
+        _scene("scene_002", {"given_name": "민준"}),
+    ]
+    _, characters, scene_canonical_map, *_ = await _run_second_pass(scenes)
+
+    assert [c.name for c in characters] == ["김민준"]
+    assert scene_canonical_map.get("scene_002") == ["김민준"]
+
+
+@pytest.mark.asyncio
+async def test_surname_outranks_a_proper_noun_alias_when_they_do_merge():
+    """병합된 경우의 대표 선정: 성씨 > 고유명사 별칭 (길이와 무관)."""
+    scenes = [
+        _scene("scene_001", {"surname": "남궁", "alias": ["남궁팬클럽"]}),
         _scene("scene_002", {"alias": ["남궁팬클럽"]}),
     ]
     _, characters, _, *_ = await _run_second_pass(scenes)
 
-    names = [c.name for c in characters]
-    assert names == ["남궁"]
+    assert characters[0].name == "남궁"
 
 
 @pytest.mark.asyncio

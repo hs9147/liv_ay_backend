@@ -12,24 +12,19 @@ _db: FirestoreClient | None = None
 
 
 def init_firebase() -> None:
-    """
-    Firebase 초기화
-    - 개발: 서비스 계정 JSON 파일 사용
-    - 운영(Cloud Run): ADC(Application Default Credentials) 자동 사용
+    """Firebase 초기화 — 환경과 무관하게 ADC(Application Default Credentials).
+
+    운영(Cloud Run)은 배포 시 지정한 서비스 계정이 곧 ADC이고, 로컬은
+    `gcloud auth application-default login`이 만든 자격 증명이 ADC다. 서비스 계정
+    키 파일은 쓰지 않는다 — 키를 발급·배포·회수할 일 자체를 만들지 않기 위해서다.
     """
     global _firebase_app
 
     if _firebase_app is not None:
         return
 
-    # if not settings.is_production and settings.firebase_credential_path:
-    #     # 개발 환경: 로컬 서비스 계정 키
-    #     cred = credentials.Certificate(settings.firebase_credential_path)
-    #     logger.info("Firebase initialized with service account key (dev)")
-    # else:
-    # 운영 환경: ADC (Cloud Run 자동 인증)
     cred = credentials.ApplicationDefault()
-    logger.info("Firebase initialized with ADC (production)")
+    logger.info("Firebase initialized with ADC", extra={"app_env": settings.app_env})
 
     _firebase_app = firebase_admin.initialize_app(cred, {
         "storageBucket": f"{settings.gcs_bucket_name}.appspot.com",

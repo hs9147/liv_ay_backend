@@ -127,7 +127,11 @@ class StudioNodeTranslateService:
                 translations[target] = tr_target
         except Exception as e:
             from app.shared.credit_guard import refund_credit
-            logger.error(f"Studio translate failed (uid={uid}): {e}")
+            logger.error(
+                f"Studio translate failed: {e}",
+                extra={"op": "work.translate", "uid": uid, "node_id": work_node_id},
+                exc_info=True,
+            )
             refund_credit(credit, uid, STUDIO_TRANSLATE_GEM_COST * len(targets), "gem",
                           TransactionType.STUDIO_TRANSLATE_REFUND)
             raise e if isinstance(e, AppError) else AppError("STUDIO_TRANSLATE_FAILED")

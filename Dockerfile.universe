@@ -1,0 +1,42 @@
+# ⑤ livay-universe-api 이미지 (분산 체제 v1.0 §5 적용 — 판정 기준 4/4)
+# base.txt만 설치한다. 여기 있는 것은 Firestore 읽기뿐이고, app-api가 지고 있는
+# aiplatform·genai·replicate·Pillow·ffmpeg는 하나도 쓰이지 않는다. 이미지가 작으면
+# 콜드 스타트가 짧고, 그게 목록 화면이 처음 뜨는 속도다.
+# ── 빌드 스테이지 ──────────────────────────────────────────
+FROM python:3.12-slim AS builder
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements/ requirements/
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt
+
+
+# ── 런타임 스테이지 ────────────────────────────────────────
+FROM python:3.12-slim AS runtime
+
+WORKDIR /app
+
+COPY --from=builder /install /usr/local
+
+COPY app/ ./app/
+
+RUN useradd -m -u 1000 appuser && chown -R appuser /app
+USER appuser
+
+ENV PORT=8080
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/health', timeout=5)" || exit 1
+
+CMD exec uvicorn app.entrypoints.universe_api:app \
+    --host 0.0.0.0 \
+    --port ${PORT} \
+    --workers 1 \
+    --loop uvloop \
+    --no-access-log

@@ -14,6 +14,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from firebase_admin import auth
 
 from app.core.errors import AppError, AppPermissionError
+from app.shared.adult_verification import get_provider, is_adult
 
 logger = logging.getLogger(__name__)
 
@@ -389,22 +390,31 @@ class UserService:
         return {"message": "닉네임이 변경되었습니다.", "nickname": nickname}
 
     # ── 성인 인증 ───────────────────────────────────────────
-    def mark_adult_verified(self, uid: str) -> None:
-        """성인 인증 완료 표시"""
-        self._user_ref(uid).update({
+    def _mark_adult_verified(self, uid: str, birth_date, identity_key: Optional[str]) -> None:
+        """성인 인증 완료 표시. 인증 근거를 함께 남긴다.
+
+        내부 전용이다. 외부에서 직접 부를 수 있으면 그 자체가 우회 경로가 된다."""
+        payload = {
             "is_adult_verified": True,
             "adult_verified_at": _now(),
+            # 나이는 해가 바뀌면 달라진다. 판정 결과가 아니라 판정 근거를 남겨야
+            # 나중에 재검증하거나 기준이 바뀌었을 때 다시 계산할 수 있다.
+            "adult_birth_date": birth_date.isoformat(),
             "updated_at": _now(),
-        })
-        logger.info(f"Adult verified: {uid}")
+        }
+        if identity_key:
+            payload["adult_identity_key"] = identity_key
+        self._user_ref(uid).update(payload)
+        logger.info("Adult verified", extra={"uid": uid})
 
     def start_adult_verification(self, uid: str, method: str) -> dict:
-        """
-        PASS/카드 성인 인증 시작 — 인증 세션을 생성하고 verification_url을 발급한다.
-        실제 PASS/PG 연동 전까지는 placeholder URL을 반환하는 Mock 구현이다.
-        """
+        """성인 인증 세션을 열고 사용자가 이동할 URL을 발급한다."""
         if method not in ADULT_VERIFY_METHODS:
             raise AppError("UNSUPPORTED_AUTH_METHOD")
+        provider = get_provider()
+        if provider is None:
+            # 제공사 미연동은 "성인임이 확인되지 않은" 상태이지 통과가 아니다.
+            raise AppError("ADULT_VERIFICATION_UNAVAILABLE")
 
         verification_id = str(uuid.uuid4())
         now = _now()
@@ -419,11 +429,19 @@ class UserService:
         return {
             "verification_id": verification_id,
             "method": method,
-            "verification_url": f"https://verify.example.com/{method}/{verification_id}",
+            "verification_url": provider.start(uid, verification_id, method),
         }
 
-    def confirm_adult_verification(self, uid: str, verification_id: str, method: str) -> None:
-        """인증 결과를 검증하여 성인 인증을 완료 처리한다."""
+    def confirm_adult_verification(self, uid: str, verification_id: str, method: str) -> dict:
+        """인증 결과를 제공사에 되물어 확정하고 성인 여부를 판정한다.
+
+        클라이언트가 보낸 값은 어느 것도 결과의 근거가 되지 않는다. 세션의
+        소유자·method만 대조하고, 생년월일은 제공사 조회로 받아 서버가 나이를
+        계산한다."""
+        provider = get_provider()
+        if provider is None:
+            raise AppError("ADULT_VERIFICATION_UNAVAILABLE")
+
         ref = self.db.collection("adultVerifications").document(verification_id)
         doc = ref.get()
         if not doc.exists:
@@ -434,13 +452,27 @@ class UserService:
             raise AppPermissionError("VERIFICATION_REQUEST_NOT_YOURS")
         if data.get("method") != method:
             raise AppError("AUTH_METHOD_MISMATCH")
-        if data.get("status") != "verified":
-            raise AppError("VERIFICATION_NOT_COMPLETE")
+        if data.get("status") == "consumed":
+            raise AppError("VERIFICATION_ALREADY_USED")
 
-        self.mark_adult_verified(uid)
+        result = provider.fetch_result(verification_id)
+        if result is None:
+            raise AppError("VERIFICATION_NOT_COMPLETE")
+        if not is_adult(result.birth_date):
+            ref.update({"status": "rejected_minor", "updated_at": _now()})
+            raise AppPermissionError("ADULT_VERIFICATION_UNDERAGE")
+
+        # 세션을 소모 처리해 같은 인증 결과를 재사용하지 못하게 한다.
+        ref.update({"status": "consumed", "updated_at": _now()})
+        self._mark_adult_verified(uid, result.birth_date, result.identity_key)
+        return {"is_adult_verified": True}
 
     def handle_adult_verification_callback(self, verification_id: str, status: str) -> None:
-        """PASS/카드 인증 제공사의 콜백/웹훅을 수신하여 인증 결과를 기록한다."""
+        """제공사 콜백을 받아 세션에 '결과가 나왔다'는 사실만 기록한다.
+
+        콜백 본문의 status를 인증 성공으로 취급하지 않는다. 성인 여부는
+        confirm_adult_verification이 제공사에 되물어 확정한다 — 콜백만으로
+        플래그가 서면 콜백 위조가 곧 성인 인증 통과가 된다."""
         if status not in ("verified", "failed"):
             raise AppError("INVALID_STATUS")
 
@@ -448,9 +480,14 @@ class UserService:
         doc = ref.get()
         if not doc.exists:
             raise AppError("VERIFICATION_REQUEST_NOT_FOUND")
+        if (doc.to_dict() or {}).get("status") == "consumed":
+            return  # 이미 확정된 세션은 콜백 재전송으로 되돌리지 않는다
 
         ref.update({"status": status, "updated_at": _now()})
-        logger.info(f"Adult verification callback: {verification_id} -> {status}")
+        logger.info(
+            "Adult verification callback",
+            extra={"verificationId": verification_id, "callbackStatus": status},
+        )
 
     # ── 탈퇴 요청 ───────────────────────────────────────────
     def request_withdraw(self, uid: str) -> dict:

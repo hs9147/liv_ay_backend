@@ -1927,6 +1927,15 @@ class ContentService:
             "updated_at": now,
         })
         logger.info(f"Content published manually: {content_id} by {uid}")
+
+        # 첫 콘텐츠 게시 보상 — viral 보상과 동일하게 best-effort 자동 지급.
+        # (수령 여부·자격 검사는 grant 트랜잭션 내부에서 처리된다)
+        if not (user_data.get("reward_flags") or {}).get("first_content_posted"):
+            try:
+                from app.shared.credit_engine import CreditEngine
+                CreditEngine(self.db).grant_first_content_reward(uid)
+            except Exception as e:
+                logger.warning(f"First content reward failed: {e}")
         return {
             "message": "콘텐츠가 퍼블리시되었습니다.",
             "content_id": content_id,
@@ -2404,3 +2413,13 @@ def check_and_upgrade_creator_grade(uid: str, db: Client) -> str | None:
     _update_content_rating_flags(uid, new_grade, db, contents, now)
     logger.info(f"Creator grade upgraded: {uid} → {new_grade}")
     return new_grade
+
+
+def create_content_for_publishing(
+    db: Client, author_uid: str, req: ContentCreateRequest, user_data: Optional[dict] = None,
+) -> str:
+    """스튜디오 발행용 콘텐츠 생성 구현 (app/shared/content_publishing 포트의 구현체).
+
+    등록은 조립 지점(entrypoints)이 담당한다 — 여기서 import 부수효과로 등록하면
+    content 라우터를 마운트하지 않는 배포 단위(studio-api)에서 미등록으로 깨진다."""
+    return ContentService(db).create_content(author_uid, req, user_data=user_data)

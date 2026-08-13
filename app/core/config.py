@@ -8,9 +8,6 @@ class Settings(BaseSettings):
     gcp_project_id: str = Field(..., env="GCP_PROJECT_ID")
     gcp_region: str = Field(default="us-central1", env="GCP_REGION")
 
-    # Firebase
-    firebase_credential_path: str | None = Field(default=None, env="FIREBASE_CREDENTIAL_PATH")
-
     # Firestore
     firestore_database: str = Field(default="(default)", env="FIRESTORE_DATABASE")
 
@@ -38,6 +35,11 @@ class Settings(BaseSettings):
     # Supabase (RAG vector store)
     supabase_url: str | None = Field(default=None, env="SUPABASE_URL")
     supabase_key: str | None = Field(default=None, env="SUPABASE_KEY")
+    # 벡터 저장소 Postgres 접속 문자열. Supabase의 직접 접속 DSN도, GCP VM의
+    # 내부 IP도 같은 형식이라 이 값 하나로 대상을 바꾼다.
+    #   postgresql://user:pw@10.0.0.5:5432/livay
+    # 비어 있으면 기존 Supabase 클라이언트(PostgREST) 경로를 쓴다.
+    postgres_dsn: str | None = Field(default=None, env="POSTGRES_DSN")
 
     # Upstash Redis (optional scene cache)
     upstash_redis_url: str | None = Field(default=None, env="UPSTASH_REDIS_URL")
@@ -155,6 +157,13 @@ class Settings(BaseSettings):
     fal_video_model_semi_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_SEMI_REALISTIC")
     fal_video_model_realistic: str = Field(default="fal-ai/fast-svd", env="FAL_VIDEO_MODEL_REALISTIC")
 
+    # Video Generation — ByteDance Seedance (fal.ai 경유, img2vid)
+    # 모델 경로는 env로 바꿀 수 있게 둔다(pro↔lite 전환, 버전 갱신).
+    seedance_video_model: str = Field(
+        default="fal-ai/bytedance/seedance/v1/pro/image-to-video", env="SEEDANCE_VIDEO_MODEL",
+    )
+    seedance_video_duration: int = Field(default=5, env="SEEDANCE_VIDEO_DURATION")
+
     # Video Generation — Google Veo (Vertex AI)
     veo_model: str = Field(default="veo-2.0-generate-001", env="VEO_MODEL")
 
@@ -177,7 +186,6 @@ class Settings(BaseSettings):
     google_play_key_json: str | None = Field(default=None, env="GOOGLE_PLAY_KEY_JSON")
 
     # Payment - App Store
-    apple_shared_secret: str | None = Field(default=None, env="APPLE_SHARED_SECRET")
     apple_bundle_id: str | None = Field(default=None, env="APPLE_BUNDLE_ID")
     apple_api_key_id: str | None = Field(default=None, env="APPLE_API_KEY_ID")
     apple_api_issuer_id: str | None = Field(default=None, env="APPLE_API_ISSUER_ID")
@@ -215,6 +223,12 @@ class Settings(BaseSettings):
 
     # Toss Payments 클라이언트 키 (프론트엔드 전용)
     toss_payments_client_key: str | None = Field(default=None, env="TOSS_PAYMENTS_CLIENT_KEY")
+
+    # 인앱결제 영수증 검증을 건너뛰고 통과시킨다(QA 전용). 기본값은 False다 —
+    # app_env 기본값이 "development"라, 검증 우회를 app_env로만 판단하면 운영에서
+    # APP_ENV가 누락됐을 때 모든 영수증이 통과한다. 설정 실수가 곧 무료 결제가
+    # 되지 않도록 명시적으로 켜야만 우회한다.
+    iap_mock_receipts: bool = Field(default=False, env="IAP_MOCK_RECEIPTS")
 
     @property
     def is_production(self) -> bool:

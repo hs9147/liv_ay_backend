@@ -11,14 +11,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.domains.studio.routes import graph_nodes
+from app.core.observability import configure_logging, install_request_observability
+from app.domains.studio.routes import boardgames, client_errors, graph_nodes
 
-logging.basicConfig(
-    level=logging.DEBUG if get_settings().debug else logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger(__name__)
+# 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
+# 도메인끼리 직접 import하지 않으므로 구현 연결은 이 조립 지점의 책임이다.
+# (이 배포 단위는 content 라우터를 마운트하지 않아 등록이 저절로 일어나지 않는다)
+from app.domains.content.services.content_service import create_content_for_publishing
+from app.shared.content_publishing import register_content_creator
+
+register_content_creator(create_content_for_publishing)
+
 settings = get_settings()
+configure_logging("studio-api", debug=settings.debug, project_id=settings.gcp_project_id)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -49,8 +55,17 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
 )
 
+# 요청 관측 — id·지연·상태코드를 구조화 로그로 (Cloud Logging/Trace 상관)
+install_request_observability(app, "studio-api")
+
 # v3.0 노드 그래프 (확정 모델) — top-level studio_nodes
 app.include_router(graph_nodes.router, prefix="/api/v1")
+
+# 웹 오류 수집 — 브라우저에서만 보이던 오류를 서버 로그로 (관측)
+app.include_router(client_errors.router, prefix="/api/v1")
+
+# 보드게임 프로젝트 (boardgame-runtime-final §5) — Game Definition 초안 저장소
+app.include_router(boardgames.router, prefix="/api/v1")
 
 
 @app.get("/health")

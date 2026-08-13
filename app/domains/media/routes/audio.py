@@ -290,6 +290,8 @@ async def generate_bgm(
             emotion=body.emotion,
             title=body.title,
         )
+        from app.shared.credit_engine import CreditEngine
+        CreditEngine(db).record_tutorial_step(current_user.uid, "first_bgm_gen")
         return result
     except Exception as e:
         from app.core.errors import AppError

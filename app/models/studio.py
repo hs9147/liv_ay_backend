@@ -4,7 +4,7 @@
 단일 언어(K5) — 노드 필드에 *_i18n 맵 없음. i18n은 후속 작업물 레이어(E3).
 """
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -22,6 +22,44 @@ class StudioGraphNodeUpdateRequest(BaseModel):
     base_updated_at: datetime
     data: Optional[dict] = None
     order: Optional[float] = None
+
+
+class StudioBoardgameCreateRequest(BaseModel):
+    """보드게임 프로젝트 생성. definition은 불투명 초안 — 깨진 초안도 저장된다."""
+    name: str = Field(..., min_length=1, max_length=200)
+    definition: dict = Field(default_factory=dict)
+
+
+class StudioBoardgameUpdateRequest(BaseModel):
+    """보드게임 프로젝트 편집 — base_updated_at 조건부 쓰기(409)."""
+    base_updated_at: datetime
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    definition: Optional[dict] = None
+
+
+class StudioBoardgameVisibilityRequest(BaseModel):
+    """공개 전환 — 발행과 별개다(발행은 판을 굳히고, 이건 게임 섹션에 내보낸다)."""
+    visibility: Literal["private", "public"]
+
+
+class BoardgameRatingRequest(BaseModel):
+    """공개 게임 평가 — 플레이한 사람이 매기는 세 축. 자동 평가와 별개다."""
+    fun: int = Field(ge=1, le=5)
+    function: int = Field(ge=1, le=5)
+    difficulty: int = Field(ge=1, le=5)
+
+
+class StudioClientErrorRequest(BaseModel):
+    """스튜디오 웹에서 발생한 오류 보고. 브라우저 콘솔에만 남던 것을 서버 로그로 올린다.
+
+    request_id는 클라이언트가 API 호출에 실어보낸 X-Request-Id — 같은 id로 서버 요청
+    로그와 맞춰 볼 수 있다. 길이 제한은 로그 한 건이 비대해지지 않도록 하는 상한이다.
+    """
+    message: str = Field(..., min_length=1, max_length=500)
+    stack: str | None = Field(default=None, max_length=4000)
+    code: str | None = Field(default=None, max_length=100)
+    path: str | None = Field(default=None, max_length=500)
+    request_id: str | None = Field(default=None, max_length=100)
 
 
 class StudioTranslateRequest(BaseModel):

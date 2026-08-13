@@ -21,31 +21,21 @@ modules =
 ignore_imports =
     app.domains.content.routes.content -> app.domains.game.services.whatif_service
     app.domains.content.routes.content -> app.domains.media.services.image_gen_service
-    app.domains.content.routes.content -> app.domains.trust.services.moderation_service
     app.domains.content.routes.content_stream -> app.domains.game.services.episode_gen_service
     app.domains.content.routes.content_stream -> app.domains.game.services.story_manager
-    app.domains.content.routes.content_stream -> app.domains.trust.services.moderation_service
     app.domains.content.services.content_service -> app.domains.game.services.story_manager
     app.domains.game.routes.game -> app.domains.content.services.content_service
     app.domains.game.routes.game -> app.domains.media.services.image_gen_service
     app.domains.game.routes.game -> app.domains.media.services.video_gen_service
-    app.domains.game.routes.game -> app.domains.trust.services.moderation_service
     app.domains.game.routes.multi -> app.domains.content.services.content_service
-    app.domains.game.routes.multi -> app.domains.trust.services.moderation_service
-    app.domains.game.routes.multi -> app.domains.trust.services.report_service
-    app.domains.game.services.chat_service -> app.domains.trust.services.report_service
     app.domains.game.services.episode_gen_service -> app.domains.content.services.scene_event_extract_service
     app.domains.game.services.game_service -> app.domains.commerce.services.settlement_service
     app.domains.game.services.game_service -> app.domains.content.services.content_helpers
     app.domains.game.services.game_service -> app.domains.content.services.content_service
     app.domains.game.services.game_service -> app.domains.content.services.scene_event_extract_service
-    app.domains.game.services.game_service -> app.domains.trust.services.moderation_service
-    app.domains.game.services.game_service -> app.domains.trust.services.report_service
     app.domains.game.services.party_service -> app.domains.content.services.content_helpers
     app.domains.game.services.party_service -> app.domains.content.services.content_service
     app.domains.game.services.party_service -> app.domains.media.services.image_gen_service
-    app.domains.game.services.party_service -> app.domains.trust.services.moderation_service
-    app.domains.game.services.party_service -> app.domains.trust.services.report_service
     app.domains.game.services.whatif_service -> app.domains.content.services.content_service
     app.domains.media.services.image_gen_service -> app.domains.game.services.party_service
     app.domains.media.services.video_gen_service -> app.domains.game.services.game_service
