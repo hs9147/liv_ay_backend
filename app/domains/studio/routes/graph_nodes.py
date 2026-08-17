@@ -179,6 +179,33 @@ async def list_versions(
         raise _http_error(e)
 
 
+@router.get("/{node_id}/versions/{version_no}")
+async def read_version(
+    node_id: str,
+    version_no: int,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """그 판의 스냅샷. 복원 전에 무엇이 들어 있는지 보기 위한 것이다."""
+    try:
+        return get_graph_service().read_version(current_user.uid, node_id, version_no)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/versions/{version_no}/restore", status_code=201)
+async def restore_version(
+    node_id: str,
+    version_no: int,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """그 판으로 되돌린다. **되돌리기 전에 지금 상태를 한 판 얼린다** — 잘못 눌렀을 때
+    돌아올 자리가 없으면 그건 되돌리기가 아니라 덮어쓰기다."""
+    try:
+        return get_graph_service().restore_version(current_user.uid, node_id, version_no)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.post("/{node_id}/publish/vn", status_code=201)
 async def publish_vn(
     node_id: str,

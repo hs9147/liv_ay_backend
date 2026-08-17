@@ -224,6 +224,65 @@ def test_per_node_versioning(svc):
     assert [v["version_no"] for v in svc.list_versions(UID, nid)] == [1, 2]
 
 
+def test_restore_puts_the_old_content_back(svc):
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    nid = ch["node_id"]
+    svc.create_version(UID, nid, event="publish")           # v1 = 리나
+
+    svc.update_node(UID, nid, StudioGraphNodeUpdateRequest(
+        base_updated_at=svc.get_node(UID, nid)["updated_at"], data={"static": {"name": "미나"}}))
+    assert svc.get_node(UID, nid)["static"]["name"] == "미나"
+
+    restored = svc.restore_version(UID, nid, 1)
+    assert restored["static"]["name"] == "리나"
+
+
+def test_restore_freezes_the_current_state_first(svc):
+    # 되돌린 것을 되돌릴 수 없으면 되돌리기가 아니라 덮어쓰기다.
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    nid = ch["node_id"]
+    svc.create_version(UID, nid, event="publish")           # v1 = 리나
+    svc.update_node(UID, nid, StudioGraphNodeUpdateRequest(
+        base_updated_at=svc.get_node(UID, nid)["updated_at"], data={"static": {"name": "미나"}}))
+
+    svc.restore_version(UID, nid, 1)
+
+    versions = svc.list_versions(UID, nid)
+    assert [v["version_no"] for v in versions] == [1, 2]
+    assert versions[1]["event"] == "restore"
+    # 방금 얼린 v2에는 되돌리기 직전 상태(미나)가 들어 있어야 한다.
+    assert svc.version_snapshot(nid, 2)["static"]["name"] == "미나"
+    assert svc.restore_version(UID, nid, 2)["static"]["name"] == "미나"
+
+
+def test_restore_does_not_drag_ownership_or_the_counter_backwards(svc):
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    nid = ch["node_id"]
+    svc.create_version(UID, nid, event="publish")
+    before = svc.get_node(UID, nid)["version"]
+
+    svc.restore_version(UID, nid, 1)
+    after = svc.get_node(UID, nid)
+
+    assert after["owner_uid"] == UID
+    assert after["type"] == "character"
+    assert after["version"] > before            # 카운터는 앞으로만 간다
+
+
+def test_restoring_a_version_that_is_not_there(svc):
+    ch = _create(svc, "character")
+    with pytest.raises(AppError) as e:
+        svc.restore_version(UID, ch["node_id"], 7)
+    assert e.value.code == "STUDIO_VERSION_NOT_FOUND"
+
+
+def test_restore_denies_other_owner(svc):
+    ch = _create(svc, "character")
+    svc.create_version(UID, ch["node_id"])
+    with pytest.raises(AppPermissionError):
+        svc.restore_version("other", ch["node_id"], 1)
+
+
 # ── E9 인물 상수/변수 파생 ───────────────────────────────────
 
 def test_character_state_display_and_final(svc):
