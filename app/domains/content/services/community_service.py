@@ -43,8 +43,25 @@ def _projection(doc: dict) -> dict:
     }
 
 
-def _is_browsable(doc: dict) -> bool:
-    return bool(doc.get("is_published")) and not doc.get("is_deleted") and not doc.get("is_adult")
+def is_browsable(doc: dict) -> bool:
+    """플랫폼이 "목록에 보인다"고 보는 조건. **이 규칙의 이름 있는 자리는 여기 하나다.**
+
+    `content_service.get_content_list`가 같은 규칙을 Firestore 질의로 인라인해 두고 있다
+    (`is_registered == True`, `is_deleted == False`, 비성인). 그쪽이 출시 리비전에 들어가
+    있어 지금 건드리지 않지만, **출시 후 이 함수를 쓰도록 모으는 것이 남은 일**이다.
+    같은 스키마에 판정이 둘이면 그게 결정 32가 막는 상태다.
+
+    `is_published`가 아니라 `is_registered`인 것에 주의하라. 등록(register)이 목록에
+    올라가는 단계이고, 퍼블리시(publish)는 creator 등급과 평가 점수를 더 요구하는
+    상위 단계라 featured·trending에만 추가로 걸린다. 여기서 `is_published`를 쓰면
+    community가 앱 목록보다 좁은 답을 내놓는다 — 더 안전한 것이 아니라 **다른 답**이고,
+    한 스키마에 답이 둘인 것이 문제다.
+    """
+    return (
+        bool(doc.get("is_registered"))
+        and not doc.get("is_deleted")
+        and not doc.get("is_adult")
+    )
 
 
 class CommunityService:
@@ -64,7 +81,7 @@ class CommunityService:
         nickname = ""
         for doc in query.stream():
             data = doc.to_dict() or {}
-            if not _is_browsable(data):
+            if not is_browsable(data):
                 continue
             nickname = nickname or data.get("author_nickname", "")
             works.append(_projection(data))
@@ -85,7 +102,7 @@ class CommunityService:
         """
         doc = self.db.collection(PUBLIC).document(content_id).get()
         data = (doc.to_dict() or {}) if doc.exists else {}
-        if not data or not _is_browsable(data):
+        if not data or not is_browsable(data):
             raise AppError("CONTENT_NOT_FOUND")
 
         return {
