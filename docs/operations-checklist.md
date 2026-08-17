@@ -7,15 +7,18 @@
 
 ## 1. 배포 체크리스트
 
-### 배포 단위가 둘이다
+### 배포 단위가 넷이다
 
 | 서비스 | 이미지 | 진입점 | 배포 방법 |
 |---|---|---|---|
 | `liv-ay-backend` | `Dockerfile` | `app.main:app` | `cloudbuild.yaml` (빌드→푸시→배포 자동) |
 | `liv-ay-studio-api` | `Dockerfile.studio` | `app.entrypoints.studio_api:app` | `./deploy-studio.sh` (**수동**) |
+| `liv-ay-universe-api` | `Dockerfile.universe` | `app.entrypoints.universe_api:app` | `./deploy-universe.sh` (**수동**) |
+| `liv-ay-world-api` | `Dockerfile.world` | `app.entrypoints.world_api:app` | `./deploy-world.sh` (**수동**) |
 
-- [ ] **`cloudbuild.yaml`은 studio-api를 배포하지 않는다.** studio 코드나 studio가 의존하는 shared/content 코드가 바뀌었으면 `./deploy-studio.sh`를 반드시 함께 돌린다.
-- [ ] 두 배포 단위가 서로 다른 라우터를 마운트한다. **조립 지점(entrypoints)에서만 연결되는 의존성**은 한쪽에서만 깨질 수 있다 (예: `app/shared/content_publishing.py` 포트는 `studio_api.py`가 등록한다). 새 포트를 추가하면 두 entrypoint 모두 확인.
+- [ ] **`cloudbuild.yaml`은 app-api만 배포한다.** studio·universe·world 코드나 그것들이 의존하는 shared 코드가 바뀌었으면 해당 `./deploy-*.sh`를 반드시 함께 돌린다. **자동 배포가 끝났다는 것과 그 변경이 올라갔다는 것은 다른 말이다.**
+- [ ] 네 배포 단위가 서로 다른 라우터를 마운트한다. **조립 지점(entrypoints)에서만 연결되는 의존성**은 한쪽에서만 깨질 수 있다 (예: `app/shared/content_publishing.py` 포트는 `studio_api.py`가 등록한다). 새 포트를 추가하면 네 entrypoint 모두 확인.
+- [ ] 단위가 또 늘면 이미지·배포 스크립트가 같이 생겨야 한다 — `tests/test_deployment_artifacts.py`가 지킨다(entrypoint만 늘면 실패한다). world-api가 실제로 스크립트 없이 만들어졌다.
 - [ ] 앱(프론트) 릴리스보다 **백엔드를 먼저** 배포한다. 미션 UI 등 신규 화면은 백엔드 응답이 없으면 빈 상태로 뜬다.
 
 ### 배포 전 로컬 확인
@@ -25,11 +28,11 @@ lint-imports          # 도메인 경계 계약 (3 kept, 0 broken)
 pytest                # 전체 테스트
 ```
 
-- [ ] 두 컨테이너 기동 시뮬레이션 (조립 누락은 테스트로 안 잡히는 경우가 있다)
+- [ ] 네 컨테이너 기동 시뮬레이션 (조립 누락은 테스트로 안 잡히는 경우가 있다)
 
 ```bash
 env GCP_PROJECT_ID=x GCS_BUCKET_NAME=x APP_ENV=development JWT_SECRET=x python3 -c "
-import app.main, app.entrypoints.studio_api
+import app.main, app.entrypoints.studio_api, app.entrypoints.universe_api, app.entrypoints.world_api
 import app.shared.content_publishing as p
 print('studio 포트 등록:', p._creator is not None)"
 ```

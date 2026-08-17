@@ -464,6 +464,7 @@ Version   0                            ← 최신. 특정 버전을 받으려면
 | ① app-api | `liv-ay-backend` | VN 앱, 재화·결제 (universe도 상점은 여기) |
 | ② studio-api | `liv-ay-studio-api` | Studio 웹 `VITE_STUDIO_API_URL` |
 | ⑤ universe-api | `liv-ay-universe-api` | **Unity `NetworkBoot.BaseUrl`**, universe 앱 열람 |
+| ⑥ world-api | `liv-ay-world-api` | **liv_ay_world Unity 앱** `EventReportDriver.BaseUrl` (이벤트 보고·세계 레지스트리) |
 
 전부 us-central1.
 
@@ -472,6 +473,7 @@ URL은 배포 스크립트가 마지막에 찍는다. 나중에 다시 찾으려
 ```bash
 gcloud run services describe liv-ay-universe-api --region=us-central1 --format='value(status.url)'
 gcloud run services describe liv-ay-studio-api   --region=us-central1 --format='value(status.url)'
+gcloud run services describe liv-ay-world-api    --region=us-central1 --format='value(status.url)'
 gcloud run services describe liv-ay-backend      --region=us-central1 --format='value(status.url)'
 ```
 
