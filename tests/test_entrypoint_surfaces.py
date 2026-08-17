@@ -56,6 +56,15 @@ def test_the_wallet_did_not_follow_universe(surfaces):
     assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/shop")]
 
 
+def test_community_is_served_by_universe_and_nobody_else(surfaces):
+    # app-api는 이미 /content/*로 자기 열람 표면을 갖고 있다. 여기 것을 거기 붙이면
+    # 같은 스키마에 두 번째 표면이 생긴다 (결정 32).
+    assert "/api/v1/community/authors/{author_uid}" in surfaces["universe"]
+    assert "/api/v1/community/works/{content_id}" in surfaces["universe"]
+    for name in ("app", "studio", "world"):
+        assert not [p for p in surfaces[name] if p.startswith("/api/v1/community")], name
+
+
 def test_world_surface_stays_on_world_api(surfaces):
     # 호출자가 Unity 앱 하나뿐이고 배포 주기가 게임 클라이언트에 묶인다 —
     # 상용 개시로 들어가는 app-api를 세계 런타임 사정으로 다시 배포하게 만들면
