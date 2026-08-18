@@ -1,0 +1,46 @@
+"""⑤ universe-api의 어느 라우트가 로그인 없이 열리는가 — 열거 안전망.
+
+universe-api는 이제 **섞인 표면**이다. 열람은 비로그인으로 열리고(총괄 확정 2026-08 —
+같은 `contents_public`을 읽는 app-api `/content/list`가 비로그인 열람이라 여기만 막으면
+한 스키마에 인증 태도가 둘이 된다), 평가와 패키지 수신은 인증이다.
+
+섞인 표면의 위험은 라우터에 한 줄 더하는 것으로 조용히 열리는 것이다. 그래서 열린
+라우트를 여기 **적어 두고** 대조한다 — 새 라우트를 열려면 이 표를 고쳐야 하고, 그건
+지나가다 하는 일이 아니다. studio(NFR-8)·world가 쓰는 것과 같은 형태의 안전망이다.
+"""
+from fastapi.routing import APIRoute
+
+from app.core.dependencies import get_current_user
+from app.entrypoints.universe_api import app
+
+# 로그인 없이 읽히는 것. 전부 "공개로 전환된 것만 나오고 신원이 답을 바꾸지 않는" 표면이다.
+OPEN = {
+    ("GET", "/health"),
+    ("GET", "/api/v1/boardgames"),
+    ("GET", "/api/v1/community/authors/{author_uid}"),
+    ("GET", "/api/v1/community/works/{content_id}"),
+}
+
+
+def _routes():
+    return [(m, r.path, r)
+            for r in app.routes if isinstance(r, APIRoute)
+            for m in sorted(r.methods) if m != "HEAD"]
+
+
+def _is_gated(route: APIRoute) -> bool:
+    return get_current_user in {d.call for d in route.dependant.dependencies}
+
+
+def test_nothing_opened_without_saying_so():
+    opened = {(m, p) for m, p, r in _routes() if not _is_gated(r)}
+    assert opened == OPEN, f"열린 라우트가 표와 다르다: 표에 없는 것 {opened - OPEN}, 표에만 있는 것 {OPEN - opened}"
+
+
+def test_rating_and_package_fetch_stay_gated():
+    # 신원이 규칙의 일부인 것들. 평가는 한 사람당 한 번(작가 제외), 패키지는 주인 판정에
+    # uid를 쓴다 — 이 둘이 열리면 규칙이 성립하지 않는다.
+    gated = {(m, p) for m, p, r in _routes() if _is_gated(r)}
+    assert ("PUT", "/api/v1/boardgames/{game_id}/rating") in gated
+    assert ("GET", "/api/v1/boardgames/{game_id}/rating") in gated
+    assert ("GET", "/api/v1/boardgames/{game_id}") in gated
