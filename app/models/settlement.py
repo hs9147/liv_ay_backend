@@ -28,8 +28,6 @@ class WithholdingRate(float, Enum):
 PLATFORM_FEE_RATE = 0.30   # 플랫폼 수수료 30%
 PAYMENT_FEE_RATE  = 0.30   # 결제 수수료 (앱스토어/구글플레이)
 GEM_TO_COIN_RATE  = 50     # 1보석 = 50코인
-MIN_CASHOUT_CASH  = 10000  # 최소 환금 캐시 (= 10,000원)
-CASHOUT_FEE_RATE  = 0.033  # 환금 수수료 3.3% (원천징수)
 
 
 class RevenueRecord(BaseModel):
@@ -51,26 +49,12 @@ class RevenueRecord(BaseModel):
 
 class SettlementSummary(BaseModel):
     """GET /credit/revenue 응답"""
-    total_revenue_cash: int       # 누적 수익 캐시 (1캐시=1원)
-    cashable_cash: int            # 현금화 가능 캐시
-    pending_cash: int             # 정산 대기 캐시 (14일 미경과)
+    total_revenue_cash: int       # 누적 수익 팸 (1팸=1원 상당)
+    cashable_cash: int            # 사용 가능 팸
+    pending_cash: int             # 정산 대기 팸 (14일 미경과)
     revenue_rate: int             # 현재 수익률
     rank: Optional[int]           # 현재 콘텐츠 점수 순위
     next_rank_threshold: Optional[int]  # 다음 등급까지 필요 순위
-    cashout_fee_info: str         # 환금 수수료 안내
-
-
-class PayoutAccountRequest(BaseModel):
-    """POST /credit/payout-account — 지급 계좌(통장) 등록/변경"""
-    bank_code: str = Field(..., min_length=1)
-    account_number: str = Field(..., min_length=8)
-    account_holder: str = Field(..., min_length=1)
-    resident_number_last: str = Field(..., min_length=7, max_length=7)  # 원천징수용
-
-
-class CashoutRequest(BaseModel):
-    """계좌 정보는 사전 등록된 지급 계좌(payout_account)를 사용한다."""
-    cash_amount: int = Field(..., ge=MIN_CASHOUT_CASH)
 
 
 class CashoutRecord(BaseModel):
@@ -95,9 +79,9 @@ class PurchaseRequest(BaseModel):
 
 
 class CashPurchaseType(str, Enum):
-    GEM_SMALL  = "gem_small"   # 1000캐시 = 10보석
-    GEM_LARGE  = "gem_large"   # 5000캐시 = 60보석
-    GEM_MEGA   = "gem_mega"    # 20000캐시 = 300보석
+    GEM_SMALL  = "gem_small"   # 1000팸 = 10보석
+    GEM_LARGE  = "gem_large"   # 5000팸 = 60보석
+    GEM_MEGA   = "gem_mega"    # 20000팸 = 300보석
 
 
 CASH_PURCHASE_PRODUCTS: dict[CashPurchaseType, dict] = {
@@ -157,7 +141,7 @@ PRO_DAILY_GEM = PRODUCT_MAP["pro_monthly"]["gem_amount"] // PRO_PERIOD_DAYS
 
 class CashRateResponse(BaseModel):
     """GET /credit/cash-rate 응답"""
-    cash_rate_krw: float          # 캐시 시세 (보석 1개당 KRW)
+    cash_rate_krw: float          # 팸 시세 (보석 1개당 KRW)
     revenue_rate: int             # 크리에이터 수익률 (%)
     expected_royalty_krw: float   # 예상 로열티 (보석 1개 소비 시 크리에이터 수익)
     date: str                     # 기준일 (YYYY-MM-DD)

@@ -7,9 +7,7 @@ from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.models.settlement import (
-    CashoutRequest,
     CashRateResponse,
-    PayoutAccountRequest,
     PurchaseRequest,
     CashPurchaseRequest,
     CASH_PURCHASE_PRODUCTS,
@@ -207,7 +205,9 @@ async def cash_purchase(
     db.collection("cashouts").document(purchase_id).set({
         "cashout_id": purchase_id,
         "uid": current_user.uid,
-        "coin_amount": total_cash,
+        # 잔여 팸(cashable_cash)은 이 필드를 합산해 차감한다. 이름이 어긋나면
+        # 팸이 줄지 않아 같은 팸으로 무한히 구매할 수 있다.
+        "cash_amount": total_cash,
         "krw_amount": 0,
         "withholding_tax": 0,
         "net_amount": 0,
@@ -233,13 +233,13 @@ async def cash_purchase(
         tx = credit.apply_gem(uid=current_user.uid, amount=gem_total, rate=0, tx_type=TransactionType.CASH_PURCHASE_GEM)
         result["gem_granted"] = gem_total
         result["gem_balance"] = tx["balance_after"]
-        result["message"] = f"{total_cash}캐시로 보석 {gem_total}개를 구매했습니다."
+        result["message"] = f"{total_cash}팸으로 보석 {gem_total}개를 구매했습니다."
     else:
         coin_total = product["coin"] * body.quantity
         tx = credit.apply_coin(uid=current_user.uid, amount=coin_total, tx_type=TransactionType.CASH_PURCHASE_COIN)
         result["coin_granted"] = coin_total
         result["coin_balance"] = tx["balance_after"]
-        result["message"] = f"{total_cash}캐시로 코인 {coin_total}개를 구매했습니다."
+        result["message"] = f"{total_cash}팸으로 코인 {coin_total}개를 구매했습니다."
 
     return result
 
@@ -309,49 +309,5 @@ async def settle_cash_rate(
     return svc.compute_daily_cash_rate()
 
 
-# ── 지급 계좌(통장) 등록 ─────────────────────────────────
-
-@router.get("/payout-account")
-async def get_payout_account(
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """등록된 지급 계좌 조회 (계좌번호 마스킹). 미등록 시 registered=false."""
-    svc = get_settlement_service()
-    return svc.get_payout_account(current_user.uid)
-
-
-@router.post("/payout-account")
-async def register_payout_account(
-    body: PayoutAccountRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """지급 계좌 등록/변경 (프로 크리에이터만). 현금화 시 이 계좌로 즉시 입금된다."""
-    svc = get_settlement_service()
-    try:
-        return svc.register_payout_account(current_user.uid, body)
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
-
-
-# ── 현금화 신청 ──────────────────────────────────────────
-
-@router.post("/cashout")
-async def request_cashout(
-    body: CashoutRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """
-    현금화 (프로 크리에이터만)
-    - 최소 10,000캐시, 원천징수 3.3% 자동 계산
-    - 사전 등록된 지급 계좌(payout-account) 필요
-    - 일괄지급 없이 신청 즉시 입금 처리(status=paid)
-    """
-    svc = get_settlement_service()
-    try:
-        return svc.request_cashout(current_user.uid, body)
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
+# 팸의 현금 정산(지급 계좌 등록·현금화 신청)은 제공하지 않는다.
+# 팸은 서비스 내 재화 구매(cash-purchase)에만 쓰인다.
