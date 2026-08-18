@@ -18,7 +18,12 @@ from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import Client
 
 from app.core.errors import AppError
-from app.models.settlement import PRODUCT_MAP
+from app.models.settlement import (
+    PRODUCT_MAP,
+    PRO_DAILY_GEM,
+    PRO_PERIOD_DAYS,
+    PRO_PRICE_KRW,
+)
 from app.models.transaction import TransactionType
 from app.shared.credit_engine import CreditEngine
 
@@ -83,7 +88,8 @@ class PurchaseService:
         gem_amount = product.get("gem_amount", 0)
         gem_rate = price / gem_amount if price > 0 and product.get("gem_amount", 0) > 0 else 0
 
-        if gem_amount > 0:
+        # 구독 상품의 보석은 아래 _process_pro_subscription에서 매일 나눠 지급한다.
+        if gem_amount > 0 and product.get("type") != "subscription":
             tx = self.credit.apply_gem(
                 uid=uid,
                 amount=gem_amount,
@@ -108,30 +114,27 @@ class PurchaseService:
         return result
 
     def _process_pro_subscription(self, uid: str, user_data: dict, now: datetime) -> dict:
-        """프로 구독 활성화 + 월 150보석 지급"""
+        """프로 구독 활성화 + 첫날치 보석 지급 (이후 매일 지급)"""
         user_ref = self.db.collection("users").document(uid)
-        expires_at = now + timedelta(days=30)
-        price_krw = 11000
+        expires_at = now + timedelta(days=PRO_PERIOD_DAYS)
 
         user_ref.update({
             "subscription.plan": "pro",
             "subscription.started_at": now,
             "subscription.expires_at": expires_at,
-            "subscription.next_gem_grant": now + timedelta(days=30),
+            "subscription.next_gem_grant": expires_at,
+            "subscription.gem_granted_days": 0,
         })
 
-        # 월정액 150보석 지급
-        self.credit.apply_gem(
-            uid=uid,
-            amount=150,
-            rate=price_krw / 150,
-            tx_type=TransactionType.PRO_MONTHLY_GEM,
-        )
+        # 월 몫을 한 번에 주면 중도 해지 때 '이미 준 보석'과 잔여기간이 얽혀
+        # 환불액을 계산할 수 없다. 하루치씩 나눠 지급해 경과일과 지급량을 맞춘다.
+        granted = self.credit.grant_pro_daily_gem(uid)
 
         return {
-            "message": "프로 구독이 활성화되었습니다. 150보석 지급.",
+            "message": f"프로 구독이 활성화되었습니다. 매일 보석 {PRO_DAILY_GEM}개가 지급됩니다.",
             "subscription_expires_at": expires_at.isoformat(),
-            "price_applied": price_krw,
+            "price_applied": PRO_PRICE_KRW,
+            "gem_granted": granted,
         }
 
     # ── 영수증 검증 ──────────────────────────────────────────────

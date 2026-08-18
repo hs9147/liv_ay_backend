@@ -62,6 +62,7 @@ class TransactionType(str, Enum):
     ITEM_PURCHASE = "item_purchase"               # 상점 커스텀 아이템 구매 (보석)
     TTS = "tts"                                   # TTS 음성 합성 10자당 2코인 (캐시 히트 시 제외)
     TTS_REFUND = "tts_refund"                     # TTS 합성 실패 시 코인 환불
+    PURCHASE_REFUND = "purchase_refund"           # 청약철회로 환불한 만큼 보석 회수
 
 
 class CurrencyType(str, Enum):

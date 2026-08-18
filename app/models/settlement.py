@@ -147,6 +147,13 @@ PRODUCTS = [
 
 PRODUCT_MAP = {p["product_id"]: p for p in PRODUCTS}
 
+# ── Pro 구독 ──────────────────────────────────────────────
+# 월 150개를 한 번에 주지 않고 하루치씩 나눠 지급한다. 중도 해지 시점에 '경과일만큼만
+# 지급된' 상태가 되므로 잔여기간을 일할로 환불할 수 있다.
+PRO_PERIOD_DAYS = 30
+PRO_PRICE_KRW = PRODUCT_MAP["pro_monthly"]["price_krw"]
+PRO_DAILY_GEM = PRODUCT_MAP["pro_monthly"]["gem_amount"] // PRO_PERIOD_DAYS
+
 
 class CashRateResponse(BaseModel):
     """GET /credit/cash-rate 응답"""
@@ -213,6 +220,9 @@ class SubscriptionCancelRequest(BaseModel):
 class SubscriptionCancelResponse(BaseModel):
     """POST /subscription/cancel 응답"""
     canceled: bool
-    cancel_type: str        # "immediate" (즉시) 또는 "next_billing" (익월)
+    cancel_type: str        # "prorated_refund" (잔여기간 일할 환불 후 즉시 종료)
     expires_at: str | None  # 혜택 만료 시점 (ISO 8601)
+    used_days: int          # 제공이 끝난 일수 (결제 당일이 1일차)
+    remaining_days: int     # 환불 대상 잔여일
+    refund_amount_krw: int  # 잔여기간 일할 환불액
     message: str
