@@ -15,6 +15,7 @@ from firebase_admin import auth
 
 from app.core.errors import AppError, AppPermissionError
 from app.shared.adult_verification import get_provider, is_adult
+from app.shared.credit_engine import CreditEngine, gem_lots_after
 
 logger = logging.getLogger(__name__)
 
@@ -242,12 +243,20 @@ class UserService:
 
     def get_user_public(self, uid: str) -> dict:
         """외부 노출용 (민감정보 제외)"""
+        # 프로필을 읽기 전에 Pro 구독자에게 밀린 일일 보석을 지급한다.
+        CreditEngine(self.db).grant_pro_daily_gem(uid)
+
         data = self.get_user_profile(uid)
         credits = data.get("credits", {}) or {}
         sub = data.get("subscription", {}) or {}
         grade = data.get("creator_grade", {}) or {}
         daily = data.get("daily_status", {}) or {}
         ad_no_expiry = credits.get("ad_no_expiry")
+        # 만료된 보석은 화면에 남기지 않는다.
+        # (저장된 잔액 자체는 다음 지급/차감이 지나갈 때 정리된다)
+        _, gem_balance = gem_lots_after(
+            credits.get("gem_lots"), credits.get("gem", 0), 0, datetime.now(timezone.utc),
+        )
 
         # 90점 달성 여부 플래그 조회 및 Lazy Migration 적용
         reward_flags = data.get("reward_flags", {}) or {}
@@ -271,7 +280,7 @@ class UserService:
                 if isinstance(sub.get("expires_at"), datetime) else None,
             "creator_grade": grade.get("grade", "player"),
             "coin": credits.get("coin", 0),
-            "gem": credits.get("gem", 0),
+            "gem": gem_balance,
             "next_gem_grant": sub.get("next_gem_grant").isoformat()
                 if isinstance(sub.get("next_gem_grant"), datetime) else None,
             "ad_no_expiry": ad_no_expiry.isoformat()

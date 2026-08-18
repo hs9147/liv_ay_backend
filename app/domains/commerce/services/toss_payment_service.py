@@ -5,6 +5,7 @@ from google.cloud import firestore
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.settlement import PRODUCT_MAP
+from app.models.transaction import TransactionType
 from app.shared.credit_engine import CreditEngine
 
 logger = logging.getLogger(__name__)
@@ -41,11 +42,11 @@ class TossPaymentService:
         # 상품 검증
         product = PRODUCT_MAP.get(product_id)
         if not product:
-            raise AppError("INVALID_PRODUCT", f"Unknown product_id: {product_id}")
+            raise AppError("INVALID_PRODUCT", detail=f"Unknown product_id: {product_id}")
 
         # Pro 구독은 현재 토스 결제 미지원 (추후 정기결제 API 연동 시 활성화)
         if product.get("type") == "subscription":
-            raise AppError("SUBSCRIPTION_NOT_SUPPORTED_WEB", "Pro subscription is not available for web payment yet")
+            raise AppError("SUBSCRIPTION_NOT_SUPPORTED_WEB", detail="Pro subscription is not available for web payment yet")
 
         # 주문 ID 생성 (UUID 기반, 토스 요구사항: 6~64자)
         import uuid
@@ -93,39 +94,39 @@ class TossPaymentService:
         order_doc = order_ref.get()
 
         if not order_doc.exists:
-            raise AppError("ORDER_NOT_FOUND", f"Order {order_id} not found")
+            raise AppError("ORDER_NOT_FOUND", detail=f"Order {order_id} not found")
 
         order_data = order_doc.to_dict()
 
         # 2. 주문 소유자 검증
         order_uid = order_data.get("uid")
         if order_uid != uid:
-            raise AppError("UNAUTHORIZED_ORDER", "Order does not belong to user")
+            raise AppError("UNAUTHORIZED_ORDER", detail="Order does not belong to user")
 
         # 3. 중복 결제 방지
         if order_data.get("status") == "confirmed":
-            raise AppError("DUPLICATE_ORDER", "Order already confirmed")
+            raise AppError("DUPLICATE_ORDER", detail="Order already confirmed")
 
         # 4. 금액 검증
         if order_data.get("amount") != amount:
-            raise AppError("AMOUNT_MISMATCH", f"Amount mismatch: expected {order_data.get('amount')}, got {amount}")
+            raise AppError("AMOUNT_MISMATCH", detail=f"Amount mismatch: expected {order_data.get('amount')}, got {amount}")
 
         # 5. chofam billing API 호출 (토스 결제 승인 프록시)
         try:
             toss_response = await self._call_billing_confirm_api(payment_key, order_id, amount)
         except Exception as e:
             logger.error(f"Billing API call failed: {e}")
-            raise AppError("PAYMENT_VERIFICATION_FAILED", f"Billing API error: {str(e)}")
+            raise AppError("PAYMENT_VERIFICATION_FAILED", detail=f"Billing API error: {str(e)}")
 
         # 6. 토스 응답 검증
         if toss_response.get("status") not in ("DONE", "SUCCESS"):
-            raise AppError("PAYMENT_NOT_APPROVED", f"Payment status: {toss_response.get('status')}")
+            raise AppError("PAYMENT_NOT_APPROVED", detail=f"Payment status: {toss_response.get('status')}")
 
         # 7. 상품 정보 조회
         product_id = order_data["product_id"]
         product = PRODUCT_MAP.get(product_id)
         if not product:
-            raise AppError("INVALID_PRODUCT", f"Product {product_id} not found in catalog")
+            raise AppError("INVALID_PRODUCT", detail=f"Product {product_id} not found in catalog")
 
         # 8. 주문 상태 업데이트 (confirmed) — 중복 지급 방지
         try:
@@ -139,25 +140,23 @@ class TossPaymentService:
             # 이미 confirmed 상태면 중복 요청
             current = order_ref.get().to_dict()
             if current.get("status") == "confirmed":
-                raise AppError("DUPLICATE_ORDER", "Order already confirmed")
+                raise AppError("DUPLICATE_ORDER", detail="Order already confirmed")
             raise
 
         # 9. 젬 지급
         gem_amount = product["gem_amount"]
         price_krw = product["price_krw"]
 
-        self.credit_engine.apply_gem(
+        tx = self.credit_engine.apply_gem(
             uid=uid,
             amount=gem_amount,
-            tx_type="toss_payment",
-            description=f"토스 결제: {product['label']}",
-            rate_krw=price_krw / gem_amount if gem_amount > 0 else 0,
+            rate=price_krw / gem_amount if gem_amount > 0 else 0,
+            tx_type=TransactionType.PURCHASE_GEM,
+            order_id=order_id,
         )
 
-        # 10. 잔액 조회
-        wallet_doc = self.db.collection("users").document(uid).collection("credits").document("wallet").get()
-        wallet = wallet_doc.to_dict() if wallet_doc.exists else {}
-        gem_balance = wallet.get("gem", 0)
+        # 10. 잔액
+        gem_balance = tx["balance_after"]
 
         logger.info(f"Toss payment confirmed: uid={uid}, order_id={order_id}, product_id={product_id}, gem={gem_amount}")
 
@@ -178,7 +177,7 @@ class TossPaymentService:
         Body: { paymentKey, orderId, amount }
         """
         if not self.billing_api_key:
-            raise AppError("BILLING_NOT_CONFIGURED", "Billing API key not configured")
+            raise AppError("BILLING_NOT_CONFIGURED", detail="Billing API key not configured")
 
         url = f"{self.billing_api_url}/billing/confirm"
         headers = {
@@ -199,12 +198,12 @@ class TossPaymentService:
                 error_data = response.json() if response.text else {}
                 error_msg = error_data.get("error", "Unknown error")
                 logger.error(f"Billing API error: {response.status_code} - {error_msg}")
-                raise AppError("BILLING_API_ERROR", f"Billing API returned {response.status_code}: {error_msg}")
+                raise AppError("BILLING_API_ERROR", detail=f"Billing API returned {response.status_code}: {error_msg}")
 
             result = response.json()
             if not result.get("ok"):
                 error_msg = result.get("error", "Unknown error")
-                raise AppError("BILLING_API_ERROR", f"Billing API error: {error_msg}")
+                raise AppError("BILLING_API_ERROR", detail=f"Billing API error: {error_msg}")
 
             # chofam billing API 응답 형식: { ok: true, paymentKey, orderId, status, ... }
             return {
