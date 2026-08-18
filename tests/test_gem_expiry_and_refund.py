@@ -108,6 +108,22 @@ async def test_일부만_쓴_경우_미사용분을_결제금액으로_안분한
     assert result["refund_amount_krw"] < 200 * 110
 
 
+@pytest.mark.parametrize("used", [0, 1, 100, 150, 299])
+@pytest.mark.asyncio
+async def test_환불액은_전체금액에서_사용분을_할인단가로_차감한_값이다(used):
+    """환불 비율만큼 할인율도 그대로 반영된다.
+
+    전액(100%) 환불이면 할인율도 100%, 절반(50%)만 환불되면 할인율도 50%가
+    반영되어야 한다. 미사용분 안분과 '사용분을 할인 적용 단가로 차감'은 같은 값이다.
+    """
+    paid, qty = 22000, 300
+    svc = _refund_service(balance_after_use=qty - used, confirmed_at=datetime.now(timezone.utc))
+
+    result = await svc.refund_gem_purchase("u1", "order-1")
+
+    assert result["refund_amount_krw"] == paid - round(used * paid / qty)
+
+
 @pytest.mark.asyncio
 async def test_전량_미사용이면_결제금액_전액을_환불한다():
     svc = _refund_service(balance_after_use=300, confirmed_at=datetime.now(timezone.utc))
