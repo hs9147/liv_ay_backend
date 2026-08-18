@@ -3,8 +3,10 @@
 토스페이 심사 보완 사항을 코드로 옮긴 것이라, 여기서 검증하는 값이 곧 환불정책
 문서에 안내한 금액이어야 한다.
 - 유상·무상 보석 모두 지급일로부터 1년
-- 보석 구매 환불: 미사용분만, 실제 결제금액을 안분(패키지 할인율 반영)
-- Pro 구독 해지: 잔여일 일할 환불 후 즉시 종료
+- 환불액 = 결제금액 − 이용분 차감액
+- 이용분은 정가로 계산하되, 적용 할인율이 이용 비율에 비례해 커진다.
+  0%에서 시작해 전량 이용 시 결제 시점의 할인율(예: 33.3%)에 도달하므로,
+  전량 이용하면 차감액이 결제금액과 같아져 환불액이 정확히 0이 된다.
 """
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
@@ -12,11 +14,30 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.core.errors import AppError
-from app.models.settlement import PRO_DAILY_GEM, PRO_PERIOD_DAYS, PRO_PRICE_KRW
+from app.models.settlement import (
+    PRODUCTS,
+    PRO_DAILY_GEM,
+    PRO_PERIOD_DAYS,
+    PRO_PRICE_KRW,
+)
 from app.shared.credit_engine import GEM_TTL, gem_lots_after
-from app.domains.commerce.services.refund_service import RefundService, SubscriptionService
+from app.domains.commerce.services.refund_service import (
+    GEM_LIST_PRICE,
+    RefundService,
+    SubscriptionService,
+    used_charge,
+)
 
 NOW = datetime(2026, 8, 18, tzinfo=timezone.utc)
+PRO_LIST_TOTAL = PRO_PERIOD_DAYS * PRO_DAILY_GEM * GEM_LIST_PRICE  # 16,500원
+
+
+def _applied_discount_rate(paid: int, list_total: float, used_ratio: float) -> float:
+    """이용분에 실제로 적용된 할인율(%)."""
+    listed = list_total * used_ratio
+    if not listed:
+        return 0.0
+    return (1 - used_charge(paid, list_total, used_ratio) / listed) * 100
 
 
 # ── 유효기간 ────────────────────────────────────────────────
@@ -65,7 +86,37 @@ def test_만료를_걷어낸_잔액보다_많이_쓸_수_없다():
         gem_lots_after(lots, 100, -1, NOW)
 
 
-# ── 보석 구매 환불 (안분) ───────────────────────────────────
+# ── 적용 할인율 (산정 기준의 핵심) ──────────────────────────
+
+@pytest.mark.parametrize("used_days,expected_rate", [
+    (0, 0.0), (10, 11.1), (20, 22.2), (30, 33.3),
+])
+def test_Pro_적용_할인율은_이용일수에_비례해_커진다(used_days, expected_rate):
+    """0일 0% → 30일 33.3%. 끝까지 이용해야 할인을 온전히 받는다."""
+    rate = _applied_discount_rate(PRO_PRICE_KRW, PRO_LIST_TOTAL, used_days / PRO_PERIOD_DAYS)
+
+    assert round(rate, 1) == expected_rate
+
+
+@pytest.mark.parametrize("used,expected_rate", [
+    (0, 0.0), (100, 11.1), (200, 22.2), (300, 33.3),
+])
+def test_젬_적용_할인율은_사용량에_비례해_커진다(used, expected_rate):
+    """젬도 같은 원칙 — 300개 중 100개 사용이면 할인율 11.1%."""
+    paid, qty = 22000, 300
+    rate = _applied_discount_rate(paid, qty * GEM_LIST_PRICE, used / qty)
+
+    assert round(rate, 1) == expected_rate
+
+
+def test_전량_이용하면_차감액이_결제금액과_같아진다():
+    """모든 상품에서 환불액이 정확히 0이 되어야 한다(잔여분 무상 소멸 없음)."""
+    for product in PRODUCTS:
+        list_total = product["gem_amount"] * GEM_LIST_PRICE
+        assert used_charge(product["price_krw"], list_total, 1.0) == product["price_krw"]
+
+
+# ── 보석 구매 환불 ──────────────────────────────────────────
 
 def _refund_service(balance_after_use: int, confirmed_at: datetime):
     """주문 1건과 잔액만 대역으로 채운 RefundService."""
@@ -96,32 +147,14 @@ def _refund_service(balance_after_use: int, confirmed_at: datetime):
 
 
 @pytest.mark.asyncio
-async def test_일부만_쓴_경우_미사용분을_결제금액으로_안분한다():
-    """300개 22,000원 중 100개 사용 → 미사용 200개 → 22,000 × 200/300."""
+async def test_일부만_쓴_경우_이용분만_차감하고_환불한다():
+    """300개 22,000원 중 100개 사용 → 할인율 11.1%, 차감 9,778원."""
     svc = _refund_service(balance_after_use=200, confirmed_at=datetime.now(timezone.utc))
 
     result = await svc.refund_gem_purchase("u1", "order-1")
 
     assert result["gem_deducted"] == 200
-    assert result["refund_amount_krw"] == round(22000 * 200 / 300)
-    # 정가(110원/개)로 계산하면 22,000원이 되어 결제금액 전액이 나간다.
-    assert result["refund_amount_krw"] < 200 * 110
-
-
-@pytest.mark.parametrize("used", [0, 1, 100, 150, 299])
-@pytest.mark.asyncio
-async def test_환불액은_전체금액에서_사용분을_할인단가로_차감한_값이다(used):
-    """환불 비율만큼 할인율도 그대로 반영된다.
-
-    전액(100%) 환불이면 할인율도 100%, 절반(50%)만 환불되면 할인율도 50%가
-    반영되어야 한다. 미사용분 안분과 '사용분을 할인 적용 단가로 차감'은 같은 값이다.
-    """
-    paid, qty = 22000, 300
-    svc = _refund_service(balance_after_use=qty - used, confirmed_at=datetime.now(timezone.utc))
-
-    result = await svc.refund_gem_purchase("u1", "order-1")
-
-    assert result["refund_amount_krw"] == paid - round(used * paid / qty)
+    assert result["refund_amount_krw"] == 12222
 
 
 @pytest.mark.asyncio
@@ -155,7 +188,7 @@ async def test_7일이_지나면_환불하지_않는다():
     assert exc.value.code == "REFUND_PERIOD_EXPIRED"
 
 
-# ── Pro 구독 해지 (일할) ────────────────────────────────────
+# ── Pro 구독 해지 ───────────────────────────────────────────
 
 def _subscription_service(started_at: datetime | None, plan: str = "pro"):
     svc = SubscriptionService.__new__(SubscriptionService)
@@ -169,38 +202,22 @@ def _subscription_service(started_at: datetime | None, plan: str = "pro"):
     return svc
 
 
+@pytest.mark.parametrize("used_days,expected_refund", [
+    (1, 10456),   # 할인율 1.1%
+    (10, 6111),   # 할인율 11.1%
+    (20, 2444),   # 할인율 22.2%
+    (30, 0),      # 할인율 33.3% — 전량 이용
+])
 @pytest.mark.asyncio
-async def test_해지하면_잔여일만큼_일할로_환불한다():
-    """10일차에 해지 → 사용 10일, 잔여 20일."""
-    started = datetime.now(timezone.utc) - timedelta(days=9)
-    svc = _subscription_service(started)
-
-    result = await svc.cancel_subscription("u1")
-
-    assert result["used_days"] == 10
-    assert result["remaining_days"] == PRO_PERIOD_DAYS - 10
-    assert result["refund_amount_krw"] == round(
-        PRO_PRICE_KRW * (PRO_PERIOD_DAYS - 10) / PRO_PERIOD_DAYS
-    )
-
-
-@pytest.mark.parametrize("used_days", [1, 7, 10, 15, 29, 30])
-@pytest.mark.asyncio
-async def test_구독_환불액은_전체금액에서_사용일수를_일할단가로_차감한_값이다(used_days):
-    """젬과 같은 방식 — 이용분을 일할 계산된 할인 적용 단가로 차감한다.
-
-    개별 상품 정가가 아닌 결제금액을 30일로 나눈 단가로 차감하므로, 중도 해지를
-    이유로 할인 혜택을 회수하지 않는다.
-    """
+async def test_해지하면_이용일수만큼_차감하고_환불한다(used_days, expected_refund):
     started = datetime.now(timezone.utc) - timedelta(days=used_days - 1)
     svc = _subscription_service(started)
 
     result = await svc.cancel_subscription("u1")
 
     assert result["used_days"] == used_days
-    assert result["refund_amount_krw"] == PRO_PRICE_KRW - round(
-        used_days * PRO_PRICE_KRW / PRO_PERIOD_DAYS
-    )
+    assert result["remaining_days"] == PRO_PERIOD_DAYS - used_days
+    assert result["refund_amount_krw"] == expected_refund
 
 
 @pytest.mark.asyncio
@@ -212,28 +229,6 @@ async def test_해지하면_구독을_그_자리에서_끝낸다():
 
     updated = svc.db.collection.return_value.document.return_value.update.call_args[0][0]
     assert updated["subscription.plan"] == "free"
-
-
-@pytest.mark.asyncio
-async def test_결제_당일_해지는_하루치만_제한다():
-    svc = _subscription_service(datetime.now(timezone.utc))
-
-    result = await svc.cancel_subscription("u1")
-
-    assert result["used_days"] == 1
-    assert result["refund_amount_krw"] == round(
-        PRO_PRICE_KRW * (PRO_PERIOD_DAYS - 1) / PRO_PERIOD_DAYS
-    )
-
-
-@pytest.mark.asyncio
-async def test_기간이_다_지났으면_환불액이_없다():
-    svc = _subscription_service(datetime.now(timezone.utc) - timedelta(days=PRO_PERIOD_DAYS))
-
-    result = await svc.cancel_subscription("u1")
-
-    assert result["remaining_days"] == 0
-    assert result["refund_amount_krw"] == 0
 
 
 @pytest.mark.asyncio

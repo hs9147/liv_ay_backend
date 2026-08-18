@@ -3,11 +3,32 @@ import logging
 from datetime import datetime, timezone
 from google.cloud import firestore
 from app.core.errors import AppError
-from app.models.settlement import PRODUCT_MAP, PRO_PERIOD_DAYS, PRO_PRICE_KRW
+from app.models.settlement import (
+    PRODUCT_MAP,
+    PRO_DAILY_GEM,
+    PRO_PERIOD_DAYS,
+    PRO_PRICE_KRW,
+)
 from app.models.transaction import TransactionType
 from app.shared.credit_engine import CreditEngine
 
 logger = logging.getLogger(__name__)
+
+# 정가 기준 단가 — 최소 단위 패키지(보석 10개 1,100원)의 개당 가격.
+# 묶음 구매·구독의 낮은 단가는 이 정가에 대한 할인으로 본다.
+_SMALLEST = PRODUCT_MAP["gem_10_1100"]
+GEM_LIST_PRICE = _SMALLEST["price_krw"] / _SMALLEST["gem_amount"]
+
+
+def used_charge(paid_krw: int, list_total_krw: float, used_ratio: float) -> int:
+    """이용한 만큼 차감할 금액.
+
+    할인은 끝까지 이용해야 온전히 받는다. 적용 할인율은 0%에서 시작해 이용 비율에
+    비례해 커지고, 전량 이용 시 결제 시점의 할인율에 도달한다. 나머지는 정가로 친다.
+    전량 이용하면 차감액이 결제금액과 같아져 환불액이 정확히 0이 된다.
+    """
+    max_discount = 1 - paid_krw / list_total_krw if list_total_krw else 0
+    return round(list_total_krw * used_ratio * (1 - max_discount * used_ratio))
 
 
 class RefundService:
@@ -90,8 +111,11 @@ class RefundService:
         if refundable_gem <= 0:
             raise AppError("GEM_ALREADY_USED", detail="No unused gems left from this order")
 
-        # 8. 미사용분 안분
-        refund_amount_krw = round(paid_krw * refundable_gem / gem_amount)
+        # 8. 이용분 차감 — 할인율은 사용 비율만큼만 적용된다.
+        used_gem = gem_amount - refundable_gem
+        refund_amount_krw = paid_krw - used_charge(
+            paid_krw, gem_amount * GEM_LIST_PRICE, used_gem / gem_amount,
+        )
 
         # 9. 환불한 만큼 젬 회수
         tx = self.credit_engine.apply_gem(
@@ -180,11 +204,15 @@ class SubscriptionService:
         else:
             started_dt = started_at
 
-        # 2. 일할 계산 — 결제 당일이 1일차다.
+        # 2. 일할 계산 — 결제 당일이 1일차이며, 할인율은 이용 비율만큼만 적용된다.
         now = datetime.now(timezone.utc)
         used_days = min(PRO_PERIOD_DAYS, (now - started_dt).days + 1)
         remaining_days = PRO_PERIOD_DAYS - used_days
-        refund_amount_krw = round(PRO_PRICE_KRW * remaining_days / PRO_PERIOD_DAYS)
+        refund_amount_krw = PRO_PRICE_KRW - used_charge(
+            PRO_PRICE_KRW,
+            PRO_PERIOD_DAYS * PRO_DAILY_GEM * GEM_LIST_PRICE,
+            used_days / PRO_PERIOD_DAYS,
+        )
 
         # 3. 잔여기간을 환불하므로 혜택도 여기서 끊는다.
         user_ref.update({
