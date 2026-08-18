@@ -184,6 +184,25 @@ async def test_해지하면_잔여일만큼_일할로_환불한다():
     )
 
 
+@pytest.mark.parametrize("used_days", [1, 7, 10, 15, 29, 30])
+@pytest.mark.asyncio
+async def test_구독_환불액은_전체금액에서_사용일수를_일할단가로_차감한_값이다(used_days):
+    """젬과 같은 방식 — 이용분을 일할 계산된 할인 적용 단가로 차감한다.
+
+    개별 상품 정가가 아닌 결제금액을 30일로 나눈 단가로 차감하므로, 중도 해지를
+    이유로 할인 혜택을 회수하지 않는다.
+    """
+    started = datetime.now(timezone.utc) - timedelta(days=used_days - 1)
+    svc = _subscription_service(started)
+
+    result = await svc.cancel_subscription("u1")
+
+    assert result["used_days"] == used_days
+    assert result["refund_amount_krw"] == PRO_PRICE_KRW - round(
+        used_days * PRO_PRICE_KRW / PRO_PERIOD_DAYS
+    )
+
+
 @pytest.mark.asyncio
 async def test_해지하면_구독을_그_자리에서_끝낸다():
     """잔여기간을 환불하므로 혜택을 더 주지 않는다."""
