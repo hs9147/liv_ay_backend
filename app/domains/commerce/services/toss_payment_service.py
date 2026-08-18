@@ -152,6 +152,7 @@ class TossPaymentService:
             amount=gem_amount,
             rate=price_krw / gem_amount if gem_amount > 0 else 0,
             tx_type=TransactionType.PURCHASE_GEM,
+            order_id=order_id,
         )
 
         # 10. 잔액

@@ -104,10 +104,13 @@ class RefundService:
         if gem_amount <= 0:
             raise AppError("INVALID_PRODUCT", detail=f"Product {product_id} grants no gems")
 
-        # 7. 환불 가능 수량 — 젬은 잔액 하나로 관리되어 주문별 잔량을 따로 셀 수 없다.
-        #    잔액이 구매 수량보다 적으면 그 차이는 이미 사용한 것으로 본다.
-        current_gem = self.credit_engine.sweep_expired_gems(uid)
-        refundable_gem = min(gem_amount, current_gem)
+        # 7. 환불 가능 수량 — 이 주문으로 받은 보석 중 남은 것만 센다.
+        #    잔액으로 세면 무상 지급분이나 다른 주문의 보석으로 잔액을 메워
+        #    '산 만큼 다 쓰고 전액 환불'을 반복할 수 있다.
+        refundable_gem, tagged = self.credit_engine.order_gem_remaining(uid, order_id)
+        if not tagged:
+            # 주문 귀속 정보가 붙기 전에 지급된 보석(기능 배포 직후의 기존 주문).
+            refundable_gem = min(gem_amount, self.credit_engine.sweep_expired_gems(uid))
         if refundable_gem <= 0:
             raise AppError("GEM_ALREADY_USED", detail="No unused gems left from this order")
 

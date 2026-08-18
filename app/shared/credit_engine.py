@@ -68,7 +68,7 @@ def _kst_midnight_passed(last: datetime) -> bool:
     return last_kst < today_midnight
 
 
-def gem_lots_after(lots, balance: int, delta: int, now: datetime):
+def gem_lots_after(lots, balance: int, delta: int, now: datetime, order_id: Optional[str] = None):
     """만료된 젬을 걷어내고 delta를 반영한 (로트 목록, 잔액)을 만든다.
 
     젬은 잔액 하나로만 들고 있으면 '언제 지급된 젬인지'를 알 수 없어 유효기간을
@@ -85,7 +85,12 @@ def gem_lots_after(lots, balance: int, delta: int, now: datetime):
     live.sort(key=lambda lot: lot["expires_at"])
 
     if delta > 0:
-        live.append({"amount": delta, "expires_at": now + GEM_TTL})
+        lot = {"amount": delta, "expires_at": now + GEM_TTL}
+        # 어느 주문으로 받은 보석인지 남겨 둔다. 환불 때 그 주문의 남은 수량을
+        # 정확히 세기 위해서다(잔액만 보면 다른 경로로 받은 보석과 섞인다).
+        if order_id:
+            lot["order_id"] = order_id
+        live.append(lot)
     elif delta < 0:
         remaining = -delta
         for lot in live:
@@ -640,7 +645,7 @@ class CreditEngine:
 
         return _apply_coin(transaction)
 
-    def apply_gem(self, uid: str, amount: int, rate: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
+    def apply_gem(self, uid: str, amount: int, rate: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None, order_id: Optional[str] = None) -> dict:
         """보석 지출 또는 환불"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
@@ -661,7 +666,7 @@ class CreditEngine:
             live_lots, live_balance = gem_lots_after(
                 credits.get("gem_lots"), credits.get("gem", 0), 0, now,
             )
-            lots, new_balance = gem_lots_after(live_lots, live_balance, amount, now)
+            lots, new_balance = gem_lots_after(live_lots, live_balance, amount, now, order_id)
 
             gem_rate = credits.get("gem_rate", 0)
             if new_balance > 0 and rate > 0 and tx_type == TransactionType.PURCHASE_GEM:
@@ -713,6 +718,22 @@ class CreditEngine:
                 "updated_at": now,
             })
         return balance
+
+    def order_gem_remaining(self, uid: str, order_id: str) -> tuple[int, bool]:
+        """해당 주문으로 받은 보석 중 아직 남아 있는 수량.
+
+        (남은 수량, 주문 귀속 정보가 있는지)를 돌려준다. 보석은 잔액 하나로도
+        관리되지만 그것만 보면 무상 지급분·다른 주문분과 섞여, 산 만큼 다 쓰고도
+        남의 보석으로 잔액을 채워 환불받을 수 있다. 주문별 로트로 세어 막는다.
+        """
+        snapshot = self._user_ref(uid).get()
+        if not snapshot.exists:
+            return 0, False
+
+        credits = (snapshot.to_dict() or {}).get("credits", {})
+        lots, _ = gem_lots_after(credits.get("gem_lots"), credits.get("gem", 0), 0, _now())
+        tagged = any(lot.get("order_id") for lot in lots)
+        return sum(lot["amount"] for lot in lots if lot.get("order_id") == order_id), tagged
 
     def grant_pro_daily_gem(self, uid: str) -> int:
         """Pro 구독자에게 경과일만큼 젬을 채워 준다(하루 PRO_DAILY_GEM개).

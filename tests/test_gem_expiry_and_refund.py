@@ -79,6 +79,19 @@ def test_로트가_없던_기존_계정은_지금부터_1년을_받는다():
     assert live[0]["expires_at"] == NOW + GEM_TTL
 
 
+def test_구매로_받은_보석에는_주문번호가_남는다():
+    """환불 때 그 주문의 남은 수량만 세기 위한 표시다."""
+    live, _ = gem_lots_after([], 0, 300, NOW, order_id="order-1")
+
+    assert live[0]["order_id"] == "order-1"
+
+
+def test_무상_지급_보석에는_주문번호가_없다():
+    live, _ = gem_lots_after([], 0, 10, NOW)
+
+    assert "order_id" not in live[0]
+
+
 def test_만료를_걷어낸_잔액보다_많이_쓸_수_없다():
     lots = [{"amount": 100, "expires_at": NOW - timedelta(days=1)}]
 
@@ -141,6 +154,7 @@ def _refund_service(balance_after_use: int, confirmed_at: datetime):
     svc.db = MagicMock()
     svc.db.collection.side_effect = collection
     svc.credit_engine = MagicMock()
+    svc.credit_engine.order_gem_remaining.return_value = (balance_after_use, True)
     svc.credit_engine.sweep_expired_gems.return_value = balance_after_use
     svc.credit_engine.apply_gem.return_value = {"balance_after": 0}
     return svc
@@ -170,6 +184,21 @@ async def test_전량_미사용이면_결제금액_전액을_환불한다():
 @pytest.mark.asyncio
 async def test_남은_보석이_없으면_환불하지_않는다():
     svc = _refund_service(balance_after_use=0, confirmed_at=datetime.now(timezone.utc))
+
+    with pytest.raises(AppError) as exc:
+        await svc.refund_gem_purchase("u1", "order-1")
+    assert exc.value.code == "GEM_ALREADY_USED"
+
+
+@pytest.mark.asyncio
+async def test_다른_경로로_받은_보석으로_환불_수량을_메울_수_없다():
+    """무상 지급분으로 잔액을 채워도 이 주문의 남은 수량만 환불 대상이다.
+
+    잔액만 보면 '산 만큼 다 쓰고 전액 환불'을 무제한 반복할 수 있다.
+    """
+    svc = _refund_service(balance_after_use=0, confirmed_at=datetime.now(timezone.utc))
+    svc.credit_engine.order_gem_remaining.return_value = (0, True)   # 이 주문 잔량 0
+    svc.credit_engine.sweep_expired_gems.return_value = 300          # 잔액은 넉넉
 
     with pytest.raises(AppError) as exc:
         await svc.refund_gem_purchase("u1", "order-1")

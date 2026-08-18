@@ -95,6 +95,7 @@ class PurchaseService:
                 amount=gem_amount,
                 rate=gem_rate,
                 tx_type=TransactionType.PURCHASE_GEM,
+                order_id=order_id,
             )
             result["gem_balance"] = tx["balance_after"]
             result["message"] = f"{gem_amount}보석이 지급되었습니다."
