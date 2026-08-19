@@ -127,7 +127,26 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
         "characters": characters, "background": background,
         "is_adult": bool(work.get("is_adult")), "initial_relations": initial_relations,
         "events": events, "scenes": scenes, "audio_settings": _audio_settings(work),
+        **_multiplayer(work),
     }
+
+
+# 앱 UGC 화면이 정하는 것과 같은 13개. 값 검증(범위·enum)은 `ContentCreateRequest`가
+# 하고, 거기서 걸리면 발행이 STUDIO_PUBLISH_VALIDATION으로 끝난다 — 여기서 다시
+# 검사하면 같은 규칙의 두 번째 사본이 된다.
+_MULTIPLAYER_FIELDS = (
+    "max_players", "game_mode", "conflict_resolution", "turn_time_limit",
+    "timeout_change", "game_rules", "allow_late_join", "party_size_limit",
+    "allow_party_change", "individual_activity_allowed", "temp_solo_allowed",
+    "character_selection", "character_selection_public",
+)
+
+
+def _multiplayer(work: dict) -> dict:
+    """작가가 정한 멀티플레이 설정. 안 정했으면 아무것도 넣지 않는다 — 그때는
+    `ContentCreateRequest`의 기본값(1인·sync·host)이 그대로 답이다."""
+    settings = (work.get("publish_settings") or {}).get("multiplayer") or {}
+    return {k: settings[k] for k in _MULTIPLAYER_FIELDS if k in settings}
 
 
 def _audio_settings(work: dict) -> dict:

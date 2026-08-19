@@ -86,6 +86,41 @@ def test_build_does_not_pass_character_bgm_through():
     assert out["audio_settings"] == {"theme_bgm": {"url": "https://cdn/t.mp3"}}
 
 
+def test_build_carries_the_multiplayer_settings_the_author_chose():
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"multiplayer": {
+                "max_players": 4, "game_mode": "async", "conflict_resolution": "majority",
+                "turn_time_limit": 30, "party_size_limit": 2,
+                "individual_activity_allowed": True, "game_rules": "밤에는 이동 금지",
+                "unknown_key": "무시된다"}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["max_players"] == 4
+    assert out["game_mode"] == "async"
+    assert out["conflict_resolution"] == "majority"
+    assert out["turn_time_limit"] == 30
+    assert out["individual_activity_allowed"] is True
+    assert out["game_rules"] == "밤에는 이동 금지"
+    # 모르는 키는 버린다 — ContentCreateRequest가 모르는 필드를 받고 터지지 않게.
+    assert "unknown_key" not in out
+
+
+def test_build_leaves_multiplayer_alone_when_the_author_said_nothing():
+    # 빠져 있는 것과 1인으로 정한 것은 같은 결과지만 같은 뜻이 아니다. 안 정했으면
+    # 아무 키도 넣지 않고, 기본값 판단은 ContentCreateRequest에 맡긴다.
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    for field in ("max_players", "game_mode", "turn_time_limit", "party_size_limit"):
+        assert field not in out, field
+
+
 def test_build_requires_title_and_characters():
     with pytest.raises(AppError) as e:
         build_publish_request({"type": "work", "title": "", "refs": []}, {}, {}, {})
