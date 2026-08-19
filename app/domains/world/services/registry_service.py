@@ -10,6 +10,7 @@ studio의 `world` 노드가 `worldId`의 원본이고, 여기 레코드는 **런
 레이아웃: `worlds/{worldId}`
 """
 import logging
+from datetime import datetime, timezone
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -120,6 +121,25 @@ class WorldRegistryService:
             filter=FieldFilter("worldId", "==", world_id))
         return [d.id for d in query.stream()]
 
+    def _fresh_occupants(self, world_id: str, now, stale_after_seconds: int) -> list[str]:
+        """지금도 안에 있다고 믿을 만한 재실자.
+
+        퇴장 신고 없이 죽은 클라이언트의 기록은 영원히 남는다. 그것을 그대로 믿으면
+        **아무도 없는 세계가 영원히 하역되지 않는다.** 유휴 문턱과 같은 잣대로 낡은
+        기록을 무시한다 — 그만큼 조용했다면 안에 있다고 볼 근거도 같이 사라진다.
+        """
+        query = self._db.collection(OCCUPANCY).where(
+            filter=FieldFilter("worldId", "==", world_id))
+        fresh = []
+        for doc in query.stream():
+            entered = (doc.to_dict() or {}).get("enteredAt")
+            if entered is None:
+                # 시각을 남기지 않던 시절의 기록. 낡았다고 단정할 근거가 없으므로 믿는다.
+                fresh.append(doc.id)
+            elif (now - entered).total_seconds() < stale_after_seconds:
+                fresh.append(doc.id)
+        return fresh
+
     def enter(self, world_id: str, uid: str) -> WorldEnterResult:
         """세계에 들어간다. 다른 세계에 있었으면 그 세계에서 빠진다 (= 이동).
 
@@ -134,8 +154,12 @@ class WorldRegistryService:
         if previous == world_id:
             return WorldEnterResult(worldId=world_id, leftWorldId=None)
 
+        # `enteredAt`은 하역 정책이 **낡은 재실 기록**을 걸러 내는 근거다. 클라이언트가
+        # 강제 종료되면 퇴장 신고가 오지 않고, 그 기록이 남아 그 세계를 영원히 하역
+        # 후보에서 빼 놓는다 — 아무도 없는 세계가 계속 자리를 차지한다.
         self._db.collection(OCCUPANCY).document(uid).set(
-            {"uid": uid, "worldId": world_id})
+            {"uid": uid, "worldId": world_id,
+             "enteredAt": datetime.now(timezone.utc)})
         return WorldEnterResult(worldId=world_id, leftWorldId=previous)
 
     def leave(self, world_id: str, uid: str) -> str | None:
@@ -217,7 +241,7 @@ class WorldRegistryService:
             scanned += 1
             if record.worldId in live_parents:
                 continue
-            if self.occupants(record.worldId):
+            if self._fresh_occupants(record.worldId, now, idle_after_seconds):
                 continue
             last = self._last_report_at(record.worldId)
             if last is None:

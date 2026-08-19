@@ -337,3 +337,37 @@ def test_parent_becomes_a_candidate_once_the_child_is_unloaded():
     plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
 
     assert [c.worldId for c in plan.candidates] == ["parent"]
+
+
+def test_stale_occupancy_does_not_pin_a_world_forever():
+    """퇴장 신고 없이 죽은 클라이언트의 기록이 남으면 아무도 없는 세계가 영원히
+    하역되지 않는다. 유휴 문턱과 같은 잣대로 낡은 기록을 무시한다."""
+    svc = _service()
+    _live_world(svc, "w1", last_report_minutes=999)
+    svc.enter("w1", "dominus")   # 소유자가 들어가 있다
+    # 진입 시각을 유휴 문턱보다 오래된 것으로 되돌린다 (클라이언트가 죽은 상황)
+    svc._db.store["world_occupancy/dominus"]["enteredAt"] = NOW - timedelta(hours=5)
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert [c.worldId for c in plan.candidates] == ["w1"]
+
+
+def test_fresh_occupancy_still_blocks():
+    """살아 있는 재실은 여전히 막는다 — 낡음 판정이 가드를 무력화하면 안 된다."""
+    svc = _service()
+    _live_world(svc, "w1", last_report_minutes=999)
+    svc.enter("w1", "dominus")
+    svc._db.store["world_occupancy/dominus"]["enteredAt"] = NOW - timedelta(minutes=5)
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert plan.candidates == []
+
+
+def test_enter_records_the_time():
+    svc = _service()
+    _live_world(svc, "w1")
+    svc.enter("w1", "dominus")
+
+    assert svc._db.store["world_occupancy/dominus"]["enteredAt"] is not None
