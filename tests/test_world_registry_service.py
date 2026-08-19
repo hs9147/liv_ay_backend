@@ -250,8 +250,8 @@ def test_leave_rejects_stale_world_id():
 NOW = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
 
 
-def _live_world(svc, world_id, uid="dominus", last_report_minutes=None):
-    svc.register(world_id, uid, WorldVisibility.PRIVATE, None)
+def _live_world(svc, world_id, uid="dominus", last_report_minutes=None, parent=None):
+    svc.register(world_id, uid, WorldVisibility.PRIVATE, parent)
     if last_report_minutes is not None:
         svc._db.collection("world_event_reports").document(world_id).set(
             {"worldId": world_id,
@@ -313,3 +313,27 @@ def test_longest_idle_comes_first_and_limit_cuts_the_tail():
 
     assert [c.worldId for c in plan.candidates] == ["b", "c"]
     assert plan.scanned == 3
+
+
+def test_parent_with_a_live_child_is_not_a_candidate():
+    """계보의 잎부터 지운다 — 자식이 부모의 이력을 공유하므로 부모를 먼저 내려도
+    메모리가 돌아오지 않는다 (liv_ay_world 설정 분석 §12)."""
+    svc = _service()
+    _live_world(svc, "parent", last_report_minutes=999)
+    _live_world(svc, "child", last_report_minutes=999, parent="parent")
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert [c.worldId for c in plan.candidates] == ["child"]
+
+
+def test_parent_becomes_a_candidate_once_the_child_is_unloaded():
+    """잎이 내려가면 다음 회차에 부모가 잎이 된다 — 계보가 위에서 아래로 정리된다."""
+    svc = _service()
+    _live_world(svc, "parent", last_report_minutes=999)
+    _live_world(svc, "child", last_report_minutes=999, parent="parent")
+    svc.unload("child", "dominus")
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert [c.worldId for c in plan.candidates] == ["parent"]

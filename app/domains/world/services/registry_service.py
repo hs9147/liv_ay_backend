@@ -201,15 +201,22 @@ class WorldRegistryService:
            런타임이 시도했다가 거절당하는 왕복이 생긴다.
         3. **활동 기록이 있고 그것이 충분히 오래됐다.** 보고가 한 번도 없던 세계는
            건너뛴다 — 등록만 되고 런타임이 들고 있지 않다는 뜻이므로 내릴 것이 없다.
+        4. **살아 있는 자식이 없다 — 계보의 잎부터 지운다.** 자식은 부모의
+           `CommandEnvelope`를 공유하므로 부모를 먼저 내려도 메모리가 돌아오지 않는다
+           (liv_ay_world 설정 분석 §12). 잎이 내려가면 다음 회차에 부모가 잎이 된다.
         """
         query = self._db.collection(COLLECTION).where(
             filter=FieldFilter("lifecycle", "==", WorldLifecycle.LIVE))
 
+        live = [WorldRecord(**(doc.to_dict() or {})) for doc in query.stream()]
+        live_parents = {r.parentWorldId for r in live if r.parentWorldId}
+
         scanned = 0
         candidates: list[WorldUnloadCandidate] = []
-        for doc in query.stream():
+        for record in live:
             scanned += 1
-            record = WorldRecord(**(doc.to_dict() or {}))
+            if record.worldId in live_parents:
+                continue
             if self.occupants(record.worldId):
                 continue
             last = self._last_report_at(record.worldId)
