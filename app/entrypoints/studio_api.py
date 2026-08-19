@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
+from app.domains.media.routes import audio
 from app.domains.studio.routes import boardgames, client_errors, graph_nodes
 
 # 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
@@ -66,6 +67,15 @@ app.include_router(client_errors.router, prefix="/api/v1")
 
 # 보드게임 프로젝트 (boardgame-runtime-final §5) — Game Definition 초안 저장소
 app.include_router(boardgames.router, prefix="/api/v1")
+
+# 오디오 — 에디터가 BGM 카탈로그(`GET /audio/catalog`)를 읽는다. 발행 전 작품에는
+# 트랙을 만들 수단이 없고(생성은 발행된 content_id를 요구한다), 작가가 이미 가진 것
+# 중에서 고르는 것이 지금 할 수 있는 전부다.
+#
+# **라우터를 복사하지 않고 같은 것을 마운트한다**(결정 32). 대가는 알고 쓴다: 이 모듈이
+# 바뀌면 app-api와 studio-api가 함께 재배포된다. 카탈로그와 함께 TTS·BGM 생성도 딸려
+# 오는데, 둘 다 작가 본인의 동작이고 크레딧 판정은 라우트 안에 그대로 있다.
+app.include_router(audio.router, prefix="/api/v1")
 
 
 @app.get("/health")

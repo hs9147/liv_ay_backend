@@ -126,8 +126,28 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
         "title": title, "synopsis": synopsis or title, "context": context,
         "characters": characters, "background": background,
         "is_adult": bool(work.get("is_adult")), "initial_relations": initial_relations,
-        "events": events, "scenes": scenes, "audio_settings": {},
+        "events": events, "scenes": scenes, "audio_settings": _audio_settings(work),
     }
+
+
+def _audio_settings(work: dict) -> dict:
+    """작가가 고른 **메인 테마 BGM**을 발행 페이로드로 옮긴다.
+
+    **인물별 정서 BGM은 여기서 옮길 수 없다.** `character_bgm`의 키는 `create_content`가
+    발행 시점에 새로 매기는 `char_...` id인데, 이름→id 해소는 관계·트리거에만 있고
+    `audio_settings`는 받은 그대로 저장된다(`content_service`). 스튜디오는 발행 전이라
+    그 id를 알 수 없다 — 이름으로 키를 넣으면 런타임 조회가 **조용히 빗나간다.**
+    안 되는 것을 되는 것처럼 보이게 하느니 넣지 않는다.
+    """
+    audio = (work.get("publish_settings") or {}).get("audio") or {}
+    theme = audio.get("theme_bgm") or {}
+    url = (theme.get("url") or "").strip()
+    if not url:
+        return {}
+    track = {"url": url}
+    if theme.get("catalog_item_id"):
+        track["catalog_item_id"] = theme["catalog_item_id"]
+    return {"theme_bgm": track}
 
 
 class StudioNodePublishService:

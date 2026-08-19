@@ -41,6 +41,51 @@ def test_build_derives_initial_relations_from_char_states():
     assert {c["static"]["name"] for c in out["characters"]} == {"리나", "세라"}
 
 
+def test_build_carries_the_theme_bgm_the_author_picked():
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"audio": {"theme_bgm": {
+                "url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["audio_settings"] == {
+        "theme_bgm": {"url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}
+
+
+def test_build_leaves_audio_empty_when_nothing_was_picked():
+    # 빈 dict가 맞는 답이다 — 런타임은 audio_settings가 비면 BGM 힌트를 내지 않는다.
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+    bodies = {"s1": {"text": "본문"}}
+
+    for settings in ({}, {"audio": {}}, {"audio": {"theme_bgm": {"url": "  "}}}):
+        work["publish_settings"] = settings
+        out = build_publish_request(work, by_id, {"c1": {}}, bodies)
+        assert out["audio_settings"] == {}, settings
+
+
+def test_build_does_not_pass_character_bgm_through():
+    """인물별 BGM은 발행 시점에 옮길 수 없다 — 키가 맞지 않는다.
+
+    `character_bgm`의 키는 `create_content`가 그때 새로 매기는 `char_...` id이고
+    `audio_settings`는 이름 해소 없이 그대로 저장된다. 스튜디오 노드 id나 이름을
+    넣으면 런타임 조회가 조용히 빗나가므로, 작가가 어떻게든 넣어 뒀더라도 싣지 않는다.
+    """
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"audio": {
+                "theme_bgm": {"url": "https://cdn/t.mp3"},
+                "character_bgm": {"c1": {"희": {"url": "https://cdn/joy.mp3"}}}}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["audio_settings"] == {"theme_bgm": {"url": "https://cdn/t.mp3"}}
+
+
 def test_build_requires_title_and_characters():
     with pytest.raises(AppError) as e:
         build_publish_request({"type": "work", "title": "", "refs": []}, {}, {}, {})

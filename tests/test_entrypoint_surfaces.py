@@ -65,6 +65,19 @@ def test_community_is_served_by_universe_and_nobody_else(surfaces):
         assert not [p for p in surfaces[name] if p.startswith("/api/v1/community")], name
 
 
+def test_the_audio_catalog_is_the_same_router_on_two_units(surfaces):
+    """에디터가 BGM을 고르려면 카탈로그가 필요하다 — 사본이 아니라 같은 라우터다(결정 32).
+
+    app-api에서 사라지지 않았다는 것까지 확인한다. 옮긴 것이 아니라 **함께 마운트한**
+    것이고, 앱의 UGC 화면이 같은 경로를 쓰고 있다.
+    """
+    assert "/api/v1/audio/catalog" in surfaces["studio"]
+    assert "/api/v1/audio/catalog" in surfaces["app"]
+    # 플레이어가 보는 단위에는 저작 도구가 붙지 않는다.
+    assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/audio")]
+    assert not [p for p in surfaces["world"] if p.startswith("/api/v1/audio")]
+
+
 def test_world_surface_stays_on_world_api(surfaces):
     # 호출자가 Unity 앱 하나뿐이고 배포 주기가 게임 클라이언트에 묶인다 —
     # 상용 개시로 들어가는 app-api를 세계 런타임 사정으로 다시 배포하게 만들면
