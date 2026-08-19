@@ -91,6 +91,15 @@ def test_import_rebuilds_the_graph_and_takes_the_work_under_studio(svc):
     assert published == [{"content_id": CID, "publish_no": 0, "imported": True}]
 
 
+def test_import_freezes_a_version_at_the_moment_it_arrived(svc):
+    # 결정 7: 버전을 남기는 사건 다섯 중 하나가 import다. 손대기 전으로 돌아갈 수 있어야
+    # 이관이 되돌릴 수 있는 동작이 된다.
+    out = _import(svc)
+    versions = svc.graph.list_versions(UID, out["work_node_id"])
+
+    assert [v["event"] for v in versions] == ["import"]
+
+
 def test_scene_bodies_are_cut_back_out_of_the_context(svc):
     # 본문은 GCS 한 덩어리이고 씬은 offset/size로만 표시된다. 잘못 자르면 씬이
     # 이웃 문장을 물고 들어오거나 잘린 채로 저작된다.

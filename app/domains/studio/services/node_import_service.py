@@ -110,6 +110,9 @@ class StudioNodeImportService:
             {"managed_by_studio": True})
         self.graph._ref(work_id).update({"studio": {"published": [
             {"content_id": content_id, "publish_no": 0, "imported": True}]}})
+        # 경계 스냅샷 (결정 7) — import는 버전을 남기는 다섯 사건 중 하나다. 이관 직후
+        # 상태를 얼려 두면 작가가 손대기 전으로 돌아갈 수 있다.
+        self.graph.create_version(uid, work_id, "import")
 
         logger.info(f"Content imported to studio: {content_id} → work {work_id} by {uid}")
         return {"work_node_id": work_id, "content_id": content_id,

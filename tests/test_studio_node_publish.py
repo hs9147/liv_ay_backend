@@ -402,6 +402,16 @@ def test_release_lowers_the_marker_so_the_app_can_edit_again(svc):
     assert priv["studio_meta"]["source_work_id"] == work["node_id"]
 
 
+def test_release_freezes_a_version_too(svc):
+    # 결정 7의 다섯 사건: import·publish·export·release·restore-backup.
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_rv")
+    svc.release(UID, work["node_id"])
+
+    assert [v["event"] for v in svc.graph.list_versions(UID, work["node_id"])] == [
+        "publish", "release"]
+
+
 def test_publishing_after_release_starts_a_new_content(svc):
     """해제 뒤 발행은 **새 content_id**로 나간다 (결정 5).
 

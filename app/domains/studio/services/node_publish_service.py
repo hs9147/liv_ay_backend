@@ -359,6 +359,9 @@ class StudioNodePublishService:
 
         history = (work.get("studio") or {}).get("published") or []
         self.graph._ref(work_node_id).update({"studio": {"published": history}})
+        # 경계 스냅샷 (결정 7) — release도 버전을 남기는 다섯 사건 중 하나다. 연결이
+        # 끊긴 시점의 저작 상태가 남아야 나중에 무엇을 넘겼는지 알 수 있다.
+        self.graph.create_version(uid, work_node_id, "release")
         logger.info(f"Studio link released: {released_ids} from work {work_node_id} by {uid}")
         return {"released": released_ids}
 
