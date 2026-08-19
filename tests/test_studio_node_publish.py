@@ -72,23 +72,28 @@ def test_build_leaves_audio_empty_when_nothing_was_picked():
         assert out["audio_settings"] == {}, settings
 
 
-def test_build_does_not_pass_character_bgm_through():
-    """인물별 BGM은 발행 시점에 옮길 수 없다 — 키가 맞지 않는다.
+def test_build_turns_character_bgm_node_ids_into_names():
+    """키가 층마다 다르다 — 스튜디오는 node_id, 발행 페이로드는 이름, 런타임은 char_ id.
 
-    `character_bgm`의 키는 `create_content`가 그때 새로 매기는 `char_...` id이고
-    `audio_settings`는 이름 해소 없이 그대로 저장된다. 스튜디오 노드 id나 이름을
-    넣으면 런타임 조회가 조용히 빗나가므로, 작가가 어떻게든 넣어 뒀더라도 싣지 않는다.
+    발행이 node_id를 그대로 흘리면 `create_content`의 이름→id 해소가 걸리지 않고,
+    인물별 BGM이 오류 없이 조용히 울리지 않는다.
     """
     work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
             "publish_settings": {"audio": {
                 "theme_bgm": {"url": "https://cdn/t.mp3"},
-                "character_bgm": {"c1": {"희": {"url": "https://cdn/joy.mp3"}}}}}}
+                "character_bgm": {
+                    "c1": {"희": {"url": "https://cdn/joy.mp3"}, "노": {"url": "  "}},
+                    "nd_gone": {"희": {"url": "https://cdn/ghost.mp3"}}}}}}
     by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
              "s1": {"node_id": "s1", "type": "scene", "order": 0}}
 
     out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
 
-    assert out["audio_settings"] == {"theme_bgm": {"url": "https://cdn/t.mp3"}}
+    assert out["audio_settings"] == {
+        "theme_bgm": {"url": "https://cdn/t.mp3"},
+        # 이름으로 바뀌고, 빈 url과 이 Work가 참조하지 않는 인물은 빠진다.
+        "character_bgm": {"리나": {"희": {"url": "https://cdn/joy.mp3"}}},
+    }
 
 
 def test_build_carries_the_multiplayer_settings_the_author_chose():

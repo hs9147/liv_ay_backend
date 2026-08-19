@@ -220,6 +220,31 @@ def _is_extraction_stale(pub_data: dict) -> bool:
     return _now() - last_progress > timedelta(minutes=_EXTRACTION_STALE_MINUTES)
 
 
+def _resolve_character_bgm_keys(audio_settings: dict | None, characters: list[dict]) -> dict:
+    """`character_bgm`의 키를 character_id로 맞춘다.
+
+    런타임(`_compute_bgm_hint`)은 character_id로 조회하는데, 작성 화면은 **새 작품일 때
+    아직 그 id가 없어 이름을 키로 보낸다**(앱 UGC는 `characterId ?? name`, 스튜디오 발행은
+    인물 이름). 그대로 저장하면 인물별 BGM이 조용히 울리지 않는다 — 오류도 나지 않아
+    작가는 왜 안 나오는지 알 방법이 없다.
+
+    이름 → id 해소는 관계·트리거가 이미 하는 일이고, 같은 `build_name_to_id`를 쓴다.
+    이미 id인 키는 그대로 두고, 이름이 겹치면 해소하지 않는다 — 엉뚱한 인물에 붙이느니
+    울리지 않는 편이 낫다.
+    """
+    settings = dict(audio_settings or {})
+    char_bgm = settings.get("character_bgm")
+    if not isinstance(char_bgm, dict) or not char_bgm:
+        return settings
+    known_ids = {c.get("character_id") for c in characters}
+    name_to_id = build_name_to_id(characters)
+    settings["character_bgm"] = {
+        (key if key in known_ids else name_to_id.get(key, key)): tracks
+        for key, tracks in char_bgm.items()
+    }
+    return settings
+
+
 def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
     """이벤트 triggers의 캐릭터 이름 참조(required/forbidden_characters,
     character_states, character_relations)를 character_id로 변환 (in-place).
@@ -646,7 +671,7 @@ class ContentService:
             "background": req.background.model_dump(mode="json"),
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": events_data,
-            "audio_settings": req.audio_settings,
+            "audio_settings": _resolve_character_bgm_keys(req.audio_settings, characters_with_ids),
             "eval_detail": None,
             "revenue_rate": existing_priv_data.get("revenue_rate", 5),
             "viral_reward_granted": existing_priv_data.get("viral_reward_granted", False),
@@ -1009,7 +1034,7 @@ class ContentService:
             "background": req.background,
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": req.events,
-            "audio_settings": req.audio_settings,
+            "audio_settings": _resolve_character_bgm_keys(req.audio_settings, characters_with_ids),
             "eval_detail": priv_data.get("eval_detail"),
             "revenue_rate": priv_data.get("revenue_rate", 5),
             "viral_reward_granted": priv_data.get("viral_reward_granted", False),
@@ -1334,7 +1359,11 @@ class ContentService:
             _resolve_trigger_char_ids(events_data, build_name_to_id(roster))
             priv_updates["events"] = events_data
         if req.audio_settings is not None:
-            priv_updates["audio_settings"] = req.audio_settings
+            roster = priv_updates.get("characters")
+            if roster is None:
+                existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
+                roster = existing.get("characters", [])
+            priv_updates["audio_settings"] = _resolve_character_bgm_keys(req.audio_settings, roster)
         if req.max_players is not None:
             priv_updates["max_players"] = req.max_players
             pub_updates["max_players"] = req.max_players

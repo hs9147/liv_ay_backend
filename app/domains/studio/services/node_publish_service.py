@@ -126,7 +126,8 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
         "title": title, "synopsis": synopsis or title, "context": context,
         "characters": characters, "background": background,
         "is_adult": bool(work.get("is_adult")), "initial_relations": initial_relations,
-        "events": events, "scenes": scenes, "audio_settings": _audio_settings(work),
+        "events": events, "scenes": scenes,
+        "audio_settings": _audio_settings(work, id_to_name),
         **_multiplayer(work),
     }
 
@@ -149,24 +150,41 @@ def _multiplayer(work: dict) -> dict:
     return {k: settings[k] for k in _MULTIPLAYER_FIELDS if k in settings}
 
 
-def _audio_settings(work: dict) -> dict:
-    """작가가 고른 **메인 테마 BGM**을 발행 페이로드로 옮긴다.
+def _audio_settings(work: dict, id_to_name: dict) -> dict:
+    """작가가 고른 BGM을 발행 페이로드로 옮긴다.
 
-    **인물별 정서 BGM은 여기서 옮길 수 없다.** `character_bgm`의 키는 `create_content`가
-    발행 시점에 새로 매기는 `char_...` id인데, 이름→id 해소는 관계·트리거에만 있고
-    `audio_settings`는 받은 그대로 저장된다(`content_service`). 스튜디오는 발행 전이라
-    그 id를 알 수 없다 — 이름으로 키를 넣으면 런타임 조회가 **조용히 빗나간다.**
-    안 되는 것을 되는 것처럼 보이게 하느니 넣지 않는다.
+    **키가 층마다 다르다.** 스튜디오는 인물을 node_id로 알고, 발행 페이로드는 이름으로
+    말하며(관계·트리거와 같다), 런타임은 `create_content`가 매긴 `char_` id로 조회한다.
+    각 층은 자기가 아는 키를 쓰고 넘길 때 바꾼다 — 여기서 node_id → 이름, content 쪽에서
+    이름 → id. 중간을 건너뛰면 조회가 조용히 빗나가고 오류도 나지 않는다.
+
+    Work가 참조하지 않는 인물의 트랙은 버린다. 이름을 못 찾은 키를 그대로 두면 그것이
+    이름인 척 저쪽까지 흘러간다.
     """
     audio = (work.get("publish_settings") or {}).get("audio") or {}
+    out = {}
+
     theme = audio.get("theme_bgm") or {}
     url = (theme.get("url") or "").strip()
-    if not url:
-        return {}
-    track = {"url": url}
-    if theme.get("catalog_item_id"):
-        track["catalog_item_id"] = theme["catalog_item_id"]
-    return {"theme_bgm": track}
+    if url:
+        track = {"url": url}
+        if theme.get("catalog_item_id"):
+            track["catalog_item_id"] = theme["catalog_item_id"]
+        out["theme_bgm"] = track
+
+    char_bgm = {}
+    for node_id, tracks in (audio.get("character_bgm") or {}).items():
+        name = id_to_name.get(node_id)
+        if not name or not isinstance(tracks, dict):
+            continue
+        picked = {emotion: {"url": t["url"]} for emotion, t in tracks.items()
+                  if isinstance(t, dict) and (t.get("url") or "").strip()}
+        if picked:
+            char_bgm[name] = picked
+    if char_bgm:
+        out["character_bgm"] = char_bgm
+
+    return out
 
 
 class StudioNodePublishService:
