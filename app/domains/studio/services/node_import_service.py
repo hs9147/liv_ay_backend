@@ -56,6 +56,36 @@ class StudioNodeImportService:
         self.db = db
         self.graph = StudioNodeGraphService(db, sb)
 
+    def candidates(self, uid: str) -> list[dict]:
+        """이관할 수 있는 것들 — 내 작품 중 아직 Studio가 맡지 않은 것.
+
+        앱의 `/content/me/list`와 같은 컬렉션을 읽지만 **같은 질문이 아니다.** 저쪽은
+        창작 허브의 목록(등급 한도·번역·평가 점수)이고 여기는 "무엇을 이관할 수 있나"다.
+        내보내는 것도 고르는 데 필요한 네 가지뿐이다. 앱 목록을 그대로 쓰지 못하는
+        이유는 CORS 분리(AD6) — Studio 웹은 studio-api만 부른다.
+
+        이미 맡은 것도 **숨기지 않고 표시한다.** 목록에서 사라지면 작가는 자기 작품이
+        어디 갔는지 알 수 없다.
+        """
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        docs = (self.db.collection("contents_public")
+                .where(filter=FieldFilter("author_uid", "==", uid))
+                .stream())
+        items = []
+        for doc in docs:
+            d = doc.to_dict() or {}
+            if d.get("is_deleted"):
+                continue
+            items.append({
+                "content_id": d.get("content_id") or doc.id,
+                "title": d.get("title", ""),
+                "is_adult": bool(d.get("is_adult")),
+                "managed_by_studio": bool(d.get("managed_by_studio")),
+            })
+        items.sort(key=lambda i: i["title"])
+        return items
+
     def import_content(self, uid: str, content_id: str) -> dict:
         pub = self.db.collection("contents_public").document(content_id).get()
         if not pub.exists:

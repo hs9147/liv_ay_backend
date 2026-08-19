@@ -199,3 +199,24 @@ def test_missing_content_is_refused(svc):
     with pytest.raises(AppError) as e:
         svc.import_content(UID, "nope")
     assert e.value.code == "CONTENT_NOT_FOUND"
+
+
+# ── 이관 후보 ────────────────────────────────────────────────
+
+def test_candidates_are_my_works_with_their_state_shown(svc):
+    """이미 맡은 것도 숨기지 않는다 — 목록에서 사라지면 어디 갔는지 알 수 없다."""
+    _seed_content(svc.db)
+    svc.db.collection("contents_public").document("cnt_2").set(
+        {"content_id": "cnt_2", "author_uid": UID, "title": "가", "managed_by_studio": True})
+    svc.db.collection("contents_public").document("cnt_3").set(
+        {"content_id": "cnt_3", "author_uid": "other", "title": "남의 작품"})
+    svc.db.collection("contents_public").document("cnt_4").set(
+        {"content_id": "cnt_4", "author_uid": UID, "title": "지운 것", "is_deleted": True})
+
+    items = svc.candidates(UID)
+
+    assert [i["content_id"] for i in items] == ["cnt_2", CID]     # 제목순
+    assert items[0]["managed_by_studio"] is True
+    assert items[1]["managed_by_studio"] is False
+    # 남의 작품·지운 작품은 없다.
+    assert all(i["content_id"] not in {"cnt_3", "cnt_4"} for i in items)

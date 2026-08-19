@@ -248,6 +248,17 @@ async def register_published(
         raise _http_error(e)
 
 
+@router.get("/import/candidates")
+async def import_candidates(
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """이관 후보 — 내 작품 중 아직 Studio가 맡지 않은 것 (결정 5)."""
+    try:
+        return StudioNodeImportService(get_db()).candidates(current_user.uid)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.post("/import/{content_id}", status_code=201)
 async def import_content(
     content_id: str,
