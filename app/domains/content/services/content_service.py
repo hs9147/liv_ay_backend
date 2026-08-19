@@ -2423,3 +2423,24 @@ def create_content_for_publishing(
     등록은 조립 지점(entrypoints)이 담당한다 — 여기서 import 부수효과로 등록하면
     content 라우터를 마운트하지 않는 배포 단위(studio-api)에서 미등록으로 깨진다."""
     return ContentService(db).create_content(author_uid, req, user_data=user_data)
+
+
+async def evaluate_content_for_studio(db: Client, author_uid: str, content_id: str) -> dict:
+    """스튜디오 평가용 구현 (포트 구현체). 판정·점수 기준은 전부 여기 것을 쓴다.
+
+    쿨다운은 예외가 아니라 답으로 돌려준다 — 스튜디오는 `CooldownError`를 import할 수
+    없고(도메인 경계), 작가에게 필요한 것은 "언제 다시 되는가"이지 예외 타입이 아니다."""
+    try:
+        return (await ContentService(db).evaluate_content(author_uid, content_id)).model_dump(mode="json")
+    except CooldownError as e:
+        d = e.eval_detail or {}
+        return {"cooldown": True, "next_evaluation_at": e.next_allowed_at.isoformat(),
+                "total": d.get("total"), "originality": d.get("originality"),
+                "immersion": d.get("immersion"), "character_appeal": d.get("character_appeal"),
+                "interactivity": d.get("interactivity"), "reason": d.get("reason", ""),
+                "message": str(e)}
+
+
+def register_content_for_studio(db: Client, author_uid: str, content_id: str) -> dict:
+    """스튜디오 등록용 구현 (포트 구현체). 60점 기준·적합성 판정은 여기 것 그대로."""
+    return ContentService(db).register_content(content_id, author_uid)

@@ -8,7 +8,7 @@ studio → shared ← content 로 뒤집는다.
 마운트되므로 앱이 뜨면 등록도 끝나 있다. 서비스를 분리(③ content-api)할 때는
 이 함수 본문만 HTTP 위임으로 바꾸면 되고, studio 쪽 호출부는 그대로 둔다.
 """
-from typing import Callable, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 from google.cloud.firestore import Client
 
@@ -43,3 +43,51 @@ def create_content(
             "가 import되지 않았다"
         )
     return _creator(db, author_uid, req, user_data)
+
+
+# ── 평가·등록 (발행 다음 관문) ──────────────────────────────
+# 발행 → 평가 → 등록은 앱이 이미 갖고 있던 관문이고(결정 3), 스튜디오가 그 사슬을
+# 끊고 자기 판정을 만들면 같은 규칙에 답이 둘이 된다. 그래서 여기서도 옮기지 않고
+# **content의 구현을 그대로 부른다** — 점수 기준(60점)도 저쪽에만 있다.
+
+
+class ContentEvaluator(Protocol):
+    async def __call__(self, db: Client, author_uid: str, content_id: str) -> dict: ...
+
+
+class ContentRegistrar(Protocol):
+    def __call__(self, db: Client, author_uid: str, content_id: str) -> dict: ...
+
+
+_evaluator: Optional[ContentEvaluator] = None
+_registrar: Optional[ContentRegistrar] = None
+
+
+def register_content_evaluator(fn: ContentEvaluator) -> None:
+    global _evaluator
+    _evaluator = fn
+
+
+def register_content_registrar(fn: ContentRegistrar) -> None:
+    global _registrar
+    _registrar = fn
+
+
+def _required(fn: Any, what: str):
+    if fn is None:
+        raise RuntimeError(
+            f"content {what} not registered — app.domains.content.services.content_service "
+            "가 import되지 않았다"
+        )
+    return fn
+
+
+async def evaluate_content(db: Client, author_uid: str, content_id: str) -> dict:
+    """AI 평가를 돌리고 점수를 돌려준다. 재평가 쿨다운에 걸리면 지난 점수와 다음
+    가능 시각을 담아 돌아온다 — 예외가 아니라 답이다(작가가 기다릴 시각을 알아야 한다)."""
+    return await _required(_evaluator, "evaluator")(db, author_uid, content_id)
+
+
+def register_content(db: Client, author_uid: str, content_id: str) -> dict:
+    """작품등록(비공개). 점수 미달·부적합 판정은 content 쪽 예외 그대로 올라온다."""
+    return _required(_registrar, "registrar")(db, author_uid, content_id)

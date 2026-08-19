@@ -218,6 +218,32 @@ async def publish_vn(
         raise _http_error(e)
 
 
+@router.post("/{node_id}/publish/evaluate")
+async def evaluate_published(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """발행물 AI 평가 — 발행 → 평가 → 등록의 두 번째 관문(결정 3).
+
+    쿨다운은 오류가 아니라 답이다: 지난 점수와 다음 가능 시각이 함께 온다."""
+    try:
+        return await StudioNodePublishService(get_db()).evaluate(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/register")
+async def register_published(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """작품등록(비공개) — 60점 이상. **공개 전환은 앱의 동작이다**(결정 28)."""
+    try:
+        return StudioNodePublishService(get_db()).register(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.get("/{node_id}/ref-updates")
 async def available_ref_updates(
     node_id: str,

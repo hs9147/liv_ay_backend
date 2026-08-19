@@ -13,6 +13,11 @@ from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdat
 
 from tests.test_studio_node_graph_service import FakeDB, FakeSupabase
 
+# 발행·평가·등록은 content 구현을 shared 포트로 부르고, 그 등록은 조립 지점의 몫이다.
+# 전체 실행에서는 다른 테스트가 조립을 import해 우연히 등록되어 있었다 — 이 파일만
+# 단독으로 돌려도 같은 결과가 나오도록 여기서 한 번 조립한다.
+import app.entrypoints.studio_api  # noqa: F401,E402
+
 
 # ── build_publish_request (순수 매핑) ────────────────────────
 
@@ -239,3 +244,129 @@ def test_publish_rejects_non_work_node(svc):
     with pytest.raises(AppError) as e:
         svc.publish(UID, ch["node_id"])
     assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
+
+
+# ── 평가·등록 (발행 다음 관문) ───────────────────────────────
+
+def test_evaluate_needs_something_published_first(svc):
+    work, _ = _seed_work(svc)
+    with pytest.raises(AppError) as e:
+        import asyncio
+        asyncio.run(svc.evaluate(UID, work["node_id"]))
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_register_needs_something_published_first(svc):
+    work, _ = _seed_work(svc)
+    with pytest.raises(AppError) as e:
+        svc.register(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_evaluate_and_register_go_to_the_content_implementation(svc):
+    """스튜디오는 점수 기준을 갖지 않는다 — content의 판정을 그대로 부른다.
+
+    여기서 확인하는 것은 "무엇을 부르는가"다. 60점 기준·쿨다운·적합성은 저쪽에만
+    있고, 이쪽에 사본이 생기면 앱과 스튜디오의 답이 갈린다(결정 32와 같은 이유).
+    """
+    import asyncio
+
+    work, _ = _seed_work(svc)
+    cid = "cnt_9"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid):
+        svc.publish(UID, work["node_id"])
+
+    seen = {}
+
+    async def _fake_eval(self, author_uid, content_id):
+        seen["eval"] = (author_uid, content_id)
+        from app.models.content import EvalResponse
+        return EvalResponse(total=72, originality=18, immersion=18, character_appeal=18,
+                            interactivity=18, is_published=False, is_featured=False,
+                            next_evaluation_at=None, message="등록 가능")
+
+    def _fake_register(self, content_id, uid):
+        seen["register"] = (uid, content_id)
+        return {"status": "registered", "content_id": content_id}
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _fake_eval), \
+         patch("app.domains.content.services.content_service.ContentService.register_content", _fake_register):
+        out = asyncio.run(svc.evaluate(UID, work["node_id"]))
+        reg = svc.register(UID, work["node_id"])
+
+    # 발행 이력의 마지막 콘텐츠를 대상으로 부른다.
+    assert seen["eval"] == (UID, cid)
+    assert seen["register"] == (UID, cid)
+    assert out["total"] == 72
+    assert reg["status"] == "registered"
+
+
+def test_the_latest_publication_is_the_one_evaluated(svc):
+    """이력이 여럿이면 **마지막** 발행분을 본다.
+
+    재발행은 같은 content_id를 갱신하므로 지금은 첫 항목과 결과가 같지만, 그 사실에
+    기대는 코드가 아니다 — 이력을 직접 심어 마지막을 보는지 확인한다.
+    """
+    import asyncio
+
+    work, _ = _seed_work(svc)
+    svc.graph._ref(work["node_id"]).update({"studio": {"published": [
+        {"content_id": "cnt_old", "publish_no": 1},
+        {"content_id": "cnt_new", "publish_no": 2},
+    ]}})
+
+    seen = {}
+
+    def _fake_register(self, content_id, uid):
+        seen["content_id"] = content_id
+        return {"status": "registered"}
+
+    with patch("app.domains.content.services.content_service.ContentService.register_content", _fake_register):
+        svc.register(UID, work["node_id"])
+    assert seen["content_id"] == "cnt_new"
+
+    async def _fake_eval(self, author_uid, content_id):
+        seen["eval_content_id"] = content_id
+        from app.models.content import EvalResponse
+        return EvalResponse(total=60, originality=15, immersion=15, character_appeal=15,
+                            interactivity=15, is_published=False, is_featured=False,
+                            next_evaluation_at=None, message="")
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _fake_eval):
+        asyncio.run(svc.evaluate(UID, work["node_id"]))
+    assert seen["eval_content_id"] == "cnt_new"
+
+
+def test_cooldown_comes_back_as_an_answer_not_an_error(svc):
+    """재평가 쿨다운은 작가가 기다릴 시각을 알아야 하는 상황이지 실패가 아니다.
+
+    스튜디오는 `CooldownError`를 import할 수 없다(도메인 경계). 그래서 content 쪽
+    구현이 그것을 답으로 바꿔서 돌려준다.
+    """
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from app.domains.content.services.content_service import CooldownError
+
+    work, _ = _seed_work(svc)
+    cid = "cnt_10"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid):
+        svc.publish(UID, work["node_id"])
+
+    later = datetime.now(timezone.utc) + timedelta(minutes=42)
+
+    async def _cooldown(self, author_uid, content_id):
+        raise CooldownError(later, {"total": 58, "reason": "인물 묘사가 얕다"})
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _cooldown):
+        out = asyncio.run(svc.evaluate(UID, work["node_id"]))
+
+    assert out["cooldown"] is True
+    assert out["total"] == 58
+    assert out["next_evaluation_at"] == later.isoformat()

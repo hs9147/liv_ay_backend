@@ -296,3 +296,26 @@ class StudioNodePublishService:
         logger.info(f"VN published: {content_id} (no={publish_no}) from work {work_node_id} by {uid}")
         return {"content_id": content_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"], "status": "saved"}
+
+    def _published_content_id(self, uid: str, work_node_id: str) -> str:
+        """이 Work가 마지막으로 발행한 콘텐츠. 발행 전에는 평가할 대상이 없다."""
+        work = self.graph.get_node(uid, work_node_id)
+        published = (work.get("studio") or {}).get("published") or []
+        if not published:
+            raise AppError("STUDIO_WORK_NOT_PUBLISHED")
+        return published[-1]["content_id"]
+
+    async def evaluate(self, uid: str, work_node_id: str) -> dict:
+        """발행물 AI 평가 (발행 → 평가 → 등록의 두 번째 관문, 결정 3).
+
+        점수 기준도 쿨다운도 여기서 다시 정하지 않는다 — content의 구현을 포트로 부른다.
+        스튜디오가 자기 기준을 갖는 순간 앱과 답이 갈린다."""
+        from app.shared.content_publishing import evaluate_content
+        return await evaluate_content(self.db, uid, self._published_content_id(uid, work_node_id))
+
+    def register(self, uid: str, work_node_id: str) -> dict:
+        """작품등록(비공개). 60점 미달·부적합은 content 쪽 판정이 그대로 올라온다.
+
+        **공개 전환은 여기 없다** — 발행 ≠ 공개(결정 28)이고, 공개는 앱의 동작이다."""
+        from app.shared.content_publishing import register_content
+        return register_content(self.db, uid, self._published_content_id(uid, work_node_id))
