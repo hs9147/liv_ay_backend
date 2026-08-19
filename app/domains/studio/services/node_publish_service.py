@@ -187,6 +187,61 @@ def _audio_settings(work: dict, id_to_name: dict) -> dict:
     return out
 
 
+def diff_against_published(payload: dict, pub: dict, priv: dict,
+                           published_context: str) -> list[dict]:
+    """다음 발행이 **무엇을 바꾸는가** — 지금 만들 페이로드와 지금 나가 있는 발행물의 차이.
+
+    비교 대상이 노드 버전 스냅샷이 아니라 **발행물**인 이유: publish 스냅샷은 Work 노드
+    하나만 얼린다(참조하는 인물·씬은 각자의 버전을 갖는다). 그것과 비교하면 씬 본문이
+    바뀌어도 "변경 없음"이라고 말하게 된다 — 발행 직전에 가장 하면 안 되는 거짓말이다.
+
+    바뀐 것만 담는다. 빈 목록이 곧 "바뀐 것 없음"이고, 그것도 답이다.
+    """
+    changes = []
+
+    for field, current in (("title", pub.get("title", "")),
+                           ("synopsis", pub.get("synopsis", "")),
+                           ("is_adult", bool(pub.get("is_adult")))):
+        if payload.get(field) != current:
+            changes.append({"field": field, "from": current, "to": payload.get(field)})
+
+    old_names = [((c.get("static") or {}).get("name") or "") for c in (priv.get("characters") or [])]
+    new_names = [c["static"]["name"] for c in payload.get("characters") or []]
+    added, removed = sorted(set(new_names) - set(old_names)), sorted(set(old_names) - set(new_names))
+    if added or removed:
+        changes.append({"field": "characters", "added": added, "removed": removed})
+
+    old_scenes = priv.get("scenes") or []
+    new_scenes = payload.get("scenes") or []
+    # 본문은 발행물 쪽 한 덩어리에서 offset/size로 잘라 와야 비교가 된다. 길이만 보면
+    # 같은 길이로 고친 문장을 "안 바뀜"으로 읽는다.
+    old_texts = [published_context[s.get("offset", 0):s.get("offset", 0) + s.get("size", 0)]
+                 for s in old_scenes]
+    new_texts = [s.get("text", "") for s in new_scenes]
+    changed = sum(1 for a, b in zip(old_texts, new_texts) if a != b)
+    if len(old_scenes) != len(new_scenes) or changed:
+        changes.append({"field": "scenes", "before": len(old_scenes), "after": len(new_scenes),
+                        "changed": changed})
+
+    old_events = sorted(e.get("name", "") for e in priv.get("events") or [])
+    new_events = sorted(e.get("name", "") for e in payload.get("events") or [])
+    if old_events != new_events:
+        changes.append({"field": "events",
+                        "added": sorted(set(new_events) - set(old_events)),
+                        "removed": sorted(set(old_events) - set(new_events))})
+
+    if payload.get("audio_settings", {}) != (priv.get("audio_settings") or {}):
+        changes.append({"field": "audio_settings", "changed": True})
+
+    old_multi = {k: priv[k] for k in _MULTIPLAYER_FIELDS if k in priv}
+    new_multi = {k: payload[k] for k in _MULTIPLAYER_FIELDS if k in payload}
+    # 안 정한 항목은 비교하지 않는다 — 발행 때 서버 기본값이 들어가므로 "바뀜"이 아니다.
+    if {k: v for k, v in old_multi.items() if k in new_multi} != new_multi:
+        changes.append({"field": "multiplayer", "changed": True})
+
+    return changes
+
+
 class StudioNodePublishService:
     def __init__(self, db: Client, sb=None):
         self.db = db
@@ -329,6 +384,29 @@ class StudioNodePublishService:
         if not live:
             raise AppError("STUDIO_WORK_NOT_PUBLISHED")
         return live[-1]["content_id"]
+
+    def publish_diff(self, uid: str, work_node_id: str) -> dict:
+        """발행 전에 무엇이 바뀌는지 보여준다 (부가 트랙 — 발행 전 diff).
+
+        아직 한 번도 발행하지 않았으면 비교할 것이 없다 — 그건 오류가 아니라 "전부 새것"
+        이고, 호출측이 그렇게 말할 수 있도록 `first_publish`로 답한다.
+        """
+        work = self.graph.get_node(uid, work_node_id)
+        live = self._live_publications(work)
+        if not live:
+            return {"first_publish": True, "changes": []}
+
+        content_id = live[-1]["content_id"]
+        by_id, char_states, scene_bodies = self._gather(uid, work)
+        payload = build_publish_request(work, by_id, char_states, scene_bodies)
+
+        pub = self.db.collection("contents_public").document(content_id).get().to_dict() or {}
+        priv = self.db.collection("contents_private").document(content_id).get().to_dict() or {}
+        from app.domains.studio.services.node_import_service import _download_context
+        context = _download_context(priv.get("context_storage_url", ""))
+
+        return {"first_publish": False, "content_id": content_id,
+                "changes": diff_against_published(payload, pub, priv, context)}
 
     def release(self, uid: str, work_node_id: str) -> dict:
         """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).

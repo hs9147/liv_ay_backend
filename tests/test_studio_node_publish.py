@@ -468,3 +468,90 @@ def test_deleting_something_that_was_never_published_releases_nothing(svc):
     work, sera_id = _seed_work(svc)
     assert svc.release_if_linked(UID, work["node_id"]) is False
     assert svc.release_if_linked(UID, sera_id) is False
+
+
+# ── 발행 전 diff ─────────────────────────────────────────────
+
+from app.domains.studio.services.node_publish_service import diff_against_published  # noqa: E402
+
+_CTX = "설정문\n\n첫 씬 본문\n\n둘째 씬"
+
+
+def _published(**overrides):
+    """지금 나가 있는 발행물 (contents_public / contents_private)."""
+    pub = {"title": "달빛", "synopsis": "복수극", "is_adult": False}
+    priv = {
+        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
+        "scenes": [{"offset": 5, "size": len("첫 씬 본문")},
+                   {"offset": 5 + len("첫 씬 본문") + 2, "size": len("둘째 씬")}],
+        "events": [{"name": "재회"}],
+        "audio_settings": {}, "max_players": 1,
+    }
+    priv.update(overrides.pop("priv", {}))
+    pub.update(overrides.pop("pub", {}))
+    return pub, priv
+
+
+def _payload(**overrides):
+    """지금 발행하면 나갈 것."""
+    out = {
+        "title": "달빛", "synopsis": "복수극", "is_adult": False,
+        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
+        "scenes": [{"text": "첫 씬 본문"}, {"text": "둘째 씬"}],
+        "events": [{"name": "재회"}],
+        "audio_settings": {}, "max_players": 1,
+    }
+    out.update(overrides)
+    return out
+
+
+def test_nothing_changed_says_nothing_changed():
+    pub, priv = _published()
+    assert diff_against_published(_payload(), pub, priv, _CTX) == []
+
+
+def test_a_reworded_scene_of_the_same_length_is_still_a_change():
+    """길이만 비교하면 이걸 놓친다 — 발행 직전에 가장 하면 안 되는 거짓말이다."""
+    pub, priv = _published()
+    same_length = "첫 씬 각색"
+    assert len(same_length) == len("첫 씬 본문")
+
+    changes = diff_against_published(
+        _payload(scenes=[{"text": same_length}, {"text": "둘째 씬"}]), pub, priv, _CTX)
+
+    assert changes == [{"field": "scenes", "before": 2, "after": 2, "changed": 1}]
+
+
+def test_scalar_fields_report_both_sides():
+    pub, priv = _published()
+    changes = diff_against_published(_payload(title="달빛 아래", is_adult=True), pub, priv, _CTX)
+
+    assert {"field": "title", "from": "달빛", "to": "달빛 아래"} in changes
+    assert {"field": "is_adult", "from": False, "to": True} in changes
+
+
+def test_cast_and_events_report_what_came_and_went():
+    pub, priv = _published()
+    changes = diff_against_published(
+        _payload(characters=[{"static": {"name": "리나"}}, {"static": {"name": "하나"}}],
+                 events=[]),
+        pub, priv, _CTX)
+
+    assert {"field": "characters", "added": ["하나"], "removed": ["세라"]} in changes
+    assert {"field": "events", "added": [], "removed": ["재회"]} in changes
+
+
+def test_settings_the_author_never_set_are_not_reported_as_changes():
+    # 안 정한 항목은 발행 때 서버 기본값이 들어간다 — 그건 작가가 바꾼 것이 아니다.
+    pub, priv = _published(priv={"game_mode": "sync", "party_size_limit": 1})
+    assert diff_against_published(_payload(), pub, priv, _CTX) == []
+
+    changed = diff_against_published(_payload(max_players=4), pub, priv, _CTX)
+    assert {"field": "multiplayer", "changed": True} in changed
+
+
+def test_diff_before_the_first_publish_says_so(svc):
+    work, _ = _seed_work(svc)
+    out = svc.publish_diff(UID, work["node_id"])
+
+    assert out == {"first_publish": True, "changes": []}

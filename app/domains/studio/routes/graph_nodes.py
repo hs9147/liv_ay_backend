@@ -273,6 +273,19 @@ async def import_content(
         raise _http_error(e)
 
 
+@router.get("/{node_id}/publish/diff")
+async def publish_diff(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """다음 발행이 무엇을 바꾸는가 — 발행물과의 차이. 한 번도 발행하지 않았으면
+    `first_publish`로 답한다(오류가 아니라 "전부 새것"이다)."""
+    try:
+        return StudioNodePublishService(get_db()).publish_diff(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.post("/{node_id}/publish/release")
 async def release_publication(
     node_id: str,
