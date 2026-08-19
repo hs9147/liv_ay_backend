@@ -32,7 +32,10 @@ _FIELDS: dict[str, set[str]] = {
     "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
               "glossary", "background_image"},
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
-    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations"},
+    # is_adult: 발행이 `work.get("is_adult")`를 읽는데 여기 없어서 **켤 방법이 없었다** —
+    # 스튜디오에서 만든 작품은 늘 전체 이용가로 나갔고, 이관도 그 값을 잃었다.
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations",
+             "is_adult"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
 

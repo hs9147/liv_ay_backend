@@ -16,6 +16,7 @@ from app.domains.studio.services.node_apply_service import StudioNodeApplyServic
 from app.domains.studio.services.node_asset_service import StudioNodeAssetService
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.domains.studio.services.node_import_service import StudioNodeImportService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
 from app.domains.studio.services.rag_index_service import StudioRagIndexService
@@ -243,6 +244,20 @@ async def register_published(
     """작품등록(비공개) — 60점 이상. **공개 전환은 앱의 동작이다**(결정 28)."""
     try:
         return StudioNodePublishService(get_db()).register(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/import/{content_id}", status_code=201)
+async def import_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """이관 — 앱에서 만든 기존 콘텐츠를 노드 그래프로 되돌리고 A-4 마커를 세운다 (결정 5).
+
+    이관 뒤 그 작품의 편집 원본은 Studio 하나이고, 재발행은 같은 content_id를 고친다."""
+    try:
+        return StudioNodeImportService(get_db()).import_content(current_user.uid, content_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 
