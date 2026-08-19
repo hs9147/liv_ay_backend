@@ -13,6 +13,11 @@ from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdat
 
 from tests.test_studio_node_graph_service import FakeDB, FakeSupabase
 
+# 발행·평가·등록은 content 구현을 shared 포트로 부르고, 그 등록은 조립 지점의 몫이다.
+# 전체 실행에서는 다른 테스트가 조립을 import해 우연히 등록되어 있었다 — 이 파일만
+# 단독으로 돌려도 같은 결과가 나오도록 여기서 한 번 조립한다.
+import app.entrypoints.studio_api  # noqa: F401,E402
+
 
 # ── build_publish_request (순수 매핑) ────────────────────────
 
@@ -39,6 +44,91 @@ def test_build_derives_initial_relations_from_char_states():
     assert out["scenes"][0]["offset"] == 0 and out["scenes"][0]["size"] == len("본문")
     assert out["scenes"][0]["canonical_characters"] == ["리나"]
     assert {c["static"]["name"] for c in out["characters"]} == {"리나", "세라"}
+
+
+def test_build_carries_the_theme_bgm_the_author_picked():
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"audio": {"theme_bgm": {
+                "url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["audio_settings"] == {
+        "theme_bgm": {"url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}
+
+
+def test_build_leaves_audio_empty_when_nothing_was_picked():
+    # 빈 dict가 맞는 답이다 — 런타임은 audio_settings가 비면 BGM 힌트를 내지 않는다.
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+    bodies = {"s1": {"text": "본문"}}
+
+    for settings in ({}, {"audio": {}}, {"audio": {"theme_bgm": {"url": "  "}}}):
+        work["publish_settings"] = settings
+        out = build_publish_request(work, by_id, {"c1": {}}, bodies)
+        assert out["audio_settings"] == {}, settings
+
+
+def test_build_turns_character_bgm_node_ids_into_names():
+    """키가 층마다 다르다 — 스튜디오는 node_id, 발행 페이로드는 이름, 런타임은 char_ id.
+
+    발행이 node_id를 그대로 흘리면 `create_content`의 이름→id 해소가 걸리지 않고,
+    인물별 BGM이 오류 없이 조용히 울리지 않는다.
+    """
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"audio": {
+                "theme_bgm": {"url": "https://cdn/t.mp3"},
+                "character_bgm": {
+                    "c1": {"희": {"url": "https://cdn/joy.mp3"}, "노": {"url": "  "}},
+                    "nd_gone": {"희": {"url": "https://cdn/ghost.mp3"}}}}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["audio_settings"] == {
+        "theme_bgm": {"url": "https://cdn/t.mp3"},
+        # 이름으로 바뀌고, 빈 url과 이 Work가 참조하지 않는 인물은 빠진다.
+        "character_bgm": {"리나": {"희": {"url": "https://cdn/joy.mp3"}}},
+    }
+
+
+def test_build_carries_the_multiplayer_settings_the_author_chose():
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
+            "publish_settings": {"multiplayer": {
+                "max_players": 4, "game_mode": "async", "conflict_resolution": "majority",
+                "turn_time_limit": 30, "party_size_limit": 2,
+                "individual_activity_allowed": True, "game_rules": "밤에는 이동 금지",
+                "unknown_key": "무시된다"}}}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    assert out["max_players"] == 4
+    assert out["game_mode"] == "async"
+    assert out["conflict_resolution"] == "majority"
+    assert out["turn_time_limit"] == 30
+    assert out["individual_activity_allowed"] is True
+    assert out["game_rules"] == "밤에는 이동 금지"
+    # 모르는 키는 버린다 — ContentCreateRequest가 모르는 필드를 받고 터지지 않게.
+    assert "unknown_key" not in out
+
+
+def test_build_leaves_multiplayer_alone_when_the_author_said_nothing():
+    # 빠져 있는 것과 1인으로 정한 것은 같은 결과지만 같은 뜻이 아니다. 안 정했으면
+    # 아무 키도 넣지 않고, 기본값 판단은 ContentCreateRequest에 맡긴다.
+    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
+    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
+             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
+
+    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
+
+    for field in ("max_players", "game_mode", "turn_time_limit", "party_size_limit"):
+        assert field not in out, field
 
 
 def test_build_requires_title_and_characters():
@@ -159,3 +249,309 @@ def test_publish_rejects_non_work_node(svc):
     with pytest.raises(AppError) as e:
         svc.publish(UID, ch["node_id"])
     assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
+
+
+# ── 평가·등록 (발행 다음 관문) ───────────────────────────────
+
+def test_evaluate_needs_something_published_first(svc):
+    work, _ = _seed_work(svc)
+    with pytest.raises(AppError) as e:
+        import asyncio
+        asyncio.run(svc.evaluate(UID, work["node_id"]))
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_register_needs_something_published_first(svc):
+    work, _ = _seed_work(svc)
+    with pytest.raises(AppError) as e:
+        svc.register(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_evaluate_and_register_go_to_the_content_implementation(svc):
+    """스튜디오는 점수 기준을 갖지 않는다 — content의 판정을 그대로 부른다.
+
+    여기서 확인하는 것은 "무엇을 부르는가"다. 60점 기준·쿨다운·적합성은 저쪽에만
+    있고, 이쪽에 사본이 생기면 앱과 스튜디오의 답이 갈린다(결정 32와 같은 이유).
+    """
+    import asyncio
+
+    work, _ = _seed_work(svc)
+    cid = "cnt_9"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid):
+        svc.publish(UID, work["node_id"])
+
+    seen = {}
+
+    async def _fake_eval(self, author_uid, content_id):
+        seen["eval"] = (author_uid, content_id)
+        from app.models.content import EvalResponse
+        return EvalResponse(total=72, originality=18, immersion=18, character_appeal=18,
+                            interactivity=18, is_published=False, is_featured=False,
+                            next_evaluation_at=None, message="등록 가능")
+
+    def _fake_register(self, content_id, uid):
+        seen["register"] = (uid, content_id)
+        return {"status": "registered", "content_id": content_id}
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _fake_eval), \
+         patch("app.domains.content.services.content_service.ContentService.register_content", _fake_register):
+        out = asyncio.run(svc.evaluate(UID, work["node_id"]))
+        reg = svc.register(UID, work["node_id"])
+
+    # 발행 이력의 마지막 콘텐츠를 대상으로 부른다.
+    assert seen["eval"] == (UID, cid)
+    assert seen["register"] == (UID, cid)
+    assert out["total"] == 72
+    assert reg["status"] == "registered"
+
+
+def test_the_latest_publication_is_the_one_evaluated(svc):
+    """이력이 여럿이면 **마지막** 발행분을 본다.
+
+    재발행은 같은 content_id를 갱신하므로 지금은 첫 항목과 결과가 같지만, 그 사실에
+    기대는 코드가 아니다 — 이력을 직접 심어 마지막을 보는지 확인한다.
+    """
+    import asyncio
+
+    work, _ = _seed_work(svc)
+    svc.graph._ref(work["node_id"]).update({"studio": {"published": [
+        {"content_id": "cnt_old", "publish_no": 1},
+        {"content_id": "cnt_new", "publish_no": 2},
+    ]}})
+
+    seen = {}
+
+    def _fake_register(self, content_id, uid):
+        seen["content_id"] = content_id
+        return {"status": "registered"}
+
+    with patch("app.domains.content.services.content_service.ContentService.register_content", _fake_register):
+        svc.register(UID, work["node_id"])
+    assert seen["content_id"] == "cnt_new"
+
+    async def _fake_eval(self, author_uid, content_id):
+        seen["eval_content_id"] = content_id
+        from app.models.content import EvalResponse
+        return EvalResponse(total=60, originality=15, immersion=15, character_appeal=15,
+                            interactivity=15, is_published=False, is_featured=False,
+                            next_evaluation_at=None, message="")
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _fake_eval):
+        asyncio.run(svc.evaluate(UID, work["node_id"]))
+    assert seen["eval_content_id"] == "cnt_new"
+
+
+def test_cooldown_comes_back_as_an_answer_not_an_error(svc):
+    """재평가 쿨다운은 작가가 기다릴 시각을 알아야 하는 상황이지 실패가 아니다.
+
+    스튜디오는 `CooldownError`를 import할 수 없다(도메인 경계). 그래서 content 쪽
+    구현이 그것을 답으로 바꿔서 돌려준다.
+    """
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from app.domains.content.services.content_service import CooldownError
+
+    work, _ = _seed_work(svc)
+    cid = "cnt_10"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid):
+        svc.publish(UID, work["node_id"])
+
+    later = datetime.now(timezone.utc) + timedelta(minutes=42)
+
+    async def _cooldown(self, author_uid, content_id):
+        raise CooldownError(later, {"total": 58, "reason": "인물 묘사가 얕다"})
+
+    with patch("app.domains.content.services.content_service.ContentService.evaluate_content", _cooldown):
+        out = asyncio.run(svc.evaluate(UID, work["node_id"]))
+
+    assert out["cooldown"] is True
+    assert out["total"] == 58
+    assert out["next_evaluation_at"] == later.isoformat()
+
+
+# ── 해제 (결정 5) ────────────────────────────────────────────
+
+def _publish_once(svc, work, content_id):
+    svc.db.collection("contents_public").document(content_id).set({})
+    svc.db.collection("contents_private").document(content_id).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: content_id):
+        return svc.publish(UID, work["node_id"])
+
+
+def test_release_lowers_the_marker_so_the_app_can_edit_again(svc):
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r1")
+    assert svc.db.collection("contents_public").document("cnt_r1").get().to_dict()["managed_by_studio"] is True
+
+    out = svc.release(UID, work["node_id"])
+
+    assert out["released"] == ["cnt_r1"]
+    pub = svc.db.collection("contents_public").document("cnt_r1").get().to_dict()
+    assert pub["managed_by_studio"] is False
+    # 무엇에서 나왔는지는 남긴다 — 추적(결정 11)과 연결이 끊긴 사실은 별개다.
+    priv = svc.db.collection("contents_private").document("cnt_r1").get().to_dict()
+    assert priv["studio_meta"]["source_work_id"] == work["node_id"]
+
+
+def test_release_freezes_a_version_too(svc):
+    # 결정 7의 다섯 사건: import·publish·export·release·restore-backup.
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_rv")
+    svc.release(UID, work["node_id"])
+
+    assert [v["event"] for v in svc.graph.list_versions(UID, work["node_id"])] == [
+        "publish", "release"]
+
+
+def test_publishing_after_release_starts_a_new_content(svc):
+    """해제 뒤 발행은 **새 content_id**로 나간다 (결정 5).
+
+    옛 발행물은 앱이 편집하는 것이 되었으므로, 스튜디오가 그것을 다시 덮어쓰면
+    해제가 아무 뜻도 없어진다.
+    """
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r2")
+    svc.release(UID, work["node_id"])
+
+    out = _publish_once(svc, work, "cnt_r3")
+
+    assert out["content_id"] == "cnt_r3"
+    # 새 계보라 회차도 1부터 — 옛 발행물의 회차를 이어받지 않는다.
+    assert out["publish_no"] == 1
+    assert svc.db.collection("contents_public").document("cnt_r2").get().to_dict()["managed_by_studio"] is False
+
+
+def test_released_work_has_nothing_left_to_evaluate(svc):
+    # 해제한 발행물은 더 이상 이 Work의 것이 아니다 — 평가·등록도 그쪽 소관이다.
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r4")
+    svc.release(UID, work["node_id"])
+
+    with pytest.raises(AppError) as e:
+        svc.register(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_releasing_twice_is_refused_rather_than_silently_repeated(svc):
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r5")
+    svc.release(UID, work["node_id"])
+
+    with pytest.raises(AppError) as e:
+        svc.release(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_deleting_a_published_work_releases_it_first(svc):
+    """마커를 남긴 채 Work를 지우면 되돌릴 수 없다 — 내릴 주체가 사라진다.
+
+    삭제 경로가 `release_if_linked`를 먼저 부르는 이유이고, 이 검사는 그 순서가
+    실제로 마커를 내리는지를 본다.
+    """
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r6")
+
+    assert svc.release_if_linked(UID, work["node_id"]) is True
+    assert svc.db.collection("contents_public").document("cnt_r6").get().to_dict()["managed_by_studio"] is False
+
+
+def test_deleting_something_that_was_never_published_releases_nothing(svc):
+    work, sera_id = _seed_work(svc)
+    assert svc.release_if_linked(UID, work["node_id"]) is False
+    assert svc.release_if_linked(UID, sera_id) is False
+
+
+# ── 발행 전 diff ─────────────────────────────────────────────
+
+from app.domains.studio.services.node_publish_service import diff_against_published  # noqa: E402
+
+_CTX = "설정문\n\n첫 씬 본문\n\n둘째 씬"
+
+
+def _published(**overrides):
+    """지금 나가 있는 발행물 (contents_public / contents_private)."""
+    pub = {"title": "달빛", "synopsis": "복수극", "is_adult": False}
+    priv = {
+        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
+        "scenes": [{"offset": 5, "size": len("첫 씬 본문")},
+                   {"offset": 5 + len("첫 씬 본문") + 2, "size": len("둘째 씬")}],
+        "events": [{"name": "재회"}],
+        "audio_settings": {}, "max_players": 1,
+    }
+    priv.update(overrides.pop("priv", {}))
+    pub.update(overrides.pop("pub", {}))
+    return pub, priv
+
+
+def _payload(**overrides):
+    """지금 발행하면 나갈 것."""
+    out = {
+        "title": "달빛", "synopsis": "복수극", "is_adult": False,
+        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
+        "scenes": [{"text": "첫 씬 본문"}, {"text": "둘째 씬"}],
+        "events": [{"name": "재회"}],
+        "audio_settings": {}, "max_players": 1,
+    }
+    out.update(overrides)
+    return out
+
+
+def test_nothing_changed_says_nothing_changed():
+    pub, priv = _published()
+    assert diff_against_published(_payload(), pub, priv, _CTX) == []
+
+
+def test_a_reworded_scene_of_the_same_length_is_still_a_change():
+    """길이만 비교하면 이걸 놓친다 — 발행 직전에 가장 하면 안 되는 거짓말이다."""
+    pub, priv = _published()
+    same_length = "첫 씬 각색"
+    assert len(same_length) == len("첫 씬 본문")
+
+    changes = diff_against_published(
+        _payload(scenes=[{"text": same_length}, {"text": "둘째 씬"}]), pub, priv, _CTX)
+
+    assert changes == [{"field": "scenes", "before": 2, "after": 2, "changed": 1}]
+
+
+def test_scalar_fields_report_both_sides():
+    pub, priv = _published()
+    changes = diff_against_published(_payload(title="달빛 아래", is_adult=True), pub, priv, _CTX)
+
+    assert {"field": "title", "from": "달빛", "to": "달빛 아래"} in changes
+    assert {"field": "is_adult", "from": False, "to": True} in changes
+
+
+def test_cast_and_events_report_what_came_and_went():
+    pub, priv = _published()
+    changes = diff_against_published(
+        _payload(characters=[{"static": {"name": "리나"}}, {"static": {"name": "하나"}}],
+                 events=[]),
+        pub, priv, _CTX)
+
+    assert {"field": "characters", "added": ["하나"], "removed": ["세라"]} in changes
+    assert {"field": "events", "added": [], "removed": ["재회"]} in changes
+
+
+def test_settings_the_author_never_set_are_not_reported_as_changes():
+    # 안 정한 항목은 발행 때 서버 기본값이 들어간다 — 그건 작가가 바꾼 것이 아니다.
+    pub, priv = _published(priv={"game_mode": "sync", "party_size_limit": 1})
+    assert diff_against_published(_payload(), pub, priv, _CTX) == []
+
+    changed = diff_against_published(_payload(max_players=4), pub, priv, _CTX)
+    assert {"field": "multiplayer", "changed": True} in changed
+
+
+def test_diff_before_the_first_publish_says_so(svc):
+    work, _ = _seed_work(svc)
+    out = svc.publish_diff(UID, work["node_id"])
+
+    assert out == {"first_publish": True, "changes": []}

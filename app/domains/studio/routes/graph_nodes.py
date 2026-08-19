@@ -16,6 +16,7 @@ from app.domains.studio.services.node_apply_service import StudioNodeApplyServic
 from app.domains.studio.services.node_asset_service import StudioNodeAssetService
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.domains.studio.services.node_import_service import StudioNodeImportService
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
 from app.domains.studio.services.rag_index_service import StudioRagIndexService
@@ -151,6 +152,9 @@ async def delete_node(
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
     try:
+        # 결정 5: 삭제 시 자동 해제. 마커를 남긴 채 Work를 지우면 그것을 내릴 주체가
+        # 없어져 작가가 자기 발행물을 영영 편집할 수 없다.
+        StudioNodePublishService(get_db()).release_if_linked(current_user.uid, node_id)
         get_graph_service().delete_node(current_user.uid, node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
@@ -179,6 +183,33 @@ async def list_versions(
         raise _http_error(e)
 
 
+@router.get("/{node_id}/versions/{version_no}")
+async def read_version(
+    node_id: str,
+    version_no: int,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """그 판의 스냅샷. 복원 전에 무엇이 들어 있는지 보기 위한 것이다."""
+    try:
+        return get_graph_service().read_version(current_user.uid, node_id, version_no)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/versions/{version_no}/restore", status_code=201)
+async def restore_version(
+    node_id: str,
+    version_no: int,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """그 판으로 되돌린다. **되돌리기 전에 지금 상태를 한 판 얼린다** — 잘못 눌렀을 때
+    돌아올 자리가 없으면 그건 되돌리기가 아니라 덮어쓰기다."""
+    try:
+        return get_graph_service().restore_version(current_user.uid, node_id, version_no)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.post("/{node_id}/publish/vn", status_code=201)
 async def publish_vn(
     node_id: str,
@@ -187,6 +218,85 @@ async def publish_vn(
     """Work 노드 → contents_* 발행 (A-4 마커). 재발행은 기존 content_id 갱신."""
     try:
         return StudioNodePublishService(get_db()).publish(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/evaluate")
+async def evaluate_published(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """발행물 AI 평가 — 발행 → 평가 → 등록의 두 번째 관문(결정 3).
+
+    쿨다운은 오류가 아니라 답이다: 지난 점수와 다음 가능 시각이 함께 온다."""
+    try:
+        return await StudioNodePublishService(get_db()).evaluate(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/register")
+async def register_published(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """작품등록(비공개) — 60점 이상. **공개 전환은 앱의 동작이다**(결정 28)."""
+    try:
+        return StudioNodePublishService(get_db()).register(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/import/candidates")
+async def import_candidates(
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """이관 후보 — 내 작품 중 아직 Studio가 맡지 않은 것 (결정 5)."""
+    try:
+        return StudioNodeImportService(get_db()).candidates(current_user.uid)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/import/{content_id}", status_code=201)
+async def import_content(
+    content_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """이관 — 앱에서 만든 기존 콘텐츠를 노드 그래프로 되돌리고 A-4 마커를 세운다 (결정 5).
+
+    이관 뒤 그 작품의 편집 원본은 Studio 하나이고, 재발행은 같은 content_id를 고친다."""
+    try:
+        return StudioNodeImportService(get_db()).import_content(current_user.uid, content_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/{node_id}/publish/diff")
+async def publish_diff(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """다음 발행이 무엇을 바꾸는가 — 발행물과의 차이. 한 번도 발행하지 않았으면
+    `first_publish`로 답한다(오류가 아니라 "전부 새것"이다)."""
+    try:
+        return StudioNodePublishService(get_db()).publish_diff(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/release")
+async def release_publication(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).
+
+    **만료한 구독자도 부를 수 있다**(`require_studio_read`). 해제는 작가에게 편집권을
+    돌려주는 일이라, 구독이 끝났다고 막으면 작품이 잠긴 채로 남는다."""
+    try:
+        return StudioNodePublishService(get_db()).release(current_user.uid, node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

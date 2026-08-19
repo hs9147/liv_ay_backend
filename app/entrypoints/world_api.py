@@ -1,4 +1,4 @@
-"""⑤ livay-world-api 조립 — 별도 Cloud Run 배포 단위 (liv_ay_world ADR-019).
+"""⑥ livay-world-api 조립 — 별도 Cloud Run 배포 단위 (liv_ay_world ADR-019).
 
 studio-api 선례를 따른다: 코드는 이 모노레포에 두고 entrypoint가 라우터를 조립해
 컨테이너만 따로 빌드한다 (모듈러 모놀리스 + 배포 분리).

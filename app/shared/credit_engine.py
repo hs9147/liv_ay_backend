@@ -15,6 +15,7 @@ from google.cloud.firestore import Client, DocumentReference, Transaction as FST
 from google.cloud import firestore
 
 from app.core.errors import AppError
+from app.models.settlement import PRO_DAILY_GEM, PRO_PERIOD_DAYS, PRO_PRICE_KRW
 from app.models.transaction import TransactionType, CurrencyType
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,11 @@ COIN_TTL = {
     TransactionType.CREATOR_REVENUE:      None,  # 영구
     TransactionType.GEM_TO_COIN:          None,  # 영구
 }
+
+# ── 젬 유효기간 ──────────────────────────────────────────
+# 유상·무상 구분 없이 지급일로부터 1년. 전자상거래 심사 기준상 유상 충전재화의
+# 이용 가능 기간은 결제일로부터 1년 이내여야 한다.
+GEM_TTL = timedelta(days=365)
 
 # ── 보상 지급액 ──────────────────────────────────────────
 REWARD_COINS = {
@@ -60,6 +66,44 @@ def _kst_midnight_passed(last: datetime) -> bool:
     last_kst = last.astimezone(_KST)
     today_midnight = now_kst.replace(hour=0, minute=0, second=0, microsecond=0)
     return last_kst < today_midnight
+
+
+def gem_lots_after(lots, balance: int, delta: int, now: datetime, order_id: Optional[str] = None):
+    """만료된 젬을 걷어내고 delta를 반영한 (로트 목록, 잔액)을 만든다.
+
+    젬은 잔액 하나로만 들고 있으면 '언제 지급된 젬인지'를 알 수 없어 유효기간을
+    적용할 수 없다. 그래서 지급 단위(로트)로 나눠 두고, 차감은 만료가 이른
+    로트부터 가져간다.
+
+    로트 정보가 없는 기존 계정은 현재 잔액을 한 덩어리로 보고 지금부터 유효기간을
+    센다(이미 지급된 젬을 소급해서 소멸시키지 않는다).
+    """
+    if lots is None:
+        lots = [{"amount": balance, "expires_at": now + GEM_TTL}] if balance > 0 else []
+
+    live = [dict(lot) for lot in lots if lot.get("expires_at") and lot["expires_at"] > now]
+    live.sort(key=lambda lot: lot["expires_at"])
+
+    if delta > 0:
+        lot = {"amount": delta, "expires_at": now + GEM_TTL}
+        # 어느 주문으로 받은 보석인지 남겨 둔다. 환불 때 그 주문의 남은 수량을
+        # 정확히 세기 위해서다(잔액만 보면 다른 경로로 받은 보석과 섞인다).
+        if order_id:
+            lot["order_id"] = order_id
+        live.append(lot)
+    elif delta < 0:
+        remaining = -delta
+        for lot in live:
+            if remaining <= 0:
+                break
+            taken = min(lot["amount"], remaining)
+            lot["amount"] -= taken
+            remaining -= taken
+        if remaining > 0:
+            raise AppError("INSUFFICIENT_GEM_BALANCE")
+        live = [lot for lot in live if lot["amount"] > 0]
+
+    return live, sum(lot["amount"] for lot in live)
 
 
 class CreditEngine:
@@ -601,7 +645,7 @@ class CreditEngine:
 
         return _apply_coin(transaction)
 
-    def apply_gem(self, uid: str, amount: int, rate: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
+    def apply_gem(self, uid: str, amount: int, rate: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None, order_id: Optional[str] = None) -> dict:
         """보석 지출 또는 환불"""
         transaction = self.db.transaction()
         user_ref = self._user_ref(uid)
@@ -617,18 +661,20 @@ class CreditEngine:
                 raise AppError("USER_NOT_FOUND")
 
             data = snapshot.to_dict()
-            current = data.get("credits", {}).get("gem", 0)
-            new_balance = current + amount
+            credits = data.get("credits", {})
+            # 만료분을 먼저 걷어낸 잔액을 기준으로 증감한다.
+            live_lots, live_balance = gem_lots_after(
+                credits.get("gem_lots"), credits.get("gem", 0), 0, now,
+            )
+            lots, new_balance = gem_lots_after(live_lots, live_balance, amount, now, order_id)
 
-            gem_rate = data.get("credits", {}).get("gem_rate", 0)
+            gem_rate = credits.get("gem_rate", 0)
             if new_balance > 0 and rate > 0 and tx_type == TransactionType.PURCHASE_GEM:
-                gem_rate = (current * gem_rate + amount * rate) / new_balance
-
-            if new_balance < 0:
-                raise AppError("INSUFFICIENT_GEM_BALANCE")
+                gem_rate = (live_balance * gem_rate + amount * rate) / new_balance
 
             transaction.update(user_ref, {
                 "credits.gem": new_balance,
+                "credits.gem_lots": lots,
                 "credits.gem_rate": gem_rate,
                 "updated_at": now,
             })
@@ -648,6 +694,81 @@ class CreditEngine:
             return tx_data
 
         return _apply_gem(transaction)
+
+    def sweep_expired_gems(self, uid: str) -> int:
+        """만료된 젬을 정리하고 유효 잔액을 돌려준다.
+
+        지급도 차감도 없는 계정은 apply_gem을 지나가지 않아 잔액에 만료분이 남는다.
+        잔액을 보여주는 쪽에서 호출해 만료된 젬이 화면에 남지 않게 한다.
+        """
+        user_ref = self._user_ref(uid)
+        snapshot = user_ref.get()
+        if not snapshot.exists:
+            return 0
+
+        credits = (snapshot.to_dict() or {}).get("credits", {})
+        stored = credits.get("gem", 0)
+        now = _now()
+        lots, balance = gem_lots_after(credits.get("gem_lots"), stored, 0, now)
+
+        if balance != stored or credits.get("gem_lots") is None:
+            user_ref.update({
+                "credits.gem": balance,
+                "credits.gem_lots": lots,
+                "updated_at": now,
+            })
+        return balance
+
+    def order_gem_remaining(self, uid: str, order_id: str) -> tuple[int, bool]:
+        """해당 주문으로 받은 보석 중 아직 남아 있는 수량.
+
+        (남은 수량, 주문 귀속 정보가 있는지)를 돌려준다. 보석은 잔액 하나로도
+        관리되지만 그것만 보면 무상 지급분·다른 주문분과 섞여, 산 만큼 다 쓰고도
+        남의 보석으로 잔액을 채워 환불받을 수 있다. 주문별 로트로 세어 막는다.
+        """
+        snapshot = self._user_ref(uid).get()
+        if not snapshot.exists:
+            return 0, False
+
+        credits = (snapshot.to_dict() or {}).get("credits", {})
+        lots, _ = gem_lots_after(credits.get("gem_lots"), credits.get("gem", 0), 0, _now())
+        tagged = any(lot.get("order_id") for lot in lots)
+        return sum(lot["amount"] for lot in lots if lot.get("order_id") == order_id), tagged
+
+    def grant_pro_daily_gem(self, uid: str) -> int:
+        """Pro 구독자에게 경과일만큼 젬을 채워 준다(하루 PRO_DAILY_GEM개).
+
+        접속하지 않은 날이 있어도 다음 호출 때 밀린 일수를 함께 지급하며,
+        한 구독 주기에 PRO_PERIOD_DAYS일치를 넘겨 주지 않는다.
+        지급한 젬 수를 돌려준다(지급할 것이 없으면 0).
+        """
+        user_ref = self._user_ref(uid)
+        snapshot = user_ref.get()
+        if not snapshot.exists:
+            return 0
+
+        sub = (snapshot.to_dict() or {}).get("subscription", {})
+        started_at = sub.get("started_at")
+        if sub.get("plan") != "pro" or not isinstance(started_at, datetime):
+            return 0
+
+        # 결제 당일이 1일차다.
+        elapsed_days = (_now() - started_at).days
+        granted_days = int(sub.get("gem_granted_days", 0))
+        due_days = min(PRO_PERIOD_DAYS, elapsed_days + 1) - granted_days
+        if due_days <= 0:
+            return 0
+
+        amount = due_days * PRO_DAILY_GEM
+        self.apply_gem(
+            uid=uid,
+            amount=amount,
+            rate=PRO_PRICE_KRW / (PRO_PERIOD_DAYS * PRO_DAILY_GEM),
+            tx_type=TransactionType.PRO_MONTHLY_GEM,
+        )
+        user_ref.update({"subscription.gem_granted_days": granted_days + due_days})
+        logger.info(f"Pro daily gem granted: {uid} +{amount} ({due_days}d)")
+        return amount
 
     def apply_cash(self, uid: str, amount: int, tx_type: TransactionType, content_id: Optional[str] = None, consumer_uid: Optional[str] = None) -> dict:
         """캐시 적립 또는 차감 (1캐시=1원)"""

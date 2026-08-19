@@ -32,7 +32,10 @@ _FIELDS: dict[str, set[str]] = {
     "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
               "glossary", "background_image"},
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
-    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations"},
+    # is_adult: 발행이 `work.get("is_adult")`를 읽는데 여기 없어서 **켤 방법이 없었다** —
+    # 스튜디오에서 만든 작품은 늘 전체 이용가로 나갔고, 이관도 그 값을 잃었다.
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations",
+             "is_adult"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
 
@@ -234,6 +237,35 @@ class StudioNodeGraphService:
         if not doc.exists:
             raise AppError("STUDIO_VERSION_NOT_FOUND", node_id=node_id, version_no=version_no)
         return (doc.to_dict() or {}).get("snapshot") or {}
+
+    def read_version(self, uid: str, node_id: str, version_no: int) -> dict:
+        """소유권을 확인하고 그 판의 스냅샷을 준다. 복원 전에 무엇이 들어 있는지 보라고 있는 것."""
+        self._get_owned(uid, node_id)
+        return self.version_snapshot(node_id, version_no)
+
+    def restore_version(self, uid: str, node_id: str, version_no: int) -> dict:
+        """그 판의 내용을 현재 노드에 되돌린다.
+
+        **되돌리기 전에 지금 상태를 한 판 얼린다.** 되돌린 것을 되돌릴 수 없으면 그건
+        되돌리기가 아니라 덮어쓰기다 — 작가가 잘못 눌렀을 때 돌아올 자리가 있어야 한다.
+
+        타입별 허용 필드만 쓴다. 스냅샷에는 owner_uid·type·created_at·version 같은 것도
+        들어 있는데, 그걸 되돌리면 소유권이나 버전 카운터가 과거로 돌아간다.
+        """
+        node = self._get_owned(uid, node_id)
+        snapshot = self.version_snapshot(node_id, version_no)   # 없으면 여기서 멈춘다
+        self.create_version(uid, node_id, event="restore")
+
+        allowed = _FIELDS.get(node["type"], set())
+        data = {k: v for k, v in snapshot.items() if k in allowed}
+        if node["type"] == "scene":
+            body = {k: snapshot[k] for k in _SCENE_SUPABASE_FIELDS if k in snapshot}
+            if body:
+                self._write_scene_body(uid, node_id, body)
+
+        data["updated_at"] = _now()
+        self._ref(node_id).update(data)
+        return self.get_node(uid, node_id)
 
     # ── E9 인물 상수/변수 파생 상태 ───────────────────────────
 

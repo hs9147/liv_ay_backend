@@ -126,8 +126,120 @@ def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodi
         "title": title, "synopsis": synopsis or title, "context": context,
         "characters": characters, "background": background,
         "is_adult": bool(work.get("is_adult")), "initial_relations": initial_relations,
-        "events": events, "scenes": scenes, "audio_settings": {},
+        "events": events, "scenes": scenes,
+        "audio_settings": _audio_settings(work, id_to_name),
+        **_multiplayer(work),
     }
+
+
+# 앱 UGC 화면이 정하는 것과 같은 13개. 값 검증(범위·enum)은 `ContentCreateRequest`가
+# 하고, 거기서 걸리면 발행이 STUDIO_PUBLISH_VALIDATION으로 끝난다 — 여기서 다시
+# 검사하면 같은 규칙의 두 번째 사본이 된다.
+_MULTIPLAYER_FIELDS = (
+    "max_players", "game_mode", "conflict_resolution", "turn_time_limit",
+    "timeout_change", "game_rules", "allow_late_join", "party_size_limit",
+    "allow_party_change", "individual_activity_allowed", "temp_solo_allowed",
+    "character_selection", "character_selection_public",
+)
+
+
+def _multiplayer(work: dict) -> dict:
+    """작가가 정한 멀티플레이 설정. 안 정했으면 아무것도 넣지 않는다 — 그때는
+    `ContentCreateRequest`의 기본값(1인·sync·host)이 그대로 답이다."""
+    settings = (work.get("publish_settings") or {}).get("multiplayer") or {}
+    return {k: settings[k] for k in _MULTIPLAYER_FIELDS if k in settings}
+
+
+def _audio_settings(work: dict, id_to_name: dict) -> dict:
+    """작가가 고른 BGM을 발행 페이로드로 옮긴다.
+
+    **키가 층마다 다르다.** 스튜디오는 인물을 node_id로 알고, 발행 페이로드는 이름으로
+    말하며(관계·트리거와 같다), 런타임은 `create_content`가 매긴 `char_` id로 조회한다.
+    각 층은 자기가 아는 키를 쓰고 넘길 때 바꾼다 — 여기서 node_id → 이름, content 쪽에서
+    이름 → id. 중간을 건너뛰면 조회가 조용히 빗나가고 오류도 나지 않는다.
+
+    Work가 참조하지 않는 인물의 트랙은 버린다. 이름을 못 찾은 키를 그대로 두면 그것이
+    이름인 척 저쪽까지 흘러간다.
+    """
+    audio = (work.get("publish_settings") or {}).get("audio") or {}
+    out = {}
+
+    theme = audio.get("theme_bgm") or {}
+    url = (theme.get("url") or "").strip()
+    if url:
+        track = {"url": url}
+        if theme.get("catalog_item_id"):
+            track["catalog_item_id"] = theme["catalog_item_id"]
+        out["theme_bgm"] = track
+
+    char_bgm = {}
+    for node_id, tracks in (audio.get("character_bgm") or {}).items():
+        name = id_to_name.get(node_id)
+        if not name or not isinstance(tracks, dict):
+            continue
+        picked = {emotion: {"url": t["url"]} for emotion, t in tracks.items()
+                  if isinstance(t, dict) and (t.get("url") or "").strip()}
+        if picked:
+            char_bgm[name] = picked
+    if char_bgm:
+        out["character_bgm"] = char_bgm
+
+    return out
+
+
+def diff_against_published(payload: dict, pub: dict, priv: dict,
+                           published_context: str) -> list[dict]:
+    """다음 발행이 **무엇을 바꾸는가** — 지금 만들 페이로드와 지금 나가 있는 발행물의 차이.
+
+    비교 대상이 노드 버전 스냅샷이 아니라 **발행물**인 이유: publish 스냅샷은 Work 노드
+    하나만 얼린다(참조하는 인물·씬은 각자의 버전을 갖는다). 그것과 비교하면 씬 본문이
+    바뀌어도 "변경 없음"이라고 말하게 된다 — 발행 직전에 가장 하면 안 되는 거짓말이다.
+
+    바뀐 것만 담는다. 빈 목록이 곧 "바뀐 것 없음"이고, 그것도 답이다.
+    """
+    changes = []
+
+    for field, current in (("title", pub.get("title", "")),
+                           ("synopsis", pub.get("synopsis", "")),
+                           ("is_adult", bool(pub.get("is_adult")))):
+        if payload.get(field) != current:
+            changes.append({"field": field, "from": current, "to": payload.get(field)})
+
+    old_names = [((c.get("static") or {}).get("name") or "") for c in (priv.get("characters") or [])]
+    new_names = [c["static"]["name"] for c in payload.get("characters") or []]
+    added, removed = sorted(set(new_names) - set(old_names)), sorted(set(old_names) - set(new_names))
+    if added or removed:
+        changes.append({"field": "characters", "added": added, "removed": removed})
+
+    old_scenes = priv.get("scenes") or []
+    new_scenes = payload.get("scenes") or []
+    # 본문은 발행물 쪽 한 덩어리에서 offset/size로 잘라 와야 비교가 된다. 길이만 보면
+    # 같은 길이로 고친 문장을 "안 바뀜"으로 읽는다.
+    old_texts = [published_context[s.get("offset", 0):s.get("offset", 0) + s.get("size", 0)]
+                 for s in old_scenes]
+    new_texts = [s.get("text", "") for s in new_scenes]
+    changed = sum(1 for a, b in zip(old_texts, new_texts) if a != b)
+    if len(old_scenes) != len(new_scenes) or changed:
+        changes.append({"field": "scenes", "before": len(old_scenes), "after": len(new_scenes),
+                        "changed": changed})
+
+    old_events = sorted(e.get("name", "") for e in priv.get("events") or [])
+    new_events = sorted(e.get("name", "") for e in payload.get("events") or [])
+    if old_events != new_events:
+        changes.append({"field": "events",
+                        "added": sorted(set(new_events) - set(old_events)),
+                        "removed": sorted(set(old_events) - set(new_events))})
+
+    if payload.get("audio_settings", {}) != (priv.get("audio_settings") or {}):
+        changes.append({"field": "audio_settings", "changed": True})
+
+    old_multi = {k: priv[k] for k in _MULTIPLAYER_FIELDS if k in priv}
+    new_multi = {k: payload[k] for k in _MULTIPLAYER_FIELDS if k in payload}
+    # 안 정한 항목은 비교하지 않는다 — 발행 때 서버 기본값이 들어가므로 "바뀜"이 아니다.
+    if {k: v for k, v in old_multi.items() if k in new_multi} != new_multi:
+        changes.append({"field": "multiplayer", "changed": True})
+
+    return changes
 
 
 class StudioNodePublishService:
@@ -185,9 +297,11 @@ class StudioNodePublishService:
         by_id, char_states, scene_bodies = self._gather(uid, work)
         kwargs = build_publish_request(work, by_id, char_states, scene_bodies)
 
-        # 재발행 판정 (기존 create_content 갱신 경로 재사용)
+        # 재발행 판정 (기존 create_content 갱신 경로 재사용). 해제한 이력은 세지 않는다 —
+        # 해제 뒤 발행은 새 content_id로 나가는 것이 결정 5다.
         published = ((work.get("studio") or {}).get("published")) or []
-        existing = published[-1] if published else None
+        live = self._live_publications(work)
+        existing = live[-1] if live else None
         publish_no = (existing["publish_no"] + 1) if existing else 1
 
         # publish 버전 스냅샷 (노드 단위 버전)
@@ -257,3 +371,102 @@ class StudioNodePublishService:
         logger.info(f"VN published: {content_id} (no={publish_no}) from work {work_node_id} by {uid}")
         return {"content_id": content_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"], "status": "saved"}
+
+    @staticmethod
+    def _live_publications(work: dict) -> list[dict]:
+        """아직 해제하지 않은 발행 이력. 해제한 것은 더 이상 이 Work의 것이 아니다."""
+        return [e for e in ((work.get("studio") or {}).get("published") or [])
+                if not e.get("released_at")]
+
+    def _published_content_id(self, uid: str, work_node_id: str) -> str:
+        """이 Work가 마지막으로 발행한 콘텐츠. 발행 전에는 평가할 대상이 없다."""
+        live = self._live_publications(self.graph.get_node(uid, work_node_id))
+        if not live:
+            raise AppError("STUDIO_WORK_NOT_PUBLISHED")
+        return live[-1]["content_id"]
+
+    def publish_diff(self, uid: str, work_node_id: str) -> dict:
+        """발행 전에 무엇이 바뀌는지 보여준다 (부가 트랙 — 발행 전 diff).
+
+        아직 한 번도 발행하지 않았으면 비교할 것이 없다 — 그건 오류가 아니라 "전부 새것"
+        이고, 호출측이 그렇게 말할 수 있도록 `first_publish`로 답한다.
+        """
+        work = self.graph.get_node(uid, work_node_id)
+        live = self._live_publications(work)
+        if not live:
+            return {"first_publish": True, "changes": []}
+
+        content_id = live[-1]["content_id"]
+        by_id, char_states, scene_bodies = self._gather(uid, work)
+        payload = build_publish_request(work, by_id, char_states, scene_bodies)
+
+        pub = self.db.collection("contents_public").document(content_id).get().to_dict() or {}
+        priv = self.db.collection("contents_private").document(content_id).get().to_dict() or {}
+        from app.shared.context_storage import download_context
+        context = download_context(priv.get("context_storage_url", ""))
+
+        return {"first_publish": False, "content_id": content_id,
+                "changes": diff_against_published(payload, pub, priv, context)}
+
+    def release(self, uid: str, work_node_id: str) -> dict:
+        """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).
+
+        마커가 있는 동안 앱의 편집 경로는 403이다. 해제는 **편집권을 작가에게
+        돌려주는 일**이고, 그래서 만료한 구독자도 할 수 있어야 한다(라우트가
+        `require_studio_read`를 쓰는 이유).
+
+        해제 뒤에 이 Work를 다시 발행하면 **새 content_id로 나간다.** 재발행 대상은
+        살아 있는 이력에서 찾는데 해제가 그 이력을 닫기 때문이고, 그게 결정 5가 말하는
+        "이후 신규 content_id 발행만 가능"이다. 옛 발행물은 그대로 남아 앱에서 편집된다.
+        """
+        work = self.graph.get_node(uid, work_node_id)
+        live = self._live_publications(work)
+        if not live:
+            raise AppError("STUDIO_WORK_NOT_PUBLISHED")
+
+        now = datetime.now(timezone.utc)
+        released_ids = []
+        for entry in live:
+            content_id = entry["content_id"]
+            # 마커만 내린다. 발행물의 내용·studio_meta는 남긴다 — 무엇에서 나왔는지는
+            # 추적 정보(결정 11)이고, 연결이 끊겼다는 사실과 별개다.
+            self.db.collection("contents_public").document(content_id).update(
+                {"managed_by_studio": False, "updated_at": now})
+            entry["released_at"] = now
+            released_ids.append(content_id)
+
+        history = (work.get("studio") or {}).get("published") or []
+        self.graph._ref(work_node_id).update({"studio": {"published": history}})
+        # 경계 스냅샷 (결정 7) — release도 버전을 남기는 다섯 사건 중 하나다. 연결이
+        # 끊긴 시점의 저작 상태가 남아야 나중에 무엇을 넘겼는지 알 수 있다.
+        self.graph.create_version(uid, work_node_id, "release")
+        logger.info(f"Studio link released: {released_ids} from work {work_node_id} by {uid}")
+        return {"released": released_ids}
+
+    def release_if_linked(self, uid: str, node_id: str) -> bool:
+        """삭제 전에 부르는 자리 — 결정 5의 "프로젝트 삭제 시 자동 해제".
+
+        마커를 남긴 채 Work 노드를 지우면 **마커를 내릴 주체가 사라진다.** 앱은 계속
+        403을 내고 작가는 자기 작품을 영영 편집할 수 없다. 되돌릴 수 없는 상태라
+        삭제 경로가 이 함수를 먼저 부른다.
+        """
+        node = self.graph.get_node(uid, node_id)
+        if node.get("type") != "work" or not self._live_publications(node):
+            return False
+        self.release(uid, node_id)
+        return True
+
+    async def evaluate(self, uid: str, work_node_id: str) -> dict:
+        """발행물 AI 평가 (발행 → 평가 → 등록의 두 번째 관문, 결정 3).
+
+        점수 기준도 쿨다운도 여기서 다시 정하지 않는다 — content의 구현을 포트로 부른다.
+        스튜디오가 자기 기준을 갖는 순간 앱과 답이 갈린다."""
+        from app.shared.content_publishing import evaluate_content
+        return await evaluate_content(self.db, uid, self._published_content_id(uid, work_node_id))
+
+    def register(self, uid: str, work_node_id: str) -> dict:
+        """작품등록(비공개). 60점 미달·부적합은 content 쪽 판정이 그대로 올라온다.
+
+        **공개 전환은 여기 없다** — 발행 ≠ 공개(결정 28)이고, 공개는 앱의 동작이다."""
+        from app.shared.content_publishing import register_content
+        return register_content(self.db, uid, self._published_content_id(uid, work_node_id))

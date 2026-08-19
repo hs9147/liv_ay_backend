@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
+from app.domains.content.routes import community
 from app.domains.studio.routes import boardgame_packages
 
 settings = get_settings()
@@ -68,6 +69,11 @@ install_request_observability(app, "universe-api")
 # 라우터가 domains/studio에 있는 사정은 그 모듈 주석 참조(발행 서비스와 문서 구조를
 # 공유하며, domains 간 직접 import는 .importlinter가 막는다).
 app.include_router(boardgame_packages.router, prefix="/api/v1")
+
+# community 열람 — 작가 페이지·작품 페이지 (결정 21). `contents_public`만 읽는 투영이라
+# 게임 페이로드가 여기로 나오지 않는다. app-api는 이미 /content/*를 갖고 있으므로
+# 붙이지 않는다 — 같은 스키마에 두 번째 표면을 만들지 않는다(결정 32).
+app.include_router(community.router, prefix="/api/v1")
 
 
 @app.get("/health")

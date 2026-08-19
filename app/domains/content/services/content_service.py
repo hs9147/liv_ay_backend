@@ -23,6 +23,7 @@ from app.models.content import (
     EvalScore, EvalResponse,
 )
 from app.domains.game.services.story_manager import build_name_to_id
+from app.shared.context_storage import download_context
 
 logger = logging.getLogger(__name__)
 
@@ -34,25 +35,12 @@ _content_list_cache: dict[tuple, tuple[float, dict]] = {}
 
 
 def _download_context_from_storage(url: str) -> str:
-    """GCS URL에서 context 텍스트를 다운로드합니다."""
-    if not url:
-        return ""
-    try:
-        from google.cloud import storage
-        if url.startswith("gs://"):
-            parts = url[5:].split("/", 1)
-            if len(parts) != 2:
-                return ""
-            bucket_name, blob_path = parts[0], parts[1]
-        else:
-            return ""
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        return blob.download_as_text(encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"GCS context download failed ({url}): {e}")
-        return ""
+    """발행물 본문 읽기 — 구현은 `app.shared.context_storage` 하나다.
+
+    studio(이관·발행 전 diff)도 같은 본문을 읽는데 도메인 경계 때문에 이 모듈을
+    import할 수 없다. 각자 제 것을 두면 gs:// 파싱과 실패 처리가 갈리고, 갈린 쪽은
+    조용히 빈 본문을 돌려준다."""
+    return download_context(url)
 
 
 # 스토리지 context는 게임 중 정적이므로 매 턴 재다운로드 대신 짧은 TTL로 캐싱한다.
@@ -218,6 +206,31 @@ def _is_extraction_stale(pub_data: dict) -> bool:
     if not isinstance(last_progress, datetime):
         return True
     return _now() - last_progress > timedelta(minutes=_EXTRACTION_STALE_MINUTES)
+
+
+def _resolve_character_bgm_keys(audio_settings: dict | None, characters: list[dict]) -> dict:
+    """`character_bgm`의 키를 character_id로 맞춘다.
+
+    런타임(`_compute_bgm_hint`)은 character_id로 조회하는데, 작성 화면은 **새 작품일 때
+    아직 그 id가 없어 이름을 키로 보낸다**(앱 UGC는 `characterId ?? name`, 스튜디오 발행은
+    인물 이름). 그대로 저장하면 인물별 BGM이 조용히 울리지 않는다 — 오류도 나지 않아
+    작가는 왜 안 나오는지 알 방법이 없다.
+
+    이름 → id 해소는 관계·트리거가 이미 하는 일이고, 같은 `build_name_to_id`를 쓴다.
+    이미 id인 키는 그대로 두고, 이름이 겹치면 해소하지 않는다 — 엉뚱한 인물에 붙이느니
+    울리지 않는 편이 낫다.
+    """
+    settings = dict(audio_settings or {})
+    char_bgm = settings.get("character_bgm")
+    if not isinstance(char_bgm, dict) or not char_bgm:
+        return settings
+    known_ids = {c.get("character_id") for c in characters}
+    name_to_id = build_name_to_id(characters)
+    settings["character_bgm"] = {
+        (key if key in known_ids else name_to_id.get(key, key)): tracks
+        for key, tracks in char_bgm.items()
+    }
+    return settings
 
 
 def _resolve_trigger_char_ids(events: list[dict], name_to_id: dict[str, str]) -> None:
@@ -646,7 +659,7 @@ class ContentService:
             "background": req.background.model_dump(mode="json"),
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": events_data,
-            "audio_settings": req.audio_settings,
+            "audio_settings": _resolve_character_bgm_keys(req.audio_settings, characters_with_ids),
             "eval_detail": None,
             "revenue_rate": existing_priv_data.get("revenue_rate", 5),
             "viral_reward_granted": existing_priv_data.get("viral_reward_granted", False),
@@ -1009,7 +1022,7 @@ class ContentService:
             "background": req.background,
             "initial_relations": _filter_nonzero_relations(req.initial_relations),
             "events": req.events,
-            "audio_settings": req.audio_settings,
+            "audio_settings": _resolve_character_bgm_keys(req.audio_settings, characters_with_ids),
             "eval_detail": priv_data.get("eval_detail"),
             "revenue_rate": priv_data.get("revenue_rate", 5),
             "viral_reward_granted": priv_data.get("viral_reward_granted", False),
@@ -1334,7 +1347,11 @@ class ContentService:
             _resolve_trigger_char_ids(events_data, build_name_to_id(roster))
             priv_updates["events"] = events_data
         if req.audio_settings is not None:
-            priv_updates["audio_settings"] = req.audio_settings
+            roster = priv_updates.get("characters")
+            if roster is None:
+                existing = self._priv_ref(content_id).get(field_paths=["characters"]).to_dict() or {}
+                roster = existing.get("characters", [])
+            priv_updates["audio_settings"] = _resolve_character_bgm_keys(req.audio_settings, roster)
         if req.max_players is not None:
             priv_updates["max_players"] = req.max_players
             pub_updates["max_players"] = req.max_players
@@ -2423,3 +2440,24 @@ def create_content_for_publishing(
     등록은 조립 지점(entrypoints)이 담당한다 — 여기서 import 부수효과로 등록하면
     content 라우터를 마운트하지 않는 배포 단위(studio-api)에서 미등록으로 깨진다."""
     return ContentService(db).create_content(author_uid, req, user_data=user_data)
+
+
+async def evaluate_content_for_studio(db: Client, author_uid: str, content_id: str) -> dict:
+    """스튜디오 평가용 구현 (포트 구현체). 판정·점수 기준은 전부 여기 것을 쓴다.
+
+    쿨다운은 예외가 아니라 답으로 돌려준다 — 스튜디오는 `CooldownError`를 import할 수
+    없고(도메인 경계), 작가에게 필요한 것은 "언제 다시 되는가"이지 예외 타입이 아니다."""
+    try:
+        return (await ContentService(db).evaluate_content(author_uid, content_id)).model_dump(mode="json")
+    except CooldownError as e:
+        d = e.eval_detail or {}
+        return {"cooldown": True, "next_evaluation_at": e.next_allowed_at.isoformat(),
+                "total": d.get("total"), "originality": d.get("originality"),
+                "immersion": d.get("immersion"), "character_appeal": d.get("character_appeal"),
+                "interactivity": d.get("interactivity"), "reason": d.get("reason", ""),
+                "message": str(e)}
+
+
+def register_content_for_studio(db: Client, author_uid: str, content_id: str) -> dict:
+    """스튜디오 등록용 구현 (포트 구현체). 60점 기준·적합성 판정은 여기 것 그대로."""
+    return ContentService(db).register_content(content_id, author_uid)
