@@ -107,3 +107,25 @@ def test_summary_is_stored_as_counts():
     stored = db.store["world_event_reports/H-830512/reports/5"]
     assert stored["summary"] == {"ENTITY_MOVED": 137}
     assert all(e["type"] != "ENTITY_MOVED" for e in stored["events"])
+
+
+def test_ingest_stamps_activity_for_the_unload_policy():
+    """`lastReportAt`은 하역 정책의 유일한 활동 신호다 — 커서 쓰기에 얹혀 간다."""
+    db = _FakeDb()
+    WorldEventReportService(db).ingest(_report(frm=0, to=5), uid="u1")
+
+    cursor = db.store["world_event_reports/H-830512"]
+    assert cursor["lastToSeq"] == 5
+    assert cursor["lastReportAt"] is not None
+
+
+def test_duplicate_does_not_refresh_activity():
+    """이미 반영된 구간의 재전송은 활동이 아니다 — 커서도 시각도 그대로 둔다."""
+    db = _FakeDb()
+    service = WorldEventReportService(db)
+    service.ingest(_report(frm=0, to=5), uid="u1")
+    stamped = db.store["world_event_reports/H-830512"]["lastReportAt"]
+
+    service.ingest(_report(frm=0, to=5), uid="u1")
+
+    assert db.store["world_event_reports/H-830512"]["lastReportAt"] == stamped

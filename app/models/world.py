@@ -4,6 +4,8 @@
 `schemas/story-adapter/event-report.schema.json` (EventReport v1).
 스키마가 바뀌면 이 모델도 함께 바꾼다.
 """
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -94,3 +96,23 @@ class WorldEnterResult(BaseModel):
     """진입 결과. `leftWorldId`가 있으면 그 세계에서 빠져나온 것이다 (= 이동)."""
     worldId: str
     leftWorldId: str | None = None
+
+
+class WorldUnloadCandidate(BaseModel):
+    """하역해도 되는 세계 하나. `idleSeconds`가 클수록 먼저 내린다."""
+    worldId: str
+    ownerUid: str
+    lastReportAt: datetime
+    idleSeconds: int
+
+
+class WorldUnloadPlan(BaseModel):
+    """무엇을 내릴지 고른 결과. **고르기만 한다** — 실행은 런타임이다.
+
+    스냅샷을 들고 있는 쪽이 클라이언트이므로(`WorldArchive.Unload`) 서버는 대상을 고르고
+    전이를 검증할 뿐이다. 이 응답을 받은 런타임이 각 세계를 내리고
+    `POST /world/worlds/{worldId}/unload`로 보고한다.
+    """
+    idleAfterSeconds: int
+    scanned: int
+    candidates: list[WorldUnloadCandidate]

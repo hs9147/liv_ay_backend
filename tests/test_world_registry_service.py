@@ -3,6 +3,8 @@
 판정은 하나다: **세계 안에 있을 수 있는 자**. 진입 허용과 이벤트 보고 권한이 같은
 술어를 쓴다 — 세계 안에 있는 자만 그 세계의 사건을 보고할 수 있다.
 """
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from app.domains.world.services.registry_service import (
@@ -48,12 +50,16 @@ class _FakeQuery:
     def stream(self):
         for key, data in list(self._store.items()):
             if key.startswith(f"{self._prefix}/") and data.get(self._field) == self._value:
-                yield _FakeSnapshot(key.rsplit("/", 1)[-1])
+                yield _FakeSnapshot(key.rsplit("/", 1)[-1], data)
 
 
 class _FakeSnapshot:
-    def __init__(self, doc_id):
+    def __init__(self, doc_id, data=None):
         self.id = doc_id
+        self._data = data
+
+    def to_dict(self):
+        return self._data
 
 
 class _FakeCollection:
@@ -237,3 +243,73 @@ def test_leave_rejects_stale_world_id():
         s.leave("A", "viatore")
 
     assert s.where_is("viatore") == "B", "잘못된 믿음에 따라 B에서 빼지 않는다"
+
+
+# ── 하역 후보 선정 (K-11) ────────────────────────────────
+
+NOW = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+
+
+def _live_world(svc, world_id, uid="dominus", last_report_minutes=None):
+    svc.register(world_id, uid, WorldVisibility.PRIVATE, None)
+    if last_report_minutes is not None:
+        svc._db.collection("world_event_reports").document(world_id).set(
+            {"worldId": world_id,
+             "lastReportAt": NOW - timedelta(minutes=last_report_minutes)})
+
+
+def test_idle_world_is_a_candidate_and_busy_one_is_not():
+    svc = _service()
+    _live_world(svc, "idle", last_report_minutes=120)
+    _live_world(svc, "busy", last_report_minutes=1)
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert [c.worldId for c in plan.candidates] == ["idle"]
+    assert plan.candidates[0].idleSeconds == 7200
+    assert plan.scanned == 2
+
+
+def test_occupied_world_is_never_a_candidate():
+    """안에 비아토레가 있는 세계를 내리면 유일한 존재가 함께 사라진다."""
+    svc = _service()
+    _live_world(svc, "w1", last_report_minutes=999)
+    svc.enter("w1", "dominus")
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert plan.candidates == []
+
+
+def test_world_without_activity_is_skipped():
+    """보고가 한 번도 없으면 런타임이 들고 있지 않다 — 내릴 것이 없다."""
+    svc = _service()
+    _live_world(svc, "never-ran", last_report_minutes=None)
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert plan.candidates == []
+    assert plan.scanned == 1
+
+
+def test_already_unloaded_world_is_not_scanned():
+    svc = _service()
+    _live_world(svc, "w1", last_report_minutes=999)
+    svc.unload("w1", "dominus")
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600)
+
+    assert plan.scanned == 0
+
+
+def test_longest_idle_comes_first_and_limit_cuts_the_tail():
+    """상한은 호출자가 정한다 — 앞에서부터 자르면 가장 오래 논 것부터 내려간다."""
+    svc = _service()
+    _live_world(svc, "a", last_report_minutes=70)
+    _live_world(svc, "b", last_report_minutes=300)
+    _live_world(svc, "c", last_report_minutes=180)
+
+    plan = svc.unload_candidates(NOW, idle_after_seconds=3600, limit=2)
+
+    assert [c.worldId for c in plan.candidates] == ["b", "c"]
+    assert plan.scanned == 3

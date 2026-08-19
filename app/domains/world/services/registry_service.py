@@ -17,6 +17,8 @@ from app.models.world import (
     WorldEnterResult,
     WorldLifecycle,
     WorldRecord,
+    WorldUnloadCandidate,
+    WorldUnloadPlan,
     WorldVisibility,
 )
 
@@ -24,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 COLLECTION = "worlds"
 OCCUPANCY = "world_occupancy"
+REPORTS = "world_event_reports"
 
 
 class WorldNotFound(Exception):
@@ -175,3 +178,55 @@ class WorldRegistryService:
         record.lifecycle = WorldLifecycle.LIVE
         self._db.collection(COLLECTION).document(world_id).set(record.model_dump())
         return record
+
+    # ── 하역 정책 (K-11) ──
+    #
+    # "서버 최적화가 월드의 소멸을 주관한다"의 서버 측 구현이다. **고르기만 한다** —
+    # 스냅샷을 들고 있는 쪽이 런타임이므로 실행은 클라이언트다.
+    #
+    # 정렬 기준은 **유휴 시간**이고 메모리 예산은 여기에 들어오지 않는다. K-11(월드당
+    # 529KB)은 "몇 개까지 살릴 수 있는가"를 계산하는 입력이고, 그 상한은 런타임의
+    # 가용 메모리를 아는 쪽이 정한다 — 서버는 그 값을 모른다. 상한이 정해지면
+    # 호출자가 앞에서부터 필요한 만큼 자르면 된다.
+
+    def unload_candidates(self, now, idle_after_seconds: int,
+                          limit: int = 50) -> WorldUnloadPlan:
+        """지금 내려도 되는 세계를 유휴가 긴 순서로 고른다.
+
+        세 가지를 모두 만족해야 후보다:
+
+        1. `lifecycle == LIVE` — 이미 내려간 것을 또 내리지 않는다.
+        2. **재실자가 없다** — 안에 비아토레가 있는 세계를 내리면 유일한 존재가 함께
+           사라진다. `unload`도 같은 검사를 하므로 이중이지만, 후보 목록에 올려 두면
+           런타임이 시도했다가 거절당하는 왕복이 생긴다.
+        3. **활동 기록이 있고 그것이 충분히 오래됐다.** 보고가 한 번도 없던 세계는
+           건너뛴다 — 등록만 되고 런타임이 들고 있지 않다는 뜻이므로 내릴 것이 없다.
+        """
+        query = self._db.collection(COLLECTION).where(
+            filter=FieldFilter("lifecycle", "==", WorldLifecycle.LIVE))
+
+        scanned = 0
+        candidates: list[WorldUnloadCandidate] = []
+        for doc in query.stream():
+            scanned += 1
+            record = WorldRecord(**(doc.to_dict() or {}))
+            if self.occupants(record.worldId):
+                continue
+            last = self._last_report_at(record.worldId)
+            if last is None:
+                continue
+            idle = int((now - last).total_seconds())
+            if idle < idle_after_seconds:
+                continue
+            candidates.append(WorldUnloadCandidate(
+                worldId=record.worldId, ownerUid=record.ownerUid,
+                lastReportAt=last, idleSeconds=idle))
+
+        candidates.sort(key=lambda c: (-c.idleSeconds, c.worldId))
+        return WorldUnloadPlan(
+            idleAfterSeconds=idle_after_seconds, scanned=scanned,
+            candidates=candidates[:limit])
+
+    def _last_report_at(self, world_id: str):
+        doc = self._db.collection(REPORTS).document(world_id).get()
+        return (doc.to_dict() or {}).get("lastReportAt") if doc.exists else None

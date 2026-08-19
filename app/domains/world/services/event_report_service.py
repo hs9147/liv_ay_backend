@@ -5,12 +5,13 @@
 
 레이아웃:
     world_event_reports/{worldId}/reports/{toSeq}   보고 1건 (toSeq가 문서 ID = 멱등)
-    world_event_reports/{worldId}                   커서 문서 (lastToSeq)
+    world_event_reports/{worldId}                   커서 문서 (lastToSeq, lastReportAt)
 
 `toSeq`를 문서 ID로 쓰는 이유: 앱 셸이 재전송해도 같은 문서에 덮어써 중복이 생기지
 않는다. 커서 갱신은 전진할 때만 한다 — 늦게 도착한 보고가 커서를 되돌리지 않는다.
 """
 import logging
+from datetime import datetime, timezone
 
 from app.models.world import WorldEventReport, WorldEventReportResult
 
@@ -42,7 +43,14 @@ class WorldEventReportService:
         })
 
         if not duplicate:
-            world_ref.set({"worldId": report.worldId, "lastToSeq": report.toSeq}, merge=True)
+            # `lastReportAt`은 하역 정책의 유일한 활동 신호다 (아래). 커서 쓰기에 얹으므로
+            # **추가 쓰기가 없다** — 보고가 5초 주기임을 생각하면 별도 문서에 찍는 것과
+            # 비용 차이가 크다.
+            world_ref.set({
+                "worldId": report.worldId,
+                "lastToSeq": report.toSeq,
+                "lastReportAt": datetime.now(timezone.utc),
+            }, merge=True)
             stored = report.toSeq
 
         if gap:

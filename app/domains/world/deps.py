@@ -12,10 +12,22 @@ ID Token으로 자체 검증, 게이트웨이 없음).
 """
 from fastapi import Depends
 
-from app.core.dependencies import AuthenticatedUser, get_current_user
+from app.core.dependencies import AuthenticatedUser, get_admin_user, get_current_user
 
 
 def require_world_actor(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> AuthenticatedUser:
+    return user
+
+
+def require_world_operator(
+    user: AuthenticatedUser = Depends(get_admin_user),
+) -> AuthenticatedUser:
+    """운영 판단을 하는 자리. **플레이어가 아니다.**
+
+    하역 정책은 "서버 최적화가 월드의 소멸을 주관한다"의 구현이므로 그 대상 목록은
+    특정 사용자의 것이 아니라 **전체 세계**를 훑는다. 플레이어 게이트로 열면 남의
+    세계 목록·소유자·활동 시각이 그대로 새므로 관리자 게이트를 쓴다.
+    """
     return user
