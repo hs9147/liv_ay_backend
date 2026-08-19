@@ -242,9 +242,11 @@ class StudioNodePublishService:
         by_id, char_states, scene_bodies = self._gather(uid, work)
         kwargs = build_publish_request(work, by_id, char_states, scene_bodies)
 
-        # 재발행 판정 (기존 create_content 갱신 경로 재사용)
+        # 재발행 판정 (기존 create_content 갱신 경로 재사용). 해제한 이력은 세지 않는다 —
+        # 해제 뒤 발행은 새 content_id로 나가는 것이 결정 5다.
         published = ((work.get("studio") or {}).get("published")) or []
-        existing = published[-1] if published else None
+        live = self._live_publications(work)
+        existing = live[-1] if live else None
         publish_no = (existing["publish_no"] + 1) if existing else 1
 
         # publish 버전 스냅샷 (노드 단위 버전)
@@ -315,13 +317,63 @@ class StudioNodePublishService:
         return {"content_id": content_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"], "status": "saved"}
 
+    @staticmethod
+    def _live_publications(work: dict) -> list[dict]:
+        """아직 해제하지 않은 발행 이력. 해제한 것은 더 이상 이 Work의 것이 아니다."""
+        return [e for e in ((work.get("studio") or {}).get("published") or [])
+                if not e.get("released_at")]
+
     def _published_content_id(self, uid: str, work_node_id: str) -> str:
         """이 Work가 마지막으로 발행한 콘텐츠. 발행 전에는 평가할 대상이 없다."""
-        work = self.graph.get_node(uid, work_node_id)
-        published = (work.get("studio") or {}).get("published") or []
-        if not published:
+        live = self._live_publications(self.graph.get_node(uid, work_node_id))
+        if not live:
             raise AppError("STUDIO_WORK_NOT_PUBLISHED")
-        return published[-1]["content_id"]
+        return live[-1]["content_id"]
+
+    def release(self, uid: str, work_node_id: str) -> dict:
+        """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).
+
+        마커가 있는 동안 앱의 편집 경로는 403이다. 해제는 **편집권을 작가에게
+        돌려주는 일**이고, 그래서 만료한 구독자도 할 수 있어야 한다(라우트가
+        `require_studio_read`를 쓰는 이유).
+
+        해제 뒤에 이 Work를 다시 발행하면 **새 content_id로 나간다.** 재발행 대상은
+        살아 있는 이력에서 찾는데 해제가 그 이력을 닫기 때문이고, 그게 결정 5가 말하는
+        "이후 신규 content_id 발행만 가능"이다. 옛 발행물은 그대로 남아 앱에서 편집된다.
+        """
+        work = self.graph.get_node(uid, work_node_id)
+        live = self._live_publications(work)
+        if not live:
+            raise AppError("STUDIO_WORK_NOT_PUBLISHED")
+
+        now = datetime.now(timezone.utc)
+        released_ids = []
+        for entry in live:
+            content_id = entry["content_id"]
+            # 마커만 내린다. 발행물의 내용·studio_meta는 남긴다 — 무엇에서 나왔는지는
+            # 추적 정보(결정 11)이고, 연결이 끊겼다는 사실과 별개다.
+            self.db.collection("contents_public").document(content_id).update(
+                {"managed_by_studio": False, "updated_at": now})
+            entry["released_at"] = now
+            released_ids.append(content_id)
+
+        history = (work.get("studio") or {}).get("published") or []
+        self.graph._ref(work_node_id).update({"studio": {"published": history}})
+        logger.info(f"Studio link released: {released_ids} from work {work_node_id} by {uid}")
+        return {"released": released_ids}
+
+    def release_if_linked(self, uid: str, node_id: str) -> bool:
+        """삭제 전에 부르는 자리 — 결정 5의 "프로젝트 삭제 시 자동 해제".
+
+        마커를 남긴 채 Work 노드를 지우면 **마커를 내릴 주체가 사라진다.** 앱은 계속
+        403을 내고 작가는 자기 작품을 영영 편집할 수 없다. 되돌릴 수 없는 상태라
+        삭제 경로가 이 함수를 먼저 부른다.
+        """
+        node = self.graph.get_node(uid, node_id)
+        if node.get("type") != "work" or not self._live_publications(node):
+            return False
+        self.release(uid, node_id)
+        return True
 
     async def evaluate(self, uid: str, work_node_id: str) -> dict:
         """발행물 AI 평가 (발행 → 평가 → 등록의 두 번째 관문, 결정 3).

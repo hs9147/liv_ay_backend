@@ -375,3 +375,86 @@ def test_cooldown_comes_back_as_an_answer_not_an_error(svc):
     assert out["cooldown"] is True
     assert out["total"] == 58
     assert out["next_evaluation_at"] == later.isoformat()
+
+
+# ── 해제 (결정 5) ────────────────────────────────────────────
+
+def _publish_once(svc, work, content_id):
+    svc.db.collection("contents_public").document(content_id).set({})
+    svc.db.collection("contents_private").document(content_id).set({})
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: content_id):
+        return svc.publish(UID, work["node_id"])
+
+
+def test_release_lowers_the_marker_so_the_app_can_edit_again(svc):
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r1")
+    assert svc.db.collection("contents_public").document("cnt_r1").get().to_dict()["managed_by_studio"] is True
+
+    out = svc.release(UID, work["node_id"])
+
+    assert out["released"] == ["cnt_r1"]
+    pub = svc.db.collection("contents_public").document("cnt_r1").get().to_dict()
+    assert pub["managed_by_studio"] is False
+    # 무엇에서 나왔는지는 남긴다 — 추적(결정 11)과 연결이 끊긴 사실은 별개다.
+    priv = svc.db.collection("contents_private").document("cnt_r1").get().to_dict()
+    assert priv["studio_meta"]["source_work_id"] == work["node_id"]
+
+
+def test_publishing_after_release_starts_a_new_content(svc):
+    """해제 뒤 발행은 **새 content_id**로 나간다 (결정 5).
+
+    옛 발행물은 앱이 편집하는 것이 되었으므로, 스튜디오가 그것을 다시 덮어쓰면
+    해제가 아무 뜻도 없어진다.
+    """
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r2")
+    svc.release(UID, work["node_id"])
+
+    out = _publish_once(svc, work, "cnt_r3")
+
+    assert out["content_id"] == "cnt_r3"
+    # 새 계보라 회차도 1부터 — 옛 발행물의 회차를 이어받지 않는다.
+    assert out["publish_no"] == 1
+    assert svc.db.collection("contents_public").document("cnt_r2").get().to_dict()["managed_by_studio"] is False
+
+
+def test_released_work_has_nothing_left_to_evaluate(svc):
+    # 해제한 발행물은 더 이상 이 Work의 것이 아니다 — 평가·등록도 그쪽 소관이다.
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r4")
+    svc.release(UID, work["node_id"])
+
+    with pytest.raises(AppError) as e:
+        svc.register(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_releasing_twice_is_refused_rather_than_silently_repeated(svc):
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r5")
+    svc.release(UID, work["node_id"])
+
+    with pytest.raises(AppError) as e:
+        svc.release(UID, work["node_id"])
+    assert e.value.code == "STUDIO_WORK_NOT_PUBLISHED"
+
+
+def test_deleting_a_published_work_releases_it_first(svc):
+    """마커를 남긴 채 Work를 지우면 되돌릴 수 없다 — 내릴 주체가 사라진다.
+
+    삭제 경로가 `release_if_linked`를 먼저 부르는 이유이고, 이 검사는 그 순서가
+    실제로 마커를 내리는지를 본다.
+    """
+    work, _ = _seed_work(svc)
+    _publish_once(svc, work, "cnt_r6")
+
+    assert svc.release_if_linked(UID, work["node_id"]) is True
+    assert svc.db.collection("contents_public").document("cnt_r6").get().to_dict()["managed_by_studio"] is False
+
+
+def test_deleting_something_that_was_never_published_releases_nothing(svc):
+    work, sera_id = _seed_work(svc)
+    assert svc.release_if_linked(UID, work["node_id"]) is False
+    assert svc.release_if_linked(UID, sera_id) is False

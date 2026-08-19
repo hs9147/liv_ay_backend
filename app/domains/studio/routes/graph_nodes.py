@@ -151,6 +151,9 @@ async def delete_node(
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
     try:
+        # 결정 5: 삭제 시 자동 해제. 마커를 남긴 채 Work를 지우면 그것을 내릴 주체가
+        # 없어져 작가가 자기 발행물을 영영 편집할 수 없다.
+        StudioNodePublishService(get_db()).release_if_linked(current_user.uid, node_id)
         get_graph_service().delete_node(current_user.uid, node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
@@ -240,6 +243,21 @@ async def register_published(
     """작품등록(비공개) — 60점 이상. **공개 전환은 앱의 동작이다**(결정 28)."""
     try:
         return StudioNodePublishService(get_db()).register(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/release")
+async def release_publication(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).
+
+    **만료한 구독자도 부를 수 있다**(`require_studio_read`). 해제는 작가에게 편집권을
+    돌려주는 일이라, 구독이 끝났다고 막으면 작품이 잠긴 채로 남는다."""
+    try:
+        return StudioNodePublishService(get_db()).release(current_user.uid, node_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 
