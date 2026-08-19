@@ -66,7 +66,8 @@ def _seed_content(db, **pub_overrides):
 
 def _import(svc, **pub_overrides):
     _seed_content(svc.db, **pub_overrides)
-    with patch("app.domains.studio.services.node_import_service._download_context",
+    # 이름을 직접 import했으므로 그 모듈에 바인딩된 이름을 갈아 끼운다.
+    with patch("app.domains.studio.services.node_import_service.download_context",
                return_value=CONTEXT):
         return svc.import_content(UID, CID)
 

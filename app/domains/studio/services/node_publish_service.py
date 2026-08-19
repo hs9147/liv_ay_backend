@@ -402,8 +402,8 @@ class StudioNodePublishService:
 
         pub = self.db.collection("contents_public").document(content_id).get().to_dict() or {}
         priv = self.db.collection("contents_private").document(content_id).get().to_dict() or {}
-        from app.domains.studio.services.node_import_service import _download_context
-        context = _download_context(priv.get("context_storage_url", ""))
+        from app.shared.context_storage import download_context
+        context = download_context(priv.get("context_storage_url", ""))
 
         return {"first_publish": False, "content_id": content_id,
                 "changes": diff_against_published(payload, pub, priv, context)}

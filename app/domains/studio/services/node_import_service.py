@@ -19,6 +19,7 @@ import logging
 from google.cloud.firestore import Client
 
 from app.core.errors import AppError, AppPermissionError
+from app.shared.context_storage import download_context
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
 
@@ -30,25 +31,6 @@ _MULTIPLAYER_FIELDS = (
     "allow_party_change", "individual_activity_allowed", "temp_solo_allowed",
     "character_selection", "character_selection_public",
 )
-
-
-def _download_context(url: str) -> str:
-    """발행물의 본문은 Firestore가 아니라 GCS에 있다(`context_storage_url`).
-
-    실패하면 빈 문자열이다 — 본문 없는 씬으로 이관되고, 그 편이 이관 자체를 막는 것보다
-    낫다. 작가는 씬이 비어 있는 것을 보고 알 수 있다."""
-    if not url.startswith("gs://"):
-        return ""
-    try:
-        from google.cloud import storage
-        bucket_name, _, blob_path = url[5:].partition("/")
-        if not blob_path:
-            return ""
-        return storage.Client().bucket(bucket_name).blob(blob_path).download_as_text(
-            encoding="utf-8")
-    except Exception as e:  # 네트워크·권한 — 이관을 세우지 않는다
-        logger.warning(f"Studio import: context download failed ({url}): {e}")
-        return ""
 
 
 class StudioNodeImportService:
@@ -98,7 +80,7 @@ class StudioNodeImportService:
 
         priv = self.db.collection("contents_private").document(content_id).get()
         priv_data = (priv.to_dict() or {}) if priv.exists else {}
-        context = _download_context(priv_data.get("context_storage_url", ""))
+        context = download_context(priv_data.get("context_storage_url", ""))
 
         created = self._build_nodes(uid, pub_data, priv_data, context)
         work_id = created["work"]

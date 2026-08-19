@@ -23,6 +23,7 @@ from app.models.content import (
     EvalScore, EvalResponse,
 )
 from app.domains.game.services.story_manager import build_name_to_id
+from app.shared.context_storage import download_context
 
 logger = logging.getLogger(__name__)
 
@@ -34,25 +35,12 @@ _content_list_cache: dict[tuple, tuple[float, dict]] = {}
 
 
 def _download_context_from_storage(url: str) -> str:
-    """GCS URL에서 context 텍스트를 다운로드합니다."""
-    if not url:
-        return ""
-    try:
-        from google.cloud import storage
-        if url.startswith("gs://"):
-            parts = url[5:].split("/", 1)
-            if len(parts) != 2:
-                return ""
-            bucket_name, blob_path = parts[0], parts[1]
-        else:
-            return ""
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        return blob.download_as_text(encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"GCS context download failed ({url}): {e}")
-        return ""
+    """발행물 본문 읽기 — 구현은 `app.shared.context_storage` 하나다.
+
+    studio(이관·발행 전 diff)도 같은 본문을 읽는데 도메인 경계 때문에 이 모듈을
+    import할 수 없다. 각자 제 것을 두면 gs:// 파싱과 실패 처리가 갈리고, 갈린 쪽은
+    조용히 빈 본문을 돌려준다."""
+    return download_context(url)
 
 
 # 스토리지 context는 게임 중 정적이므로 매 턴 재다운로드 대신 짧은 TTL로 캐싱한다.
