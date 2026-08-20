@@ -31,7 +31,10 @@ _FIELDS: dict[str, set[str]] = {
     # cuts: 웹툰(세로 스크롤)·코믹스(장별) 컷 구성 (v3.0 §5.3). 씬 본문에서 초벌을 뽑고
     # 작가가 고친 결과가 여기 쌓인다. 본문(text)과 달리 구조라서 Firestore에 둔다 —
     # Supabase 쪽은 산문 원문 전용이다.
-    "scene": {"title", "character_refs", "event_ref", "event_stage_labels", "cuts"},
+    # shots: 쇼츠 샷 리스트 (v1.3 §5.6). 컷에서 뽑아 카메라·길이·자막을 얹은 것 —
+    # 컷과 같은 씬에 나란히 산다. 어느 컷에서 나왔는지(cut_id)를 들고 다니지만
+    # **컷이 바뀌어도 따라 바뀌지 않는다**: 샷은 고쳐 놓은 별개의 판이다.
+    "scene": {"title", "character_refs", "event_ref", "event_stage_labels", "cuts", "shots"},
     "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
               "glossary", "background_image"},
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
@@ -76,6 +79,11 @@ def _node_refs(node: dict) -> list[str]:
             refs.append(cut.get("background"))
             refs += [c.get("node_id") for c in cut.get("characters") or []]
             refs += [b.get("speaker") for b in cut.get("bubbles") or []]
+        # 샷도 같은 것을 가리킨다. 컷을 지우고 샷만 남긴 씬에서는 여기가 유일한 참조다.
+        for shot in node.get("shots") or []:
+            refs.append(shot.get("background"))
+            refs += [c.get("node_id") for c in shot.get("characters") or []]
+            refs.append(shot.get("speaker"))
     elif t == "character":
         refs += [v.get("scene_ref") for v in node.get("variables") or []]
         static = node.get("static") or {}

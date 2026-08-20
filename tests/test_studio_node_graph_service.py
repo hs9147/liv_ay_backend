@@ -423,3 +423,37 @@ def test_cuts_survive_a_restore(svc):
 
     restored = svc.restore_version(UID, nid, 1)
     assert restored["cuts"][0]["bubbles"][0]["text"] == "첫 판"
+
+
+# ── 쇼츠 샷 리스트 (v1.3 §5.6) ───────────────────────────────
+
+def _shot(background=None, characters=(), speaker=None):
+    return {"shot_id": "shot_1", "cut_id": "cut_1", "background": background,
+            "characters": list(characters), "camera": "still", "seconds": 4.0,
+            "speaker": speaker, "text": "늦었어."}
+
+
+def test_shots_live_next_to_cuts_on_the_scene(svc):
+    scene = _create(svc, "scene", {"title": "1막", "cuts": [_cut()], "shots": [_shot()]})
+    raw = svc._ref(scene["node_id"]).get().to_dict()
+    assert raw["shots"][0]["seconds"] == 4.0 and raw["cuts"] == [_cut()]
+
+
+def test_deleting_a_background_used_only_by_a_shot_is_blocked(svc):
+    # 컷을 지우고 샷만 남긴 씬 — 여기서 샷을 안 보면 배경이 지워진다.
+    bg = _create(svc, "asset", {"kind": "background", "gcs_url": "gs://b/x.png"})
+    _create(svc, "scene", {"title": "1막", "cuts": [], "shots": [_shot(background=bg["node_id"])]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, bg["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_deleting_a_shot_voice_or_actor_is_blocked(svc):
+    voice = _create(svc, "character", {"static": {"name": "리나"}})
+    actor = _create(svc, "character", {"static": {"name": "세라"}})
+    _create(svc, "scene", {"title": "1막", "shots": [
+        _shot(speaker=voice["node_id"], characters=[{"node_id": actor["node_id"], "x": 0.5}])]})
+    for nid in (voice["node_id"], actor["node_id"]):
+        with pytest.raises(AppError) as e:
+            svc.delete_node(UID, nid)
+        assert e.value.code == "STUDIO_NODE_REFERENCED"
