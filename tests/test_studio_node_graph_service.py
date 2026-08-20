@@ -457,3 +457,23 @@ def test_deleting_a_shot_voice_or_actor_is_blocked(svc):
         with pytest.raises(AppError) as e:
             svc.delete_node(UID, nid)
         assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+# ── POD 굿즈 디자인 (v1.3 §5.2) ──────────────────────────────
+
+def test_goods_are_stored_on_the_work_node(svc):
+    art = _create(svc, "asset", {"kind": "illustration", "gcs_url": "gs://b/a.png",
+                                 "width": 2000, "height": 3000})
+    work = _create(svc, "work", {"kind": "vn", "title": "달빛", "goods": [
+        {"goods_id": "gd_1", "product": "photo_card", "asset": art["node_id"], "title": "리나 포토카드"}]})
+    assert svc.get_node(UID, work["node_id"])["goods"][0]["product"] == "photo_card"
+
+
+def test_deleting_an_asset_used_by_goods_is_blocked(svc):
+    # 인쇄 파일의 원본이 지워지면 그 굿즈는 만들 수 없다.
+    art = _create(svc, "asset", {"kind": "illustration", "gcs_url": "gs://b/a.png"})
+    _create(svc, "work", {"kind": "vn", "goods": [
+        {"goods_id": "gd_1", "product": "mug", "asset": art["node_id"]}]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, art["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"

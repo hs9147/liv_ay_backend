@@ -40,8 +40,11 @@ _FIELDS: dict[str, set[str]] = {
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
     # is_adult: 발행이 `work.get("is_adult")`를 읽는데 여기 없어서 **켤 방법이 없었다** —
     # 스튜디오에서 만든 작품은 늘 전체 이용가로 나갔고, 이관도 그 값을 잃었다.
+    # goods: POD 굿즈 디자인 항목 (v1.3 §5.2). 상품 종류 + 쓸 에셋 + 이름.
+    # 주문·정산은 POD 파트너 계약(D-2)에 걸려 있지만 **디자인 저작은 안 걸린다** —
+    # 어느 캐릭터를 무슨 상품으로 낼지는 계약 없이도 정해 둘 수 있다.
     "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations",
-             "is_adult"},
+             "is_adult", "goods"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
 
@@ -67,6 +70,8 @@ def _node_refs(node: dict) -> list[str]:
     t, refs = node.get("type"), []
     if t == "work":
         refs += [r.get("node_id") for r in node.get("refs") or []]
+        # 굿즈가 쓰는 에셋도 참조다. 인쇄 파일의 원본이 지워지면 그 굿즈는 만들 수 없다.
+        refs += [g.get("asset") for g in node.get("goods") or []]
     elif t == "event":
         refs += node.get("scene_refs") or []
         refs += [p.get("node_id") for p in node.get("participants") or []]
