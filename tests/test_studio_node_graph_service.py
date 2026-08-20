@@ -1,5 +1,6 @@
 """StudioNodeGraphService 단위 테스트 (v3.0 노드 그래프) — 인메모리 Firestore+Supabase 페이크."""
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,12 +49,25 @@ class FakeDocRef:
         return self._coll.subs.setdefault((self._id, name), FakeCollection())
 
 
+class FakeAggregate:
+    """count()의 결과 모양 — 실물은 [[AggregationResult]]로 감싸 돌려준다."""
+
+    def __init__(self, n):
+        self._n = n
+
+    def get(self):
+        return [[SimpleNamespace(value=self._n)]]
+
+
 class FakeQuery:
     def __init__(self, docs):
         self._docs = docs
 
     def stream(self):
         return [FakeSnapshot(d) for d in self._docs]
+
+    def count(self):
+        return FakeAggregate(len(self._docs))
 
 
 class FakeCollection:
