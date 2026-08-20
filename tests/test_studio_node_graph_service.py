@@ -356,3 +356,70 @@ def test_delete_unreferenced_succeeds(svc):
     ch = _create(svc, "character", {"static": {"name": "고립"}})
     svc.delete_node(UID, ch["node_id"])
     assert svc.list_nodes(UID) == []
+
+
+# ── 웹툰·코믹스 컷 (v3.0 §5.3) ───────────────────────────────
+
+def _cut(background=None, characters=(), bubbles=()):
+    return {"cut_id": "cut_1", "background": background,
+            "characters": list(characters), "bubbles": list(bubbles)}
+
+
+def test_cuts_are_stored_on_the_scene_node(svc):
+    scene = _create(svc, "scene", {
+        "title": "1막",
+        "text": "긴 본문",
+        "cuts": [_cut(bubbles=[{"speaker": None, "text": "비가 왔다"}])],
+    })
+    raw = svc._ref(scene["node_id"]).get().to_dict()
+    # 구조는 Firestore, 산문은 Supabase — 갈라지는 자리다.
+    assert raw["cuts"][0]["bubbles"][0]["text"] == "비가 왔다"
+    assert "cuts" not in svc.sb.table("studio_scene_nodes").select("*") \
+        .eq("node_id", scene["node_id"]).execute().data[0]
+
+
+def test_deleting_a_background_used_by_a_cut_is_blocked(svc):
+    bg = _create(svc, "asset", {"kind": "background", "gcs_url": "gs://b/x.png"})
+    _create(svc, "scene", {"title": "1막", "cuts": [_cut(background=bg["node_id"])]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, bg["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_deleting_a_character_placed_in_a_cut_is_blocked(svc):
+    # character_refs에는 없고 컷 배치에만 있는 인물 — 컷을 안 보면 놓친다.
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    _create(svc, "scene", {"title": "1막", "character_refs": [],
+                           "cuts": [_cut(characters=[{"node_id": ch["node_id"], "x": 0.5}])]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, ch["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_deleting_a_speaker_of_a_bubble_is_blocked(svc):
+    ch = _create(svc, "character", {"static": {"name": "리나"}})
+    _create(svc, "scene", {"title": "1막",
+                           "cuts": [_cut(bubbles=[{"speaker": ch["node_id"], "text": "안녕"}])]})
+    with pytest.raises(AppError) as e:
+        svc.delete_node(UID, ch["node_id"])
+    assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+def test_a_scene_with_no_cuts_blocks_nothing(svc):
+    bg = _create(svc, "asset", {"kind": "background", "gcs_url": "gs://b/x.png"})
+    _create(svc, "scene", {"title": "1막"})
+    svc.delete_node(UID, bg["node_id"])          # 참조가 없으면 지워진다
+    assert [n["type"] for n in svc.list_nodes(UID)] == ["scene"]
+
+
+def test_cuts_survive_a_restore(svc):
+    scene = _create(svc, "scene", {"title": "1막",
+                                   "cuts": [_cut(bubbles=[{"speaker": None, "text": "첫 판"}])]})
+    nid = scene["node_id"]
+    svc.create_version(UID, nid, event="publish")
+    svc.update_node(UID, nid, StudioGraphNodeUpdateRequest(
+        base_updated_at=svc.get_node(UID, nid)["updated_at"], data={"cuts": []}))
+    assert svc.get_node(UID, nid)["cuts"] == []
+
+    restored = svc.restore_version(UID, nid, 1)
+    assert restored["cuts"][0]["bubbles"][0]["text"] == "첫 판"

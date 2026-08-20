@@ -28,7 +28,10 @@ _FIELDS: dict[str, set[str]] = {
     "character": {"name", "static", "behavioral", "variables", "is_protagonist"},
     "event": {"name", "description", "participants", "scene_refs", "stage_range",
               "triggers", "priority", "allow_repeat"},
-    "scene": {"title", "character_refs", "event_ref", "event_stage_labels"},
+    # cuts: 웹툰(세로 스크롤)·코믹스(장별) 컷 구성 (v3.0 §5.3). 씬 본문에서 초벌을 뽑고
+    # 작가가 고친 결과가 여기 쌓인다. 본문(text)과 달리 구조라서 Firestore에 둔다 —
+    # Supabase 쪽은 산문 원문 전용이다.
+    "scene": {"title", "character_refs", "event_ref", "event_stage_labels", "cuts"},
     "world": {"name", "era", "time_of_day", "special", "description", "lore_text",
               "glossary", "background_image"},
     "asset": {"kind", "gcs_url", "mime", "width", "height", "bytes", "gen_meta"},
@@ -67,6 +70,12 @@ def _node_refs(node: dict) -> list[str]:
     elif t == "scene":
         refs += node.get("character_refs") or []
         refs.append(node.get("event_ref"))
+        # 컷이 가리키는 배경 에셋·인물도 참조다. 빼면 컷에 쓰인 배경을 지울 수 있고,
+        # 그때 컷은 **오류 없이** 빈 칸으로 그려진다 — 작가는 미리보기를 열기 전까지 모른다.
+        for cut in node.get("cuts") or []:
+            refs.append(cut.get("background"))
+            refs += [c.get("node_id") for c in cut.get("characters") or []]
+            refs += [b.get("speaker") for b in cut.get("bubbles") or []]
     elif t == "character":
         refs += [v.get("scene_ref") for v in node.get("variables") or []]
         static = node.get("static") or {}
