@@ -63,7 +63,12 @@ app.add_middleware(
     allow_origin_regex=None if settings.is_production else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
+    # X-Request-Id는 Studio 웹이 호출마다 실어 보낸다(관측 상관 키). 여기 없으면
+    # preflight가 400으로 끊겨 요청이 아예 나가지 못한다 — 서버 오류가 아니라
+    # 브라우저 차단이라, 화면에는 403도 뜨지 않고 그냥 아무것도 안 된다.
+    allow_headers=[
+        "Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key", "X-Request-Id",
+    ],
 )
 
 # 요청 관측 — id·지연·상태코드를 구조화 로그로 (Cloud Logging/Trace 상관)
