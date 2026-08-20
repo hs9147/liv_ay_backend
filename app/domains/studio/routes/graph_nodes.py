@@ -119,6 +119,18 @@ async def generate_asset(
         raise _http_error(e)
 
 
+# `/{node_id}` 앞에 둔다 — 한 조각 경로라 뒤에 두면 node_id로 먹힌다.
+@router.get("/publications")
+async def publications(
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """내 Work들이 낸 발행물의 지금 상태 (저작권 보류·앱 삭제·반응 수치)."""
+    try:
+        return StudioNodePublishService(get_db()).publications(current_user.uid)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.get("/{node_id}")
 async def get_node(
     node_id: str,

@@ -27,3 +27,15 @@ def test_every_studio_route_is_pro_gated():
         if not (gate_calls & _GATES):
             ungated.append((sorted(r.methods), r.path))
     assert not ungated, f"게이트 없는 studio 라우트: {ungated}"
+
+
+def test_publications_is_not_swallowed_by_the_node_id_route():
+    """`/nodes/publications`가 `/nodes/{node_id}`로 먹히지 않는가.
+
+    한 조각 경로라 선언 순서가 곧 동작이다. 뒤에 두면 `node_id="publications"`인
+    노드 조회가 되고, 화면에는 **STUDIO_NODE_NOT_FOUND**만 뜬다 — 라우트가 없는 것도
+    아니고 게이트에 막힌 것도 아니라서, 서비스 단위 검사로는 영영 안 보인다.
+    """
+    paths = [r.path for r in _studio_routes()]
+    assert "/api/v1/studio/nodes/publications" in paths
+    assert paths.index("/api/v1/studio/nodes/publications") < paths.index("/api/v1/studio/nodes/{node_id}")

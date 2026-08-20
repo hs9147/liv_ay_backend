@@ -555,3 +555,78 @@ def test_diff_before_the_first_publish_says_so(svc):
     out = svc.publish_diff(UID, work["node_id"])
 
     assert out == {"first_publish": True, "changes": []}
+
+
+# ── 발행물 현황 (커뮤니티 관리) ──────────────────────────────
+
+def _mark_published(svc, work_node_id, content_id, publish_no=1, released_at=None):
+    """발행 마커만 세운다 — 발행 자체는 다른 검사가 본다."""
+    entry = {"content_id": content_id, "publish_no": publish_no}
+    if released_at:
+        entry["released_at"] = released_at
+    ref = svc.graph._ref(work_node_id)
+    work = ref.get().to_dict()
+    published = ((work.get("studio") or {}).get("published") or []) + [entry]
+    ref.update({"studio": {"published": published}})
+
+
+def test_publications_reports_hold_with_the_reason(svc):
+    # 저작권 보류는 등록은 되지만 공개가 막힌 상태다. 지금까지 작가는 발행을 눌러
+    # 봐야만 알 수 있었다 — 응답 코드로만 나왔다.
+    work, _ = _seed_work(svc)
+    svc.db.collection("contents_public").document("cnt_1").set({
+        "title": "달빛", "is_registered": True, "is_published": False,
+        "copyright_hold": True, "copyright_note": "3장 삽화 출처 확인 필요",
+        "avg_rating": 4.1, "rating_count": 12, "play_count": 300})
+    _mark_published(svc, work["node_id"], "cnt_1")
+
+    [row] = svc.publications(UID)
+    assert row["copyright_hold"] is True
+    assert row["copyright_note"] == "3장 삽화 출처 확인 필요"
+    assert row["is_registered"] is True and row["is_published"] is False
+    assert row["avg_rating"] == 4.1 and row["rating_count"] == 12 and row["play_count"] == 300
+    assert row["work_node_id"] == work["node_id"] and row["publish_no"] == 1
+
+
+def test_publications_shows_when_the_app_deleted_it(svc):
+    # 마커는 서 있는데 문서에 삭제 표시가 붙었다. Studio 화면에는 계속 "발행됨"이었다.
+    work, _ = _seed_work(svc)
+    svc.db.collection("contents_public").document("cnt_1").set({
+        "title": "달빛", "is_registered": True, "is_deleted": True})
+    _mark_published(svc, work["node_id"], "cnt_1")
+
+    [row] = svc.publications(UID)
+    assert row["is_deleted"] is True and row["missing"] is False
+
+
+def test_publications_separates_a_missing_document_from_a_deleted_one(svc):
+    # 문서가 아예 없는 것은 사고이고, 삭제 표시는 작가가 앱에서 한 일이다.
+    work, _ = _seed_work(svc)
+    _mark_published(svc, work["node_id"], "cnt_gone")
+
+    [row] = svc.publications(UID)
+    assert row["missing"] is True and row["is_deleted"] is False
+    assert row["title"] == ""
+
+
+def test_publications_drops_released_ones(svc):
+    # 해제한 발행물은 더 이상 이 Work의 것이 아니다 — 앱이 다시 편집권을 가진다.
+    work, _ = _seed_work(svc)
+    svc.db.collection("contents_public").document("cnt_1").set({"title": "달빛"})
+    _mark_published(svc, work["node_id"], "cnt_1",
+                    released_at=datetime(2026, 8, 1, tzinfo=timezone.utc))
+
+    assert svc.publications(UID) == []
+
+
+def test_publications_is_scoped_to_my_works(svc):
+    work, _ = _seed_work(svc)
+    svc.db.collection("contents_public").document("cnt_1").set({"title": "달빛"})
+    _mark_published(svc, work["node_id"], "cnt_1")
+
+    assert svc.publications("other") == []
+
+
+def test_publications_is_empty_before_publishing(svc):
+    _seed_work(svc)
+    assert svc.publications(UID) == []

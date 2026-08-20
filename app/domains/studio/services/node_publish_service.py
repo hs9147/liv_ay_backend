@@ -385,6 +385,48 @@ class StudioNodePublishService:
             raise AppError("STUDIO_WORK_NOT_PUBLISHED")
         return live[-1]["content_id"]
 
+    def publications(self, uid: str) -> list[dict]:
+        """내 Work들이 낸 발행물이 **지금 어떤 상태인가.**
+
+        기준은 Work 노드가 들고 있는 발행 이력이다 — `contents_public`을 작가로 훑지
+        않는다. 그건 앱의 창작 허브(`/content/me/list`)가 이미 답하는 질문이고, 같은
+        스키마에 두 번째 목록 구현을 만드는 것이 결정 32가 막는 상태다. 여기서 묻는 것은
+        더 좁다: **이 Work가 낸 그 문서**가 어떻게 되어 있는가.
+
+        그래서 여기서만 보이는 것 셋:
+        - **저작권 보류** — 등록은 되지만 공개가 막힌 상태다. 작가는 발행을 눌러 보기
+          전까지 그 사실을 알 방법이 없었다(응답 코드로만 나왔다).
+        - **앱에서 지워진 발행물** — 마커는 서 있는데 문서가 없거나 삭제 표시가 붙었다.
+          Studio 화면에는 여전히 "발행됨"으로 보이던 자리다.
+        - 평가·플레이 수 — 낸 뒤에 무슨 일이 있었는지.
+        """
+        rows = []
+        for work in self.graph.list_nodes(uid, "work"):
+            for entry in self._live_publications(work):
+                content_id = entry.get("content_id")
+                doc = self.db.collection("contents_public").document(content_id).get()
+                data = (doc.to_dict() or {}) if doc.exists else {}
+                rows.append({
+                    "work_node_id": work.get("node_id"),
+                    "work_title": work.get("title", ""),
+                    "content_id": content_id,
+                    "publish_no": entry.get("publish_no"),
+                    # 문서가 없는 것과 삭제 표시가 붙은 것을 나눈다 — 둘 다 "없는 것"이지만
+                    # 앞은 사고이고 뒤는 작가가 앱에서 한 일이다.
+                    "missing": not data,
+                    "is_deleted": bool(data.get("is_deleted")),
+                    "title": data.get("title", ""),
+                    "is_registered": bool(data.get("is_registered")),
+                    "is_published": bool(data.get("is_published")),
+                    "is_adult": bool(data.get("is_adult")),
+                    "copyright_hold": bool(data.get("copyright_hold")),
+                    "copyright_note": data.get("copyright_note", ""),
+                    "avg_rating": data.get("avg_rating", 0.0),
+                    "rating_count": data.get("rating_count", 0),
+                    "play_count": data.get("play_count", 0),
+                })
+        return rows
+
     def publish_diff(self, uid: str, work_node_id: str) -> dict:
         """발행 전에 무엇이 바뀌는지 보여준다 (부가 트랙 — 발행 전 diff).
 
