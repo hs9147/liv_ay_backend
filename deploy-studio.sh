@@ -19,7 +19,9 @@ MIN_INSTANCES=0
 MAX_INSTANCES=5
 MEMORY=512Mi
 CPU=1
-TIMEOUT=60s
+# 이관은 한 작품에서 노드 수백 개를 세운다. 60초로는 서버가 끝까지 만들고도 클라이언트가
+# 먼저 끊겨 "이관하지 못했습니다"로 보였다 — 노드는 이미 생긴 채로. 여유를 둔다.
+TIMEOUT=300s
 CONCURRENCY=80
 ENV_VARS_FILE="env.production.yaml"
 # studio-api 시크릿. v3.0: 씬 원문·RAG가 Supabase라 SUPABASE_* 필수(node_graph_service가

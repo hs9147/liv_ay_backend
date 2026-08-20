@@ -135,9 +135,17 @@ class StudioNodeGraphService:
         nodes.sort(key=lambda n: (n.get("type") or "", n.get("order") or 0))
         return nodes
 
+    def _node_count(self, uid: str) -> int:
+        """소유 노드 수. 집계로 센다 — 문서를 끌어오면 안 된다.
+
+        이관은 노드를 수백 개 만들고, 그때마다 이 검사가 돈다. 전부 읽어 세면
+        비용이 제곱으로 붙어 한 작품 이관이 분 단위가 된다(실측 90초 → 291초).
+        """
+        q = self._col().where(filter=FieldFilter("owner_uid", "==", uid))
+        return q.count().get()[0][0].value
+
     def create_node(self, uid: str, req) -> dict:
-        existing = list(self._col().where(filter=FieldFilter("owner_uid", "==", uid)).stream())
-        if len(existing) >= MAX_NODES_PER_USER:
+        if self._node_count(uid) >= MAX_NODES_PER_USER:
             raise AppError("STUDIO_NODE_LIMIT", max_nodes=MAX_NODES_PER_USER)
         self._validate(req.type, req.data)
         now = _now()

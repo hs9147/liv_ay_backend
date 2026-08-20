@@ -1,5 +1,6 @@
 """StudioNodeExtractService — 원문→노드 시드 온램프. 추출 엔진은 mock, 매핑을 검증."""
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,12 +42,25 @@ class FakeDocRef:
         return self._coll.subs.setdefault((self._id, name), FakeCollection())
 
 
+class FakeAggregate:
+    """count()의 결과 모양 — 실물은 [[AggregationResult]]로 감싸 돌려준다."""
+
+    def __init__(self, n):
+        self._n = n
+
+    def get(self):
+        return [[SimpleNamespace(value=self._n)]]
+
+
 class FakeQuery:
     def __init__(self, docs):
         self._docs = docs
 
     def stream(self):
         return [FakeSnapshot(d) for d in self._docs]
+
+    def count(self):
+        return FakeAggregate(len(self._docs))
 
 
 class FakeCollection:
