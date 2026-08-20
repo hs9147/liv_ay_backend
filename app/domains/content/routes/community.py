@@ -12,17 +12,29 @@
 이상의 뜻이 없다. **평가와 패키지 수신은 그대로 인증이다**: 신원이 규칙의 일부고
 (한 사람당 한 번, 작가 제외), 패키지는 주인 판정에 uid를 쓴다.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import error_detail
 from app.core.firebase import get_db
+from app.domains.content.services.comment_service import CommentService
 from app.domains.content.services.community_service import CommunityService
+from app.models.content import CommentCreateRequest, CommentSettingsRequest
 
 router = APIRouter(prefix="/community", tags=["community"])
 
 
+_NOT_FOUND = {"CONTENT_NOT_FOUND", "COMMENT_NOT_FOUND"}
+# 작가가 닫아 둔 표면에 쓰는 것은 잘못된 요청이 아니라 **거절**이다. 400으로 답하면
+# 앱은 "입력이 틀렸다"로 그린다.
+_FORBIDDEN = {"COMMENTS_DISABLED"}
+
+
 def _http_error(e: Exception) -> HTTPException:
-    status = 404 if getattr(e, "code", None) == "CONTENT_NOT_FOUND" else 400
+    if isinstance(e, PermissionError):
+        return HTTPException(status_code=403, detail=error_detail(e))
+    code = getattr(e, "code", None)
+    status = 404 if code in _NOT_FOUND else 403 if code in _FORBIDDEN else 400
     return HTTPException(status_code=status, detail=error_detail(e))
 
 
@@ -43,3 +55,80 @@ async def work_page(content_id: str):
         return CommunityService(get_db()).work_page(content_id)
     except ValueError as e:
         raise _http_error(e)
+
+
+# ── 덧글 (총괄 확정 2026-08 — 작가가 켠 표면에서만) ───────────
+#
+# 읽기는 비로그인, 쓰기는 로그인. 열람 표면이 이미 그 태도이고, 덧글은 그 페이지의
+# 일부다 — 신원은 **쓸 때** 규칙의 일부가 된다(누가 썼는지 남고, 지울 사람이 정해진다).
+
+
+@router.get("/authors/{author_uid}/comments")
+async def author_comments(author_uid: str):
+    """작가 페이지 덧글. 꺼져 있으면 `enabled: false`로 답한다 — 빈 목록이 아니다."""
+    try:
+        return CommentService(get_db()).list_comments("author", author_uid)
+    except ValueError as e:
+        raise _http_error(e)
+
+
+@router.post("/authors/{author_uid}/comments", status_code=201)
+async def post_author_comment(
+    author_uid: str,
+    req: CommentCreateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return CommentService(get_db()).add_comment(
+            current_user.uid, "author", author_uid, req.body)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/works/{content_id}/comments")
+async def work_comments(content_id: str):
+    """작품 페이지 덧글. 열람할 수 없는 작품은 페이지와 같이 404다."""
+    try:
+        return CommentService(get_db()).list_comments("work", content_id)
+    except ValueError as e:
+        raise _http_error(e)
+
+
+@router.post("/works/{content_id}/comments", status_code=201)
+async def post_work_comment(
+    content_id: str,
+    req: CommentCreateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    try:
+        return CommentService(get_db()).add_comment(
+            current_user.uid, "work", content_id, req.body)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.delete("/comments/{comment_id}")
+async def delete_comment(
+    comment_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """쓴 사람, 또는 그 표면의 주인이 지운다."""
+    try:
+        return CommentService(get_db()).delete_comment(current_user.uid, comment_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.get("/me/comment-settings")
+async def get_comment_settings(current_user: AuthenticatedUser = Depends(get_current_user)):
+    """내가 어느 표면을 열어 뒀는가. 설정한 적이 없으면 둘 다 꺼짐이다."""
+    return CommentService(get_db()).settings_of(current_user.uid)
+
+
+@router.put("/me/comment-settings")
+async def put_comment_settings(
+    req: CommentSettingsRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    return CommentService(get_db()).set_settings(
+        current_user.uid, req.author_page, req.work_pages)

@@ -19,6 +19,11 @@ OPEN = {
     ("GET", "/api/v1/boardgames"),
     ("GET", "/api/v1/community/authors/{author_uid}"),
     ("GET", "/api/v1/community/works/{content_id}"),
+    # 덧글 **읽기**는 페이지의 일부다. 페이지가 비로그인으로 열리는데 그 안의 덧글만
+    # 로그인을 요구하면 한 화면에 인증 태도가 둘이 된다. 쓰기·지우기·설정은 아래처럼
+    # 전부 인증이다 — 신원이 거기서 규칙의 일부가 된다.
+    ("GET", "/api/v1/community/authors/{author_uid}/comments"),
+    ("GET", "/api/v1/community/works/{content_id}/comments"),
 }
 
 
@@ -35,6 +40,18 @@ def _is_gated(route: APIRoute) -> bool:
 def test_nothing_opened_without_saying_so():
     opened = {(m, p) for m, p, r in _routes() if not _is_gated(r)}
     assert opened == OPEN, f"열린 라우트가 표와 다르다: 표에 없는 것 {opened - OPEN}, 표에만 있는 것 {OPEN - opened}"
+
+
+def test_writing_a_comment_stays_gated():
+    # 누가 썼는지 남지 않으면 지울 사람도 정할 수 없고, 작가가 켠 것은 덧글이 아니라
+    # 익명 게시판이 된다.
+    gated = {(m, p) for m, p, r in _routes() if _is_gated(r)}
+    assert ("POST", "/api/v1/community/authors/{author_uid}/comments") in gated
+    assert ("POST", "/api/v1/community/works/{content_id}/comments") in gated
+    assert ("DELETE", "/api/v1/community/comments/{comment_id}") in gated
+    # 켜고 끄는 것은 그 계정의 주인만 한다.
+    assert ("GET", "/api/v1/community/me/comment-settings") in gated
+    assert ("PUT", "/api/v1/community/me/comment-settings") in gated
 
 
 def test_rating_and_package_fetch_stay_gated():

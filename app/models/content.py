@@ -660,3 +660,14 @@ class RatingRequest(BaseModel):
 class ReportRequest(BaseModel):
     reason: str = Field(..., description="copyright / inappropriate / spam")
     description: str = Field(..., min_length=10, max_length=500)
+
+
+class CommentCreateRequest(BaseModel):
+    """덧글 — 작가가 켠 표면에서만 받는다. 길이 상한은 서비스와 같은 값이다."""
+    body: str = Field(..., min_length=1, max_length=1000)
+
+
+class CommentSettingsRequest(BaseModel):
+    """어느 표면에 덧글을 받을 것인가. 둘 다 기본은 꺼짐이고, 켜는 것은 작가다."""
+    author_page: bool = False
+    work_pages: bool = False

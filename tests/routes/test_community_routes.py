@@ -85,3 +85,95 @@ def test_community_reads_without_signing_in(db):
     authors = client.get("/api/v1/community/authors/author1")
     assert authors.status_code == 200
     assert authors.json()["work_count"] == 1
+
+
+# ── 덧글 HTTP ────────────────────────────────────────────────
+#
+# 여기서만 잡히는 것: **상태 코드**. 작가가 닫아 둔 표면에 쓰는 것은 잘못된 입력이
+# 아니라 거절이라 403이어야 하고, 400으로 나가면 앱은 "입력이 틀렸다"로 그린다.
+
+from app.core.dependencies import AuthenticatedUser, get_current_user
+from app.domains.content.services.comment_service import CommentService
+
+READER = "reader1"
+
+
+@pytest.fixture
+def signed_in():
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        uid=READER, email="r@r.co")
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_reading_comments_needs_no_login(db):
+    CommentService(db).set_settings("author1", author_page=True, work_pages=False)
+    body = client.get("/api/v1/community/authors/author1/comments").json()
+
+    assert body == {"enabled": True, "comments": []}
+
+
+def test_a_closed_surface_answers_enabled_false_not_an_error(db):
+    # 앱이 이 값으로 입력칸을 그릴지 정한다. 404였다면 작가 페이지가 없는 것처럼 보인다.
+    res = client.get("/api/v1/community/authors/author1/comments")
+    assert res.status_code == 200
+    assert res.json()["enabled"] is False
+
+
+def test_writing_to_a_closed_surface_is_403_not_400(db, signed_in):
+    _register(db, "c1", "author1")
+    res = client.post("/api/v1/community/works/c1/comments", json={"body": "재밌어요"})
+
+    assert res.status_code == 403
+    assert res.json()["detail"]["code"] == "COMMENTS_DISABLED"
+
+
+def test_the_round_trip_the_app_makes(db, signed_in):
+    _register(db, "c1", "author1")
+    CommentService(db).set_settings("author1", author_page=False, work_pages=True)
+
+    posted = client.post("/api/v1/community/works/c1/comments", json={"body": "재밌어요"})
+    assert posted.status_code == 201
+    # universe의 `Comment.fromJson`이 읽는 이름들.
+    for key in ("comment_id", "author_uid", "author_nickname", "body", "created_at"):
+        assert key in posted.json(), key
+
+    listing = client.get("/api/v1/community/works/c1/comments").json()
+    assert [c["body"] for c in listing["comments"]] == ["재밌어요"]
+
+    gone = client.delete(f"/api/v1/community/comments/{posted.json()['comment_id']}")
+    assert gone.status_code == 200
+    assert client.get("/api/v1/community/works/c1/comments").json()["comments"] == []
+
+
+def test_deleting_someone_elses_comment_is_403(db, signed_in):
+    CommentService(db).set_settings("author1", author_page=True, work_pages=False)
+    mine = CommentService(db).add_comment("other", "author", "author1", "남의 덧글")
+
+    res = client.delete(f"/api/v1/community/comments/{mine['comment_id']}")
+    assert res.status_code == 403
+
+
+def test_an_unreadable_work_has_no_comment_surface(db, signed_in):
+    # 페이지가 404인데 덧글만 200이면 그 404는 비공개가 아니다.
+    _register(db, "hidden", "author1", is_registered=False)
+    assert client.get("/api/v1/community/works/hidden/comments").status_code == 404
+    assert client.post("/api/v1/community/works/hidden/comments",
+                       json={"body": "여기 있나요?"}).status_code == 404
+
+
+def test_settings_round_trip(db, signed_in):
+    assert client.get("/api/v1/community/me/comment-settings").json() == {
+        "author_page": False, "work_pages": False}
+
+    put = client.put("/api/v1/community/me/comment-settings",
+                     json={"author_page": True, "work_pages": False})
+    assert put.json() == {"author_page": True, "work_pages": False}
+    assert client.get("/api/v1/community/me/comment-settings").json()["author_page"] is True
+
+
+def test_an_empty_comment_never_reaches_the_service(db, signed_in):
+    # 모델이 먼저 막는다(422). 서비스의 COMMENT_EMPTY는 그 뒤의 그물이다.
+    CommentService(db).set_settings("author1", author_page=True, work_pages=False)
+    assert client.post("/api/v1/community/authors/author1/comments",
+                       json={"body": ""}).status_code == 422

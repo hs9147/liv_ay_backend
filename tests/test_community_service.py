@@ -30,6 +30,16 @@ class FakeDocRef:
     def get(self):
         return FakeSnapshot(self._coll.get(self._id))
 
+    # 쓰기는 덧글이 생기면서 필요해졌다 (열람 서비스는 읽기만 한다).
+    def set(self, data, merge=False):
+        if merge and self._id in self._coll:
+            self._coll[self._id].update(dict(data))
+        else:
+            self._coll[self._id] = dict(data)
+
+    def update(self, updates):
+        self._coll[self._id].update(updates)
+
 
 class FakeQuery:
     def __init__(self, docs):
