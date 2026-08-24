@@ -741,6 +741,9 @@ class VideoGenService:
             "uid": uid,
             "type": "video",
             "url": url,
+            # 영상 한 편에 AI 축이 셋 겹친다: 키프레임 이미지 생성 → img2vid →
+            # TTS 음성 합성 결합. 그 전부가 이 한 파일로 나간다.
+            "ai_generated": True,
             "thumbnail_url": thumbnail_url,
             "scene_id": scene_id,
             "content_id": content_id,

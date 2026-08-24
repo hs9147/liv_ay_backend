@@ -32,6 +32,7 @@ from app.models.image import (
 )
 from app.models.transaction import TransactionType
 from app.domains.media.services.prompt_gen_service import PromptGenService
+from app.shared.ai_provenance import mark_images
 from app.shared.credit_engine import CreditEngine
 from app.shared.monitor_service import MonitorService
 from app.domains.media.services.background_image_pool_service import BackgroundImagePoolService
@@ -215,6 +216,7 @@ class ImageGenService:
                                 static["closeup_image_url"] = ""
                                 break
                         self.db.collection("contents_private").document(content_id).update({"characters": characters})
+                        mark_images(self.db, content_id)
                 except Exception as _ue:
                     logger.warning(f"Failed to update character base_image_url: {_ue}")
 
@@ -307,6 +309,7 @@ class ImageGenService:
                         c.setdefault("static", {})["closeup_image_url"] = gs_url
                         break
                 self.db.collection("contents_private").document(content_id).update({"characters": characters})
+                mark_images(self.db, content_id)
             except Exception as _ue:
                 logger.warning(f"Failed to update character closeup_image_url: {_ue}")
 
@@ -384,6 +387,7 @@ class ImageGenService:
             gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.COVER)
 
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": gs_url})
+            mark_images(self.db, content_id)
 
             try:
                 self._expire_previous_in_use(uid, "cover", content_id)
@@ -587,6 +591,9 @@ class ImageGenService:
             "uid": uid,
             "type": media_type,
             "url": url,
+            # 이 컬렉션에 들어오는 것은 전부 생성 서비스가 만든 것이다. 소속 자체가
+            # 암묵적 증거이지만, 암묵적인 것은 표시의 근거가 못 된다 — 명시한다.
+            "ai_generated": True,
             "scene_id": scene_id,
             "content_id": content_id,
             "character_id": character_id,
@@ -715,6 +722,10 @@ class ImageGenService:
 
         else:
             raise AppError("UNSUPPORTED_MEDIA_TYPE", media_type=eff_type)
+
+        # 보관함의 그림을 **다른 콘텐츠에** 붙일 수 있다 — 그 콘텐츠도 이제 AI 이미지를
+        # 갖는다. 세 갈래가 여기로 모이므로 표시도 여기 한 번만 한다.
+        mark_images(self.db, eff_content)
 
         # 소스와 동일 대상이면 해당 항목을 사용 중으로, 다른 대상이면 대상 소유 항목 신규 등록
         same_target = (

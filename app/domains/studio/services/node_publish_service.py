@@ -206,9 +206,11 @@ def ai_provenance(by_id: dict) -> dict:
 
     손으로 쓴 글을 AI 생성으로 표시하는 것도 틀린 표시이므로, 근거 없는 축은 False다.
     """
+    from app.shared import ai_provenance as prov
     return {
-        "images": any(n.get("type") == "asset" and n.get("gen_meta") for n in by_id.values()),
-        "text_ai_assisted": any(
+        prov.IMAGES: any(
+            n.get("type") == "asset" and n.get("gen_meta") for n in by_id.values()),
+        prov.TEXT_AI_ASSISTED: any(
             (n.get("origin") or {}).get("kind") == "ai_extract" for n in by_id.values()),
     }
 
