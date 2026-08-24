@@ -39,8 +39,16 @@ VIDEO_METADATA = {"digital_source_type": TRAINED_ALGORITHMIC_MEDIA}
 
 
 def ffmpeg_metadata_args() -> list[str]:
-    """ffmpeg에 붙일 `-metadata` 인자. 재인코딩 없이 컨테이너 태그만 바꾼다."""
-    args = []
+    """ffmpeg에 붙일 인자. 재인코딩 없이 컨테이너 태그만 바꾼다.
+
+    **`-movflags use_metadata_tags`가 반드시 함께 간다.** mp4 muxer는 자기가 아는
+    표준 키만 쓰고 나머지는 **조용히 버린다** — 이 플래그가 없으면 `-metadata`를
+    넘겨도 파일에 아무것도 안 남고, ffmpeg는 성공으로 끝난다. 2026-08에 실제 파일을
+    열어 보고 찾았다(그 전 검사는 인자 목록만 봐서 통과하고 있었다).
+
+    출력이 mp4일 때만 유효한 플래그다. 다른 컨테이너로 쓰려면 여기부터 다시 본다.
+    """
+    args = ["-movflags", "use_metadata_tags"]
     for key, value in VIDEO_METADATA.items():
         args += ["-metadata", f"{key}={value}"]
     return args

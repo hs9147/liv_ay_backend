@@ -55,6 +55,8 @@ def test_video_metadata_args_carry_the_same_standard_value():
     args = ffmpeg_metadata_args()
     assert "-metadata" in args
     assert any(TRAINED_ALGORITHMIC_MEDIA in a for a in args)
+    # 이게 빠지면 mp4 muxer가 태그를 조용히 버린다.
+    assert "use_metadata_tags" in args
 
 
 def test_the_video_mux_passes_the_metadata_args():
