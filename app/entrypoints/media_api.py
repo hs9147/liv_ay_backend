@@ -10,9 +10,11 @@
    교체가 잦다. 지금은 그 한 줄 바꾸자고 결제가 도는 서비스를 다시 배포한다.
 3. **장애 격리** — 위의 OOM 반경.
 
-**아직 못 얻는 것은 ④ 의존성 무게다.** `content`·`game`·`studio`가 `ImageGenService`를
-in-process로 부르고 있어서(`.importlinter` 동결 목록), app-api 이미지는 여전히
-`requirements/media.txt`를 통째로 진다. 그 호출을 위임으로 바꿔야 덜어진다 —
+**④ 의존성 무게는 아직 진행 중이다.** `content`·`game`이 라우터에 들고 있던 생성
+엔드포인트는 여기로 옮겼고(`routes/generation.py`), `game`의 배경 풀 조회는
+`app/shared`로 올렸다. 남은 in-process 호출은 둘이다: `game`의 풀 굽기(위임
+경로는 있고 `MEDIA_API_URL`이 비면 직접 굽는다)와 `studio`의 에셋 생성.
+**넷 다 끊겨야** app-api 이미지에서 `requirements/media.txt`가 빠진다 —
 `docs/media-api-split-review-v1.0.md` B단계.
 
 **잡(Cloud Run Job)이 아니라 서비스다.** 처음에는 표식을 잡 큐로 밀었다가 숫자를 놓고
@@ -29,7 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.media.routes import audio, generation, image, media
+from app.domains.media.routes import audio, generation, image, internal, media
 
 settings = get_settings()
 configure_logging("media-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -76,6 +78,9 @@ app.include_router(media.router, prefix="/api/v1")
 app.include_router(generation.scene_router, prefix="/api/v1")
 app.include_router(generation.cover_router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
+# 내부 호출 전용 — app-api가 서비스 계정 토큰으로 부른다. app-api에는 마운트하지
+# 않는다(자기 자신을 부를 일이 없다: MEDIA_API_URL이 비면 in-process로 간다).
+app.include_router(internal.router, prefix="/api/v1")
 
 
 @app.get("/health")

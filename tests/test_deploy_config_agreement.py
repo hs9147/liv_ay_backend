@@ -79,6 +79,24 @@ def test_the_same_secrets_are_mounted():
     assert manual == ci, f"시크릿이 갈렸다: 수동만 {manual - ci}, CI만 {ci - manual}"
 
 
+def test_the_internal_caller_name_matches_the_service_account():
+    """이름이 갈리면 내부 호출이 전부 403이고, 멀티 배경 풀이 조용히 안 찬다.
+
+    받는 쪽은 `INTERNAL_CALLER_SA_NAME` + 프로젝트 ID로 이메일을 만들어 대조하는데,
+    부르는 쪽 토큰의 이메일은 배포 스크립트의 `SA_NAME`이 정한다. 두 값이 서로를
+    모르는 채로 맞아야 통한다 — 여기서 묶어 둔다.
+    """
+    env = yaml.safe_load(
+        (ROOT / _script_vars()["ENV_VARS_FILE"]).read_text(encoding="utf-8"))
+    media = dict(re.findall(
+        r'^([A-Z_]+)="?([^"\n#]+?)"?\s*(?:#.*)?$',
+        (ROOT / "deploy-media.sh").read_text(encoding="utf-8"), re.MULTILINE))
+
+    assert env["INTERNAL_CALLER_SA_NAME"] == _script_vars()["SA_NAME"]
+    # media-api도 같은 SA로 뜬다(같은 데이터 계층, ADC 그대로).
+    assert media["SA_NAME"].strip() == _script_vars()["SA_NAME"]
+
+
 def test_the_env_file_exists():
     # 두 배포 모두 이 파일을 실어 보낸다. 없으면 배포가 통째로 실패한다.
     env = ROOT / _script_vars()["ENV_VARS_FILE"]

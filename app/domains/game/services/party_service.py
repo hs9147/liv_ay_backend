@@ -26,7 +26,9 @@ from app.models.party import (
     RoomCreateRequest, CharacterSelectRequest, ActionSubmitRequest,
 )
 from app.domains.content.services.content_helpers import load_content
+from app.core.config import get_settings
 from app.core.errors import AppError, AppPermissionError
+from app.core.internal_auth import call_internal
 from app.models.game import SceneStatus
 from app.shared.report_service import (
     assert_not_banned, assert_not_banned_data, record_safety_ban,
@@ -1924,9 +1926,7 @@ class PartyService:
             scene_data["background_image_url"] = cover_url
 
         # 백그라운드 생성 (응답을 막지 않음). 모듈 레벨 집합으로 태스크 참조를 유지한다.
-        from app.domains.media.services.image_gen_service import ImageGenService
-
-        task = asyncio.create_task(ImageGenService(self.db).generate_pool_background(
+        task = asyncio.create_task(self._fill_pool_background(
             content_id=content_id,
             era=era,
             location=location,
@@ -1937,6 +1937,23 @@ class PartyService:
         ))
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
+
+    def _fill_pool_background(self, **kwargs):
+        """풀 굽기를 media-api에 넘긴다. media-api가 없으면 여기서 직접 굽는다.
+
+        **여기가 game에 남은 마지막 media 호출이다.** `MEDIA_API_URL`이 채워지면 이
+        import는 실행되지 않고, app-api 이미지에서 `requirements/media.txt`가 빠질 수
+        있다. 비어 있는 동안에는 예전과 똑같이 돈다 — media-api를 띄우기 전에도,
+        로컬에서도 안 깨진다.
+        """
+        base = (get_settings().media_api_url or "").rstrip("/")
+        if base:
+            payload = {**kwargs, "style": kwargs["style"].value}
+            return call_internal(f"{base}/internal/pool-background", payload)
+
+        from app.domains.media.services.image_gen_service import ImageGenService
+
+        return ImageGenService(self.db).generate_pool_background(**kwargs)
 
     # ── 행동 제출 ─────────────────────────────────────────────
 

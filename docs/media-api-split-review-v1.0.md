@@ -119,6 +119,37 @@ CONCURRENCY 낮게). 얻는 것: ①②④ — 이미지/TTS/BGM 생성이 결�
 
 ---
 
+## 8. B단계 진행 (2026-08)
+
+역참조 2개는 끊었다(`app/shared/multi_display_scene.py`, TTS 설정을 씬에서 읽기).
+in-process 호출 4개는 **세 가지 서로 다른 방법으로** 풀린다 — 하나로 안 되는 이유가
+있어서다.
+
+| 호출부 | 실제 성격 | 처리 | 상태 |
+|---|---|---|---|
+| `game/routes/game.py` × 2 | 라우트가 media 일을 하고 있었다 | media로 이전(경로 유지) | 끝 |
+| `content/routes/content.py` | 〃 | 〃 | 끝 |
+| `party_service` 풀 **조회** | media가 아니라 캐시였다 | `app/shared`로 승격 | 끝 |
+| `party_service` 풀 **굽기** | 진짜 생성 | HTTP 위임 | 코드 완료·설정 대기 |
+| `node_asset_service` (studio) | 진짜 생성 | HTTP 위임 | 남음 |
+
+**셋을 갈라 본 것이 요점이다.** 넷 다 "media 호출"로 보였지만, 셋은 위임이 필요
+없었다 — 잘못된 자리에 있던 라우트 셋과, media로 잘못 분류돼 있던 캐시 하나다.
+위임이 실제로 필요한 것은 둘뿐이다.
+
+**위임 방식** — `app/core/internal_auth.py`. Cloud Run 메타데이터 서버가 발급하는
+OIDC 토큰으로 서비스가 서비스를 부른다. 키 파일 없음(총괄 확정: ADC만). media-api는
+앱이 직접 부르는 서비스라 `--allow-unauthenticated`로 떠 있어서 IAM이 대신 막아
+주지 않는다 — 내부 엔드포인트가 토큰을 스스로 검증하고, 이메일이 우리 서비스
+계정인지까지 본다. `INTERNAL_CALLER_SA_NAME`이 비면 전부 거절한다(fail-closed).
+
+**`MEDIA_API_URL`이 스위치다.** 비어 있으면 예전처럼 app-api가 직접 굽는다 —
+media-api를 띄우기 전에도, 로컬에서도 안 깨진다. 채우면 위임이 시작된다.
+**이 값이 채워지고 `node_asset_service`까지 끝나야** `requirements/media.txt`가
+app-api 이미지에서 빠진다. 하나라도 남으면 import가 남고 의존성도 남는다.
+
+---
+
 ## 7. 부록 — 잡을 접은 비용 근거 (2026-08)
 
 **단가는 이 환경에서 확인하지 못했다**(외부 HTTPS 차단). 아래 두 값은 기억에 기댄

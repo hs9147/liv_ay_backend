@@ -63,3 +63,7 @@ echo "확인: curl \$URL/health"
 echo
 echo "앱: --dart-define=MEDIA_API_BASE_URL=<위 URL>/api/v1"
 echo "비우면 앱은 API_BASE_URL(app-api)로 계속 부른다 — 배포 전에도 안 깨진다."
+echo
+echo "백엔드: env.production.yaml 의 MEDIA_API_URL 을 <위 URL>/api/v1 로 채우고"
+echo "app-api를 다시 배포하면, 멀티 배경 풀 굽기가 이쪽으로 넘어온다."
+echo "그때까지는 app-api가 예전처럼 직접 굽는다 — 순서를 틀려도 안 깨진다."

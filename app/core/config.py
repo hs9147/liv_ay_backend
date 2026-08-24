@@ -11,6 +11,15 @@ class Settings(BaseSettings):
     # Firestore
     firestore_database: str = Field(default="(default)", env="FIRESTORE_DATABASE")
 
+    # 내부 호출 (app-api → media-api). 비어 있으면 in-process로 부른다 —
+    # media-api를 띄우기 전에도, 로컬에서도 그대로 돈다.
+    media_api_url: str | None = Field(default=None, env="MEDIA_API_URL")
+    # 내부 엔드포인트를 부를 수 있는 서비스 계정의 **이름**(도메인 앞부분).
+    # 전체 이메일은 프로젝트 ID를 품는데 그건 시크릿이라, 추적되는 파일에 적을 수
+    # 없다. 이름만 두고 런타임에 GCP_PROJECT_ID와 붙인다.
+    # 비면 내부 호출을 전부 거절한다.
+    internal_caller_sa_name: str | None = Field(default=None, env="INTERNAL_CALLER_SA_NAME")
+
     # Cloud Storage
     gcs_bucket_name: str = Field(..., env="GCS_BUCKET_NAME")
 
