@@ -1,22 +1,22 @@
-"""표식본 파생물 캐시와 워커.
+"""표식본 파생물 캐시.
 
-여기서 지키려는 것은 셋이다. **두 번 눌러도 한 번만 굽는가**, **죽은 실행이 잡을
-영영 물고 있지 않는가**, 그리고 **한 건이 실패해도 나머지가 도는가**. 셋 다 실패해도
-아무 데서도 오류가 안 나는 종류라, 검사가 없으면 조용히 틀린다.
+지키려는 것은 둘이다. **한 번 구운 것을 다시 굽지 않는가**(그래야 두 번 눌러도 한 번만
+돈다), 그리고 **실패했을 때 원본으로 물러서지 않는가**. 뒤엣것이 무너지면 표식 없는
+파일이 성공 메시지와 함께 다운로드된다.
 """
 import asyncio
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.domains.media.services import stamped_media_service as mod
 from app.domains.media.services.stamped_media_service import (
-    FAILED, LEASE, PENDING, READY, StampedMediaService,
+    FAILED, READY, StampedMediaService,
 )
 
 
 class FakeDoc:
-    def __init__(self, doc_id, data):
-        self.id, self._data = doc_id, data
+    def __init__(self, data):
+        self._data = data
 
     @property
     def exists(self):
@@ -31,24 +31,10 @@ class FakeDocRef:
         self._coll, self._id = coll, doc_id
 
     def get(self):
-        return FakeDoc(self._id, self._coll.get(self._id))
+        return FakeDoc(self._coll.get(self._id))
 
     def set(self, data):
         self._coll[self._id] = dict(data)
-
-    def update(self, updates):
-        self._coll[self._id].update(updates)
-
-
-class FakeQuery:
-    def __init__(self, coll, docs):
-        self._coll, self._docs = coll, docs
-
-    def limit(self, n):
-        return FakeQuery(self._coll, self._docs[:n])
-
-    def stream(self):
-        return [FakeDoc(i, self._coll[i]) for i in self._docs]
 
 
 class FakeCollection:
@@ -58,17 +44,25 @@ class FakeCollection:
     def document(self, doc_id):
         return FakeDocRef(self.docs, doc_id)
 
-    def where(self, filter=None):
-        field, value = filter.field_path, filter.value
-        return FakeQuery(self.docs, [i for i, d in self.docs.items() if d.get(field) == value])
-
 
 class FakeDB:
     def __init__(self):
-        self.data = {"stamped_media": {}, "media_library": {}}
+        self.data = {"stamped_media": {}}
 
     def collection(self, name):
         return FakeCollection(self.data.setdefault(name, {}))
+
+
+class FakeBlob:
+    def __init__(self):
+        self.public_url = "https://cdn/stamped/vid1.mp4"
+        self.uploaded = None
+
+    def upload_from_string(self, data, content_type=""):
+        self.uploaded = data
+
+    def make_public(self):
+        pass
 
 
 @pytest.fixture
@@ -81,118 +75,107 @@ def svc(db):
     return StampedMediaService(db)
 
 
-def test_처음_요청하면_대기로_선다(svc):
-    result = svc.request("u1", "vid1")
+@pytest.fixture
+def stub(monkeypatch):
+    """원본 내려받기·굽기·업로드를 갈아 끼운다 — 여기서 보려는 것은 캐시 규칙이다."""
+    blob = FakeBlob()
+    monkeypatch.setattr(mod, "get_bucket", lambda: type("B", (), {"blob": lambda _s, _p: blob})())
 
-    assert result == {"status": PENDING, "url": None}
+    class FakeResponse:
+        content = b"original-bytes"
 
+        def raise_for_status(self):
+            pass
 
-def test_두_번_눌러도_한_번만_굽는다(svc, db):
-    """키가 media_id라 중복 접수가 같은 문서다 — 멱등이 공짜로 온다."""
-    svc.request("u1", "vid1")
-    db.data["stamped_media"]["vid1"]["claimed_at"] = datetime.now(timezone.utc)
+    class FakeClient:
+        async def __aenter__(self):
+            return self
 
-    svc.request("u1", "vid1")
+        async def __aexit__(self, *a):
+            return False
 
-    # 두 번째 요청이 문서를 새로 쓰면 진행 중이던 작업이 다시 대기로 돌아간다.
-    assert db.data["stamped_media"]["vid1"]["claimed_at"] is not None
+        async def get(self, url):
+            return FakeResponse()
 
+    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kw: FakeClient())
 
-def test_준비된_것은_다시_굽지_않고_그대로_준다(svc, db):
-    svc.request("u1", "vid1")
-    svc.complete("vid1", "https://cdn/stamped/vid1.mp4")
+    async def fake_stamp(data):
+        return b"stamped:" + data
 
-    result = svc.request("u1", "vid1")
-
-    assert result == {"status": READY, "url": "https://cdn/stamped/vid1.mp4"}
-
-
-def test_실패한_것은_다시_시도한다(svc, db):
-    """한 번 실패했다고 영영 못 받으면 안 된다."""
-    svc.request("u1", "vid1")
-    svc.fail("vid1", "boom")
-
-    result = svc.request("u1", "vid1")
-
-    assert result["status"] == PENDING
+    monkeypatch.setattr(mod, "stamp_video", fake_stamp)
+    return blob
 
 
-def test_집어_간_것은_다시_집히지_않는다(svc):
-    svc.request("u1", "vid1")
-
-    first = svc.claim()
-    second = svc.claim()
-
-    assert [j["media_id"] for j in first] == ["vid1"]
-    assert second == []
+def test_구운_적_없으면_캐시가_비어_있다(svc):
+    assert svc.cached("vid1") is None
 
 
-def test_죽은_실행이_물고_있던_것은_리스가_끝나면_다시_집힌다(svc, db):
-    """이게 없으면 워커가 한 번 죽을 때마다 그 영상은 영영 안 구워진다."""
-    svc.request("u1", "vid1")
-    svc.claim()
-    db.data["stamped_media"]["vid1"]["claimed_at"] = (
-        datetime.now(timezone.utc) - LEASE - timedelta(seconds=1)
-    )
+def test_구우면_URL이_남고_다음부터는_캐시로_답한다(svc, stub):
+    url = asyncio.run(svc.stamp("u1", "vid1", "https://src/v.mp4"))
 
-    again = svc.claim()
-
-    assert [j["media_id"] for j in again] == ["vid1"]
+    assert url == "https://cdn/stamped/vid1.mp4"
+    assert svc.cached("vid1") == url
+    assert stub.uploaded == b"stamped:original-bytes"
 
 
-def test_완료되면_대기_목록에서_빠진다(svc):
-    svc.request("u1", "vid1")
-    svc.complete("vid1", "https://cdn/x.mp4")
+def test_실패한_기록은_캐시가_아니다(svc, db):
+    """한 번 실패했다고 영영 못 받으면 안 된다 — 다시 시도할 수 있어야 한다."""
+    svc._fail("u1", "vid1", "boom")
 
-    assert svc.claim() == []
+    assert svc.cached("vid1") is None
+    assert db.data["stamped_media"]["vid1"]["status"] == FAILED
 
 
-def test_실패도_문서에_남는다(svc, db):
-    """조용히 두면 클라이언트가 영원히 준비 중을 본다."""
-    svc.request("u1", "vid1")
+def test_굽다_실패하면_던지고_기록한다(svc, db, monkeypatch, stub):
+    """조용히 원본 URL을 돌려주면 표식 없는 파일이 성공 메시지와 함께 나간다."""
+    async def boom(_data):
+        raise ValueError("ffmpeg exploded")
 
-    svc.fail("vid1", "ffmpeg exploded")
+    monkeypatch.setattr(mod, "stamp_video", boom)
+
+    with pytest.raises(ValueError):
+        asyncio.run(svc.stamp("u1", "vid1", "https://src/v.mp4"))
 
     doc = db.data["stamped_media"]["vid1"]
     assert doc["status"] == FAILED
     assert "ffmpeg" in doc["error"]
-    assert doc["claimed_at"] is None
+    assert doc["url"] is None
 
 
 def test_실패_메시지는_잘라서_남긴다(svc, db):
-    svc.request("u1", "vid1")
-
-    svc.fail("vid1", "x" * 5000)
+    svc._fail("u1", "vid1", "x" * 5000)
 
     assert len(db.data["stamped_media"]["vid1"]["error"]) <= 200
 
 
-def test_한_건이_실패해도_나머지를_계속한다(svc, db, monkeypatch):
-    """하나 때문에 실행이 죽으면 뒤의 사람들은 이유도 모르고 계속 기다린다."""
-    from app.entrypoints import export_worker
+def test_준비된_문서에_URL이_비어_있으면_캐시로_치지_않는다(svc, db):
+    """빈 URL을 그대로 넘기면 다운로드가 엉뚱한 실패로 끝나고 이유를 알 수 없다."""
+    db.data["stamped_media"]["vid1"] = {"status": READY, "url": ""}
 
-    svc.request("u1", "bad")
-    svc.request("u1", "good")
-
-    async def fake_process(service, job):
-        if job["media_id"] == "bad":
-            raise ValueError("boom")
-        service.complete(job["media_id"], "https://cdn/ok.mp4")
-
-    monkeypatch.setattr(export_worker, "_process", fake_process)
-    done = asyncio.run(export_worker.run_once(svc))
-
-    assert done == 1
-    assert db.data["stamped_media"]["good"]["status"] == READY
-    assert db.data["stamped_media"]["bad"]["status"] == FAILED
+    assert svc.cached("vid1") is None
 
 
-def test_원본이_지워졌으면_실패로_끝낸다(svc, db):
-    """구울 것이 없는데 대기로 두면 클라이언트가 영영 기다린다."""
-    from app.entrypoints import export_worker
+def test_인코딩은_한_번에_하나만_돈다(svc, stub, monkeypatch):
+    """서비스 동시성만 믿으면 설정 한 줄이 바뀔 때 조용히 메모리가 두 배가 된다."""
+    running = 0
+    peak = 0
 
-    svc.request("u1", "gone")
+    async def watch(data):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0)
+        running -= 1
+        return b"stamped"
 
-    asyncio.run(export_worker._process(svc, {"media_id": "gone"}))
+    monkeypatch.setattr(mod, "stamp_video", watch)
 
-    assert db.data["stamped_media"]["gone"]["status"] == FAILED
+    async def two():
+        await asyncio.gather(
+            svc.stamp("u1", "a", "https://src/a.mp4"),
+            svc.stamp("u1", "b", "https://src/b.mp4"),
+        )
+
+    asyncio.run(two())
+
+    assert peak == 1

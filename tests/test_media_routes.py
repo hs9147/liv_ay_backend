@@ -50,30 +50,56 @@ def _media_doc(mocker, data):
     return db
 
 
-def test_표식본_요청은_접수만_하고_202를_준다(mocker):
+def test_표식을_구워서_URL을_준다(mocker):
     mocker.patch("app.core.firebase.init_firebase")
     db = _media_doc(mocker, {"uid": "test_user_id", "type": "video", "url": "https://x/v.mp4"})
     mocker.patch("app.domains.media.routes.media.get_db", return_value=db)
     svc = mocker.patch("app.domains.media.routes.media.StampedMediaService").return_value
-    svc.request.return_value = {"status": "pending", "url": None}
+    svc.cached.return_value = None
 
-    res = client.post("/api/v1/media/vid1/stamped")
+    async def stamp(*a):
+        return "https://cdn/s.mp4"
 
-    assert res.status_code == 202
-    assert res.json()["status"] == "pending"
-
-
-def test_이미_구운_것은_200으로_바로_준다(mocker):
-    mocker.patch("app.core.firebase.init_firebase")
-    db = _media_doc(mocker, {"uid": "test_user_id", "type": "video", "url": "https://x/v.mp4"})
-    mocker.patch("app.domains.media.routes.media.get_db", return_value=db)
-    svc = mocker.patch("app.domains.media.routes.media.StampedMediaService").return_value
-    svc.request.return_value = {"status": "ready", "url": "https://cdn/s.mp4"}
+    svc.stamp.side_effect = stamp
 
     res = client.post("/api/v1/media/vid1/stamped")
 
     assert res.status_code == 200
     assert res.json()["url"] == "https://cdn/s.mp4"
+
+
+def test_이미_구운_것은_다시_굽지_않는다(mocker):
+    mocker.patch("app.core.firebase.init_firebase")
+    db = _media_doc(mocker, {"uid": "test_user_id", "type": "video", "url": "https://x/v.mp4"})
+    mocker.patch("app.domains.media.routes.media.get_db", return_value=db)
+    svc = mocker.patch("app.domains.media.routes.media.StampedMediaService").return_value
+    svc.cached.return_value = "https://cdn/s.mp4"
+
+    res = client.post("/api/v1/media/vid1/stamped")
+
+    assert res.status_code == 200
+    assert res.json()["url"] == "https://cdn/s.mp4"
+    svc.stamp.assert_not_called()
+
+
+def test_굽다_실패하면_원본_URL로_물러서지_않는다(mocker):
+    """원본을 돌려주면 표식 없는 파일이 성공으로 다운로드된다."""
+    mocker.patch("app.core.firebase.init_firebase")
+    db = _media_doc(mocker, {"uid": "test_user_id", "type": "video", "url": "https://x/v.mp4"})
+    mocker.patch("app.domains.media.routes.media.get_db", return_value=db)
+    svc = mocker.patch("app.domains.media.routes.media.StampedMediaService").return_value
+    svc.cached.return_value = None
+
+    async def boom(*a):
+        raise ValueError("ffmpeg exploded")
+
+    svc.stamp.side_effect = boom
+
+    res = client.post("/api/v1/media/vid1/stamped")
+
+    assert res.status_code == 502
+    assert res.json()["detail"]["code"] == "STAMP_FAILED"
+    assert "https://x/v.mp4" not in res.text
 
 
 def test_남의_미디어는_표식본을_못_받는다(mocker):

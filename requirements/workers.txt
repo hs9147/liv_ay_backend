@@ -1,9 +1,8 @@
-# ④ export-workers 의존성 — base.txt + media.txt 위에 얹는다.
+# ④ export-workers 의존성 — 건설 이연 (client-export-i18n-final-v1.1 C9)
 #
-# 지금 워커가 하는 일은 **나가는 영상에 표식을 굽는 것 하나뿐**이고, 그건 media.txt의
-# Pillow(표식 그리기)와 imageio-ffmpeg(합성)로 끝난다. 그래서 이 파일에 새로 깔 것이
-# 없다 — Dockerfile.worker가 base + media를 설치한다.
+# 2026-08: 나가는 영상 표식을 잡으로 만들었다가 되돌렸다. 인코딩이 5초 영상에 1.7초라
+# 요청 수명 안에 들고, 스케줄 워커는 평균 30초를 기다리게 해서 **일보다 대기가 길었다.**
+# 지금 그 일은 ③ media-api가 요청 안에서 한다.
 #
-# 서버 렌더(쇼츠 최종 인코딩=Phase 4, PDF 품질 게이트)가 실제로 붙을 때 여기가 찬다.
--r base.txt
--r media.txt
+# 잡이 정당해지는 것은 요청 수명을 진짜로 넘을 때다 — 쇼츠 최종 인코딩(60초 영상 ≈
+# 20초, Phase 4)이나 배치 익스포트. 그때 여기가 찬다.

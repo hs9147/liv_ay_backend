@@ -1,7 +1,5 @@
-# ④ livay-export-worker 이미지 — Cloud Run **Job** (서비스가 아니다).
-#
-# base + media를 깐다. 여기서 하는 일이 ffmpeg 인코딩이라 media.txt가 통째로 필요하고,
-# 반대로 웹 서버(uvicorn)는 필요 없다 — 잡은 한 번 돌고 끝난다.
+# ③ livay-media-api 이미지 (총괄 확정 2026-08).
+# base + media를 깐다 — AI 생성과 ffmpeg 인코딩이 여기서 돈다.
 #
 # ── 빌드 스테이지 ──────────────────────────────────────────
 FROM python:3.12-slim AS builder
@@ -29,8 +27,16 @@ COPY app/ ./app/
 RUN useradd -m -u 1000 appuser && chown -R appuser /app
 USER appuser
 
+ENV PORT=8080
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# HEALTHCHECK가 없다 — 뜨는 서버가 아니라 한 번 돌고 끝나는 잡이다.
-CMD ["python3", "-m", "app.entrypoints.export_worker"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/health', timeout=5)" || exit 1
+
+CMD exec uvicorn app.entrypoints.media_api:app \
+    --host 0.0.0.0 \
+    --port ${PORT} \
+    --workers 1 \
+    --loop uvloop \
+    --no-access-log

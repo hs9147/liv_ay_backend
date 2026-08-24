@@ -14,7 +14,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # 분리 배포 단위: entrypoint 모듈 ↔ 이미지 ↔ 배포 스크립트
-SPLIT_UNITS = ["studio", "universe", "world"]
+SPLIT_UNITS = ["studio", "universe", "world", "media"]
 
 
 def _entrypoints() -> set[str]:

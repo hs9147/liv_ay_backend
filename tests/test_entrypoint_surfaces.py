@@ -1,6 +1,6 @@
 """배포 단위별 라우트 표면 — 무엇이 어디에 붙어 있는가.
 
-네 엔트리포인트가 같은 코드베이스에서 조립되므로, 라우터 등록 한 줄이면 경계가 조용히
+다섯 엔트리포인트가 같은 코드베이스에서 조립되므로, 라우터 등록 한 줄이면 경계가 조용히
 무너진다. 분산 체제 v1.0 §5로 나눈 이유(스케일·배포주기·의존성·격리)는 전부 "같은
 프로세스에 있지 않다"에 걸려 있어서, 그 사실 자체를 검사한다.
 """
@@ -15,12 +15,14 @@ def _paths(app) -> set[str]:
 @pytest.fixture(scope="module")
 def surfaces():
     from app.entrypoints.app_api import app as app_api
+    from app.entrypoints.media_api import app as media_api
     from app.entrypoints.studio_api import app as studio_api
     from app.entrypoints.universe_api import app as universe_api
     from app.entrypoints.world_api import app as world_api
 
     return {
         "app": _paths(app_api),
+        "media": _paths(media_api),
         "studio": _paths(studio_api),
         "universe": _paths(universe_api),
         "world": _paths(world_api),
@@ -111,3 +113,22 @@ def test_world_api_carries_nothing_else(surfaces):
 def test_every_unit_answers_health(surfaces):
     for name, paths in surfaces.items():
         assert "/health" in paths, name
+
+
+def test_media_api_carries_the_stamping_surface(surfaces):
+    # 표식 굽기는 한 건에 최대 211MB를 쓴다(실측). app-api는 512Mi에 동시 80이라
+    # 두 건이 겹치면 그 인스턴스의 결제 요청까지 함께 죽는다 — 나눈 이유가 이것이다.
+    assert "/api/v1/media/{media_id}/stamped" in surfaces["media"]
+
+
+def test_the_wallet_did_not_follow_media(surfaces):
+    # universe와 같은 판단이다. 지갑에 네트워크 경계를 넣지 않는다(§1.3).
+    assert not [p for p in surfaces["media"] if p.startswith("/api/v1/credit")]
+    assert not [p for p in surfaces["media"] if p.startswith("/api/v1/shop")]
+
+
+def test_media_routes_still_answer_on_app_api(surfaces):
+    # 앱이 MEDIA_API_BASE_URL 없이도 돌아야 한다 — 새 서비스를 띄우기 전에도, 배포가
+    # 밀려도 앱이 깨지지 않는다. 라우터를 복사하지 않고 같은 것을 마운트하므로
+    # 표면이 양쪽에 있는 것이 맞다(결정 32).
+    assert "/api/v1/media/{media_id}/stamped" in surfaces["app"]

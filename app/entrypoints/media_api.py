@@ -1,0 +1,79 @@
+"""③ livay-media-api 조립 — 별도 Cloud Run 배포 단위 (총괄 확정 2026-08).
+
+**왜 나눴나.** 여기 도는 것은 AI 생성과 인코딩이다. 표식 굽기 하나가 **최대 211MB /
+1.7 vCPU-초**를 쓰는데(720×1280·5초 실측), app-api는 `512Mi / CPU 1 / 동시 80`이다 —
+두 건이 겹치면 인스턴스가 넘어가고 **그 인스턴스의 결제 요청 80건이 함께 죽는다.**
+분산 체제 v1.0 §5 기준 넷 중 셋이 여기 걸린다:
+
+1. **스케일 프로파일** — 수 초~수십 초 생성 대 ms급 나머지.
+2. **배포 주기** — 프로바이더가 7종(replicate·fal·seedance·veo·kling·runway·pika)이고
+   교체가 잦다. 지금은 그 한 줄 바꾸자고 결제가 도는 서비스를 다시 배포한다.
+3. **장애 격리** — 위의 OOM 반경.
+
+**아직 못 얻는 것은 ④ 의존성 무게다.** `content`·`game`·`studio`가 `ImageGenService`를
+in-process로 부르고 있어서(`.importlinter` 동결 목록), app-api 이미지는 여전히
+`requirements/media.txt`를 통째로 진다. 그 호출을 위임으로 바꿔야 덜어진다 —
+`docs/media-api-split-review-v1.0.md` B단계.
+
+**잡(Cloud Run Job)이 아니라 서비스다.** 처음에는 표식을 잡 큐로 밀었다가 숫자를 놓고
+되돌렸다: 인코딩 1.7초를 미루려고 스케줄 대기 평균 30초를 물리고 있었다. 요청 수명
+(100초)을 넘지 않는 일에 잡은 과하다. 잡이 정당해지는 것은 쇼츠 최종 인코딩(60초
+영상 ≈ 20초)이나 배치 익스포트 때다(C9).
+"""
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import get_settings
+from app.core.firebase import init_firebase
+from app.core.observability import configure_logging, install_request_observability
+from app.domains.media.routes import audio, image, media
+
+settings = get_settings()
+configure_logging("media-api", debug=settings.debug, project_id=settings.gcp_project_id)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info(f"Starting Liv-ay Media API [{settings.app_env}]")
+    init_firebase()
+    logger.info("Firebase initialized")
+    yield
+    logger.info("Shutting down Liv-ay Media API")
+
+
+app = FastAPI(
+    title="Liv-ay Media API",
+    version="0.1.0",
+    description="Liv-ay 미디어 생성·표식 API",
+    docs_url="/docs" if not settings.is_production else None,
+    redoc_url=None,
+    lifespan=lifespan,
+)
+
+# CORS — **앱 오리진**이다(studio가 아니다). 이 라우트를 부르는 것은 앱이다.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.origins_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=[
+        "Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key", "X-Request-Id",
+    ],
+)
+
+install_request_observability(app, "media-api")
+
+# **라우터를 복사하지 않고 같은 것을 마운트한다**(결정 32). app-api에서도 같은 모듈이
+# 돌고 있고, 그건 `content`·`game`이 이미지 생성을 in-process로 부르기 때문이다.
+app.include_router(image.router, prefix="/api/v1")
+app.include_router(media.router, prefix="/api/v1")
+app.include_router(audio.router, prefix="/api/v1")
+
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy"}
