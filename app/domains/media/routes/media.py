@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from typing import Optional
 
 from app.core.dependencies import get_current_user, AuthenticatedUser
 from app.core.errors import error_detail
 from app.core.firebase import get_db, get_bucket
+from app.domains.media.services.stamped_media_service import StampedMediaService
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -170,3 +171,39 @@ async def delete_media(
 
     doc_ref.delete()
     return {"message": "삭제 완료."}
+
+
+# ── 표식본 요청 (다운로드용) ──────────────────────────────────────
+@router.post("/{media_id}/stamped")
+async def request_stamped_media(
+    media_id: str,
+    response: Response,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """밖으로 나갈 영상의 표식본을 요청한다 (총괄 확정 2026-08 — 워커에서 큐로 처리).
+
+    **여기서 굽지 않는다.** 인코딩은 5초 영상에 1.7 vCPU-초 / 최대 211MB이고 이
+    서비스는 `512Mi / CPU=1 / 동시 80`이다 — 요청 안에서 돌리면 두 건이 겹칠 때
+    인스턴스가 넘어가고, 그 인스턴스의 결제 요청까지 함께 죽는다.
+
+    준비되면 클라이언트가 `stamped_media/{media_id}` 문서 구독으로 알게 된다. 상태
+    조회 엔드포인트를 따로 두지 않는 이유다.
+
+    **이미지는 여기 오지 않는다.** 앱이 저장하는 순간 기기에서 새긴다 — 원본을 건드리지
+    않고, 서버가 할 일도 없다.
+    """
+    db = get_db()
+    doc = db.collection("media_library").document(media_id).get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail={"code": "MEDIA_NOT_FOUND", "params": {}})
+
+    data = doc.to_dict() or {}
+    if data.get("uid") != current_user.uid:
+        raise HTTPException(status_code=403, detail={"code": "ACCESS_DENIED", "params": {}})
+    if data.get("type") != "video":
+        raise HTTPException(status_code=400, detail={"code": "NOT_A_VIDEO", "params": {}})
+
+    result = StampedMediaService(db).request(current_user.uid, media_id)
+    # 준비된 것은 그대로 준다 — 한 번 구운 영상을 다시 굽지 않는다.
+    response.status_code = 200 if result["status"] == "ready" else 202
+    return result

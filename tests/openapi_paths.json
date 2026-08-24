@@ -335,6 +335,9 @@
   "/api/v1/media/{media_id}/apply": [
     "POST"
   ],
+  "/api/v1/media/{media_id}/stamped": [
+    "POST"
+  ],
   "/api/v1/multi/notifications/unread-counts": [
     "POST"
   ],
