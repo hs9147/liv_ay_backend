@@ -177,3 +177,16 @@ def test_an_empty_comment_never_reaches_the_service(db, signed_in):
     CommentService(db).set_settings("author1", author_page=True, work_pages=False)
     assert client.post("/api/v1/community/authors/author1/comments",
                        json={"body": ""}).status_code == 422
+
+
+def test_browse_works_needs_no_login(db):
+    _register(db, "c1", "author1")
+    body = client.get("/api/v1/community/works").json()
+    assert [w["content_id"] for w in body] == ["c1"]
+
+
+def test_browse_route_does_not_collide_with_the_single_work_route(db):
+    # 세그먼트 수가 달라 겹치지 않는다 — content_id="works"인 작품을 찾지 않는다.
+    _register(db, "c1", "author1")
+    assert client.get("/api/v1/community/works").status_code == 200
+    assert client.get("/api/v1/community/works/c1").status_code == 200

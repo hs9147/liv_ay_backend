@@ -18,6 +18,7 @@ OPEN = {
     ("GET", "/health"),
     ("GET", "/api/v1/boardgames"),
     ("GET", "/api/v1/community/authors/{author_uid}"),
+    ("GET", "/api/v1/community/works"),
     ("GET", "/api/v1/community/works/{content_id}"),
     # 덧글 **읽기**는 페이지의 일부다. 페이지가 비로그인으로 열리는데 그 안의 덧글만
     # 로그인을 요구하면 한 화면에 인증 태도가 둘이 된다. 쓰기·지우기·설정은 아래처럼

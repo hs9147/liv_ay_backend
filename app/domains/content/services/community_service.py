@@ -94,6 +94,25 @@ class CommunityService:
             "works": works[:limit],
         }
 
+    def browse(self, limit: int = 50) -> list[dict]:
+        """커뮤니티 탭 랜딩 — 작가 지정 없이 공개된 작품을 최신순으로.
+
+        `author_page`와 판정(`is_browsable`)·정렬·투영이 전부 같다. 다른 것은 질의
+        하나뿐이다: `author_uid` 없이 `is_registered`로만 좁힌다. 여기서 판정을
+        새로 쓰면 그게 결정 32가 막는 상태 — 같은 스키마에 목록 구현이 둘 생긴다.
+        """
+        query = self.db.collection(PUBLIC).where(
+            filter=FieldFilter("is_registered", "==", True))
+
+        works = []
+        for doc in query.stream():
+            data = doc.to_dict() or {}
+            if is_browsable(data):
+                works.append(_projection(data))
+
+        works.sort(key=lambda w: w["created_at"] or "", reverse=True)
+        return works[:limit]
+
     def work_page(self, content_id: str) -> dict:
         """작품 페이지 — 읽는 사람이 보는 면.
 

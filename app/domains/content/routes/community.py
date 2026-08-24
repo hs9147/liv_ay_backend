@@ -48,6 +48,16 @@ async def author_page(
     return CommunityService(get_db()).author_page(author_uid, limit)
 
 
+@router.get("/works")
+async def browse_works(limit: int = Query(default=50, ge=1, le=100)):
+    """커뮤니티 탭 첫 화면 — 작가 지정 없이 공개된 작품 최신순.
+
+    한 조각 더 있는 `/works/{content_id}`와 경로 세그먼트 수가 달라 겹치지 않는다
+    (선언 순서 무관) — `/nodes/publications` 대 `/nodes/{node_id}`와는 다른 상황이다.
+    """
+    return CommunityService(get_db()).browse(limit)
+
+
 @router.get("/works/{content_id}")
 async def work_page(content_id: str):
     """작품 페이지. 공개되지 않은 작품은 **없는 것으로 답한다.**"""

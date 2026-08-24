@@ -213,3 +213,41 @@ def test_origin_is_passed_through_for_the_source_label(svc, db):
 
     _register(db, "c2", origin={"kind": "fan", "source_content_id": "c1"})
     assert svc.work_page("c2")["origin"]["kind"] == "fan"
+
+
+# ── 커뮤니티 탭 랜딩 (작가 지정 없는 목록) ────────────────────
+
+def test_browse_lists_public_works_across_authors(svc, db):
+    _register(db, "c1", "author1")
+    _register(db, "c2", "author2")
+
+    works = svc.browse()
+    assert {w["content_id"] for w in works} == {"c1", "c2"}
+
+
+def test_browse_uses_the_same_visibility_rule_as_the_author_page(svc, db):
+    # 다시 쓰면 규칙이 두 벌 된다 — author_page가 거르는 것을 여기서도 거른다.
+    _register(db, "c_ok", "author1")
+    _register(db, "c_unreg", "author1", is_registered=False)
+    _register(db, "c_del", "author1", is_deleted=True)
+    _register(db, "c_adult", "author1", is_adult=True)
+
+    assert [w["content_id"] for w in svc.browse()] == ["c_ok"]
+
+
+def test_browse_is_newest_first(svc, db):
+    _register(db, "c_old", "a", created_at="2026-08-01T00:00:00+00:00")
+    _register(db, "c_new", "a", created_at="2026-08-20T00:00:00+00:00")
+
+    assert [w["content_id"] for w in svc.browse()] == ["c_new", "c_old"]
+
+
+def test_browse_respects_the_limit(svc, db):
+    for i in range(3):
+        _register(db, f"c{i}", "a")
+
+    assert len(svc.browse(limit=2)) == 2
+
+
+def test_browse_when_nothing_is_public_yet(svc):
+    assert svc.browse() == []
