@@ -22,7 +22,10 @@ SA_NAME="liv-ay-backend"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/backend:latest"
 
-MIN_INSTANCES=1
+# **유휴 비용 0** (총괄 확정 2026-08). 모든 배포 단위가 `min-instances=0`이다 —
+# 트래픽이 없을 때 돈이 나가지 않는다. 대가는 콜드 스타트이고, 그건 감수한다.
+# 되돌리려면 세 곳을 같이 본다: deploy.sh · deploy-e2.sh · cloudbuild.yaml.
+MIN_INSTANCES=0
 MAX_INSTANCES=10
 MEMORY=512Mi
 CPU=1

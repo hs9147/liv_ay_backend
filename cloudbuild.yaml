@@ -30,7 +30,9 @@ steps:
       - --region=us-central1
       - --platform=managed
       - --allow-unauthenticated       # Firebase 토큰으로 자체 인증
-      - --min-instances=1             # Cold Start 방지 (최소 1개 유지)
+      # 유휴 비용 0 (총괄 확정 2026-08) — 콜드 스타트는 감수한다.
+      # deploy.sh / deploy-e2.sh와 반드시 같은 값이어야 한다.
+      - --min-instances=0
       - --max-instances=10            # 최대 10개 (비용 캡)
       - --memory=512Mi
       - --cpu=1
