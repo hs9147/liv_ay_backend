@@ -5,7 +5,7 @@
 없으면 코드는 통과하는데 배포할 방법이 없다. world-api가 실제로 그 상태였다.
 
 app-api는 이 규약 밖이다: 이미지가 `Dockerfile`이고 `app.main:app`(호환 셔틀)을 띄우며
-배포는 `deploy.sh`/`deploy-e2.sh` 둘이다. 최초 배포가 프로젝트·SA·시크릿을 만드는 쪽이라
+배포는 `deploy.sh` 하나다. 최초 배포가 프로젝트·SA·시크릿을 만드는 쪽이라
 모양이 다르고, 그 차이는 여기서 검사 대상이 아니다.
 """
 import pathlib

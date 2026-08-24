@@ -1,8 +1,8 @@
 """유휴 비용 0 — 트래픽이 없을 때 돈이 나가지 않는다 (총괄 확정 2026-08).
 
-`min-instances`는 **세 곳**에 적혀 있다: `deploy.sh`, `deploy-e2.sh`(수동 배포 둘),
-그리고 `cloudbuild.yaml`(CI). 한 곳만 고치면 다음 CI 배포가 조용히 되돌린다 — 그래서
-아무 데서도 실패하지 않고 청구서에서만 드러난다.
+`min-instances`는 **두 곳**에 적혀 있다: `deploy.sh`(수동)와 `cloudbuild.yaml`(CI).
+한 곳만 고치면 다음 CI 배포가 조용히 되돌린다 — 그래서 아무 데서도 실패하지 않고
+청구서에서만 드러난다. (`deploy-e2.sh`는 2026-08 폐기 — e2-micro 빌드 경로를 안 쓴다.)
 
 대가는 콜드 스타트이고 그건 감수한 것이다. 되돌릴 이유가 생기면(개시 후 실트래픽)
 여기 검사부터 고치면서 세 곳을 같이 보게 된다.
@@ -12,7 +12,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-SHELL_SCRIPTS = ["deploy.sh", "deploy-e2.sh", "deploy-studio.sh",
+SHELL_SCRIPTS = ["deploy.sh", "deploy-studio.sh",
                  "deploy-universe.sh", "deploy-world.sh", "deploy-media.sh"]
 
 

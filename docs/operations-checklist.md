@@ -288,7 +288,7 @@ jsonPayload.message=~"Turn bookkeeping failed"
 Supabase도 직접 접속 DSN을 주므로 **두 대상이 같은 코드로 동작**한다.
 
 - [ ] **Cloud Run에 VPC 이그레스가 설정돼 있지 않다.** 외부 IP 없는 VM의 내부 IP는
-      지금 상태로 도달 불가다. `cloudbuild.yaml`·`deploy.sh`·`deploy-e2.sh`에 아래 중
+      지금 상태로 도달 불가다. `cloudbuild.yaml`·`deploy.sh`에 아래 중
       하나를 추가해야 한다 (VPC/서브넷 이름은 실제 값으로):
   ```
   # Direct VPC egress (권장 — 커넥터 불필요, 비용 낮음)
