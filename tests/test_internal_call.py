@@ -94,15 +94,23 @@ def test_audience로_검증한다(monkeypatch):
     assert seen["aud"] == mod.INTERNAL_AUDIENCE
 
 
-# ── 부르는 쪽: 실패해도 던지지 않는다, 대신 남긴다 ──────────────
+# ── 부르는 쪽: 기다리는 호출은 던지고, 곁가지는 남긴다 ──────────
+#
+# 두 가지가 필요했다. 스튜디오 에셋은 사용자가 결과를 기다리고 보석이 걸려 있어서
+# **실패가 예외로 올라와야** 환불이 돈다. 배경 풀 굽기는 응답을 이미 보낸 뒤라
+# 예외를 받을 사람이 없어서 **로그가 유일한 흔적이다.** 하나로 합치면 둘 중 하나가
+# 조용해진다.
 
 @pytest.fixture
 def fake_post(monkeypatch):
     sent = {}
 
     class FakeResponse:
-        status_code = 200
-        text = ""
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"url": "https://cdn/made.png"}
 
     class FakeClient:
         async def __aenter__(self):
@@ -121,23 +129,38 @@ def fake_post(monkeypatch):
     return sent
 
 
-def test_발급받은_토큰을_붙여_보낸다(fake_post):
-    asyncio.run(mod.call_internal("https://media/api/v1/internal/x", {"a": 1}))
+def test_발급받은_토큰을_붙여_보내고_응답을_돌려준다(fake_post):
+    out = asyncio.run(mod.call_internal("https://media/api/v1/internal/x", {"a": 1}))
 
     assert fake_post["headers"]["Authorization"] == "Bearer minted"
     assert fake_post["json"] == {"a": 1}
+    assert out == {"url": "https://cdn/made.png"}
 
 
-def test_서버가_거절하면_남긴다_던지지는_않는다(fake_post, caplog):
-    fake_post["response"] = type("R", (), {"status_code": 403, "text": "nope"})()
+def test_기다리는_호출은_서버가_거절하면_던진다(fake_post):
+    """스튜디오는 이 예외로 보석을 환불한다 — 삼키면 돈만 빠지고 그림은 없다."""
+    def raise_403():
+        raise RuntimeError("403 Forbidden")
+
+    fake_post["response"] = type("R", (), {"raise_for_status": lambda _s: raise_403()})()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(mod.call_internal("https://media/api/v1/internal/x", {}))
+
+
+def test_곁가지_호출은_거절당해도_남기고_넘어간다(fake_post, caplog):
+    def raise_403():
+        raise RuntimeError("403 Forbidden")
+
+    fake_post["response"] = type("R", (), {"raise_for_status": lambda _s: raise_403()})()
 
     with caplog.at_level(logging.ERROR):
-        asyncio.run(mod.call_internal("https://media/api/v1/internal/x", {}))
+        asyncio.run(mod.call_internal_quietly("https://media/api/v1/internal/x", {}))
 
     assert "403" in caplog.text
 
 
-def test_아예_못_부르면_남긴다_던지지는_않는다(monkeypatch, caplog):
+def test_곁가지_호출은_아예_못_불러도_남기고_넘어간다(monkeypatch, caplog):
     """백그라운드 태스크라 예외를 올려도 받을 사람이 없다 — 로그가 유일한 흔적이다."""
     def boom(request, audience):
         raise RuntimeError("metadata server unreachable")
@@ -145,7 +168,7 @@ def test_아예_못_부르면_남긴다_던지지는_않는다(monkeypatch, capl
     monkeypatch.setattr(mod.google_id_token, "fetch_id_token", boom)
 
     with caplog.at_level(logging.ERROR):
-        asyncio.run(mod.call_internal("https://media/api/v1/internal/x", {}))
+        asyncio.run(mod.call_internal_quietly("https://media/api/v1/internal/x", {}))
 
     assert "metadata server unreachable" in caplog.text
 
@@ -178,7 +201,7 @@ def test_주소가_있으면_넘긴다(monkeypatch):
     async def fake_call(url, payload):
         sent.update(url=url, payload=payload)
 
-    monkeypatch.setattr(party_service, "call_internal", fake_call)
+    monkeypatch.setattr(party_service, "call_internal_quietly", fake_call)
 
     asyncio.run(_fill(monkeypatch, "https://media/api/v1/"))
 
@@ -190,6 +213,50 @@ def test_주소가_있으면_넘긴다(monkeypatch):
     assert sent["payload"]["location"] == "북부 성문"
 
 
+# ── 같은 갈림길, 스튜디오 쪽 ────────────────────────────────────
+
+def _studio_generate(monkeypatch, url):
+    from app.domains.studio.services import node_asset_service as studio
+    from app.models.image import ImageTarget
+
+    monkeypatch.setattr(
+        studio, "get_settings", lambda: type("S", (), {"media_api_url": url})())
+    svc = studio.StudioNodeAssetService.__new__(studio.StudioNodeAssetService)
+    svc.db = None
+    return asyncio.run(svc._generate_image(
+        "달빛 성", "", ImageTarget.BACKGROUND, ImageStyle.ANIME))
+
+
+def test_스튜디오도_주소가_있으면_넘긴다(monkeypatch):
+    from app.domains.studio.services import node_asset_service as studio
+
+    sent = {}
+
+    async def fake_call(url, payload):
+        sent.update(url=url, payload=payload)
+        return {"url": "https://cdn/made.png"}
+
+    monkeypatch.setattr(studio, "call_internal", fake_call)
+
+    assert _studio_generate(monkeypatch, "https://media/api/v1") == "https://cdn/made.png"
+    assert sent["url"] == "https://media/api/v1/internal/generate-image"
+    assert type(sent["payload"]["style"]) is str
+    assert type(sent["payload"]["target"]) is str
+
+
+def test_스튜디오는_실패를_삼키지_않는다(monkeypatch):
+    """여기서 삼키면 보석은 빠지고 환불은 안 돈다 — 사용자는 돈만 잃는다."""
+    from app.domains.studio.services import node_asset_service as studio
+
+    async def boom(url, payload):
+        raise RuntimeError("media-api down")
+
+    monkeypatch.setattr(studio, "call_internal", boom)
+
+    with pytest.raises(RuntimeError):
+        _studio_generate(monkeypatch, "https://media/api/v1")
+
+
 def test_내부_라우트는_media에만_있다():
     """app-api에 있으면 자기 자신을 부르는 길이 생기고, 앱에도 그 주소가 열린다."""
     from app.entrypoints.app_api import app as app_api
@@ -198,5 +265,6 @@ def test_내부_라우트는_media에만_있다():
     def paths(a):
         return {r.path for r in a.routes}
 
-    assert "/api/v1/internal/pool-background" in paths(media_api)
-    assert "/api/v1/internal/pool-background" not in paths(app_api)
+    for p in ("/api/v1/internal/pool-background", "/api/v1/internal/generate-image"):
+        assert p in paths(media_api)
+        assert p not in paths(app_api)

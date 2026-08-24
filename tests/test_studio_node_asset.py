@@ -34,18 +34,20 @@ def _patches(provider_side_effect=None):
     credit.return_value.apply_gem = apply_gem
     image = MagicMock()
     image.return_value._call_provider = call_provider
-    image.return_value._upload_bytes_to_storage = upload
     return {
         "monitor": patch("app.shared.monitor_service.MonitorService", monitor),
         "credit": patch("app.shared.credit_engine.CreditEngine", credit),
         "image": patch("app.domains.media.services.image_gen_service.ImageGenService", image),
+        # 저장은 media가 아니라 shared다 — 여기서 바로 부른다.
+        "upload": patch("app.domains.studio.services.node_asset_service.upload_bytes", upload),
         "refund": patch("app.shared.credit_guard.refund_credit", refund),
     }, apply_gem, refund
 
 
 def test_generate_charges_gem_and_creates_asset_node(svc):
     patches, apply_gem, refund = _patches()
-    with patches["monitor"], patches["credit"], patches["image"], patches["refund"], \
+    with patches["monitor"], patches["credit"], patches["image"], patches["upload"], \
+         patches["refund"], \
          patch.object(StudioNodeAssetService, "_fetch_bytes",
                       AsyncMock(return_value=(b"imgbytes", "image/png"))):
         out = asyncio.run(svc.generate(UID, REQ))

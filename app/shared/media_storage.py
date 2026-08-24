@@ -1,0 +1,51 @@
+"""바이트를 버킷에 올리고 다운로드 URL을 돌려준다.
+
+**media가 아니다.** 여기에는 AI도, 이미지 처리도 없다 — 바이트와 경로를 받아
+`blob.upload_from_string`을 부르는 것이 전부다. 그런데 `ImageGenService`의 private
+메서드로 있는 바람에, 그림을 저장하고 싶은 쪽은 전부 media 서비스를 통째로
+들고 와서 밑줄 붙은 메서드를 건너와 불러야 했다(studio 에셋, 영상 키프레임).
+
+파이어베이스 다운로드 토큰을 metadata에 심어 URL을 만든다 — 버킷을 공개로 열지
+않고도 앱이 그 URL로 바로 받아 갈 수 있다.
+
+(`bgm_gen_service`에도 같은 이름의 메서드가 따로 있다. 건드리지 않았다.)
+"""
+import logging
+import urllib.parse
+import uuid
+from typing import Optional
+
+from google.cloud import storage
+
+from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+
+async def upload_bytes(
+    data: bytes,
+    content_type: str = "image/webp",
+    path: Optional[str] = None,
+) -> str:
+    if path is None:
+        path = f"image/{uuid.uuid4().hex}"
+
+    try:
+        bucket = storage.Client().bucket(get_settings().gcs_bucket_name)
+        blob = bucket.blob(path)
+
+        token = str(uuid.uuid4())
+        gs_url = (
+            f"https://firebasestorage.googleapis.com/v0/b/"
+            f"{bucket.name}/o/"
+            f"{urllib.parse.quote(path, safe='')}"
+            f"?alt=media&token={token}"
+        )
+
+        blob.metadata = {"firebaseStorageDownloadTokens": token}
+        blob.upload_from_string(data, content_type=content_type)
+
+        return gs_url
+    except Exception as e:
+        logger.error(f"GCS upload failed: {e}")
+        raise

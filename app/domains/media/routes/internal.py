@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from app.core.firebase import get_db
 from app.core.internal_auth import verify_internal_caller
 from app.domains.media.services.image_gen_service import ImageGenService
-from app.models.image import ImageStyle
+from app.models.image import ImageStyle, ImageTarget
 
 logger = logging.getLogger(__name__)
 
@@ -52,3 +52,32 @@ async def generate_pool_background(
         time_period=body.time_period,
     )
     return {"image_url": url}
+
+
+class GenerateImageRequest(BaseModel):
+    prompt: str
+    negative_prompt: str = ""
+    target: ImageTarget
+    style: ImageStyle
+    is_adult: bool = False
+
+
+@router.post("/generate-image")
+async def generate_image(
+    body: GenerateImageRequest,
+    _caller: str = Depends(verify_internal_caller),
+):
+    """프롬프트로 그림 하나를 만들고 **프로바이더가 준 URL을 그대로 돌려준다.**
+
+    **과금하지 않는다.** 부른 쪽(스튜디오)이 이미 보석을 차감했고, 실패하면 그쪽이
+    환불한다. 여기서 또 차감하면 이중 과금이다.
+
+    저장도 하지 않는다. 스튜디오 에셋은 노드를 만든 뒤에야 저장 경로가 정해져서
+    (`studio_assets/{uid}/{node_id}`), 여기서 올려 두면 그 경로를 맞출 수 없다.
+    올리는 것은 `app/shared/media_storage.py` — media 없이도 되는 일이다.
+    """
+    url = await ImageGenService(get_db())._call_provider(
+        body.prompt, body.negative_prompt, body.target, body.style,
+        is_adult=body.is_adult,
+    )
+    return {"url": url}

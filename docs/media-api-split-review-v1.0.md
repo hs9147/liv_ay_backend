@@ -131,11 +131,19 @@ in-process 호출 4개는 **세 가지 서로 다른 방법으로** 풀린다 �
 | `content/routes/content.py` | 〃 | 〃 | 끝 |
 | `party_service` 풀 **조회** | media가 아니라 캐시였다 | `app/shared`로 승격 | 끝 |
 | `party_service` 풀 **굽기** | 진짜 생성 | HTTP 위임 | 코드 완료·설정 대기 |
-| `node_asset_service` (studio) | 진짜 생성 | HTTP 위임 | 남음 |
+| `node_asset_service` 저장 | media가 아니라 스토리지였다 | `app/shared`로 승격 | 끝 |
+| `node_asset_service` 생성 | 진짜 생성 | HTTP 위임 | 코드 완료·설정 대기 |
 
-**셋을 갈라 본 것이 요점이다.** 넷 다 "media 호출"로 보였지만, 셋은 위임이 필요
-없었다 — 잘못된 자리에 있던 라우트 셋과, media로 잘못 분류돼 있던 캐시 하나다.
-위임이 실제로 필요한 것은 둘뿐이다.
+**갈라 본 것이 요점이다.** 넷 다 "media 호출"로 보였지만, 위임이 실제로 필요한 것은
+둘뿐이었다 — 나머지는 잘못된 자리에 있던 라우트 셋, media로 잘못 분류돼 있던 캐시
+하나, 그리고 AI가 한 줄도 없는 스토리지 헬퍼 하나다. 마지막 것은
+`ImageGenService`의 private 메서드로 있어서, 그림을 저장하고 싶은 쪽은 전부 media
+서비스를 통째로 들고 와 밑줄 붙은 메서드를 건너와 불러야 했다.
+
+**호출 두 가지가 서로 다르다는 것도 갈라야 했다.** 스튜디오 에셋은 사용자가 결과를
+기다리고 보석이 걸려 있어서 **실패가 예외로 올라와야** 환불이 돈다. 배경 풀 굽기는
+응답을 이미 보낸 뒤라 예외를 받을 사람이 없어서 **로그가 유일한 흔적이다.** 하나로
+합치면 둘 중 하나가 조용해진다 — `call_internal` / `call_internal_quietly`.
 
 **위임 방식** — `app/core/internal_auth.py`. Cloud Run 메타데이터 서버가 발급하는
 OIDC 토큰으로 서비스가 서비스를 부른다. 키 파일 없음(총괄 확정: ADC만). media-api는

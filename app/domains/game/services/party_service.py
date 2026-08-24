@@ -28,7 +28,7 @@ from app.models.party import (
 from app.domains.content.services.content_helpers import load_content
 from app.core.config import get_settings
 from app.core.errors import AppError, AppPermissionError
-from app.core.internal_auth import call_internal
+from app.core.internal_auth import call_internal_quietly
 from app.models.game import SceneStatus
 from app.shared.report_service import (
     assert_not_banned, assert_not_banned_data, record_safety_ban,
@@ -1949,7 +1949,7 @@ class PartyService:
         base = (get_settings().media_api_url or "").rstrip("/")
         if base:
             payload = {**kwargs, "style": kwargs["style"].value}
-            return call_internal(f"{base}/internal/pool-background", payload)
+            return call_internal_quietly(f"{base}/internal/pool-background", payload)
 
         from app.domains.media.services.image_gen_service import ImageGenService
 

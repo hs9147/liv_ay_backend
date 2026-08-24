@@ -37,20 +37,29 @@ INTERNAL_AUDIENCE = "liv-ay-internal"
 _TIMEOUT = 300.0
 
 
-async def call_internal(url: str, payload: dict) -> None:
-    """내부 엔드포인트를 부른다. **실패해도 던지지 않는다 — 남긴다.**
+async def call_internal(url: str, payload: dict) -> dict:
+    """내부 엔드포인트를 부르고 응답을 돌려준다. **실패하면 던진다.**
 
-    부르는 자리가 전부 곁가지(응답을 막지 않는 백그라운드 작업)라 예외를 올려 봐야
-    받을 사람이 없다. 대신 error로 남긴다 — 조용히 사라지면 캐시가 영영 안 찬다.
+    사용자가 결과를 기다리는 자리(스튜디오 에셋 생성)가 이걸 쓴다 — 거기서는 실패가
+    보석 환불까지 이어져야 해서, 삼키면 안 된다.
+    """
+    token = await asyncio.to_thread(
+        google_id_token.fetch_id_token, GoogleRequest(), INTERNAL_AUDIENCE)
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        res = await client.post(
+            url, json=payload, headers={"Authorization": f"Bearer {token}"})
+    res.raise_for_status()
+    return res.json()
+
+
+async def call_internal_quietly(url: str, payload: dict) -> None:
+    """곁가지 호출 — **실패해도 던지지 않고 남긴다.**
+
+    응답을 막지 않는 백그라운드 작업이 쓴다. 예외를 올려 봐야 받을 사람이 없다.
+    대신 error로 남긴다 — 조용히 사라지면 캐시가 영영 안 찬다.
     """
     try:
-        token = await asyncio.to_thread(
-            google_id_token.fetch_id_token, GoogleRequest(), INTERNAL_AUDIENCE)
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            res = await client.post(
-                url, json=payload, headers={"Authorization": f"Bearer {token}"})
-        if res.status_code >= 400:
-            logger.error(f"Internal call failed {res.status_code}: {url} {res.text[:200]}")
+        await call_internal(url, payload)
     except Exception as e:                                   # noqa: BLE001
         logger.error(f"Internal call failed: {url}: {e}")
 

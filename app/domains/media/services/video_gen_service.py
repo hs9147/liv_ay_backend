@@ -37,6 +37,7 @@ from app.models.transaction import TransactionType
 from app.shared.credit_engine import CreditEngine
 from app.domains.media.services.prompt_gen_service import PromptGenService
 from app.shared.monitor_service import MonitorService
+from app.shared.media_storage import upload_bytes
 from app.models.monitor import RequestType
 
 from google.cloud import storage
@@ -223,7 +224,7 @@ class VideoGenService:
             with open(local_path, "rb") as f:
                 image_bytes = f.read()
             timestamp = int(datetime.now().timestamp())
-            https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
+            https_url = await upload_bytes(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
 
         if not https_url.startswith("https://firebasestorage.googleapis.com"):
             # 외부 프로바이더(replicate/fal 등) URL은 gcs_uri로 변환할 수 없으므로
@@ -244,7 +245,7 @@ class VideoGenService:
                     image_bytes = resp.content
 
             timestamp = int(datetime.now().timestamp())
-            https_url = await img_svc._upload_bytes_to_storage(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
+            https_url = await upload_bytes(image_bytes, "image/png", f"media/keyframe/{uid}/{content_id}/{timestamp}.png")
             
             
         gs_url = self._firebase_url_to_gs(https_url)

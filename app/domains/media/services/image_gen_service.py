@@ -18,7 +18,6 @@ from typing import Optional
 
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
-from google.cloud import storage
 
 import urllib.parse
 
@@ -33,6 +32,7 @@ from app.models.image import (
 from app.models.transaction import TransactionType
 from app.domains.media.services.prompt_gen_service import PromptGenService
 from app.shared.ai_provenance import mark_images
+from app.shared.media_storage import upload_bytes
 from app.shared.multi_display_scene import update_multi_background
 from app.shared.credit_engine import CreditEngine
 from app.shared.monitor_service import MonitorService
@@ -1340,7 +1340,7 @@ class ImageGenService:
                 },
             )
             resp.raise_for_status()
-            return await self._upload_bytes_to_storage(resp.content, "webp")
+            return await upload_bytes(resp.content, "webp")
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int, target: ImageTarget = ImageTarget.SCENE) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
@@ -1410,7 +1410,7 @@ class ImageGenService:
         else:
             path = f"image/{uid}/{content_id}/{timestamp}.webp"
 
-        return await self._upload_bytes_to_storage(webp_bytes, "webp", path)
+        return await upload_bytes(webp_bytes, "webp", path)
 
     async def _load_from_url(self, raw_url: str) -> bytes:
         """URL(또는 data URI)에서 이미지 획득 → WebP 변환 → bytes 반환."""
@@ -1443,38 +1443,4 @@ class ImageGenService:
             logger.warning("PIL not installed — skipping WebP conversion")
             return image_bytes
 
-    async def _upload_bytes_to_storage(
-        self,
-        data: bytes,
-        content_type: str = "image/webp",
-        path: Optional[str] = None,
-    ) -> str:
-        if path is None:
-            path = f"image/{uuid.uuid4().hex}"
-
-        try:
-            bucket_name = get_settings().gcs_bucket_name
-            client = storage.Client()
-            bucket = client.bucket(bucket_name)
-
-            blob = bucket.blob(path)
-
-            encoded_path = urllib.parse.quote(path, safe="")
-
-            token = str(uuid.uuid4())
-            gs_url = (
-                f"https://firebasestorage.googleapis.com/v0/b/"
-                f"{bucket.name}/o/"
-                f"{encoded_path}"
-                f"?alt=media&token={token}"
-            )
-
-            blob.metadata = {"firebaseStorageDownloadTokens": token}
-            blob.upload_from_string(data, content_type=content_type)
-
-            return gs_url
-
-        except Exception as e:
-            logger.error(f"GCS upload failed: {e}")
-            raise
 

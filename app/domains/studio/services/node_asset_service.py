@@ -1,15 +1,19 @@
 """Studio 에셋 생성 — AI 이미지 → GCS → asset 노드 (스키마 명세 v3.0 §2.7).
 
 과금 지점(C10): AI 생성 = 보석. credit_engine 선차감 → 실패 시 환불(NFR-1 서버 통제).
-Phase 1은 media 도메인 provider를 in-process로 사용(③ media-api 분리 시 위임 전환).
+생성은 MEDIA_API_URL이 채워져 있으면 media-api에 넘기고, 비어 있으면 예전처럼
+in-process로 만든다(③ media-api 분리 B단계).
 에셋 원본은 studio_assets/{uid}/{node_id} 귀속. asset은 top-level 노드(owner 스코프).
 """
 import logging
 
 import httpx
 
+from app.core.config import get_settings
 from app.core.errors import AppError
+from app.core.internal_auth import call_internal
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.shared.media_storage import upload_bytes
 from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
 from app.models.transaction import TransactionType
 
@@ -32,8 +36,6 @@ class StudioNodeAssetService:
         self.graph = StudioNodeGraphService(db, sb)
 
     async def generate(self, uid: str, req) -> dict:
-        # 무거운 미디어 의존성은 지연 임포트 (Phase 1 in-process 호출)
-        from app.domains.media.services.image_gen_service import ImageGenService
         from app.models.image import ImageStyle, ImageTarget
         from app.models.monitor import RequestType
         from app.shared.credit_engine import CreditEngine
@@ -45,11 +47,10 @@ class StudioNodeAssetService:
         tx = credit.apply_gem(uid=uid, amount=-STUDIO_ASSET_GEM_COST, rate=0,
                               tx_type=TransactionType.STUDIO_ASSET_GEN)
 
-        image_svc = ImageGenService(self.db)
         try:
-            raw_url = await image_svc._call_provider(
+            raw_url = await self._generate_image(
                 req.prompt, req.negative_prompt,
-                ImageTarget(_KIND_TO_TARGET[req.kind]), ImageStyle(req.style), is_adult=False)
+                ImageTarget(_KIND_TO_TARGET[req.kind]), ImageStyle(req.style))
             data, content_type = await self._fetch_bytes(raw_url)
             node = self.graph.create_node(uid, StudioGraphNodeCreateRequest(type="asset", data={
                 "kind": req.kind, "gcs_url": "", "mime": content_type, "bytes": len(data),
@@ -57,7 +58,7 @@ class StudioNodeAssetService:
                              "credit_tx_id": tx.get("tx_id") or tx.get("transaction_id")},
             }))
             ext = "webp" if "webp" in content_type else "png"
-            gcs_url = await image_svc._upload_bytes_to_storage(
+            gcs_url = await upload_bytes(
                 data, content_type, path=f"studio_assets/{uid}/{node['node_id']}.{ext}")
             node = self.graph.update_node(uid, node["node_id"], StudioGraphNodeUpdateRequest(
                 base_updated_at=node["updated_at"], data={"gcs_url": gcs_url}))
@@ -75,6 +76,28 @@ class StudioNodeAssetService:
             code = getattr(e, "code", None) or "GENERATION_FAILED"
             params = getattr(e, "params", {}) if getattr(e, "code", None) else {}
             raise AppError(code, **params)
+
+    async def _generate_image(self, prompt, negative_prompt, target, style) -> str:
+        """그림 하나를 만들어 프로바이더 URL을 받는다.
+
+        `MEDIA_API_URL`이 채워져 있으면 media-api에 넘긴다. 비어 있으면 예전처럼
+        여기서 직접 만든다 — media-api를 띄우기 전에도, 로컬에서도 안 깨진다.
+        **이 지연 임포트가 studio-api 이미지에 media 의존성을 붙들고 있는 것이다.**
+
+        실패는 그대로 올린다. 위에서 보석을 이미 차감했고, 환불이 예외를 타고 돈다.
+        """
+        base = (get_settings().media_api_url or "").rstrip("/")
+        if base:
+            res = await call_internal(f"{base}/internal/generate-image", {
+                "prompt": prompt, "negative_prompt": negative_prompt,
+                "target": target.value, "style": style.value, "is_adult": False,
+            })
+            return res["url"]
+
+        from app.domains.media.services.image_gen_service import ImageGenService
+
+        return await ImageGenService(self.db)._call_provider(
+            prompt, negative_prompt, target, style, is_adult=False)
 
     async def _fetch_bytes(self, url: str) -> tuple[bytes, str]:
         async with httpx.AsyncClient(timeout=60) as client:
