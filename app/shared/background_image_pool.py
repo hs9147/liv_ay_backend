@@ -7,6 +7,13 @@
   - 장면 생성 시 풀에서 조회하여 사용
   - 생성 중복 방지 (in-progress 플래그)
   - 생성된 이미지 자동 저장
+
+**media가 아니라 shared에 있다.** 이 파일에는 AI가 없다 — Firestore 문서를 키로
+읽고 쓰는 캐시일 뿐이고, 키에 content_id가 없는 것부터가 "어느 도메인의 것도
+아니다"라는 뜻이다. 채우는 쪽(생성)은 media의 일이지만 **꺼내 보는 쪽은 game이고**,
+그것 때문에 game이 media 서비스를 통째로 import하고 있었다. 조회 한 줄 때문에
+멀티플레이가 이미지 생성 의존성(replicate·Pillow·google-genai)을 지고 다녔다.
+의존은 media → shared ← game 으로 갈라진다.
 """
 import logging
 from datetime import datetime, timezone

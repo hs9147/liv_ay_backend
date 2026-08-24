@@ -33,6 +33,7 @@ from app.shared.report_service import (
 )
 from app.shared.monitor_service import MonitorService
 from app.shared.multi_display_scene import register_multi_background_updater
+from app.shared.background_image_pool import BackgroundImagePoolService
 from app.models.monitor import RequestType
 from app.domains.game.services.story_manager import StoryManager
 from app.shared.vertex_ai_service import ContentSafetyError
@@ -1872,9 +1873,10 @@ class PartyService:
         시간/장소에 변화가 없으면 이전 배경(사용자 생성 장면 이미지 포함)을 유지한다.
         변화가 있을 때만 풀 조회·생성을 수행한다.
         멀티 배경은 백엔드 자체 동작이므로 보석을 차감하지 않는다.
-        """
-        from app.domains.media.services.image_gen_service import ImageGenService
 
+        조회는 media를 부르지 않는다 — 풀은 shared의 Firestore 캐시다. media가 필요한
+        것은 **캐시가 비었을 때 채우는 마지막 한 자리**뿐이고, 그 import는 거기에 있다.
+        """
         era = (priv_data.get("background") or {}).get("era", "")
         ws = (layer2_state.get("world_state") or {})
         site = ws.get("current_site") or {}
@@ -1909,8 +1911,8 @@ class PartyService:
         ct = ws.get("current_time") or {}
         ws["current_time"] = {**ct, "time_period": time_period}
 
-        image_svc = ImageGenService(self.db)
-        pooled_url = image_svc.bg_pool.get_image_url(era, location, style, time_period)
+        pooled_url = BackgroundImagePoolService(self.db).get_image_url(
+            era, location, style, time_period)
         if pooled_url:
             scene_data["background_image_url"] = pooled_url
             return
@@ -1922,7 +1924,9 @@ class PartyService:
             scene_data["background_image_url"] = cover_url
 
         # 백그라운드 생성 (응답을 막지 않음). 모듈 레벨 집합으로 태스크 참조를 유지한다.
-        task = asyncio.create_task(image_svc.generate_pool_background(
+        from app.domains.media.services.image_gen_service import ImageGenService
+
+        task = asyncio.create_task(ImageGenService(self.db).generate_pool_background(
             content_id=content_id,
             era=era,
             location=location,

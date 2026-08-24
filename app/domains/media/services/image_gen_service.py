@@ -36,7 +36,7 @@ from app.shared.ai_provenance import mark_images
 from app.shared.multi_display_scene import update_multi_background
 from app.shared.credit_engine import CreditEngine
 from app.shared.monitor_service import MonitorService
-from app.domains.media.services.background_image_pool_service import BackgroundImagePoolService
+from app.shared.background_image_pool import BackgroundImagePoolService
 from app.models.monitor import RequestType
 
 from google.genai import types
