@@ -29,7 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.media.routes import audio, image, media
+from app.domains.media.routes import audio, generation, image, media
 
 settings = get_settings()
 configure_logging("media-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -71,6 +71,10 @@ install_request_observability(app, "media-api")
 # 돌고 있고, 그건 `content`·`game`이 이미지 생성을 in-process로 부르기 때문이다.
 app.include_router(image.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api/v1")
+# 생성 엔드포인트 — 경로는 `/game/generate/*`·`/content/generate/cover` 그대로다.
+# 배포된 앱이 그 주소로 부르고 있어서 바꾸지 않았다(media/routes/generation.py 서문).
+app.include_router(generation.scene_router, prefix="/api/v1")
+app.include_router(generation.cover_router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 
 

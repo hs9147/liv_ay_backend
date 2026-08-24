@@ -9,11 +9,8 @@ from app.models.game import (
     JoinSessionRequest, MultiReadyRequest,
     HintRequest, EndGameRequest, SetPlayerNameRequest,
 )
-from app.models.image import ImageStyle
 from app.domains.content.services.content_service import ContentService
 from app.domains.game.services.game_service import GameService
-from app.domains.media.services.image_gen_service import ImageGenService
-from app.domains.media.services.video_gen_service import VideoGenService
 
 
 router = APIRouter(prefix="/game", tags=["game"])
@@ -23,19 +20,6 @@ def get_game_service() -> GameService:
 
 def get_content_service() -> ContentService:
     return ContentService(get_db())
-
-def get_image_service() -> ImageGenService:
-    return ImageGenService(get_db())
-
-def get_video_service() -> VideoGenService:
-    return VideoGenService(get_db())
-
-class SceneMediaRequest(BaseModel):
-    session_id: str = ""
-    instance_id: str = ""
-    party_id: str = ""
-    scene_id: str
-    style: ImageStyle = ImageStyle.ANIME
 
 
 # ── 세션 목록 ────────────────────────────────────────
@@ -229,47 +213,6 @@ async def end_game(
         raise HTTPException(status_code=403, detail=error_detail(e))
 
 
-# ── 장면 미디어 생성 ─────────────────────────
-
-@router.post("/generate/image")
-async def generate_scene_image(
-    body: SceneMediaRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """장면 이미지 생성 (2보석)"""
-    svc = get_image_service()
-    try:
-        result = await svc._generate_image(
-            uid=current_user.uid,
-            session_id=body.session_id,
-            scene_id=body.scene_id,
-            style=body.style,
-            instance_id=body.instance_id or None,
-            party_id=body.party_id or None,
-        )
-        return result
-    except ValueError as e:
-        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
-        raise HTTPException(status_code=status, detail=error_detail(e))
-
-
-@router.post("/generate/video")
-async def generate_scene_video(
-    body: SceneMediaRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """장면 동영상 생성 (10보석)"""
-    svc = get_video_service()
-    try:
-        result = await svc.generate(
-            uid=current_user.uid,
-            session_id=body.session_id,
-            scene_id=body.scene_id,
-            style=body.style,
-            instance_id=body.instance_id or None,
-            party_id=body.party_id or None,
-        )
-        return result
-    except ValueError as e:
-        status = 402 if getattr(e, "code", None) in ("INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
-        raise HTTPException(status_code=status, detail=error_detail(e))
+# ── 장면 미디어 생성은 media 도메인이 갖는다 ─────────────────
+# `/game/generate/image`·`/game/generate/video`는 그대로 살아 있고, 구현만
+# `media/routes/generation.py`로 옮겼다. 경로를 바꾸면 업데이트하지 않은 앱이 깨진다.

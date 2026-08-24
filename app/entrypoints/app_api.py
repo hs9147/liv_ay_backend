@@ -12,7 +12,7 @@ from app.core.idempotency import get_cached_response, save_cached_response
 from app.core.observability import configure_logging, install_request_observability
 from app.domains.game.routes import game, multi
 from app.domains.content.routes import content, content_stream, deeplink
-from app.domains.media.routes import image, media
+from app.domains.media.routes import generation, image, media
 from app.domains.media.routes import audio as audio_router
 from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
@@ -127,6 +127,10 @@ app.include_router(image.router,   prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
 app.include_router(admin.router,   prefix="/api/v1")
 app.include_router(media.router,       prefix="/api/v1")
+# 생성 엔드포인트 — 경로는 `/game/generate/*`·`/content/generate/cover` 그대로다.
+# 배포된 앱이 그 주소로 부르고 있어서 바꾸지 않았다(media/routes/generation.py 서문).
+app.include_router(generation.scene_router, prefix="/api/v1")
+app.include_router(generation.cover_router, prefix="/api/v1")
 app.include_router(audio_router.router, prefix="/api/v1")
 app.include_router(shop_router.router,  prefix="/api/v1")
 app.include_router(multi.router,        prefix="/api/v1")

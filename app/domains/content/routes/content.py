@@ -976,20 +976,5 @@ async def get_character_merge_candidates(
         raise HTTPException(status_code=400, detail=error_detail(e))
 
 
-from app.models.image import CoverGenRequest
-from app.domains.media.services.image_gen_service import ImageGenService
-
-
-@router.post("/generate/cover")
-async def generate_cover_image(
-    body: CoverGenRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """콘텐츠 표지 이미지 생성 (1💎)."""
-    svc = ImageGenService(get_db())
-    try:
-        return await svc.generate_cover(current_user.uid, body.content_id, body.character_ids, body.style)
-    except ValueError as e:
-        code = getattr(e, "code", None)
-        status = 404 if code == "CONTENT_NOT_FOUND" else 402 if code == "INSUFFICIENT_GEM_BALANCE" else 400
-        raise HTTPException(status_code=status, detail=error_detail(e))
+# 표지 이미지 생성(`/content/generate/cover`)은 media 도메인이 갖는다.
+# 경로는 그대로고 구현만 `media/routes/generation.py`에 있다.
