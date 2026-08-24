@@ -33,6 +33,7 @@ from app.models.image import (
 from app.models.transaction import TransactionType
 from app.domains.media.services.prompt_gen_service import PromptGenService
 from app.shared.ai_provenance import mark_images
+from app.shared.multi_display_scene import update_multi_background
 from app.shared.credit_engine import CreditEngine
 from app.shared.monitor_service import MonitorService
 from app.domains.media.services.background_image_pool_service import BackgroundImagePoolService
@@ -508,16 +509,15 @@ class ImageGenService:
             )
 
     def _update_multi_background(self, instance_id: str, party_id: str, image_url: str, uid: str = "") -> None:
-        """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다."""
+        """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다.
+
+        **저장 위치는 game의 것이라 여기서 만들지 않는다.** 예전에는 party_service의
+        private 경로 헬퍼를 건너와 불렀는데, 그러면 저장 구조가 두 도메인에 적혀 있게
+        되고 game이 그것을 바꿔도 media는 모른다. 포트로 뒤집었다.
+        """
         if not uid:
             return
-        try:
-            from app.domains.game.services.party_service import _display_scene_col
-            _display_scene_col(self.db, instance_id).document(uid).set(
-                {"scene": {"background_image_url": image_url}}, merge=True,
-            )
-        except Exception as e:
-            logger.warning(f"Failed to update multi background_image_url: {e}")
+        update_multi_background(self.db, instance_id, uid, image_url)
 
     # ── 멀티 배경 이미지 생성 (백엔드 자체 동작, 0 보석) ──────
     async def generate_pool_background(

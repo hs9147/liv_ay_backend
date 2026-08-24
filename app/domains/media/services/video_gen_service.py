@@ -169,7 +169,7 @@ class VideoGenService:
             https_url = video_url
             try:
                 https_url = await self._merge_tts_audio(
-                    video_url, scene_data, content_id, layer2_state, session_data, storage_path,
+                    video_url, scene_data, content_id, storage_path,
                 )
             except Exception as _ae:
                 logger.warning(f"Failed to merge TTS audio into video: {_ae}")
@@ -585,26 +585,28 @@ class VideoGenService:
         video_url: str,
         scene_data: dict,
         content_id: str,
-        layer2_state: dict,
-        session_data: dict,
         storage_path: str,
     ) -> str:
         """장면 대사를 캐릭터별 voice_profile로 합성해 등장 순서대로 이어붙인 뒤
         영상 길이에 맞춰 잘라내거나 무음 패딩하여 오디오 트랙으로 입힌다.
-        대사가 없거나 합성/합치기에 실패하면 원본 video_url을 그대로 반환한다."""
-        from app.domains.game.services.game_service import GameService
+        대사가 없거나 합성/합치기에 실패하면 원본 video_url을 그대로 반환한다.
+
+        **대사→목소리 배정은 여기서 계산하지 않는다.** 그건 game의 지식이고,
+        game이 씬을 만들 때 이미 계산해 `display_scene.tts_configs`로 얹어 저장한다.
+        예전에는 여기서 `GameService._compute_tts_configs`를 불렀는데, 그건 남의
+        도메인 **private 메서드를 건너와 부르는 것**이었고 media→game 역참조를 만들어
+        두 도메인을 서로 묶고 있었다. 같은 값을 이미 들고 있으므로 읽기만 한다."""
         from app.domains.media.services.tts_service import TTSService
 
-        priv_doc = self.db.collection("contents_private").document(content_id).get()
-        priv_data = priv_doc.to_dict() if priv_doc.exists else {}
-
-        game_svc = GameService(self.db)
-        tts_configs = game_svc._compute_tts_configs(
-            priv_data, layer2_state, scene_data, scene_data.get("dialogue") or [],
-            player_nickname=session_data.get("player_nickname", ""),
-            game_language=session_data.get("game_language", "ko"),
-        )
+        tts_configs = scene_data.get("tts_configs") or []
         if not tts_configs:
+            # 대사가 없는 씬이면 정상이다. 있는데 비었다면 씬이 display_scene 없이
+            # 저장된 경우라 조용히 소리가 빠지므로, 그 구분이 보이게 남긴다.
+            if scene_data.get("dialogue"):
+                logger.warning(
+                    "scene has dialogue but no tts_configs — narration skipped (content=%s)",
+                    content_id,
+                )
             return video_url
 
         tts = TTSService()

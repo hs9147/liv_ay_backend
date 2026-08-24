@@ -37,8 +37,6 @@ ignore_imports =
     app.domains.game.services.party_service -> app.domains.content.services.content_service
     app.domains.game.services.party_service -> app.domains.media.services.image_gen_service
     app.domains.game.services.whatif_service -> app.domains.content.services.content_service
-    app.domains.media.services.image_gen_service -> app.domains.game.services.party_service
-    app.domains.media.services.video_gen_service -> app.domains.game.services.game_service
     app.domains.trust.routes.admin -> app.domains.content.services.content_service
     app.domains.trust.routes.auth -> app.domains.content.services.content_service
     ; 간접 체인 차단용: media → utils.scene → game (utils가 도메인을 역참조하는 기존 부채)

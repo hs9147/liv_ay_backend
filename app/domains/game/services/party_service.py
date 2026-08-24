@@ -32,6 +32,7 @@ from app.shared.report_service import (
     assert_not_banned, assert_not_banned_data, record_safety_ban,
 )
 from app.shared.monitor_service import MonitorService
+from app.shared.multi_display_scene import register_multi_background_updater
 from app.models.monitor import RequestType
 from app.domains.game.services.story_manager import StoryManager
 from app.shared.vertex_ai_service import ContentSafetyError
@@ -721,6 +722,18 @@ def _persistable_layer2(layer2_state: dict) -> dict:
 
 def _display_scene_col(db, instance_id: str):
     return db.collection(_COLLECTION).document(instance_id).collection("display_scenes")
+
+
+def _set_display_scene_background(db, instance_id: str, uid: str, image_url: str) -> None:
+    """장면 이미지가 생겼을 때 그 사람 화면의 배경을 갈아 끼운다.
+
+    media가 부른다(포트 경유). 저장 위치를 아는 것은 여기뿐이다."""
+    _display_scene_col(db, instance_id).document(uid).set(
+        {"scene": {"background_image_url": image_url}}, merge=True,
+    )
+
+
+register_multi_background_updater(_set_display_scene_background)
 
 
 def _commit_room_and_display_scenes(

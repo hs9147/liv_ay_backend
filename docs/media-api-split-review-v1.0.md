@@ -40,14 +40,18 @@ universe를 나눌 때 쓴 것과 같은 기준이다(`app/entrypoints/universe_
 | `game/services/party_service.py` | `ImageGenService` |
 | `studio/services/node_asset_service.py` | `ImageGenService` (Phase 1 한시 승인 — "media-api 분리 시 위임 전환") |
 
-**media가 도로 game을 부르는 곳 — 2군데** (함수 안 import로 순환을 피해 둔 자리다):
+**media가 도로 game을 부르는 곳 — 2군데였고, 2026-08에 둘 다 끊었다.**
 
-- `media/services/video_gen_service.py` → `game.services.game_service`
-  (`_compute_tts_configs` — **private 메서드를 도메인 밖에서 부른다**)
-- `media/services/image_gen_service.py` → `game.services.party_service._display_scene_col`
+- `video_gen_service` → `game_service._compute_tts_configs`
+  **해결:** 계산하지 않고 읽는다. game이 씬을 만들 때 이미 `display_scene.tts_configs`로
+  얹어 저장하므로 같은 값을 들고 있었다. 남의 private을 건너와 부를 이유가 없었다.
+- `image_gen_service` → `party_service._display_scene_col`
+  **해결:** 포트로 뒤집었다(`app/shared/multi_display_scene.py`). 저장 위치는 game의
+  것이고, game이 자기를 등록한다 — `content_publishing`과 같은 모양이다.
 
-여기에 `app.utils.scene → game.party_service`(공용 유틸이 도메인을 역참조하는 기존 부채)가
-간접 체인으로 붙어 있다.
+`.importlinter` 동결 목록에서 두 줄이 빠졌고 계약은 그대로 지켜진다.
+남은 것은 `app.utils.scene → game.party_service`(공용 유틸이 도메인을 역참조하는 기존
+부채)뿐이다. 이건 이번 변경과 무관한 자리라 손대지 않았다.
 
 **결론:** 네트워크 경계를 넣으려면 이 6개를 먼저 정리해야 한다. 정리 전에는 media를
 따로 배포해도 **같은 이미지**를 쓸 수밖에 없고, 그러면 ③ 의존성 무게의 이득이 0이다.
