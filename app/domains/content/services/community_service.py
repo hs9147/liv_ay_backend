@@ -40,6 +40,9 @@ def _projection(doc: dict) -> dict:
         # 채우지 않으므로 대개 None이고, 그건 "출처 미상"이 아니라 "원작자 공식"이 기본이라는
         # 뜻이다 — 2차 창작 경로(D-g)가 열릴 때 그쪽이 채운다.
         "origin": doc.get("origin"),
+        # 생성형 AI 표시의 근거. 목록에도 실어야 한다 — 작품 페이지에서만 말하면
+        # 목록에서 고를 때는 모르고 고르게 된다(전자책과 같은 판단).
+        "ai_provenance": doc.get("ai_provenance") or {},
     }
 
 

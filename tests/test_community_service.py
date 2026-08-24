@@ -251,3 +251,16 @@ def test_browse_respects_the_limit(svc, db):
 
 def test_browse_when_nothing_is_public_yet(svc):
     assert svc.browse() == []
+
+
+def test_the_projection_carries_the_ai_disclosure_basis(svc, db):
+    # 표시할 근거가 열람 투영에 안 실리면 화면은 붙일 데이터가 없다.
+    _register(db, "c1", "author1", ai_provenance={"images": True, "text_ai_assisted": False})
+    page = svc.work_page("c1")
+    assert page["ai_provenance"] == {"images": True, "text_ai_assisted": False}
+
+
+def test_content_without_the_field_answers_with_an_empty_map(svc, db):
+    # 운영 전 데이터(소급 안 함) — 없는 것을 없다고 답한다. 화면은 라벨을 안 붙인다.
+    _register(db, "c1", "author1")
+    assert svc.work_page("c1")["ai_provenance"] == {}
