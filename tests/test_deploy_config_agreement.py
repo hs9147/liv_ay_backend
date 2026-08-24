@@ -86,15 +86,18 @@ def test_the_internal_caller_name_matches_the_service_account():
     부르는 쪽 토큰의 이메일은 배포 스크립트의 `SA_NAME`이 정한다. 두 값이 서로를
     모르는 채로 맞아야 통한다 — 여기서 묶어 둔다.
     """
+    expected = _script_vars()["SA_NAME"]
     env = yaml.safe_load(
         (ROOT / _script_vars()["ENV_VARS_FILE"]).read_text(encoding="utf-8"))
-    media = dict(re.findall(
-        r'^([A-Z_]+)="?([^"\n#]+?)"?\s*(?:#.*)?$',
-        (ROOT / "deploy-media.sh").read_text(encoding="utf-8"), re.MULTILINE))
+    assert env["INTERNAL_CALLER_SA_NAME"] == expected
 
-    assert env["INTERNAL_CALLER_SA_NAME"] == _script_vars()["SA_NAME"]
-    # media-api도 같은 SA로 뜬다(같은 데이터 계층, ADC 그대로).
-    assert media["SA_NAME"].strip() == _script_vars()["SA_NAME"]
+    # 부르는 쪽은 app-api만이 아니다 — studio-api도 에셋 생성을 넘긴다. 배포 단위가
+    # 전부 같은 SA로 떠야 한 이름으로 대조가 된다.
+    for script in sorted(ROOT.glob("deploy-*.sh")):
+        found = dict(re.findall(
+            r'^([A-Z_]+)="?([^"\n#]+?)"?\s*(?:#.*)?$',
+            script.read_text(encoding="utf-8"), re.MULTILINE))
+        assert found["SA_NAME"].strip() == expected, f"{script.name}의 SA가 다르다"
 
 
 def test_the_env_file_exists():
