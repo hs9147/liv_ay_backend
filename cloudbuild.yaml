@@ -36,7 +36,8 @@ steps:
       - --max-instances=10            # 최대 10개 (비용 캡)
       - --memory=512Mi
       - --cpu=1
-      - --timeout=60s                 # 요청 최대 처리 시간 (비동기 패턴: 즉시 응답)
+      # deploy.sh와 같은 값이어야 한다 — 갈리면 마지막에 배포한 쪽이 이긴다.
+      - --timeout=100s                 # 요청 최대 처리 시간 (비동기 패턴: 즉시 응답)
       - --concurrency=80              # 인스턴스당 동시 요청
       # 비밀 아닌 env(provider/model 등)는 env.production.yaml 로 관리 (deploy.sh와 동일 소스)
       - --env-vars-file=env.production.yaml

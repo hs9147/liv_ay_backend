@@ -1,0 +1,86 @@
+"""수동 배포와 CI 배포가 **같은 서비스를 그린다**.
+
+app-api는 두 곳에서 배포된다: `deploy.sh`(손)와 `cloudbuild.yaml`(CI). 두 설정이
+어긋나면 **마지막에 돈 쪽이 이긴다** — 서비스가 배포할 때마다 다른 모양이 되고,
+아무 데서도 실패하지 않는다. `deploy.sh`에 "cloudbuild.yaml과 반드시 동일하게
+유지할 것"이라고 적혀 있었지만 지키는 것은 사람뿐이었고, 실제로 타임아웃이
+100s/60s로 갈려 있었다(2026-08 발견).
+
+여기서 보는 것은 **운영 중인 서비스의 모양을 정하는 값들**이다. 하나가 갈리면
+그만큼 운영 값이 배포마다 흔들린다.
+"""
+import pathlib
+import re
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+# 서비스 모양을 정하는 값 — 스크립트 변수명 ↔ gcloud 플래그
+SHAPE = {
+    "MIN_INSTANCES": "min-instances",
+    "MAX_INSTANCES": "max-instances",
+    "MEMORY": "memory",
+    "CPU": "cpu",
+    "TIMEOUT": "timeout",
+    "CONCURRENCY": "concurrency",
+    "ENV_VARS_FILE": "env-vars-file",
+}
+
+
+def _script_vars() -> dict[str, str]:
+    text = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    found = dict(re.findall(r'^([A-Z_]+)="?([^"\n#]+?)"?\s*(?:#.*)?$', text, re.MULTILINE))
+    return {k: v.strip() for k, v in found.items()}
+
+
+def _ci_flags() -> dict[str, list[str]]:
+    steps = yaml.safe_load((ROOT / "cloudbuild.yaml").read_text(encoding="utf-8"))["steps"]
+    deploy = next(s for s in steps if "deploy" in (s.get("args") or []))
+    flags: dict[str, list[str]] = {}
+    for arg in deploy["args"]:
+        if arg.startswith("--") and "=" in arg:
+            key, value = arg[2:].split("=", 1)
+            flags.setdefault(key, []).append(value)
+    return flags
+
+
+def test_the_service_shape_matches():
+    script, ci = _script_vars(), _ci_flags()
+    mismatched = {
+        flag: (script[var], ci.get(flag, [None])[0])
+        for var, flag in SHAPE.items()
+        if script.get(var) != ci.get(flag, [None])[0]
+    }
+    assert not mismatched, f"수동/CI 배포 설정이 갈렸다: {mismatched}"
+
+
+def test_the_same_service_name_and_region():
+    script, ci = _script_vars(), _ci_flags()
+    steps = yaml.safe_load((ROOT / "cloudbuild.yaml").read_text(encoding="utf-8"))["steps"]
+    deploy = next(s for s in steps if "deploy" in (s.get("args") or []))
+    # 이름이 갈리면 두 서비스가 따로 서고, 트래픽은 한쪽에만 간다.
+    assert script["SERVICE_NAME"] in deploy["args"]
+    assert ci["region"] == [script["REGION"]]
+
+
+def _script_secrets() -> set[str]:
+    """`SECRETS="\\ ... "` 는 여러 줄이라 한 줄짜리 변수 파서로는 못 읽는다."""
+    text = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    block = re.search(r'SECRETS="(.*?)"', text, re.DOTALL).group(1)
+    return {pair.split("=")[0].strip()
+            for pair in block.replace("\\", "").split(",") if pair.strip()}
+
+
+def test_the_same_secrets_are_mounted():
+    """한쪽에만 있는 시크릿은 그쪽으로 배포했을 때만 붙는다 — 기능이 배포마다 죽는다."""
+    manual = _script_secrets()
+    ci = {v.split("=")[0] for v in _ci_flags()["set-secrets"]}
+    assert manual == ci, f"시크릿이 갈렸다: 수동만 {manual - ci}, CI만 {ci - manual}"
+
+
+def test_the_env_file_exists():
+    # 두 배포 모두 이 파일을 실어 보낸다. 없으면 배포가 통째로 실패한다.
+    env = ROOT / _script_vars()["ENV_VARS_FILE"]
+    assert env.exists()
+    assert isinstance(yaml.safe_load(env.read_text(encoding="utf-8")), dict)
