@@ -30,6 +30,13 @@ async def upload_bytes(
     if path is None:
         path = f"image/{uuid.uuid4().hex}"
 
+    # `"webp"`처럼 형식 이름만 넘기던 자리가 둘 있었다. 그러면 blob에
+    # `Content-Type: webp`가 박히는데, 이건 MIME 타입이 아니다 — 브라우저는 그 응답을
+    # 그림으로 못 읽는다. 앱은 바이트를 직접 디코드해서 멀쩡했고 **웹에서만 조용히
+    # 깨졌다.** 던져서 다시는 조용히 지나가지 않게 한다.
+    if "/" not in content_type:
+        raise ValueError(f"content_type은 MIME 타입이어야 한다: {content_type!r}")
+
     try:
         bucket = storage.Client().bucket(get_settings().gcs_bucket_name)
         blob = bucket.blob(path)

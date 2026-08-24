@@ -1340,7 +1340,7 @@ class ImageGenService:
                 },
             )
             resp.raise_for_status()
-            return await upload_bytes(resp.content, "webp")
+            return await upload_bytes(resp.content, "image/webp")
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int, target: ImageTarget = ImageTarget.SCENE) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
@@ -1410,7 +1410,7 @@ class ImageGenService:
         else:
             path = f"image/{uid}/{content_id}/{timestamp}.webp"
 
-        return await upload_bytes(webp_bytes, "webp", path)
+        return await upload_bytes(webp_bytes, "image/webp", path)
 
     async def _load_from_url(self, raw_url: str) -> bytes:
         """URL(또는 data URI)에서 이미지 획득 → WebP 변환 → bytes 반환."""
