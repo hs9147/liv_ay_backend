@@ -26,7 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.content.routes import community
+from app.domains.content.routes import community, ebooks
 from app.domains.studio.routes import boardgame_packages
 
 settings = get_settings()
@@ -74,6 +74,10 @@ app.include_router(boardgame_packages.router, prefix="/api/v1")
 # 게임 페이로드가 여기로 나오지 않는다. app-api는 이미 /content/*를 갖고 있으므로
 # 붙이지 않는다 — 같은 스키마에 두 번째 표면을 만들지 않는다(결정 32).
 app.include_router(community.router, prefix="/api/v1")
+
+# 전자책 — studio 산출물이 universe로 이어지는 첫 번째 콘텐츠 축(총괄 확정 2026-08).
+# 발행은 studio-api, 읽기·공개 전환은 여기 — 읽는 앱이 universe라서 그 자리로 갔다.
+app.include_router(ebooks.router, prefix="/api/v1")
 
 
 @app.get("/health")

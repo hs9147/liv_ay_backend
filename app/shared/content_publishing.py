@@ -91,3 +91,37 @@ async def evaluate_content(db: Client, author_uid: str, content_id: str) -> dict
 def register_content(db: Client, author_uid: str, content_id: str) -> dict:
     """작품등록(비공개). 점수 미달·부적합 판정은 content 쪽 예외 그대로 올라온다."""
     return _required(_registrar, "registrar")(db, author_uid, content_id)
+
+
+# ── 전자책 (studio 산출물 → universe, 총괄 확정 2026-08) ─────
+# VN과 같은 이유로 포트를 둔다 — studio가 content 도메인의 ebook 구현을 직접 import하면
+# 경계를 넘는다. 평가 관문은 없다(VN의 60점 기준은 전자책 텍스트에 안 맞는 질문이고,
+# 여기서 새 기준을 만들면 그 자체가 또 다른 결정이 된다) — 발행이 곧 등록이다.
+
+
+class EbookPublisher(Protocol):
+    def __call__(
+        self, db: Client, author_uid: str, content_id: Optional[str],
+        title: str, synopsis: str, is_adult: bool, chapters: list,
+        source_work_id: str, source_version_no: int, publish_no: int,
+    ) -> str: ...
+
+
+_ebook_publisher: Optional[EbookPublisher] = None
+
+
+def register_ebook_publisher(fn: EbookPublisher) -> None:
+    global _ebook_publisher
+    _ebook_publisher = fn
+
+
+def publish_ebook(
+    db: Client, author_uid: str, content_id: Optional[str],
+    title: str, synopsis: str, is_adult: bool, chapters: list,
+    source_work_id: str, source_version_no: int, publish_no: int,
+) -> str:
+    """등록된 구현으로 전자책을 내거나 갱신하고 content_id를 반환한다."""
+    return _required(_ebook_publisher, "ebook publisher")(
+        db, author_uid, content_id, title, synopsis, is_adult, chapters,
+        source_work_id, source_version_no, publish_no,
+    )

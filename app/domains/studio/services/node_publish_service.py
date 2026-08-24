@@ -247,6 +247,20 @@ class StudioNodePublishService:
         self.db = db
         self.graph = StudioNodeGraphService(db, sb)
 
+    def _write_studio_field(self, work: dict, work_node_id: str, key: str, value) -> None:
+        """`studio.{key}`만 바꾸고 형제 키는 그대로 둔다.
+
+        `.update({"studio": {...}})`는 Firestore에서 "studio" 필드 **전체를 갈아
+        끼운다** — 중첩 맵의 부분 병합이 아니다. VN(`published`)과 전자책
+        (`published_ebook`) 이력이 이제 이 필드를 나눠 쓰므로, 한쪽을 쓸 때 그대로
+        쓰면 다른 쪽 이력이 사라진다. 그래서 여기서 먼저 파이썬으로 합친 다음 통째로
+        쓴다 — 페이크 테스트 더블의 얕은 `.update()`와도, 실제 Firestore의 필드
+        치환과도 같은 결과가 나오는 유일한 방법이다.
+        """
+        merged = dict(work.get("studio") or {})
+        merged[key] = value
+        self.graph._ref(work_node_id).update({"studio": merged})
+
     def _gather_asset_urls(self, uid: str, by_id: dict) -> dict:
         """캐릭터(base/closeup)·world(background)가 참조하는 asset 노드의 studio_assets URL."""
         asset_ids = set()
@@ -366,11 +380,65 @@ class StudioNodePublishService:
 
         entry = {"content_id": content_id, "publish_no": publish_no, "published_at": now,
                  "source_version_no": version["version_no"]}
-        self.graph._ref(work_node_id).update({"studio": {"published": published + [entry]}})
+        self._write_studio_field(work, work_node_id, "published", published + [entry])
 
         logger.info(f"VN published: {content_id} (no={publish_no}) from work {work_node_id} by {uid}")
         return {"content_id": content_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"], "status": "saved"}
+
+    def publish_ebook(self, uid: str, work_node_id: str) -> dict:
+        """Work 노드 → 전자책 (총괄 확정 2026-08 — studio 산출물이 universe로).
+
+        VN 발행과 다르다: 평가 관문이 없고(발행이 곧 등록), A-4 마커도 없다(경쟁할
+        앱 편집 경로가 없다). 그래서 여기는 `create_content` 포트가 아니라
+        `publish_ebook` 포트를 부르고, 발행 이력도 VN과 **다른 자리**
+        (`studio.published_ebook`)에 쌓는다 — VN 발행물과 섞이면 `_live_publications`가
+        전자책 content_id를 `contents_public`으로 착각해 조회한다.
+
+        챕터는 씬 순서 그대로다 — 전자책 내보내기(`ExportButton`)가 이미 증명한 것과
+        같은 데이터 모양이다.
+        """
+        work = self.graph.get_node(uid, work_node_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
+        title = (work.get("title") or "").strip()
+        if not title:
+            raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
+
+        by_id, _, scene_bodies = self._gather(uid, work)
+        ref_ids = [r.get("node_id") for r in (work.get("refs") or [])]
+        scenes = sorted(
+            (by_id[i] for i in ref_ids if by_id.get(i, {}).get("type") == "scene"),
+            key=lambda n: n.get("order") or 0)
+        chapters = [{"title": s.get("title") or "",
+                     "text": (scene_bodies.get(s["node_id"]) or {}).get("text") or ""}
+                    for s in scenes]
+        if not chapters:
+            raise AppError("STUDIO_PUBLISH_VALIDATION", field="scenes")
+
+        history = ((work.get("studio") or {}).get("published_ebook")) or []
+        live = [e for e in history if not e.get("released_at")]
+        existing = live[-1] if live else None
+        publish_no = (existing["publish_no"] + 1) if existing else 1
+
+        version = self.graph.create_version(uid, work_node_id, "publish_ebook")
+
+        from app.shared.content_publishing import publish_ebook
+        content_id = publish_ebook(
+            self.db, uid, existing["content_id"] if existing else None,
+            title, (work.get("synopsis") or "").strip(), bool(work.get("is_adult")),
+            chapters, work_node_id, version["version_no"], publish_no,
+        )
+
+        entry = {"content_id": content_id, "publish_no": publish_no,
+                 "published_at": datetime.now(timezone.utc),
+                 "source_version_no": version["version_no"]}
+        self._write_studio_field(work, work_node_id, "published_ebook", history + [entry])
+
+        logger.info(
+            f"ebook published: {content_id} (no={publish_no}) from work {work_node_id} by {uid}")
+        return {"content_id": content_id, "publish_no": publish_no,
+                "source_version_no": version["version_no"]}
 
     @staticmethod
     def _live_publications(work: dict) -> list[dict]:
@@ -478,7 +546,7 @@ class StudioNodePublishService:
             released_ids.append(content_id)
 
         history = (work.get("studio") or {}).get("published") or []
-        self.graph._ref(work_node_id).update({"studio": {"published": history}})
+        self._write_studio_field(work, work_node_id, "published", history)
         # 경계 스냅샷 (결정 7) — release도 버전을 남기는 다섯 사건 중 하나다. 연결이
         # 끊긴 시점의 저작 상태가 남아야 나중에 무엇을 넘겼는지 알 수 있다.
         self.graph.create_version(uid, work_node_id, "release")

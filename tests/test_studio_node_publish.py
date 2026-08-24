@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.core.errors import AppError
+from app.core.errors import AppError, AppPermissionError
 from app.domains.studio.services.node_publish_service import (
     StudioNodePublishService,
     build_publish_request,
@@ -630,3 +630,111 @@ def test_publications_is_scoped_to_my_works(svc):
 def test_publications_is_empty_before_publishing(svc):
     _seed_work(svc)
     assert svc.publications(UID) == []
+
+
+# ── 전자책 발행 (총괄 확정 2026-08 — studio 산출물 → universe) ──
+
+def test_publish_ebook_builds_chapters_from_scenes_in_order(svc):
+    # refs에 뒤섞인 순서로 적어 둔다 — 챕터 순서는 order를 따라야지 refs 순서를
+    # 따르면 안 된다(ExportButton과 같은 정렬 기준).
+    g = svc.graph
+    s2 = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", order=1, data={"title": "2장", "text": "나중 이야기"}))
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", order=0, data={"title": "1장", "text": "먼저 이야기"}))
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "title": "달빛", "refs": [{"node_id": s2["node_id"]}, {"node_id": s1["node_id"]}]}))
+
+    out = svc.publish_ebook(UID, work["node_id"])
+
+    doc = svc.db.collection("ebooks").document(out["content_id"]).get().to_dict()
+    assert doc["title"] == "달빛"
+    assert [c["title"] for c in doc["chapters"]] == ["1장", "2장"]
+    assert [c["text"] for c in doc["chapters"]] == ["먼저 이야기", "나중 이야기"]
+
+
+def test_publish_ebook_is_private_by_default(svc):
+    work, _ = _seed_work(svc)
+    out = svc.publish_ebook(UID, work["node_id"])
+
+    doc = svc.db.collection("ebooks").document(out["content_id"]).get().to_dict()
+    assert doc["is_public"] is False    # 안전 기본값 — 공개는 universe에서 작가가 켠다
+
+
+def test_publish_ebook_has_no_evaluation_gate(svc):
+    # 발행 함수 자체에 evaluate/register 관문이 없다 — 호출 한 번으로 끝난다.
+    work, _ = _seed_work(svc)
+    out = svc.publish_ebook(UID, work["node_id"])
+    assert set(out.keys()) == {"content_id", "publish_no", "source_version_no"}
+
+
+def test_publish_ebook_requires_a_title(svc):
+    g = svc.graph
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="scene", data={"text": "본문"}))
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="work", data={"refs": [{"node_id": s1["node_id"]}]}))
+    with pytest.raises(AppError) as e:
+        svc.publish_ebook(UID, work["node_id"])
+    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
+
+
+def test_publish_ebook_requires_at_least_one_scene(svc):
+    g = svc.graph
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={"title": "빈 책"}))
+    with pytest.raises(AppError) as e:
+        svc.publish_ebook(UID, work["node_id"])
+    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
+
+
+def test_republishing_an_ebook_updates_the_same_content_id(svc):
+    work, _ = _seed_work(svc)
+    first = svc.publish_ebook(UID, work["node_id"])
+    second = svc.publish_ebook(UID, work["node_id"])
+
+    assert second["content_id"] == first["content_id"]
+    assert second["publish_no"] == 2
+
+
+def test_republishing_does_not_reset_visibility(svc):
+    # 재발행이 공개 여부를 건드리면 작가 모르게 비공개로 돌아간다.
+    work, _ = _seed_work(svc)
+    out = svc.publish_ebook(UID, work["node_id"])
+    ref = svc.db.collection("ebooks").document(out["content_id"])
+    ref.update({"is_public": True})
+
+    svc.publish_ebook(UID, work["node_id"])
+    assert ref.get().to_dict()["is_public"] is True
+
+
+def test_ebook_history_lives_apart_from_vn_history(svc):
+    """VN 발행과 전자책 발행이 같은 work 노드의 `studio` 필드를 나눠 쓴다.
+
+    `.update({"studio": {...}})`는 필드 전체를 갈아 끼운다 — 먼저 쓴 쪽의 이력을
+    나중 쓴 쪽이 지우면 안 된다. 순서를 바꿔 가며 양쪽 다 확인한다.
+    """
+    cid = "cnt_vn"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+
+    work, _ = _seed_work(svc)
+    with patch("app.domains.content.services.content_service.ContentService.create_content",
+               lambda self, uid, req, user_data=None: cid):
+        svc.publish(UID, work["node_id"])
+    svc.publish_ebook(UID, work["node_id"])
+
+    node = svc.graph.get_node(UID, work["node_id"])
+    studio = node.get("studio") or {}
+    assert len(studio.get("published") or []) == 1
+    assert len(studio.get("published_ebook") or []) == 1
+
+    # 반대 순서로도: 전자책을 나중에 재발행해도 VN 이력이 남아 있어야 한다.
+    svc.publish_ebook(UID, work["node_id"])
+    node = svc.graph.get_node(UID, work["node_id"])
+    assert len(node["studio"]["published"]) == 1
+    assert len(node["studio"]["published_ebook"]) == 2
+
+
+def test_publish_ebook_denies_other_owner(svc):
+    work, _ = _seed_work(svc)
+    with pytest.raises(AppPermissionError):
+        svc.publish_ebook("other", work["node_id"])

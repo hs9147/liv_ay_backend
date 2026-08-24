@@ -671,3 +671,8 @@ class CommentSettingsRequest(BaseModel):
     """어느 표면에 덧글을 받을 것인가. 둘 다 기본은 꺼짐이고, 켜는 것은 작가다."""
     author_page: bool = False
     work_pages: bool = False
+
+
+class EbookVisibilityRequest(BaseModel):
+    """전자책 공개 전환 — universe에서만 받는다(결정 28을 universe에 옮긴 것)."""
+    is_public: bool

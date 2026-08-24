@@ -234,6 +234,19 @@ async def publish_vn(
         raise _http_error(e)
 
 
+@router.post("/{node_id}/publish/ebook", status_code=201)
+async def publish_ebook(
+    node_id: str,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 노드 → 전자책 (총괄 확정 2026-08). 평가 관문 없음 — 발행이 곧 등록.
+    공개 전환은 여기 없다 — universe에서 작가가 한다."""
+    try:
+        return StudioNodePublishService(get_db()).publish_ebook(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.post("/{node_id}/publish/evaluate")
 async def evaluate_published(
     node_id: str,

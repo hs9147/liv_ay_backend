@@ -20,6 +20,8 @@ OPEN = {
     ("GET", "/api/v1/community/authors/{author_uid}"),
     ("GET", "/api/v1/community/works"),
     ("GET", "/api/v1/community/works/{content_id}"),
+    ("GET", "/api/v1/ebooks"),
+    ("GET", "/api/v1/ebooks/{content_id}"),
     # 덧글 **읽기**는 페이지의 일부다. 페이지가 비로그인으로 열리는데 그 안의 덧글만
     # 로그인을 요구하면 한 화면에 인증 태도가 둘이 된다. 쓰기·지우기·설정은 아래처럼
     # 전부 인증이다 — 신원이 거기서 규칙의 일부가 된다.
@@ -53,6 +55,13 @@ def test_writing_a_comment_stays_gated():
     # 켜고 끄는 것은 그 계정의 주인만 한다.
     assert ("GET", "/api/v1/community/me/comment-settings") in gated
     assert ("PUT", "/api/v1/community/me/comment-settings") in gated
+
+
+def test_ebook_visibility_and_my_books_stay_gated():
+    # 공개 전환은 그 책의 작가만 한다 — 신원이 규칙의 일부다.
+    gated = {(m, p) for m, p, r in _routes() if _is_gated(r)}
+    assert ("GET", "/api/v1/ebooks/me") in gated
+    assert ("PATCH", "/api/v1/ebooks/{content_id}/visibility") in gated
 
 
 def test_rating_and_package_fetch_stay_gated():

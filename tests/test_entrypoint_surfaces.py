@@ -78,6 +78,21 @@ def test_the_audio_catalog_is_the_same_router_on_two_units(surfaces):
     assert not [p for p in surfaces["world"] if p.startswith("/api/v1/audio")]
 
 
+def test_ebook_reading_lives_only_on_universe(surfaces):
+    """전자책 읽기·공개 전환 — universe에만. 읽는 앱이 universe라서 그 자리로 갔다."""
+    assert "/api/v1/ebooks" in surfaces["universe"]
+    assert "/api/v1/ebooks/{content_id}" in surfaces["universe"]
+    assert "/api/v1/ebooks/me" in surfaces["universe"]
+    for name in ("app", "studio", "world"):
+        assert not [p for p in surfaces[name] if p.startswith("/api/v1/ebooks")], name
+
+
+def test_ebook_publishing_stays_on_studio_api(surfaces):
+    """발행은 저작 동작이라 Pro 게이트를 지난다 — 읽는 사람이 보는 universe엔 없다."""
+    assert "/api/v1/studio/nodes/{node_id}/publish/ebook" in surfaces["studio"]
+    assert not [p for p in surfaces["universe"] if "publish/ebook" in p]
+
+
 def test_world_surface_stays_on_world_api(surfaces):
     # 호출자가 Unity 앱 하나뿐이고 배포 주기가 게임 클라이언트에 묶인다 —
     # 상용 개시로 들어가는 app-api를 세계 런타임 사정으로 다시 배포하게 만들면
