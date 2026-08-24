@@ -34,7 +34,8 @@ def signed_in():
 def _publish(db, title="달빛 아래"):
     return EbookService(db).publish(
         AUTHOR, None, title, "어느 밤", False,
-        [{"title": "1장", "text": "본문"}], "nd_work1", 1, 1)
+        [{"title": "1장", "text": "본문"}], "nd_work1", 1, 1,
+        {"images": False, "text_ai_assisted": False})
 
 
 def test_browse_needs_no_login(db):

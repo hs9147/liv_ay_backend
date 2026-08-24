@@ -25,10 +25,12 @@ def svc(db):
     return EbookService(db)
 
 
-def _publish(svc, content_id=None, title="달빛 아래", is_adult=False, publish_no=1):
+def _publish(svc, content_id=None, title="달빛 아래", is_adult=False, publish_no=1,
+             provenance=None):
     return svc.publish(
         AUTHOR, content_id, title, "어느 밤의 이야기", is_adult,
-        [{"title": "1장", "text": "본문"}], "nd_work1", 1, publish_no)
+        [{"title": "1장", "text": "본문"}], "nd_work1", 1, publish_no,
+        provenance if provenance is not None else {"images": False, "text_ai_assisted": False})
 
 
 # ── 발행 ─────────────────────────────────────────────────────

@@ -104,6 +104,7 @@ class EbookPublisher(Protocol):
         self, db: Client, author_uid: str, content_id: Optional[str],
         title: str, synopsis: str, is_adult: bool, chapters: list,
         source_work_id: str, source_version_no: int, publish_no: int,
+        ai_provenance: dict,
     ) -> str: ...
 
 
@@ -119,9 +120,10 @@ def publish_ebook(
     db: Client, author_uid: str, content_id: Optional[str],
     title: str, synopsis: str, is_adult: bool, chapters: list,
     source_work_id: str, source_version_no: int, publish_no: int,
+    ai_provenance: dict,
 ) -> str:
     """등록된 구현으로 전자책을 내거나 갱신하고 content_id를 반환한다."""
     return _required(_ebook_publisher, "ebook publisher")(
         db, author_uid, content_id, title, synopsis, is_adult, chapters,
-        source_work_id, source_version_no, publish_no,
+        source_work_id, source_version_no, publish_no, ai_provenance,
     )

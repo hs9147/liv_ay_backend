@@ -187,6 +187,28 @@ def _audio_settings(work: dict, id_to_name: dict) -> dict:
     return out
 
 
+def ai_provenance(by_id: dict) -> dict:
+    """이 발행물에 생성형 AI가 **증명 가능하게** 관여한 축 (표시 의무의 근거 데이터).
+
+    발행 경계를 넘기지 않으면 소비 표면(universe)은 표시할 근거가 없다 — 지금까지
+    `gen_meta`는 `studio_nodes`에만 남고 발행물에는 URL만 갔다.
+
+    **증명할 수 있는 것만 담는다.** 두 축을 나눠 두는 이유가 그것이다:
+
+    - `images`: asset 노드의 `gen_meta`가 곧 증거다(생성 프롬프트·과금 기록).
+    - `text_ai_assisted`: 노드가 AI 추출을 거쳐 생겼다는 것(`origin.kind`). **본문을
+      AI가 썼다는 뜻이 아니다** — 원문은 작가 것이고 AI는 나누는 일을 했다. 다만 그
+      과정에서 원문이 그대로 옮겨졌는지 증명할 수 없어 "거쳤다"까지만 말한다.
+
+    손으로 쓴 글을 AI 생성으로 표시하는 것도 틀린 표시이므로, 근거 없는 축은 False다.
+    """
+    return {
+        "images": any(n.get("type") == "asset" and n.get("gen_meta") for n in by_id.values()),
+        "text_ai_assisted": any(
+            (n.get("origin") or {}).get("kind") == "ai_extract" for n in by_id.values()),
+    }
+
+
 def diff_against_published(payload: dict, pub: dict, priv: dict,
                            published_context: str) -> list[dict]:
     """다음 발행이 **무엇을 바꾸는가** — 지금 만들 페이로드와 지금 나가 있는 발행물의 차이.
@@ -261,8 +283,12 @@ class StudioNodePublishService:
         merged[key] = value
         self.graph._ref(work_node_id).update({"studio": merged})
 
-    def _gather_asset_urls(self, uid: str, by_id: dict) -> dict:
-        """캐릭터(base/closeup)·world(background)가 참조하는 asset 노드의 studio_assets URL."""
+    def _referenced_assets(self, uid: str, by_id: dict) -> list[dict]:
+        """캐릭터(base/closeup)·world(background)가 참조하는 asset 노드.
+
+        발행물에 실제로 들어가는 것만 — `gcs_url`이 빈 노드는 그림이 없으므로 URL
+        치환에도, 생성형 AI 표시 판정에도 셈하지 않는다.
+        """
         asset_ids = set()
         for n in by_id.values():
             if n.get("type") == "character":
@@ -270,15 +296,19 @@ class StudioNodePublishService:
                 asset_ids |= {st.get("base_image"), st.get("closeup_image")}
             elif n.get("type") == "world":
                 asset_ids.add(n.get("background_image"))
-        urls = {}
+        assets = []
         for aid in {a for a in asset_ids if a}:
             try:
                 node = self.graph.get_node(uid, aid)
             except AppError:
                 continue
             if node.get("type") == "asset" and node.get("gcs_url"):
-                urls[aid] = node["gcs_url"]
-        return urls
+                assets.append(node)
+        return assets
+
+    def _gather_asset_urls(self, uid: str, by_id: dict) -> dict:
+        """asset 노드 → studio_assets URL."""
+        return {n["node_id"]: n["gcs_url"] for n in self._referenced_assets(uid, by_id)}
 
     def _copy_asset(self, src_url: str, dest_path: str) -> str:
         from google.cloud import storage
@@ -348,7 +378,8 @@ class StudioNodePublishService:
         now = datetime.now(timezone.utc)
         try:
             # 에셋 복제(studio_assets/ → contents/) + URL 치환 — 발행물에 studio_assets/ URL 0건
-            asset_studio = self._gather_asset_urls(uid, by_id)
+            assets = self._referenced_assets(uid, by_id)
+            asset_studio = {n["node_id"]: n["gcs_url"] for n in assets}
             copied = {}
             for aid, src in asset_studio.items():
                 ext = src.rsplit(".", 1)[-1] if "." in src.rsplit("/", 1)[-1] else "png"
@@ -363,7 +394,11 @@ class StudioNodePublishService:
                     st["closeup_image_url"] = mapped["static"].get("closeup_image_url")
                 priv_ref.update({"characters": stored_chars, "background": rebuilt["background"]})
 
-            pub_ref.update({"managed_by_studio": True, "updated_at": now})  # A-4 단일 원본
+            # 생성형 AI 표시의 근거 — 소비 표면이 읽을 수 있게 발행 문서에 남긴다.
+            # 여기 없으면 universe는 표시하고 싶어도 붙일 데이터가 없다.
+            pub_ref.update({"managed_by_studio": True, "updated_at": now,  # A-4 단일 원본
+                            "ai_provenance": ai_provenance({
+                                **by_id, **{n["node_id"]: n for n in assets}})})
             priv_ref.update({"studio_meta": {
                 "source_work_id": work_node_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"]}, "updated_at": now})
@@ -428,6 +463,9 @@ class StudioNodePublishService:
             self.db, uid, existing["content_id"] if existing else None,
             title, (work.get("synopsis") or "").strip(), bool(work.get("is_adult")),
             chapters, work_node_id, version["version_no"], publish_no,
+            # 전자책은 지금 그림을 담지 않으므로 `images`는 대개 False다 — 그래도 같은
+            # 함수로 계산한다. 축이 늘 때 두 경로가 갈리면 한쪽만 표시가 빠진다.
+            ai_provenance(by_id),
         )
 
         entry = {"content_id": content_id, "publish_no": publish_no,

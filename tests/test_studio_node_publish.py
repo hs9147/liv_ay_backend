@@ -738,3 +738,92 @@ def test_publish_ebook_denies_other_owner(svc):
     work, _ = _seed_work(svc)
     with pytest.raises(AppPermissionError):
         svc.publish_ebook("other", work["node_id"])
+
+
+# ── 생성형 AI 산출물 표시 근거 (표시 의무) ───────────────────
+
+def test_ai_provenance_marks_generated_images(svc):
+    # `gen_meta`가 곧 증거다 — 생성 프롬프트·과금 기록이 남은 에셋.
+    from app.domains.studio.services.node_publish_service import ai_provenance
+    by_id = {"a1": {"type": "asset", "gen_meta": {"prompt": "소녀", "style": "anime"}}}
+    assert ai_provenance(by_id)["images"] is True
+
+
+def test_an_uploaded_asset_is_not_marked_as_ai(svc):
+    # 작가가 자기 그림을 asset 노드로 올리면 gen_meta가 없다. 그걸 AI로 표시하면
+    # 그것도 허위표시다.
+    from app.domains.studio.services.node_publish_service import ai_provenance
+    by_id = {"a1": {"type": "asset", "gcs_url": "https://x/mine.png"}}
+    assert ai_provenance(by_id)["images"] is False
+
+
+def test_ai_provenance_marks_extracted_nodes(svc):
+    from app.domains.studio.services.node_publish_service import ai_provenance
+    by_id = {"s1": {"type": "scene", "origin": {"kind": "ai_extract"}}}
+    assert ai_provenance(by_id)["text_ai_assisted"] is True
+
+
+def test_hand_written_nodes_are_not_marked(svc):
+    # 손으로 쓴 씬은 origin이 없다. 작가가 쓴 글을 AI 생성으로 표시하지 않는다.
+    from app.domains.studio.services.node_publish_service import ai_provenance
+    by_id = {"s1": {"type": "scene", "origin": None, "title": "직접 쓴 씬"}}
+    assert ai_provenance(by_id) == {"images": False, "text_ai_assisted": False}
+
+
+def test_extract_stamps_origin_on_every_node_it_makes(svc):
+    """추출로 생긴 노드에 표시 근거가 남는가 — 없으면 발행 때 셀 것이 없다."""
+    g = svc.graph
+    node = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", data={"title": "추출된 씬"}), origin={"kind": "ai_extract"})
+    assert node["origin"] == {"kind": "ai_extract"}
+
+
+def test_origin_cannot_be_set_through_the_rest_payload(svc):
+    """작성자가 표시 근거를 위조하거나 지울 수 없어야 한다.
+
+    사용자가 통제할 수 있는 표시는 표시가 아니다 — `_FIELDS`에 없으므로 데이터로
+    넣으면 거절된다.
+    """
+    g = svc.graph
+    with pytest.raises(AppError) as e:
+        g.create_node(UID, StudioGraphNodeCreateRequest(
+            type="scene", data={"title": "위조 시도", "origin": None}))
+    assert e.value.code == "STUDIO_NODE_UNKNOWN_FIELDS"
+
+
+def test_publish_ebook_carries_provenance_to_the_published_document(svc):
+    # 발행 경계를 넘지 않으면 universe는 표시할 근거가 없다.
+    g = svc.graph
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", order=0, data={"title": "1장", "text": "본문"}),
+        origin={"kind": "ai_extract"})
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "title": "달빛", "refs": [{"node_id": s1["node_id"]}]}))
+
+    out = svc.publish_ebook(UID, work["node_id"])
+
+    doc = svc.db.collection("ebooks").document(out["content_id"]).get().to_dict()
+    assert doc["ai_provenance"] == {"images": False, "text_ai_assisted": True}
+
+
+def test_republishing_recomputes_provenance(svc):
+    """AI를 뺀 판을 다시 냈는데 표시가 남아 있으면 그것도 틀린 표시다."""
+    g = svc.graph
+    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", order=0, data={"title": "1장", "text": "본문"}),
+        origin={"kind": "ai_extract"})
+    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
+        "title": "달빛", "refs": [{"node_id": s1["node_id"]}]}))
+    out = svc.publish_ebook(UID, work["node_id"])
+    ref = svc.db.collection("ebooks").document(out["content_id"])
+    assert ref.get().to_dict()["ai_provenance"]["text_ai_assisted"] is True
+
+    # 손으로 쓴 씬으로 갈아 끼우고 재발행.
+    s2 = g.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", order=0, data={"title": "1장", "text": "직접 씀"}))
+    g.update_node(UID, work["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=g.get_node(UID, work["node_id"])["updated_at"],
+        data={"refs": [{"node_id": s2["node_id"]}]}))
+
+    svc.publish_ebook(UID, work["node_id"])
+    assert ref.get().to_dict()["ai_provenance"]["text_ai_assisted"] is False

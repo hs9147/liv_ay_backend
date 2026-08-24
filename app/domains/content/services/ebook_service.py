@@ -57,6 +57,9 @@ def _projection(doc: dict) -> dict:
         "author_nickname": doc.get("author_nickname", ""),
         "chapter_count": len(doc.get("chapters") or []),
         "is_adult": bool(doc.get("is_adult")),
+        # 생성형 AI 표시의 근거. 목록에도 실어야 한다 — 읽기 화면에서만 말하면
+        # 목록에서 고를 때는 모르고 고르게 된다.
+        "ai_provenance": doc.get("ai_provenance") or {},
         "created_at": doc.get("created_at"),
     }
 
@@ -71,7 +74,7 @@ class EbookService:
     def publish(
         self, uid: str, content_id: str | None, title: str, synopsis: str,
         is_adult: bool, chapters: list[dict], source_work_id: str,
-        source_version_no: int, publish_no: int,
+        source_version_no: int, publish_no: int, ai_provenance: dict,
     ) -> str:
         """새로 내거나(신규 content_id), 같은 content_id를 갱신한다.
 
@@ -90,6 +93,9 @@ class EbookService:
             "title": title, "synopsis": synopsis, "is_adult": is_adult,
             "chapters": chapters, "source_work_id": source_work_id,
             "source_version_no": source_version_no, "publish_no": publish_no,
+            # 재발행 때도 다시 계산해 덮는다 — AI 이미지를 뺀 판을 다시 냈는데
+            # 표시가 그대로 남으면 그것도 틀린 표시다.
+            "ai_provenance": ai_provenance,
             "updated_at": now,
         }
         if existing.exists:
@@ -149,7 +155,7 @@ class EbookService:
 def publish_ebook_for_studio(
     db: Client, author_uid: str, content_id: str | None, title: str, synopsis: str,
     is_adult: bool, chapters: list[dict], source_work_id: str, source_version_no: int,
-    publish_no: int,
+    publish_no: int, ai_provenance: dict,
 ) -> str:
     """스튜디오 발행용 구현 (`app/shared/content_publishing` 포트의 구현체).
 
@@ -159,4 +165,4 @@ def publish_ebook_for_studio(
     """
     return EbookService(db).publish(
         author_uid, content_id, title, synopsis, is_adult, chapters,
-        source_work_id, source_version_no, publish_no)
+        source_work_id, source_version_no, publish_no, ai_provenance)

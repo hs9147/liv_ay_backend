@@ -222,3 +222,18 @@ def test_character_archetype_seeded(svc):
     rina = next(c for c in svc.graph.list_nodes(UID, "character")
                 if (c.get("static") or {}).get("name") == "리나")
     assert rina["static"] == {"name": "리나"} and rina["is_protagonist"] is True
+
+
+def test_every_extracted_node_carries_the_ai_origin(svc):
+    """생성형 AI 산출물 표시의 근거 — 추출로 생긴 노드 전부에 남아야 한다.
+
+    하나라도 빠지면 발행 때 그 축이 안 세어지고, 표시가 조용히 빠진다. Work까지
+    포함해 확인하는 이유는 큐레이션 Work도 AI가 묶은 것이기 때문이다.
+    """
+    _run(svc)
+    graph = svc.graph
+    nodes = graph.list_nodes(UID)
+
+    assert nodes, "추출이 노드를 하나도 만들지 않았다"
+    for node in nodes:
+        assert (node.get("origin") or {}).get("kind") == "ai_extract", node["node_id"]

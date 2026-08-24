@@ -32,9 +32,17 @@ class StudioNodeExtractService:
         return self._materialize(uid, result, work_kind, source_language)
 
     def _materialize(self, uid: str, result: dict, work_kind: str, primary: str) -> dict:
+        # 생성형 AI 산출물 표시의 근거 — 이 노드들은 AI 추출을 거쳐 나왔다.
+        #
+        # **"AI가 썼다"는 뜻이 아니다.** 본문은 작가가 붙여넣은 원문이고(위 §6 "원문
+        # 그대로"), AI가 한 일은 인물·씬·사건으로 나눈 것이다. 다만 나누는 과정에서
+        # 모델이 원문을 그대로 옮겼는지는 **증명할 수 없으므로**, AI를 거쳤다는
+        # 사실까지만 기록한다. 작가가 쓴 글을 "AI 생성"으로 표시하면 그것도 허위표시다.
+        origin = {"kind": "ai_extract"}
+
         def _create(node_type: str, data: dict, order=None) -> dict:
             return self.graph.create_node(uid, StudioGraphNodeCreateRequest(
-                type=node_type, order=order, data=data))
+                type=node_type, order=order, data=data), origin=origin)
 
         char_nodes = [
             _create("character", {

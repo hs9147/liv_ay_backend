@@ -166,7 +166,13 @@ class StudioNodeGraphService:
         q = self._col().where(filter=FieldFilter("owner_uid", "==", uid))
         return q.count().get()[0][0].value
 
-    def create_node(self, uid: str, req) -> dict:
+    def create_node(self, uid: str, req, origin: dict | None = None) -> dict:
+        """노드 생성. `origin`은 **서버만 정한다** — 이 노드가 어디서 왔는가.
+
+        REST 요청으로는 못 넣는다(`_FIELDS`에 없어 `_validate`가 거른다). 생성형 AI
+        산출물 표시의 근거가 되므로 작성자가 지우거나 위조할 수 있으면 안 된다 —
+        표시할 근거를 사용자가 통제하면 그 표시는 표시가 아니다.
+        """
         if self._node_count(uid) >= MAX_NODES_PER_USER:
             raise AppError("STUDIO_NODE_LIMIT", max_nodes=MAX_NODES_PER_USER)
         self._validate(req.type, req.data)
@@ -184,7 +190,7 @@ class StudioNodeGraphService:
             "version": 1,
             "order": order,
             "license": {"mode": "private"},   # 기본 원작자 단독 사용 (결정 15-6)
-            "origin": None,
+            "origin": origin,
             "primary_locale": "ko",
             "created_at": now,
             "updated_at": now,
