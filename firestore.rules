@@ -72,15 +72,6 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // ── stamped_media ──────────────────────────────────
-    // 나가는 영상의 표식본 상태. 본인 것만 읽기 (다운로드 화면이 구독한다).
-    // 상태 조회 API를 따로 두지 않는 이유가 이 구독이다.
-    // 쓰기 완전 차단 — 접수는 API가, 완료는 워커가 한다.
-    match /stamped_media/{mediaId} {
-      allow read:  if isAuth() && resource.data.uid == request.auth.uid;
-      allow write: if false;
-    }
-
     // ── ratings ────────────────────────────────────────
     // 집계 문서 읽기만 허용 (avg_rating 표시용)
     // reviews 서브컬렉션 완전 차단
