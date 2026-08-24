@@ -7,6 +7,11 @@
 로 스냅숏을 재생성하고, 같은 파일을 프론트엔드
 liv_ay_frontend/test/core/openapi_paths.json 에도 복사한다
 (프론트의 api_paths_contract_test.dart 가 이 사본과 대조한다).
+
+**배포 단위별로 나눠 적는다.** 앱은 이제 두 곳을 부른다 — 대부분은 app-api,
+미디어는 media-api다. 합쳐서 적으면 "백엔드 어딘가에는 있다"까지만 보게 되고,
+**앱이 미디어 경로를 app-api로 부르는 실수**를 못 잡는다. 그게 지금 실제로
+깨지는 방식이다(라우트가 media-api로 옮겨 갔다).
 """
 import json
 import os
@@ -15,22 +20,26 @@ from pathlib import Path
 SNAPSHOT = Path(__file__).parent / "openapi_paths.json"
 
 
-def _current_paths() -> dict:
-    from app.entrypoints.app_api import app
-
+def _paths(app) -> dict:
     app.openapi_schema = None  # 다른 테스트가 캐시한 스키마 무시, 항상 재생성
     spec = app.openapi()
     return {
         path: sorted(method.upper() for method in methods if method != "parameters")
         for path, methods in sorted(spec["paths"].items())
-        # 다른 테스트(test_idempotency_middleware 등)가 공유 app에 등록하는
-        # /test/* 라우트는 계약이 아니므로 제외
+        # 다른 테스트가 공유 app에 등록하는 /test/* 라우트는 계약이 아니므로 제외
         if not path.startswith("/test/")
     }
 
 
+def _current() -> dict:
+    from app.entrypoints.app_api import app as app_api
+    from app.entrypoints.media_api import app as media_api
+
+    return {"app": _paths(app_api), "media": _paths(media_api)}
+
+
 def test_openapi_paths_snapshot():
-    current = _current_paths()
+    current = _current()
 
     if os.environ.get("UPDATE_OPENAPI_SNAPSHOT") == "1":
         SNAPSHOT.write_text(
@@ -42,16 +51,18 @@ def test_openapi_paths_snapshot():
     )
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
-    added = sorted(set(current) - set(snapshot))
-    removed = sorted(set(snapshot) - set(current))
-    changed = sorted(
-        p for p in set(current) & set(snapshot) if current[p] != snapshot[p]
-    )
+    diffs = []
+    for unit in sorted(set(current) | set(snapshot)):
+        now, then = current.get(unit, {}), snapshot.get(unit, {})
+        added = sorted(set(now) - set(then))
+        removed = sorted(set(then) - set(now))
+        changed = sorted(p for p in set(now) & set(then) if now[p] != then[p])
+        if added or removed or changed:
+            diffs.append(
+                f"  [{unit}] 추가 {added} / 삭제 {removed} / 메서드 변경 {changed}")
+
     assert current == snapshot, (
-        f"OpenAPI 경로가 스냅숏과 다릅니다.\n"
-        f"  추가된 경로: {added}\n"
-        f"  삭제된 경로: {removed}\n"
-        f"  메서드 변경: {changed}\n"
-        f"의도된 변경이면 UPDATE_OPENAPI_SNAPSHOT=1 pytest 로 재생성 후 "
-        f"프론트엔드 test/core/openapi_paths.json 에도 복사하세요."
+        "OpenAPI 경로가 스냅숏과 다릅니다.\n" + "\n".join(diffs) + "\n"
+        "의도된 변경이면 UPDATE_OPENAPI_SNAPSHOT=1 pytest 로 재생성 후 "
+        "프론트엔드 test/core/openapi_paths.json 에도 복사하세요."
     )

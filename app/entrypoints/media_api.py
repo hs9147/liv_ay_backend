@@ -30,6 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
+from app.core.idempotency import install_idempotency
 from app.core.observability import configure_logging, install_request_observability
 from app.domains.media.routes import audio, generation, image, internal, media
 
@@ -68,6 +69,21 @@ app.add_middleware(
 )
 
 install_request_observability(app, "media-api")
+
+# **생성은 재시도 한 번에 보석이 두 번 빠질 수 있는 자리다.** 앱은 네트워크 오류 때
+# 같은 Idempotency-Key로 즉시 한 번 다시 부른다 — 그 보호가 app-api에 있었는데,
+# 라우트가 이리 왔으니 보호도 같이 와야 한다. 안 따라오면 사용자가 그림 하나 값으로
+# 두 번 낸다. 구현은 core에 하나, 경로만 여기서 정한다.
+_IDEMPOTENT_PATHS = {
+    "/api/v1/game/generate/image",
+    "/api/v1/game/generate/video",
+    "/api/v1/image/generate/character",
+    "/api/v1/image/generate/character/closeup",
+    "/api/v1/content/generate/cover",
+    "/api/v1/audio/bgm/generate",
+}
+
+install_idempotency(app, _IDEMPOTENT_PATHS.__contains__)
 
 # **라우터를 복사하지 않고 같은 것을 마운트한다**(결정 32). app-api에서도 같은 모듈이
 # 돌고 있고, 그건 `content`·`game`이 이미지 생성을 in-process로 부르기 때문이다.

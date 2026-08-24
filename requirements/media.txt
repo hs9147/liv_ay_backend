@@ -1,8 +1,8 @@
 # AI 생성/미디어 의존성 — ③ media-api 분리(Step 3) 시 이 파일이 해당 이미지에 추가된다
 google-cloud-aiplatform==1.67.1
 
-# Vertex AI / GenAI
-google-genai==2.8.0
+# 텍스트 생성 AI(google-genai)는 requirements/ai.txt로 옮겼다 — 장면 생성·모더레이션도
+# 쓰는 것이라 media를 떼는 단위에서 같이 떨어지면 안 된다.
 
 # Image generation
 replicate==0.34.1

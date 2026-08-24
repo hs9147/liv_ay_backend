@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.entrypoints.app_api import app
+from app.entrypoints.media_api import app  # media 라우트는 media-api가 가진다
 
 client = TestClient(app)
 

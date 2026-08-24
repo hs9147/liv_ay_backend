@@ -1,477 +1,490 @@
 {
-  "/": [
-    "GET"
-  ],
-  "/api/v1/admin/android-version": [
-    "PATCH"
-  ],
-  "/api/v1/admin/budget": [
-    "GET"
-  ],
-  "/api/v1/admin/content/{content_id}/hide": [
-    "POST"
-  ],
-  "/api/v1/admin/eval/retry-failed": [
-    "POST"
-  ],
-  "/api/v1/admin/execute-withdrawals": [
-    "POST"
-  ],
-  "/api/v1/admin/my-usage": [
-    "GET"
-  ],
-  "/api/v1/admin/notices": [
-    "POST"
-  ],
-  "/api/v1/admin/notices/{notice_id}": [
-    "DELETE",
-    "PUT"
-  ],
-  "/api/v1/admin/reports/{report_id}": [
-    "PATCH"
-  ],
-  "/api/v1/admin/rotate-daily-stats": [
-    "POST"
-  ],
-  "/api/v1/admin/trust/suspicious": [
-    "GET"
-  ],
-  "/api/v1/admin/trust/{uid}": [
-    "GET"
-  ],
-  "/api/v1/admin/trust/{uid}/restore": [
-    "POST"
-  ],
-  "/api/v1/admin/upload-image": [
-    "POST"
-  ],
-  "/api/v1/admin/usage/{uid}": [
-    "GET"
-  ],
-  "/api/v1/audio/bgm/generate": [
-    "POST"
-  ],
-  "/api/v1/audio/bgm/prompt/character": [
-    "POST"
-  ],
-  "/api/v1/audio/bgm/prompt/theme": [
-    "POST"
-  ],
-  "/api/v1/audio/catalog": [
-    "GET"
-  ],
-  "/api/v1/audio/tts": [
-    "POST"
-  ],
-  "/api/v1/auth/ad-watch": [
-    "POST"
-  ],
-  "/api/v1/auth/adult-verify": [
-    "POST"
-  ],
-  "/api/v1/auth/adult-verify/callback": [
-    "POST"
-  ],
-  "/api/v1/auth/adult-verify/start": [
-    "POST"
-  ],
-  "/api/v1/auth/block-user/{target_uid}": [
-    "DELETE",
-    "POST"
-  ],
-  "/api/v1/auth/claim-monthly-gem": [
-    "POST"
-  ],
-  "/api/v1/auth/creator-status": [
-    "GET"
-  ],
-  "/api/v1/auth/daily-coin": [
-    "POST"
-  ],
-  "/api/v1/auth/email-verify/confirm": [
-    "POST"
-  ],
-  "/api/v1/auth/email-verify/send": [
-    "POST"
-  ],
-  "/api/v1/auth/fcm-token": [
-    "POST"
-  ],
-  "/api/v1/auth/gem-to-coin": [
-    "POST"
-  ],
-  "/api/v1/auth/language": [
-    "PATCH"
-  ],
-  "/api/v1/auth/me": [
-    "GET"
-  ],
-  "/api/v1/auth/missions": [
-    "GET"
-  ],
-  "/api/v1/auth/missions/{mission_id}/claim": [
-    "POST"
-  ],
-  "/api/v1/auth/nickname": [
-    "PATCH"
-  ],
-  "/api/v1/auth/notifications": [
-    "PATCH"
-  ],
-  "/api/v1/auth/nsfw-filter": [
-    "POST"
-  ],
-  "/api/v1/auth/phone-verify": [
-    "POST"
-  ],
-  "/api/v1/auth/play-mission": [
-    "POST"
-  ],
-  "/api/v1/auth/preferences": [
-    "PATCH"
-  ],
-  "/api/v1/auth/register": [
-    "POST"
-  ],
-  "/api/v1/auth/usage": [
-    "GET"
-  ],
-  "/api/v1/auth/withdraw": [
-    "DELETE",
-    "POST"
-  ],
-  "/api/v1/content": [
-    "POST"
-  ],
-  "/api/v1/content/authors/trending": [
-    "GET"
-  ],
-  "/api/v1/content/draft": [
-    "POST"
-  ],
-  "/api/v1/content/extract-structure": [
-    "POST"
-  ],
-  "/api/v1/content/extract-structure-async": [
-    "POST"
-  ],
-  "/api/v1/content/generate-episode-stream": [
-    "POST"
-  ],
-  "/api/v1/content/generate/cover": [
-    "POST"
-  ],
-  "/api/v1/content/list": [
-    "GET"
-  ],
-  "/api/v1/content/me/list": [
-    "GET"
-  ],
-  "/api/v1/content/me/{content_id}": [
-    "GET"
-  ],
-  "/api/v1/content/rate": [
-    "POST"
-  ],
-  "/api/v1/content/regenerate-episode-stream": [
-    "POST"
-  ],
-  "/api/v1/content/search/trending": [
-    "GET"
-  ],
-  "/api/v1/content/{content_id}": [
-    "DELETE",
-    "GET",
-    "PATCH"
-  ],
-  "/api/v1/content/{content_id}/block": [
-    "DELETE",
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/characters/merge": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/characters/merge-candidates": [
-    "GET"
-  ],
-  "/api/v1/content/{content_id}/duplicate": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/episodes/{episode_id}": [
-    "DELETE"
-  ],
-  "/api/v1/content/{content_id}/evaluate": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/extraction/cancel": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/extraction/progress": [
-    "GET"
-  ],
-  "/api/v1/content/{content_id}/register": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/report": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/restore-snapshot": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/sequel": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/share": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/snapshot": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/unpublish": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/whatif/events": [
-    "POST"
-  ],
-  "/api/v1/content/{content_id}/whatif/story": [
-    "POST"
-  ],
-  "/api/v1/content/{id}/publish": [
-    "POST"
-  ],
-  "/api/v1/credit/cash-purchase": [
-    "POST"
-  ],
-  "/api/v1/credit/cash-rate": [
-    "GET"
-  ],
-  "/api/v1/credit/products": [
-    "GET"
-  ],
-  "/api/v1/credit/purchase": [
-    "POST"
-  ],
-  "/api/v1/credit/refund-gem": [
-    "POST"
-  ],
-  "/api/v1/credit/revenue": [
-    "GET"
-  ],
-  "/api/v1/credit/subscription/cancel": [
-    "POST"
-  ],
-  "/api/v1/credit/toss-confirm": [
-    "POST"
-  ],
-  "/api/v1/credit/toss-prepare": [
-    "POST"
-  ],
-  "/api/v1/credit/transactions": [
-    "GET"
-  ],
-  "/api/v1/game/end": [
-    "POST"
-  ],
-  "/api/v1/game/generate/image": [
-    "POST"
-  ],
-  "/api/v1/game/generate/video": [
-    "POST"
-  ],
-  "/api/v1/game/hint": [
-    "POST"
-  ],
-  "/api/v1/game/join": [
-    "POST"
-  ],
-  "/api/v1/game/next": [
-    "POST"
-  ],
-  "/api/v1/game/next-stream": [
-    "POST"
-  ],
-  "/api/v1/game/ready": [
-    "POST"
-  ],
-  "/api/v1/game/sessions": [
-    "GET"
-  ],
-  "/api/v1/game/sessions/{session_id}": [
-    "DELETE"
-  ],
-  "/api/v1/game/sessions/{session_id}/name": [
-    "POST"
-  ],
-  "/api/v1/game/start": [
-    "POST"
-  ],
-  "/api/v1/game/start-stream": [
-    "POST"
-  ],
-  "/api/v1/image/generate/character": [
-    "POST"
-  ],
-  "/api/v1/image/generate/character/closeup": [
-    "POST"
-  ],
-  "/api/v1/image/styles": [
-    "GET"
-  ],
-  "/api/v1/media/clear": [
-    "POST"
-  ],
-  "/api/v1/media/content/{content_id}/character/{character_id}": [
-    "GET"
-  ],
-  "/api/v1/media/content/{content_id}/cover": [
-    "GET"
-  ],
-  "/api/v1/media/library": [
-    "GET"
-  ],
-  "/api/v1/media/{media_id}": [
-    "DELETE"
-  ],
-  "/api/v1/media/{media_id}/apply": [
-    "POST"
-  ],
-  "/api/v1/media/{media_id}/stamped": [
-    "POST"
-  ],
-  "/api/v1/multi/notifications/unread-counts": [
-    "POST"
-  ],
-  "/api/v1/multi/room/content/{content_id}": [
-    "GET"
-  ],
-  "/api/v1/multi/room/create": [
-    "POST"
-  ],
-  "/api/v1/multi/room/join/code/{room_code}": [
-    "POST"
-  ],
-  "/api/v1/multi/room/{instance_id}": [
-    "DELETE",
-    "GET"
-  ],
-  "/api/v1/multi/room/{instance_id}/content": [
-    "GET"
-  ],
-  "/api/v1/multi/room/{instance_id}/join": [
-    "POST"
-  ],
-  "/api/v1/multi/room/{instance_id}/leave": [
-    "POST"
-  ],
-  "/api/v1/multi/room/{instance_id}/notifications": [
-    "GET"
-  ],
-  "/api/v1/multi/room/{instance_id}/start": [
-    "POST"
-  ],
-  "/api/v1/multi/room/{instance_id}/start-stream": [
-    "POST"
-  ],
-  "/api/v1/multi/room/{instance_id}/stream": [
-    "GET",
-    "OPTIONS"
-  ],
-  "/api/v1/multi/{instance_id}/dm": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/dm/{target_uid}": [
-    "GET"
-  ],
-  "/api/v1/multi/{instance_id}/messages/read": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/create": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/character": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/chat": [
-    "GET",
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/join": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/kick/{target_uid}": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/leave": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/media": [
-    "GET",
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/next": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/next-stream": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/ready": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/rename": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/solo": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/timeout": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/vote/expel/{target_uid}": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/party/{party_id}/vote/{vote_id}": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/rename": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/report": [
-    "POST"
-  ],
-  "/api/v1/multi/{instance_id}/solo-scene": [
-    "GET"
-  ],
-  "/api/v1/shop/items": [
-    "GET"
-  ],
-  "/api/v1/shop/items/{item_id}": [
-    "GET"
-  ],
-  "/api/v1/shop/purchase": [
-    "POST"
-  ],
-  "/api/v1/support/android-version": [
-    "GET"
-  ],
-  "/api/v1/support/inquiry": [
-    "POST"
-  ],
-  "/api/v1/support/notices": [
-    "GET"
-  ],
-  "/api/v1/support/notices/latest": [
-    "GET"
-  ],
-  "/api/v1/support/notices/{notice_id}": [
-    "GET"
-  ],
-  "/health": [
-    "GET"
-  ],
-  "/multi/{content_id}": [
-    "GET"
-  ],
-  "/play/{content_id}": [
-    "GET"
-  ]
+  "app": {
+    "/": [
+      "GET"
+    ],
+    "/api/v1/admin/android-version": [
+      "PATCH"
+    ],
+    "/api/v1/admin/budget": [
+      "GET"
+    ],
+    "/api/v1/admin/content/{content_id}/hide": [
+      "POST"
+    ],
+    "/api/v1/admin/eval/retry-failed": [
+      "POST"
+    ],
+    "/api/v1/admin/execute-withdrawals": [
+      "POST"
+    ],
+    "/api/v1/admin/my-usage": [
+      "GET"
+    ],
+    "/api/v1/admin/notices": [
+      "POST"
+    ],
+    "/api/v1/admin/notices/{notice_id}": [
+      "DELETE",
+      "PUT"
+    ],
+    "/api/v1/admin/reports/{report_id}": [
+      "PATCH"
+    ],
+    "/api/v1/admin/rotate-daily-stats": [
+      "POST"
+    ],
+    "/api/v1/admin/trust/suspicious": [
+      "GET"
+    ],
+    "/api/v1/admin/trust/{uid}": [
+      "GET"
+    ],
+    "/api/v1/admin/trust/{uid}/restore": [
+      "POST"
+    ],
+    "/api/v1/admin/upload-image": [
+      "POST"
+    ],
+    "/api/v1/admin/usage/{uid}": [
+      "GET"
+    ],
+    "/api/v1/auth/ad-watch": [
+      "POST"
+    ],
+    "/api/v1/auth/adult-verify": [
+      "POST"
+    ],
+    "/api/v1/auth/adult-verify/callback": [
+      "POST"
+    ],
+    "/api/v1/auth/adult-verify/start": [
+      "POST"
+    ],
+    "/api/v1/auth/block-user/{target_uid}": [
+      "DELETE",
+      "POST"
+    ],
+    "/api/v1/auth/claim-monthly-gem": [
+      "POST"
+    ],
+    "/api/v1/auth/creator-status": [
+      "GET"
+    ],
+    "/api/v1/auth/daily-coin": [
+      "POST"
+    ],
+    "/api/v1/auth/email-verify/confirm": [
+      "POST"
+    ],
+    "/api/v1/auth/email-verify/send": [
+      "POST"
+    ],
+    "/api/v1/auth/fcm-token": [
+      "POST"
+    ],
+    "/api/v1/auth/gem-to-coin": [
+      "POST"
+    ],
+    "/api/v1/auth/language": [
+      "PATCH"
+    ],
+    "/api/v1/auth/me": [
+      "GET"
+    ],
+    "/api/v1/auth/missions": [
+      "GET"
+    ],
+    "/api/v1/auth/missions/{mission_id}/claim": [
+      "POST"
+    ],
+    "/api/v1/auth/nickname": [
+      "PATCH"
+    ],
+    "/api/v1/auth/notifications": [
+      "PATCH"
+    ],
+    "/api/v1/auth/nsfw-filter": [
+      "POST"
+    ],
+    "/api/v1/auth/phone-verify": [
+      "POST"
+    ],
+    "/api/v1/auth/play-mission": [
+      "POST"
+    ],
+    "/api/v1/auth/preferences": [
+      "PATCH"
+    ],
+    "/api/v1/auth/register": [
+      "POST"
+    ],
+    "/api/v1/auth/usage": [
+      "GET"
+    ],
+    "/api/v1/auth/withdraw": [
+      "DELETE",
+      "POST"
+    ],
+    "/api/v1/content": [
+      "POST"
+    ],
+    "/api/v1/content/authors/trending": [
+      "GET"
+    ],
+    "/api/v1/content/draft": [
+      "POST"
+    ],
+    "/api/v1/content/extract-structure": [
+      "POST"
+    ],
+    "/api/v1/content/extract-structure-async": [
+      "POST"
+    ],
+    "/api/v1/content/generate-episode-stream": [
+      "POST"
+    ],
+    "/api/v1/content/list": [
+      "GET"
+    ],
+    "/api/v1/content/me/list": [
+      "GET"
+    ],
+    "/api/v1/content/me/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/content/rate": [
+      "POST"
+    ],
+    "/api/v1/content/regenerate-episode-stream": [
+      "POST"
+    ],
+    "/api/v1/content/search/trending": [
+      "GET"
+    ],
+    "/api/v1/content/{content_id}": [
+      "DELETE",
+      "GET",
+      "PATCH"
+    ],
+    "/api/v1/content/{content_id}/block": [
+      "DELETE",
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/characters/merge": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/characters/merge-candidates": [
+      "GET"
+    ],
+    "/api/v1/content/{content_id}/duplicate": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/episodes/{episode_id}": [
+      "DELETE"
+    ],
+    "/api/v1/content/{content_id}/evaluate": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/extraction/cancel": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/extraction/progress": [
+      "GET"
+    ],
+    "/api/v1/content/{content_id}/register": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/report": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/restore-snapshot": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/sequel": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/share": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/snapshot": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/unpublish": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/whatif/events": [
+      "POST"
+    ],
+    "/api/v1/content/{content_id}/whatif/story": [
+      "POST"
+    ],
+    "/api/v1/content/{id}/publish": [
+      "POST"
+    ],
+    "/api/v1/credit/cash-purchase": [
+      "POST"
+    ],
+    "/api/v1/credit/cash-rate": [
+      "GET"
+    ],
+    "/api/v1/credit/products": [
+      "GET"
+    ],
+    "/api/v1/credit/purchase": [
+      "POST"
+    ],
+    "/api/v1/credit/refund-gem": [
+      "POST"
+    ],
+    "/api/v1/credit/revenue": [
+      "GET"
+    ],
+    "/api/v1/credit/subscription/cancel": [
+      "POST"
+    ],
+    "/api/v1/credit/toss-confirm": [
+      "POST"
+    ],
+    "/api/v1/credit/toss-prepare": [
+      "POST"
+    ],
+    "/api/v1/credit/transactions": [
+      "GET"
+    ],
+    "/api/v1/game/end": [
+      "POST"
+    ],
+    "/api/v1/game/hint": [
+      "POST"
+    ],
+    "/api/v1/game/join": [
+      "POST"
+    ],
+    "/api/v1/game/next": [
+      "POST"
+    ],
+    "/api/v1/game/next-stream": [
+      "POST"
+    ],
+    "/api/v1/game/ready": [
+      "POST"
+    ],
+    "/api/v1/game/sessions": [
+      "GET"
+    ],
+    "/api/v1/game/sessions/{session_id}": [
+      "DELETE"
+    ],
+    "/api/v1/game/sessions/{session_id}/name": [
+      "POST"
+    ],
+    "/api/v1/game/start": [
+      "POST"
+    ],
+    "/api/v1/game/start-stream": [
+      "POST"
+    ],
+    "/api/v1/multi/notifications/unread-counts": [
+      "POST"
+    ],
+    "/api/v1/multi/room/content/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/multi/room/create": [
+      "POST"
+    ],
+    "/api/v1/multi/room/join/code/{room_code}": [
+      "POST"
+    ],
+    "/api/v1/multi/room/{instance_id}": [
+      "DELETE",
+      "GET"
+    ],
+    "/api/v1/multi/room/{instance_id}/content": [
+      "GET"
+    ],
+    "/api/v1/multi/room/{instance_id}/join": [
+      "POST"
+    ],
+    "/api/v1/multi/room/{instance_id}/leave": [
+      "POST"
+    ],
+    "/api/v1/multi/room/{instance_id}/notifications": [
+      "GET"
+    ],
+    "/api/v1/multi/room/{instance_id}/start": [
+      "POST"
+    ],
+    "/api/v1/multi/room/{instance_id}/start-stream": [
+      "POST"
+    ],
+    "/api/v1/multi/room/{instance_id}/stream": [
+      "GET",
+      "OPTIONS"
+    ],
+    "/api/v1/multi/{instance_id}/dm": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/dm/{target_uid}": [
+      "GET"
+    ],
+    "/api/v1/multi/{instance_id}/messages/read": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/create": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/character": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/chat": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/join": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/kick/{target_uid}": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/leave": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/media": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/next": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/next-stream": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/ready": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/rename": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/solo": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/timeout": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/vote/expel/{target_uid}": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/party/{party_id}/vote/{vote_id}": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/rename": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/report": [
+      "POST"
+    ],
+    "/api/v1/multi/{instance_id}/solo-scene": [
+      "GET"
+    ],
+    "/api/v1/shop/items": [
+      "GET"
+    ],
+    "/api/v1/shop/items/{item_id}": [
+      "GET"
+    ],
+    "/api/v1/shop/purchase": [
+      "POST"
+    ],
+    "/api/v1/support/android-version": [
+      "GET"
+    ],
+    "/api/v1/support/inquiry": [
+      "POST"
+    ],
+    "/api/v1/support/notices": [
+      "GET"
+    ],
+    "/api/v1/support/notices/latest": [
+      "GET"
+    ],
+    "/api/v1/support/notices/{notice_id}": [
+      "GET"
+    ],
+    "/health": [
+      "GET"
+    ],
+    "/multi/{content_id}": [
+      "GET"
+    ],
+    "/play/{content_id}": [
+      "GET"
+    ]
+  },
+  "media": {
+    "/api/v1/audio/bgm/generate": [
+      "POST"
+    ],
+    "/api/v1/audio/bgm/prompt/character": [
+      "POST"
+    ],
+    "/api/v1/audio/bgm/prompt/theme": [
+      "POST"
+    ],
+    "/api/v1/audio/catalog": [
+      "GET"
+    ],
+    "/api/v1/audio/tts": [
+      "POST"
+    ],
+    "/api/v1/content/generate/cover": [
+      "POST"
+    ],
+    "/api/v1/game/generate/image": [
+      "POST"
+    ],
+    "/api/v1/game/generate/video": [
+      "POST"
+    ],
+    "/api/v1/image/generate/character": [
+      "POST"
+    ],
+    "/api/v1/image/generate/character/closeup": [
+      "POST"
+    ],
+    "/api/v1/image/styles": [
+      "GET"
+    ],
+    "/api/v1/internal/generate-image": [
+      "POST"
+    ],
+    "/api/v1/internal/pool-background": [
+      "POST"
+    ],
+    "/api/v1/media/clear": [
+      "POST"
+    ],
+    "/api/v1/media/content/{content_id}/character/{character_id}": [
+      "GET"
+    ],
+    "/api/v1/media/content/{content_id}/cover": [
+      "GET"
+    ],
+    "/api/v1/media/library": [
+      "GET"
+    ],
+    "/api/v1/media/{media_id}": [
+      "DELETE"
+    ],
+    "/api/v1/media/{media_id}/apply": [
+      "POST"
+    ],
+    "/api/v1/media/{media_id}/stamped": [
+      "POST"
+    ],
+    "/health": [
+      "GET"
+    ]
+  }
 }

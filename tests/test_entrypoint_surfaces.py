@@ -70,11 +70,11 @@ def test_community_is_served_by_universe_and_nobody_else(surfaces):
 def test_the_audio_catalog_is_the_same_router_on_two_units(surfaces):
     """에디터가 BGM을 고르려면 카탈로그가 필요하다 — 사본이 아니라 같은 라우터다(결정 32).
 
-    app-api에서 사라지지 않았다는 것까지 확인한다. 옮긴 것이 아니라 **함께 마운트한**
-    것이고, 앱의 UGC 화면이 같은 경로를 쓰고 있다.
+    **app-api에는 없다.** media 표면은 전부 media-api로 갔다. 앱의 UGC 화면도 이제
+    거기로 부른다(MEDIA_API_BASE_URL).
     """
     assert "/api/v1/audio/catalog" in surfaces["studio"]
-    assert "/api/v1/audio/catalog" in surfaces["app"]
+    assert "/api/v1/audio/catalog" in surfaces["media"]
     # 플레이어가 보는 단위에는 저작 도구가 붙지 않는다.
     assert not [p for p in surfaces["universe"] if p.startswith("/api/v1/audio")]
     assert not [p for p in surfaces["world"] if p.startswith("/api/v1/audio")]
@@ -127,8 +127,16 @@ def test_the_wallet_did_not_follow_media(surfaces):
     assert not [p for p in surfaces["media"] if p.startswith("/api/v1/shop")]
 
 
-def test_media_routes_still_answer_on_app_api(surfaces):
-    # 앱이 MEDIA_API_BASE_URL 없이도 돌아야 한다 — 새 서비스를 띄우기 전에도, 배포가
-    # 밀려도 앱이 깨지지 않는다. 라우터를 복사하지 않고 같은 것을 마운트하므로
-    # 표면이 양쪽에 있는 것이 맞다(결정 32).
-    assert "/api/v1/media/{media_id}/stamped" in surfaces["app"]
+def test_media_left_app_api(surfaces):
+    """app-api에는 media 표면이 **하나도 없다** — 그래야 이미지에서 media 의존성을 던다.
+
+    한 줄이라도 남으면 라우터가 모듈 수준에서 media 서비스를 import하고,
+    `requirements/media.txt`가 app-api 이미지에 다시 따라 들어온다. 그때 실패하는
+    것은 배포가 아니라 **부팅**이라 조용하지는 않지만, 여기서 먼저 잡는다.
+    """
+    leftover = [
+        p for p in surfaces["app"]
+        if p.startswith(("/api/v1/media", "/api/v1/image", "/api/v1/audio"))
+        or "/generate/" in p
+    ]
+    assert not leftover, f"app-api에 남은 media 표면: {leftover}"

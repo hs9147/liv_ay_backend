@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.entrypoints.app_api import app
+from app.entrypoints.media_api import app  # media 라우트는 media-api가 가진다
 from app.core.dependencies import get_current_user
 from app.domains.media.routes.image import get_image_service, router
 from app.models.image import ImageStyle

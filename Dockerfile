@@ -8,9 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
 COPY requirements/ requirements/
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+# **media.txt는 안 깐다.** 미디어 생성·인코딩은 전부 media-api가 가진다(③ 분리
+# B단계 종료). 이 이미지에서 replicate·google-genai·Pillow·ffmpeg가 빠지면
+# 콜드 스타트가 그만큼 짧아진다 — app-api는 MIN_INSTANCES=0이라 그게 곧 체감이다.
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/ai.txt
 
 
 # ── 런타임 스테이지 ────────────────────────────────────────
