@@ -1431,9 +1431,13 @@ class ImageGenService:
     def _convert_to_webp(self, image_bytes: bytes) -> bytes:
         try:
             from PIL import Image
+
+            from app.shared.ai_watermark import XMP_PACKET
             img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
             buf = io.BytesIO()
-            img.save(buf, format="WEBP", quality=85, method=6)
+            # 생성형 AI 표시를 파일 자체에 넣는다(IPTC digitalSourceType). 이미 여기서
+            # 인코딩하므로 재인코딩이 더 붙지 않는다 — 인자 하나 값이다.
+            img.save(buf, format="WEBP", quality=85, method=6, xmp=XMP_PACKET)
             return buf.getvalue()
         except ImportError:
             logger.warning("PIL not installed — skipping WebP conversion")

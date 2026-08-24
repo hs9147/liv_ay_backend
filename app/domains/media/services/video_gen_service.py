@@ -665,6 +665,8 @@ class VideoGenService:
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             duration = await VideoGenService._probe_duration(ffmpeg_exe, video_path)
 
+            from app.shared.ai_watermark import ffmpeg_metadata_args
+
             proc = await asyncio.create_subprocess_exec(
                 ffmpeg_exe, "-y",
                 "-i", video_path,
@@ -672,6 +674,8 @@ class VideoGenService:
                 "-filter_complex", "[1:a]apad[a]",
                 "-map", "0:v", "-map", "[a]",
                 "-c:v", "copy", "-c:a", "aac",
+                # 생성형 AI 표시 — 컨테이너 태그만 바꾸므로 재인코딩이 없다.
+                *ffmpeg_metadata_args(),
                 "-t", f"{duration:.3f}",
                 output_path,
                 stdout=asyncio.subprocess.PIPE,
