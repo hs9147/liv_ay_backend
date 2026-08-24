@@ -749,9 +749,10 @@ def test_ai_provenance_marks_generated_images(svc):
     assert ai_provenance(by_id)["images"] is True
 
 
-def test_an_uploaded_asset_is_not_marked_as_ai(svc):
-    # 작가가 자기 그림을 asset 노드로 올리면 gen_meta가 없다. 그걸 AI로 표시하면
-    # 그것도 허위표시다.
+def test_an_asset_without_generation_evidence_is_not_marked_as_ai(svc):
+    # gen_meta 없는 asset은 URL만 꽂힌 이상 상태다(이 플랫폼엔 사용자 이미지 업로드
+    # 경로가 없다). 그래도 근거 없이 AI로 단정하지 않는다 — 없는 증거를 있다고
+    # 하는 쪽이 더 나쁘다.
     from app.domains.studio.services.node_publish_service import ai_provenance
     by_id = {"a1": {"type": "asset", "gcs_url": "https://x/mine.png"}}
     assert ai_provenance(by_id)["images"] is False
