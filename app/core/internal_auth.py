@@ -34,18 +34,23 @@ INTERNAL_AUDIENCE = "liv-ay-internal"
 
 # media-api의 요청 타임아웃과 맞춘다. 여기가 더 짧으면 저쪽이 굽고 있는 도중에
 # 이쪽만 끊고 실패로 적는다 — 실제로는 성공한 것을 실패로 세게 된다.
+#
+# **다만 이건 곁가지 호출(응답을 이미 보낸 뒤)에만 맞는 값이다.** 요청 안에서
+# 기다리는 쪽은 **자기 마감보다 먼저** 포기해야 한다 — 자기가 죽으면 뒷정리(보석
+# 환불)도 같이 죽기 때문이다. 그런 자리는 timeout을 직접 넘긴다.
 _TIMEOUT = 300.0
 
 
-async def call_internal(url: str, payload: dict) -> dict:
+async def call_internal(url: str, payload: dict, timeout: float = _TIMEOUT) -> dict:
     """내부 엔드포인트를 부르고 응답을 돌려준다. **실패하면 던진다.**
 
     사용자가 결과를 기다리는 자리(스튜디오 에셋 생성)가 이걸 쓴다 — 거기서는 실패가
-    보석 환불까지 이어져야 해서, 삼키면 안 된다.
+    보석 환불까지 이어져야 해서, 삼키면 안 된다. 그래서 **timeout도 그 자리가
+    정한다**: 부르는 서비스의 요청 타임아웃보다 짧아야 환불이 돌 틈이 남는다.
     """
     token = await asyncio.to_thread(
         google_id_token.fetch_id_token, GoogleRequest(), INTERNAL_AUDIENCE)
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=timeout) as client:
         res = await client.post(
             url, json=payload, headers={"Authorization": f"Bearer {token}"})
     res.raise_for_status()

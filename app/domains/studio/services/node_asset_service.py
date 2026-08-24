@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 
 STUDIO_ASSET_GEM_COST = 3  # 기존 SCENE_IMAGE_GEM_COST와 동일 단가
 
+# media-api를 기다리는 시간. **studio-api 자신의 요청 타임아웃(300s)보다 짧아야 한다.**
+# 여기서 자기 마감까지 기다리면, 느린 날 Cloud Run이 요청을 끊는 순간 아래 환불도
+# 함께 죽는다 — 보석은 빠지고 그림은 없다. 저쪽 최악(콜드 스타트 + 프로바이더 120s)을
+# 덮고도 환불이 돌 틈이 남는 값이다.
+MEDIA_CALL_TIMEOUT = 180.0
+
 _KIND_TO_TARGET = {
     "character_base": "character",
     "character_closeup": "closeup",
@@ -91,7 +97,7 @@ class StudioNodeAssetService:
             res = await call_internal(f"{base}/internal/generate-image", {
                 "prompt": prompt, "negative_prompt": negative_prompt,
                 "target": target.value, "style": style.value, "is_adult": False,
-            })
+            }, timeout=MEDIA_CALL_TIMEOUT)
             return res["url"]
 
         from app.domains.media.services.image_gen_service import ImageGenService

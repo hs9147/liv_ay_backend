@@ -100,6 +100,28 @@ def test_the_internal_caller_name_matches_the_service_account():
         assert found["SA_NAME"].strip() == expected, f"{script.name}의 SA가 다르다"
 
 
+def test_studio_gives_up_before_cloud_run_kills_it():
+    """스튜디오는 media-api를 **자기 마감보다 먼저** 포기해야 한다.
+
+    에셋 생성은 보석을 먼저 차감하고, 실패하면 예외를 타고 환불이 돈다. 그런데
+    기다리는 시간이 studio-api 자신의 요청 타임아웃과 같거나 길면, 느린 날 Cloud
+    Run이 요청을 끊는 순간 **환불도 함께 죽는다** — 보석은 빠지고 그림은 없고,
+    아무 데서도 실패로 잡히지 않는다.
+
+    두 값이 서로를 모르는 채로 있어서, 어느 쪽을 건드려도 여기서 걸리게 묶는다.
+    """
+    from app.domains.studio.services.node_asset_service import MEDIA_CALL_TIMEOUT
+
+    script = dict(re.findall(
+        r'^([A-Z_]+)="?([^"\n#]+?)"?\s*(?:#.*)?$',
+        (ROOT / "deploy-studio.sh").read_text(encoding="utf-8"), re.MULTILINE))
+    request_timeout = float(script["TIMEOUT"].strip().rstrip("s"))
+
+    assert MEDIA_CALL_TIMEOUT < request_timeout, (
+        f"기다리는 시간({MEDIA_CALL_TIMEOUT}s)이 studio-api 요청 타임아웃"
+        f"({request_timeout}s) 안에 들어가지 않는다 — 환불이 돌 틈이 없다")
+
+
 def test_the_env_file_exists():
     # 두 배포 모두 이 파일을 실어 보낸다. 없으면 배포가 통째로 실패한다.
     env = ROOT / _script_vars()["ENV_VARS_FILE"]

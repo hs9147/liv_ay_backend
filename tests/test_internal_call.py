@@ -123,7 +123,11 @@ def fake_post(monkeypatch):
             sent.update(url=url, json=json, headers=headers)
             return sent.get("response") or FakeResponse()
 
-    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kw: FakeClient())
+    def client(**kw):
+        sent.update(timeout=kw.get("timeout"))
+        return FakeClient()
+
+    monkeypatch.setattr(mod.httpx, "AsyncClient", client)
     monkeypatch.setattr(
         mod.google_id_token, "fetch_id_token", lambda request, audience: "minted")
     return sent
@@ -135,6 +139,15 @@ def test_발급받은_토큰을_붙여_보내고_응답을_돌려준다(fake_pos
     assert fake_post["headers"]["Authorization"] == "Bearer minted"
     assert fake_post["json"] == {"a": 1}
     assert out == {"url": "https://cdn/made.png"}
+
+
+def test_기다리는_쪽이_기다릴_시간을_정한다(fake_post):
+    """기본값(300s)은 곁가지용이다 — 요청 안에서 기다리는 쪽은 자기 값을 넘긴다."""
+    asyncio.run(mod.call_internal("https://media/x", {}, timeout=180.0))
+    assert fake_post["timeout"] == 180.0
+
+    asyncio.run(mod.call_internal_quietly("https://media/x", {}))
+    assert fake_post["timeout"] == mod._TIMEOUT
 
 
 def test_기다리는_호출은_서버가_거절하면_던진다(fake_post):
@@ -232,8 +245,8 @@ def test_스튜디오도_주소가_있으면_넘긴다(monkeypatch):
 
     sent = {}
 
-    async def fake_call(url, payload):
-        sent.update(url=url, payload=payload)
+    async def fake_call(url, payload, timeout=None):
+        sent.update(url=url, payload=payload, timeout=timeout)
         return {"url": "https://cdn/made.png"}
 
     monkeypatch.setattr(studio, "call_internal", fake_call)
@@ -242,13 +255,15 @@ def test_스튜디오도_주소가_있으면_넘긴다(monkeypatch):
     assert sent["url"] == "https://media/api/v1/internal/generate-image"
     assert type(sent["payload"]["style"]) is str
     assert type(sent["payload"]["target"]) is str
+    # 기본값(300s)을 그냥 쓰면 자기 마감(300s)과 같아져 환불이 돌 틈이 없다.
+    assert sent["timeout"] == studio.MEDIA_CALL_TIMEOUT
 
 
 def test_스튜디오는_실패를_삼키지_않는다(monkeypatch):
     """여기서 삼키면 보석은 빠지고 환불은 안 돈다 — 사용자는 돈만 잃는다."""
     from app.domains.studio.services import node_asset_service as studio
 
-    async def boom(url, payload):
+    async def boom(url, payload, timeout=None):
         raise RuntimeError("media-api down")
 
     monkeypatch.setattr(studio, "call_internal", boom)
