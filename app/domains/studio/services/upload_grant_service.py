@@ -277,3 +277,39 @@ class StudioUploadGrantService:
             "content_type": content_type,
             "bytes": size,
         }
+
+    def sweep_other_sessions(self, uid: str, kind: str, work_node_id: str,
+                             keep_session: str) -> int:
+        """방금 낸 것만 남기고 이 작품의 나머지 업로드를 지운다 (스키마 U-1·U-3).
+
+        두 가지가 한꺼번에 정리된다:
+
+        - **옛 회차**: 재발행하면 이전 회차 파일은 아무도 안 본다. 발행 문서가 이미 새
+          URL을 가리키고 있어서, 남겨 둬도 되돌릴 길이 되어 주지 않는다 — 그냥 요금이다.
+        - **버리고 간 시도**: 굽고 올리다 그만둔 자리. 서버는 작가가 그만둔 것을 알 수
+          없으므로 그 순간에는 못 지우고, **다음 발행 때** 함께 쓸려 나간다.
+
+        그래서 마지막으로 발행한 뒤 버려진 자리는 남는다. 그건 알고 남기는 것이다 —
+        지우려면 "이 작가가 다시는 안 낼 것"을 알아야 하는데 그건 알 수 없다.
+
+        **발행을 실패시키지 않는다.** 청소가 안 됐다고 이미 성공한 발행을 되돌리면,
+        작가는 낸 것이 안 났다고 듣는다. 못 지운 것은 로그로 남긴다.
+        """
+        prefix = f"{kind}/{uid}/{work_node_id}/"
+        keep = f"{prefix}{keep_session}/"
+        removed = 0
+        try:
+            client = storage.Client()
+            for blob in client.list_blobs(_bucket(), prefix=prefix):
+                if blob.name.startswith(keep):
+                    continue
+                blob.delete()
+                removed += 1
+        except Exception as e:
+            logger.warning(
+                f"upload sweep failed for {prefix}: {e}",
+                extra={"op": "upload.sweep", "uid": uid, "work": work_node_id})
+            return removed
+        if removed:
+            logger.info(f"upload sweep: {removed} object(s) under {prefix} by {uid}")
+        return removed

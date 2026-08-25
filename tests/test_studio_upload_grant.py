@@ -362,3 +362,73 @@ class TestReelVerify:
         with pytest.raises(AppError) as e:
             svc.verify_reel_video(UID, WORK, "s1", "video/webm")
         assert e.value.code == "UNIVERSE_UPLOAD_TOO_LARGE"
+
+
+class TestSweep:
+    """청소 — 낸 것만 남기고 나머지를 지운다 (스키마 U-1·U-3)."""
+
+    def _client(self, monkeypatch, names):
+        deleted = []
+
+        class B:
+            def __init__(self, name):
+                self.name = name
+
+            def delete(self):
+                deleted.append(self.name)
+
+        class C:
+            def list_blobs(self, _bucket, prefix=None):
+                return [B(n) for n in names if n.startswith(prefix or "")]
+
+        monkeypatch.setattr(mod, "_bucket", lambda: object())
+        monkeypatch.setattr(mod.storage, "Client", lambda *a, **k: C())
+        return deleted
+
+    def test_keeps_what_was_just_published(self, svc, monkeypatch):
+        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
+                 f"comics/{UID}/{WORK}/old/p1.webp"]
+        deleted = self._client(monkeypatch, names)
+        assert svc.sweep_other_sessions(UID, "comics", WORK, "keep") == 1
+        assert deleted == [f"comics/{UID}/{WORK}/old/p1.webp"]
+
+    def test_sweeps_an_abandoned_attempt_too(self, svc, monkeypatch):
+        # 굽다 그만둔 자리는 서버가 그때는 못 지운다 — 다음 발행이 데려간다.
+        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
+                 f"comics/{UID}/{WORK}/gaveup/p1.webp",
+                 f"comics/{UID}/{WORK}/gaveup/p2.webp"]
+        deleted = self._client(monkeypatch, names)
+        assert svc.sweep_other_sessions(UID, "comics", WORK, "keep") == 2
+        assert all("gaveup" in n for n in deleted)
+
+    def test_does_not_reach_another_work(self, svc, monkeypatch):
+        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
+                 f"comics/{UID}/nd_other/sess/p1.webp"]
+        deleted = self._client(monkeypatch, names)
+        svc.sweep_other_sessions(UID, "comics", WORK, "keep")
+        assert deleted == []
+
+    def test_does_not_reach_another_author(self, svc, monkeypatch):
+        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
+                 f"comics/someone_else/{WORK}/sess/p1.webp"]
+        deleted = self._client(monkeypatch, names)
+        svc.sweep_other_sessions(UID, "comics", WORK, "keep")
+        assert deleted == []
+
+    def test_comics_and_reels_do_not_sweep_each_other(self, svc, monkeypatch):
+        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
+                 f"reels/{UID}/{WORK}/sess/v.webm"]
+        deleted = self._client(monkeypatch, names)
+        svc.sweep_other_sessions(UID, "comics", WORK, "keep")
+        assert deleted == []
+
+    def test_a_broken_store_does_not_undo_the_publish(self, svc, monkeypatch):
+        """청소가 안 됐다고 이미 성공한 발행을 되돌리면 작가는 낸 것이 안 났다고 듣는다."""
+        monkeypatch.setattr(mod, "_bucket", lambda: object())
+
+        class Broken:
+            def list_blobs(self, *a, **k):
+                raise RuntimeError("storage down")
+
+        monkeypatch.setattr(mod.storage, "Client", lambda *a, **k: Broken())
+        assert svc.sweep_other_sessions(UID, "comics", WORK, "keep") == 0
