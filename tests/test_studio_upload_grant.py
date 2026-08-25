@@ -263,3 +263,102 @@ class TestVerify:
         with pytest.raises(AppError) as e:
             svc.verify_comic_pages(UID, WORK, "s1", 0)
         assert e.value.code == "UNIVERSE_UPLOAD_COUNT"
+
+
+# ── 영상 (스키마 §4 — mp4와 webm을 함께 받는다) ─────────────────
+
+MP4_HEAD = b"\x00\x00\x00\x20ftypisom" + b"\0" * 20
+WEBM_HEAD = b"\x1a\x45\xdf\xa3" + b"\0" * 28
+
+
+class FakeVideoBlob:
+    def __init__(self, size, content_type="video/webm", head=WEBM_HEAD):
+        self.size = size
+        self.content_type = content_type
+        self.metadata = None
+        self.patched = False
+        self._head = head
+
+    def download_as_bytes(self, start=0, end=None):
+        return self._head[start:(end + 1) if end is not None else None]
+
+    def patch(self):
+        self.patched = True
+
+
+class TestContainerSniff:
+    def test_a_real_mp4(self):
+        assert mod.container_matches("video/mp4", MP4_HEAD)
+
+    def test_a_real_webm(self):
+        assert mod.container_matches("video/webm", WEBM_HEAD)
+
+    def test_a_zip_wearing_an_mp4_name(self):
+        # Content-Type은 올리는 쪽이 정하는 값이라 이름만 믿으면 안 된다.
+        assert not mod.container_matches("video/mp4", b"PK\x03\x04" + b"\0" * 28)
+
+    def test_a_type_we_do_not_take(self):
+        assert not mod.container_matches("video/avi", b"RIFF" + b"\0" * 28)
+
+
+class TestReelGrant:
+    def test_gives_one_place_for_one_video(self, svc, bucket):
+        out = svc.grant_reel_video(UID, WORK, 5000, "video/webm")
+        assert out["item"]["path"].endswith("/v.webm")
+        assert out["item"]["path"].startswith(f"reels/{UID}/{WORK}/")
+
+    def test_the_extension_follows_the_type(self, svc, bucket):
+        assert svc.grant_reel_video(UID, WORK, 5000, "video/mp4")["item"]["path"].endswith("/v.mp4")
+
+    def test_the_signature_pins_the_video_too(self, svc, bucket):
+        svc.grant_reel_video(UID, WORK, 5000, "video/mp4")
+        (signed,) = bucket.signed
+        assert signed["content_type"] == "video/mp4"
+        assert signed["headers"]["x-goog-content-length-range"] == "5000,5000"
+
+    def test_a_type_we_cannot_play(self, svc, bucket):
+        with pytest.raises(AppError) as e:
+            svc.grant_reel_video(UID, WORK, 5000, "video/quicktime")
+        assert e.value.code == "UNIVERSE_UPLOAD_TYPE"
+
+    def test_a_video_too_large_to_carry(self, svc, bucket):
+        with pytest.raises(AppError) as e:
+            svc.grant_reel_video(UID, WORK, mod.VIDEO_MAX_BYTES + 1, "video/webm")
+        assert e.value.code == "UNIVERSE_UPLOAD_TOO_LARGE"
+
+
+class TestReelVerify:
+    def path(self, ext="webm", session="s1"):
+        return f"reels/{UID}/{WORK}/{session}/v.{ext}"
+
+    def test_accepts_what_the_browser_recorded(self, svc, monkeypatch):
+        blobs = {self.path(): FakeVideoBlob(5000)}
+        store(monkeypatch, blobs)
+        out = svc.verify_reel_video(UID, WORK, "s1", "video/webm")
+        assert out["bytes"] == 5000 and "token=" in out["url"]
+        assert blobs[self.path()].patched
+
+    def test_a_missing_video_stops_the_publish(self, svc, monkeypatch):
+        store(monkeypatch, {})
+        with pytest.raises(AppError) as e:
+            svc.verify_reel_video(UID, WORK, "s1", "video/webm")
+        assert e.value.code == "UNIVERSE_UPLOAD_MISSING"
+
+    def test_a_file_that_is_not_what_it_claims(self, svc, monkeypatch):
+        # 이름은 webm인데 속이 아니다.
+        store(monkeypatch, {self.path(): FakeVideoBlob(5000, head=b"PK\x03\x04" + b"\0" * 28)})
+        with pytest.raises(AppError) as e:
+            svc.verify_reel_video(UID, WORK, "s1", "video/webm")
+        assert e.value.code == "UNIVERSE_UPLOAD_TYPE"
+
+    def test_the_stored_type_must_agree(self, svc, monkeypatch):
+        store(monkeypatch, {self.path(): FakeVideoBlob(5000, content_type="video/mp4")})
+        with pytest.raises(AppError) as e:
+            svc.verify_reel_video(UID, WORK, "s1", "video/webm")
+        assert e.value.code == "UNIVERSE_UPLOAD_TYPE"
+
+    def test_an_empty_object_is_not_a_video(self, svc, monkeypatch):
+        store(monkeypatch, {self.path(): FakeVideoBlob(0)})
+        with pytest.raises(AppError) as e:
+            svc.verify_reel_video(UID, WORK, "s1", "video/webm")
+        assert e.value.code == "UNIVERSE_UPLOAD_TOO_LARGE"

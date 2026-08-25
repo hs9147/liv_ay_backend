@@ -59,6 +59,12 @@ PAGE_MAX_WIDTH = 1600
 # WebP 머리에서 폭을 읽는 데 필요한 만큼. 파일을 통째로 받지 않는다.
 HEADER_BYTES = 32
 
+# 업로드 스키마 v1 §4 — 영상
+VIDEO_MAX_BYTES = 200 * 1024 * 1024
+# mp4만 고집하면 브라우저가 못 구운다 — MediaRecorder가 내는 것은 대개 webm이다.
+# 컴퓨팅을 클라이언트에 둔 이상 클라이언트가 만들 수 있는 것을 받는다(스키마 §4).
+VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
+
 # 한 번의 발행 동작에 필요한 만큼. 길면 유출된 URL의 수명이 길어진다.
 URL_TTL = timedelta(minutes=15)
 
@@ -84,6 +90,20 @@ def webp_width(header: bytes) -> int | None:
         bits = int.from_bytes(header[21:25], "little")
         return (bits & 0x3FFF) + 1
     return None
+
+
+def container_matches(content_type: str, header: bytes) -> bool:
+    """머리 바이트가 그 타입과 맞는가. 이름만 믿지 않는다.
+
+    Content-Type은 올리는 쪽이 정하는 값이라, 그것만 보면 zip에 `video/mp4`를 붙여
+    올릴 수 있다. 디코딩까지는 안 한다(그건 바이트를 받는다는 뜻이고 이 설계가 피한
+    비용이다) — 컨테이너가 그 컨테이너인지까지만 본다.
+    """
+    if content_type == "video/mp4":
+        return len(header) >= 12 and header[4:8] == b"ftyp"
+    if content_type == "video/webm":
+        return header[:4] == b"\x1a\x45\xdf\xa3"   # EBML
+    return False
 
 
 class StudioUploadGrantService:
@@ -191,3 +211,69 @@ class StudioUploadGrantService:
 
         logger.info(f"comic pages verified: {len(pages)} for work {work_node_id} by {uid}")
         return pages
+
+    def grant_reel_video(self, uid: str, work_node_id: str, size: int,
+                         content_type: str) -> dict:
+        """영상 한 편을 올릴 자리. 웹툰과 같은 규칙이고 파일이 하나일 뿐이다."""
+        work = self.graph.get_node(uid, work_node_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
+        if content_type not in VIDEO_CONTENT_TYPES:
+            raise AppError("UNIVERSE_UPLOAD_TYPE",
+                           expected=list(VIDEO_CONTENT_TYPES), given=content_type)
+        if size <= 0 or size > VIDEO_MAX_BYTES:
+            raise AppError("UNIVERSE_UPLOAD_TOO_LARGE", max_bytes=VIDEO_MAX_BYTES, given=size)
+
+        session = uuid.uuid4().hex[:12]
+        ext = "mp4" if content_type == "video/mp4" else "webm"
+        path = f"reels/{uid}/{work_node_id}/{session}/v.{ext}"
+        signer_email, signer_token = _signing_identity()
+        url = _bucket().blob(path).generate_signed_url(
+            version="v4", expiration=URL_TTL, method="PUT",
+            content_type=content_type,
+            headers={"x-goog-content-length-range": f"{size},{size}"},
+            service_account_email=signer_email, access_token=signer_token,
+        )
+        logger.info(f"reel upload granted: {ext} {size}B for work {work_node_id} by {uid}")
+        return {"session": session, "content_type": content_type,
+                "expires_in_seconds": int(URL_TTL.total_seconds()),
+                "item": {"path": path, "url": url, "bytes": size}}
+
+    def verify_reel_video(self, uid: str, work_node_id: str, session: str,
+                          content_type: str) -> dict:
+        """올라온 영상을 확인한다 (C7).
+
+        길이·해상도는 보지 않는다 — 확실히 알려면 디코딩해야 하고, 그것은 서버가
+        바이트를 읽는다는 뜻이라 이 설계가 피한 비용이다. 그래서 그 둘은 **작가가
+        신고한 값**으로 저장하고 화면에서도 그렇게 말한다(스키마 §4).
+        """
+        if content_type not in VIDEO_CONTENT_TYPES:
+            raise AppError("UNIVERSE_UPLOAD_TYPE",
+                           expected=list(VIDEO_CONTENT_TYPES), given=content_type)
+        ext = "mp4" if content_type == "video/mp4" else "webm"
+        path = f"reels/{uid}/{work_node_id}/{session}/v.{ext}"
+
+        bucket = _bucket()
+        blob = bucket.get_blob(path)
+        if blob is None:
+            raise AppError("UNIVERSE_UPLOAD_MISSING", path=path)
+        if blob.content_type != content_type:
+            raise AppError("UNIVERSE_UPLOAD_TYPE",
+                           expected=content_type, given=blob.content_type)
+        size = blob.size or 0
+        if size <= 0 or size > VIDEO_MAX_BYTES:
+            raise AppError("UNIVERSE_UPLOAD_TOO_LARGE", max_bytes=VIDEO_MAX_BYTES, given=size)
+        if not container_matches(content_type, blob.download_as_bytes(start=0, end=HEADER_BYTES - 1)):
+            # 이름만 맞고 속이 다른 파일 — 타입은 올리는 쪽이 정하는 값이라 믿지 않는다.
+            raise AppError("UNIVERSE_UPLOAD_TYPE", expected=content_type, given="mismatched")
+
+        token = str(uuid.uuid4())
+        blob.metadata = {"firebaseStorageDownloadTokens": token}
+        blob.patch()
+        logger.info(f"reel verified: {ext} {size}B for work {work_node_id} by {uid}")
+        return {
+            "url": (f"https://firebasestorage.googleapis.com/v0/b/{bucket.name}/o/"
+                    f"{urllib.parse.quote(path, safe='')}?alt=media&token={token}"),
+            "content_type": content_type,
+            "bytes": size,
+        }

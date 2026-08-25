@@ -541,6 +541,55 @@ class StudioNodePublishService:
         return {"content_id": content_id, "publish_no": publish_no,
                 "page_count": len(pages), "source_version_no": version["version_no"]}
 
+    def publish_reel(self, uid: str, work_node_id: str, session: str,
+                     content_type: str, declared_duration_seconds: float) -> dict:
+        """Work 노드 → 쇼츠. 웹툰과 같은 길이고 산출물이 파일 하나일 뿐이다.
+
+        `declared_*`라는 이름을 쓰는 이유는 그 값이 **잰 것이 아니기 때문**이다. 서버는
+        영상을 디코딩하지 않으므로 길이를 확인할 수 없고(스키마 §4), 확인한 척하는
+        이름을 붙이면 다음 사람이 그걸 믿는다.
+        """
+        from app.domains.studio.services.upload_grant_service import (
+            StudioUploadGrantService,
+        )
+
+        work = self.graph.get_node(uid, work_node_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
+        title = (work.get("title") or "").strip()
+        if not title:
+            raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
+
+        video = StudioUploadGrantService(self.db, self.graph).verify_reel_video(
+            uid, work_node_id, session, content_type)
+
+        by_id, _, _ = self._gather(uid, work)
+
+        history = ((work.get("studio") or {}).get("published_reel")) or []
+        live = [e for e in history if not e.get("released_at")]
+        existing = live[-1] if live else None
+        publish_no = (existing["publish_no"] + 1) if existing else 1
+
+        version = self.graph.create_version(uid, work_node_id, "publish_reel")
+
+        from app.shared.content_publishing import publish_reel
+        content_id = publish_reel(
+            self.db, uid, existing["content_id"] if existing else None,
+            title, (work.get("synopsis") or "").strip(), bool(work.get("is_adult")),
+            video, declared_duration_seconds, work_node_id,
+            version["version_no"], publish_no, ai_provenance(by_id),
+        )
+
+        entry = {"content_id": content_id, "publish_no": publish_no,
+                 "published_at": datetime.now(timezone.utc),
+                 "source_version_no": version["version_no"]}
+        self._write_studio_field(work, work_node_id, "published_reel", history + [entry])
+
+        logger.info(f"reel published: {content_id} (no={publish_no}) "
+                    f"from work {work_node_id} by {uid}")
+        return {"content_id": content_id, "publish_no": publish_no,
+                "source_version_no": version["version_no"]}
+
     @staticmethod
     def _live_publications(work: dict) -> list[dict]:
         """아직 해제하지 않은 발행 이력. 해제한 것은 더 이상 이 Work의 것이 아니다."""
