@@ -1,5 +1,9 @@
 # 로컬 개발용 합본 — 배포 단위별 이미지는 각 Dockerfile이 필요한 것만 고른다.
-# (app-api: base+ai / media·studio: base+ai+media / universe·world: base)
+#   app-api      : base + ai
+#   studio-api   : base + ai + audio
+#   media-api    : base + ai + audio + media
+#   universe/world: base
 -r requirements/base.txt
 -r requirements/ai.txt
+-r requirements/audio.txt
 -r requirements/media.txt
