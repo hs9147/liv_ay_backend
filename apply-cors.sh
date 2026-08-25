@@ -10,6 +10,15 @@
 # 사이에 웹 다운로드가 실패한다(표식 없는 파일이 나가는 것보다는 낫지만,
 # 순서를 지키면 둘 다 없다).
 #
+# **Studio 웹은 읽기만 하지 않는다** — 웹툰 페이지를 서명 URL로 PUT한다(universe
+# 업로드 스키마 v1 §2). 그래서 studio 오리진에 PUT이 열려 있어야 하고, 없으면
+# 브라우저가 preflight에서 끊어 **업로드가 시작조차 못 한다.**
+#
+# 어느 버킷인가 — 틀리기 쉽다. studio-api가 쓰는 것은 `GCS_BUCKET_NAME`이 가리키는
+# 버킷이고 운영에서는 `liv-ay-assets-liv-ay`다. Firebase 기본 버킷
+# (`liv-ay.firebasestorage.app`)과 **다르다.** 엉뚱한 쪽에 적용하면 설정은 있는데
+# 고쳐지는 것이 없다.
+#
 # 인증은 ADC다 — 키 파일을 쓰지 않는다.
 #   gcloud auth login && gcloud config set project YOUR_PROJECT_ID
 #

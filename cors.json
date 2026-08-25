@@ -11,5 +11,18 @@
     "method": ["GET", "HEAD"],
     "responseHeader": ["Content-Type", "Content-Length"],
     "maxAgeSeconds": 3600
+  },
+  {
+    "origin": [
+      "https://liv-ay-studio.web.app",
+      "http://localhost:5173"
+    ],
+    "method": ["GET", "HEAD", "PUT"],
+    "responseHeader": [
+      "Content-Type",
+      "Content-Length",
+      "x-goog-content-length-range"
+    ],
+    "maxAgeSeconds": 3600
   }
 ]
