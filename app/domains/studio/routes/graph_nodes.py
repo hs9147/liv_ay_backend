@@ -20,8 +20,10 @@ from app.domains.studio.services.node_import_service import StudioNodeImportServ
 from app.domains.studio.services.node_publish_service import StudioNodePublishService
 from app.domains.studio.services.node_translate_service import StudioNodeTranslateService
 from app.domains.studio.services.rag_index_service import StudioRagIndexService
+from app.domains.studio.services.upload_grant_service import StudioUploadGrantService
 from app.models.studio import (
     StudioAssetGenerateRequest,
+    StudioComicUploadGrantRequest,
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
@@ -243,6 +245,21 @@ async def publish_ebook(
     공개 전환은 여기 없다 — universe에서 작가가 한다."""
     try:
         return StudioNodePublishService(get_db()).publish_ebook(current_user.uid, node_id)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/uploads/comic-pages", status_code=201)
+async def grant_comic_page_uploads(
+    node_id: str,
+    req: StudioComicUploadGrantRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """웹툰 페이지를 올릴 자리 (업로드 스키마 v1 §2). 바이트는 이 서비스를 지나지 않는다 —
+    서명한 PUT URL만 주고 브라우저가 GCS로 직접 올린다."""
+    try:
+        return StudioUploadGrantService(get_db(), get_graph_service()).grant_comic_pages(
+            current_user.uid, node_id, req.sizes)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 
