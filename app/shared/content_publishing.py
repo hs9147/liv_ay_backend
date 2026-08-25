@@ -127,3 +127,39 @@ def publish_ebook(
         db, author_uid, content_id, title, synopsis, is_adult, chapters,
         source_work_id, source_version_no, publish_no, ai_provenance,
     )
+
+
+# ── 웹툰·코믹스 (studio 산출물 → universe) ────────────────────
+# 전자책과 같은 계보다. 다른 것은 페이지가 이미지라 **클라이언트가 구워 올린 뒤에야**
+# 발행이 시작된다는 것뿐이고(업로드 스키마 v1), 그 검증은 studio 쪽에서 끝낸 다음
+# 이 포트로 온다 — 여기 오는 `pages`는 이미 확인된 것이다.
+
+
+class ComicPublisher(Protocol):
+    def __call__(
+        self, db: Client, author_uid: str, content_id: Optional[str],
+        title: str, synopsis: str, is_adult: bool, layout: str, pages: list,
+        source_work_id: str, source_version_no: int, publish_no: int,
+        ai_provenance: dict,
+    ) -> str: ...
+
+
+_comic_publisher: Optional[ComicPublisher] = None
+
+
+def register_comic_publisher(fn: ComicPublisher) -> None:
+    global _comic_publisher
+    _comic_publisher = fn
+
+
+def publish_comic(
+    db: Client, author_uid: str, content_id: Optional[str],
+    title: str, synopsis: str, is_adult: bool, layout: str, pages: list,
+    source_work_id: str, source_version_no: int, publish_no: int,
+    ai_provenance: dict,
+) -> str:
+    """등록된 구현으로 웹툰을 내거나 갱신하고 content_id를 반환한다."""
+    return _required(_comic_publisher, "comic publisher")(
+        db, author_uid, content_id, title, synopsis, is_adult, layout, pages,
+        source_work_id, source_version_no, publish_no, ai_provenance,
+    )

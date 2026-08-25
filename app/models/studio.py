@@ -93,6 +93,16 @@ class StudioComicUploadGrantRequest(BaseModel):
     sizes: list[int] = Field(..., min_length=1, max_length=200)
 
 
+class StudioComicPublishRequest(BaseModel):
+    """올려 둔 페이지로 웹툰을 낸다 (업로드 스키마 v1 §2 ④).
+
+    바이트는 이미 GCS에 있다 — 여기 오는 것은 **어느 자리에 몇 장**인지뿐이고,
+    그것이 정말 있는지는 서버가 확인한다(C7).
+    """
+    session: str = Field(..., min_length=1, max_length=64, pattern="^[a-f0-9]+$")
+    page_count: int = Field(..., ge=1, le=200)
+
+
 class StudioNodeExtractRequest(BaseModel):
     """원문 → 노드 시드 생성 온램프 (기존 구조 추출 재사용)."""
     context: str = Field(..., min_length=100, max_length=100_000)

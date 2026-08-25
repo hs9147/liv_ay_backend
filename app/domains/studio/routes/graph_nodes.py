@@ -23,6 +23,7 @@ from app.domains.studio.services.rag_index_service import StudioRagIndexService
 from app.domains.studio.services.upload_grant_service import StudioUploadGrantService
 from app.models.studio import (
     StudioAssetGenerateRequest,
+    StudioComicPublishRequest,
     StudioComicUploadGrantRequest,
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
@@ -260,6 +261,21 @@ async def grant_comic_page_uploads(
     try:
         return StudioUploadGrantService(get_db(), get_graph_service()).grant_comic_pages(
             current_user.uid, node_id, req.sizes)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/comic", status_code=201)
+async def publish_comic(
+    node_id: str,
+    req: StudioComicPublishRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 노드 → 웹툰. 페이지는 이미 올라와 있고, 여기서 확인한 뒤 발행한다.
+    평가 관문 없음 — 발행이 곧 등록. 공개 전환은 universe에서 작가가 한다."""
+    try:
+        return StudioNodePublishService(get_db()).publish_comic(
+            current_user.uid, node_id, req.session, req.page_count)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

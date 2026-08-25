@@ -144,3 +144,122 @@ class TestRefusals:
         with pytest.raises(AppError):
             svc.grant_comic_pages(UID, WORK, [PAGE_MAX_BYTES + 1])
         assert bucket.signed == []
+
+
+# ── 올라온 것 확인 (C7) ────────────────────────────────────────
+
+def webp_header(width: int) -> bytes:
+    """VP8X 꼴 머리 — 폭만 정확하면 되는 시험용."""
+    return (b"RIFF" + b"\0" * 4 + b"WEBP" + b"VP8X" + b"\x0a\0\0\0" + b"\0" * 4
+            + (width - 1).to_bytes(3, "little") + b"\0" * 8)
+
+
+class FakeStoredBlob:
+    def __init__(self, size, content_type="image/webp", width=800):
+        self.size = size
+        self.content_type = content_type
+        self.metadata = None
+        self.patched = False
+        self._header = webp_header(width)
+
+    def download_as_bytes(self, start=0, end=None):
+        return self._header[start:(end + 1) if end is not None else None]
+
+    def patch(self):
+        self.patched = True
+
+
+class StoreBucket:
+    name = "bkt"
+
+    def __init__(self, blobs: dict):
+        self._blobs = blobs
+
+    def get_blob(self, path):
+        return self._blobs.get(path)
+
+    def blob(self, path):
+        return self._blobs.get(path)
+
+
+def store(monkeypatch, blobs):
+    b = StoreBucket(blobs)
+    monkeypatch.setattr(mod, "_bucket", lambda: b)
+    return b
+
+
+def paths(count, session="s1"):
+    return [f"comics/{UID}/{WORK}/{session}/p{i}.webp" for i in range(1, count + 1)]
+
+
+class TestWebpWidth:
+    def test_reads_each_webp_shape(self):
+        assert mod.webp_width(webp_header(800)) == 800
+
+    def test_refuses_to_guess(self):
+        # 못 읽는 것을 0이나 기본값으로 두면 검사를 통과시킨다.
+        assert mod.webp_width(b"not a webp at all............") is None
+
+    def test_a_truncated_header_is_not_a_width(self):
+        assert mod.webp_width(b"RIFF") is None
+
+
+class TestVerify:
+    def test_accepts_what_the_renderer_produces(self, svc, monkeypatch):
+        store(monkeypatch, {p: FakeStoredBlob(1000) for p in paths(2)})
+        pages = svc.verify_comic_pages(UID, WORK, "s1", 2)
+        assert [p["page_no"] for p in pages] == [1, 2]
+        assert all(p["width"] == 800 for p in pages)
+
+    def test_gives_each_page_a_download_url(self, svc, monkeypatch):
+        blobs = {p: FakeStoredBlob(1000) for p in paths(1)}
+        store(monkeypatch, blobs)
+        (page,) = svc.verify_comic_pages(UID, WORK, "s1", 1)
+        # 버킷을 공개로 열지 않고 받아 가게 하는 기존 규약 — 토큰을 심고 URL을 만든다.
+        assert "token=" in page["url"]
+        assert next(iter(blobs.values())).patched
+
+    def test_a_missing_page_stops_the_publish(self, svc, monkeypatch):
+        store(monkeypatch, {paths(2)[0]: FakeStoredBlob(1000)})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 2)
+        assert e.value.code == "UNIVERSE_UPLOAD_MISSING"
+
+    def test_something_that_is_not_a_page(self, svc, monkeypatch):
+        store(monkeypatch, {p: FakeStoredBlob(1000, content_type="application/zip")
+                            for p in paths(1)})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 1)
+        assert e.value.code == "UNIVERSE_UPLOAD_TYPE"
+
+    def test_a_page_too_wide_to_be_ours(self, svc, monkeypatch):
+        store(monkeypatch, {p: FakeStoredBlob(1000, width=4000) for p in paths(1)})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 1)
+        assert e.value.code == "UNIVERSE_UPLOAD_DIMENSION"
+
+    def test_a_page_too_narrow(self, svc, monkeypatch):
+        store(monkeypatch, {p: FakeStoredBlob(1000, width=100) for p in paths(1)})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 1)
+        assert e.value.code == "UNIVERSE_UPLOAD_DIMENSION"
+
+    def test_the_total_is_checked_too(self, svc, monkeypatch):
+        # 장마다는 통과해도 합이 넘으면 거절한다.
+        many = paths(40)
+        store(monkeypatch, {p: FakeStoredBlob(PAGE_MAX_BYTES) for p in many})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 40)
+        assert e.value.code == "UNIVERSE_UPLOAD_TOO_LARGE"
+
+    def test_an_empty_object_is_not_a_page(self, svc, monkeypatch):
+        store(monkeypatch, {p: FakeStoredBlob(0) for p in paths(1)})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 1)
+        assert e.value.code == "UNIVERSE_UPLOAD_TOO_LARGE"
+
+    def test_no_pages_at_all(self, svc, monkeypatch):
+        store(monkeypatch, {})
+        with pytest.raises(AppError) as e:
+            svc.verify_comic_pages(UID, WORK, "s1", 0)
+        assert e.value.code == "UNIVERSE_UPLOAD_COUNT"
