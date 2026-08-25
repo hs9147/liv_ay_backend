@@ -17,12 +17,35 @@ import logging
 import uuid
 from datetime import timedelta
 
+from google.auth import default as google_auth_default
+from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.cloud import storage
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 
 logger = logging.getLogger(__name__)
+
+_credentials = None
+
+
+def _signing_identity() -> tuple[str, str]:
+    """서명할 신원 — 이메일과 접근 토큰.
+
+    Cloud Run의 ADC는 **토큰만** 들고 있어 스스로 서명하지 못한다
+    (`you need a private key to sign credentials`). 대신 이 둘을 넘기면
+    라이브러리가 IAM SignBlob API에 서명을 맡긴다 — 그래서 서비스 계정에
+    자기 자신에 대한 `roles/iam.serviceAccountTokenCreator`가 필요하고,
+    그것이 없으면 여기가 아니라 IAM에서 막힌다.
+
+    키 파일을 발급하지 않으려고 이 길을 쓴다(ADC 원칙).
+    """
+    global _credentials
+    if _credentials is None:
+        _credentials, _ = google_auth_default()
+    if not _credentials.valid:
+        _credentials.refresh(GoogleAuthRequest())
+    return _credentials.service_account_email, _credentials.token
 
 # 업로드 스키마 v1 §4 — 웹툰
 PAGE_MAX_BYTES = 4 * 1024 * 1024
@@ -66,6 +89,7 @@ class StudioUploadGrantService:
 
         session = uuid.uuid4().hex[:12]
         bucket = _bucket()
+        signer_email, signer_token = _signing_identity()
         items = []
         for page_no, size in enumerate(sizes, start=1):
             path = f"comics/{uid}/{work_node_id}/{session}/p{page_no}.webp"
@@ -76,6 +100,8 @@ class StudioUploadGrantService:
                 content_type=PAGE_CONTENT_TYPE,
                 # 서명한 크기 그대로만 받는다 — 범위가 아니라 한 점이다.
                 headers={"x-goog-content-length-range": f"{size},{size}"},
+                service_account_email=signer_email,
+                access_token=signer_token,
             )
             items.append({"page_no": page_no, "path": path, "url": url, "bytes": size})
 

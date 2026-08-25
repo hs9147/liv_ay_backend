@@ -48,6 +48,7 @@ class FakeGraph:
 def bucket(monkeypatch):
     b = FakeBucket()
     monkeypatch.setattr(mod, "_bucket", lambda: b)
+    monkeypatch.setattr(mod, "_signing_identity", lambda: ("sa@example.com", "tok"))
     return b
 
 
@@ -89,6 +90,18 @@ def test_the_signature_pins_type_method_and_size(svc, bucket):
 def test_the_url_expires(svc, bucket):
     out = svc.grant_comic_pages(UID, WORK, [100])
     assert 0 < out["expires_in_seconds"] <= 900
+
+
+def test_it_signs_through_iam_rather_than_a_key(svc, bucket):
+    """Cloud Run의 ADC는 토큰만 들고 있어 스스로 서명하지 못한다.
+
+    이 둘을 안 넘기면 배포본이 `you need a private key to sign credentials`로
+    죽는다 — 가짜 버킷은 그걸 못 잡으므로 넘기는지를 직접 본다.
+    """
+    svc.grant_comic_pages(UID, WORK, [100])
+    (signed,) = bucket.signed
+    assert signed["service_account_email"] == "sa@example.com"
+    assert signed["access_token"] == "tok"
 
 
 class TestRefusals:
