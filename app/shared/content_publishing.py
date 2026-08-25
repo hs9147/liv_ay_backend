@@ -163,3 +163,39 @@ def publish_comic(
         db, author_uid, content_id, title, synopsis, is_adult, layout, pages,
         source_work_id, source_version_no, publish_no, ai_provenance,
     )
+
+
+# ── 영상(쇼츠) (studio 산출물 → universe) ─────────────────────
+# 웹툰과 같은 계보다. 다른 것은 길이·비율이 **잰 값이 아니라 신고값**이라는 것이고,
+# 그 사실이 필드 이름에 드러나 있다(스키마 §4 — 서버는 디코딩하지 않는다).
+
+
+class ReelPublisher(Protocol):
+    def __call__(
+        self, db: Client, author_uid: str, content_id: Optional[str],
+        title: str, synopsis: str, is_adult: bool, video: dict,
+        declared_duration_seconds: float, source_work_id: str,
+        source_version_no: int, publish_no: int, ai_provenance: dict,
+    ) -> str: ...
+
+
+_reel_publisher: Optional[ReelPublisher] = None
+
+
+def register_reel_publisher(fn: ReelPublisher) -> None:
+    global _reel_publisher
+    _reel_publisher = fn
+
+
+def publish_reel(
+    db: Client, author_uid: str, content_id: Optional[str],
+    title: str, synopsis: str, is_adult: bool, video: dict,
+    declared_duration_seconds: float, source_work_id: str,
+    source_version_no: int, publish_no: int, ai_provenance: dict,
+) -> str:
+    """등록된 구현으로 쇼츠를 내거나 갱신하고 content_id를 반환한다."""
+    return _required(_reel_publisher, "reel publisher")(
+        db, author_uid, content_id, title, synopsis, is_adult, video,
+        declared_duration_seconds, source_work_id, source_version_no,
+        publish_no, ai_provenance,
+    )

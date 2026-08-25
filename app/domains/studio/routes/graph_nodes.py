@@ -28,6 +28,8 @@ from app.models.studio import (
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
+    StudioReelPublishRequest,
+    StudioReelUploadGrantRequest,
     StudioTranslateRequest,
 )
 
@@ -276,6 +278,35 @@ async def publish_comic(
     try:
         return StudioNodePublishService(get_db()).publish_comic(
             current_user.uid, node_id, req.session, req.page_count)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/uploads/reel-video", status_code=201)
+async def grant_reel_video_upload(
+    node_id: str,
+    req: StudioReelUploadGrantRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """영상을 올릴 자리. 웹툰과 같은 길이고 파일이 하나일 뿐이다."""
+    try:
+        return StudioUploadGrantService(get_db(), get_graph_service()).grant_reel_video(
+            current_user.uid, node_id, req.bytes, req.content_type)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{node_id}/publish/reel", status_code=201)
+async def publish_reel(
+    node_id: str,
+    req: StudioReelPublishRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """Work 노드 → 쇼츠. 길이는 작가 신고값으로 저장한다 — 서버가 재지 않는다."""
+    try:
+        return StudioNodePublishService(get_db()).publish_reel(
+            current_user.uid, node_id, req.session, req.content_type,
+            req.declared_duration_seconds)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

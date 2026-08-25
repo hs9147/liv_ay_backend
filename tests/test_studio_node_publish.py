@@ -931,3 +931,82 @@ def test_publish_comic_keeps_its_history_apart_from_the_vn_one(svc):
     stored = svc.graph.get_node(UID, work["node_id"])
     assert (stored.get("studio") or {}).get("published_comic")
     assert not (stored.get("studio") or {}).get("published")
+
+
+# ── 쇼츠 발행 (웹툰과 같은 길, 산출물이 파일 하나) ──────────────
+
+VIDEO = {"url": "https://x/v.webm", "content_type": "video/webm", "bytes": 5000}
+
+
+def _video_verified(video=VIDEO):
+    return patch(
+        "app.domains.studio.services.upload_grant_service"
+        ".StudioUploadGrantService.verify_reel_video",
+        return_value=video)
+
+
+def test_publish_reel_stores_the_verified_video(svc):
+    work = _comic_work(svc)
+    with _video_verified():
+        out = svc.publish_reel(UID, work["node_id"], "sess1", "video/webm", 42.5)
+    doc = svc.db.collection("reels").document(out["content_id"]).get().to_dict()
+    assert doc["video_url"] == "https://x/v.webm"
+    assert doc["video_type"] == "video/webm"
+
+
+def test_publish_reel_marks_the_duration_as_declared(svc):
+    """서버는 영상을 재지 않는다 — 필드 이름이 그 사실을 말해야 한다.
+
+    잰 값처럼 저장하면 universe가 그걸 믿고 쓰고, 틀린 길이가 재생 결정을 흔든다.
+    """
+    work = _comic_work(svc)
+    with _video_verified():
+        out = svc.publish_reel(UID, work["node_id"], "sess1", "video/webm", 42.5)
+    doc = svc.db.collection("reels").document(out["content_id"]).get().to_dict()
+    assert doc["declared_duration_seconds"] == 42.5
+    assert "duration_seconds" not in doc
+
+
+def test_publish_reel_is_private_by_default(svc):
+    work = _comic_work(svc)
+    with _video_verified():
+        out = svc.publish_reel(UID, work["node_id"], "sess1", "video/webm", 10)
+    doc = svc.db.collection("reels").document(out["content_id"]).get().to_dict()
+    assert doc["is_public"] is False
+
+
+def test_publish_reel_requires_a_title(svc):
+    work = svc.graph.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={}))
+    with _video_verified(), pytest.raises(AppError) as e:
+        svc.publish_reel(UID, work["node_id"], "sess1", "video/webm", 10)
+    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
+
+
+def test_publishing_a_reel_again_updates_the_same_one(svc):
+    work = _comic_work(svc)
+    with _video_verified():
+        first = svc.publish_reel(UID, work["node_id"], "s1", "video/webm", 10)
+        second = svc.publish_reel(UID, work["node_id"], "s2", "video/webm", 12)
+    assert second["content_id"] == first["content_id"]
+    assert second["publish_no"] == 2
+
+
+def test_a_failed_video_verification_publishes_nothing(svc):
+    work = _comic_work(svc)
+    with patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.verify_reel_video",
+               side_effect=AppError("UNIVERSE_UPLOAD_MISSING")):
+        with pytest.raises(AppError):
+            svc.publish_reel(UID, work["node_id"], "sess1", "video/webm", 10)
+    assert list(svc.db.collection("reels").stream()) == []
+
+
+def test_reel_and_comic_histories_do_not_share_a_shelf(svc):
+    # 한 Work가 웹툰과 쇼츠를 둘 다 낼 수 있다 — 이력이 섞이면 회차가 서로를 민다.
+    work = _comic_work(svc)
+    with _verified(), _video_verified():
+        svc.publish_comic(UID, work["node_id"], "s1", 2)
+        svc.publish_reel(UID, work["node_id"], "s2", "video/webm", 10)
+    studio = svc.graph.get_node(UID, work["node_id"]).get("studio") or {}
+    assert len(studio["published_comic"]) == 1
+    assert len(studio["published_reel"]) == 1

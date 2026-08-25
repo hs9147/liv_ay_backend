@@ -103,6 +103,23 @@ class StudioComicPublishRequest(BaseModel):
     page_count: int = Field(..., ge=1, le=200)
 
 
+class StudioReelUploadGrantRequest(BaseModel):
+    """영상 한 편을 올릴 자리 요청."""
+    bytes: int = Field(..., gt=0)
+    content_type: str = Field(..., pattern="^video/(mp4|webm)$")
+
+
+class StudioReelPublishRequest(BaseModel):
+    """올려 둔 영상으로 쇼츠를 낸다.
+
+    `declared_duration_seconds` — 서버가 재지 않는 값이다(스키마 §4). 이름이 그 사실을
+    말하고 있어야 다음 사람이 잰 값으로 오해하지 않는다.
+    """
+    session: str = Field(..., min_length=1, max_length=64, pattern="^[a-f0-9]+$")
+    content_type: str = Field(..., pattern="^video/(mp4|webm)$")
+    declared_duration_seconds: float = Field(..., gt=0, le=3600)
+
+
 class StudioNodeExtractRequest(BaseModel):
     """원문 → 노드 시드 생성 온램프 (기존 구조 추출 재사용)."""
     context: str = Field(..., min_length=100, max_length=100_000)
