@@ -22,6 +22,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
 
+from app.domains.content.services.publication import is_readable
+
 logger = logging.getLogger(__name__)
 
 REELS = "reels"
@@ -33,11 +35,6 @@ def _now() -> str:
 
 def _new_content_id() -> str:
     return f"reel_{uuid.uuid4().hex[:12]}"
-
-
-def is_readable(doc: dict) -> bool:
-    """플랫폼이 "볼 수 있다"고 보는 조건 — 전자책·웹툰과 같은 기준."""
-    return bool(doc.get("is_public")) and not doc.get("is_adult")
 
 
 def _projection(doc: dict) -> dict:

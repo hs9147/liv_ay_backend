@@ -6,7 +6,8 @@ VN과 갈라지는 두 지점이 검사의 중심이다: 평가 관문이 없다
 import pytest
 
 from app.core.errors import AppError, AppPermissionError
-from app.domains.content.services.ebook_service import EbookService, is_readable
+from app.domains.content.services.ebook_service import EbookService
+from app.domains.content.services.publication import is_readable
 from tests.test_community_service import FakeDb
 
 AUTHOR = "author1"
@@ -117,7 +118,7 @@ def test_my_books_lists_everything_regardless_of_visibility(svc):
     private = _publish(svc, title="비공개작", publish_no=1)
     svc.set_public(AUTHOR, public, True)
 
-    mine = svc.my_books(AUTHOR)
+    mine = svc.mine(AUTHOR)
     by_title = {b["title"]: b["is_public"] for b in mine}
     assert by_title == {"공개작": True, "비공개작": False}
 

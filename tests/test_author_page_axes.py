@@ -117,3 +117,39 @@ def test_VN이_없어도_이름이_있다(db):
 
     assert page["nickname"] == "달빛작가"
     assert page["work_count"] == 1
+
+
+# ── 세 축의 투영이 같은 바닥을 갖는가 ───────────────────────────
+
+def test_세_축이_같은_공통_필드를_싣는다():
+    """축마다 다른 필드가 있는 것은 맞다 — 챕터 수·페이지 수·영상 길이는 갈려야 한다.
+
+    갈리면 안 되는 것은 **바닥**이다. 특히 `ai_provenance`: 목록에서도 AI 생성
+    표시를 보여 줘야 한다(§11). 누가 한 축의 투영을 손보다 이 줄을 떨어뜨리면
+    **그 축 목록에서만 표시가 사라지고**, 화면은 멀쩡히 그려진다.
+
+    합치지 않고 검사로 묶는 이유: `publish`와 축별 필드가 진짜로 달라서 공통
+    투영으로 만들면 분기가 늘고, `ebook_service`는 이미 출시된 경로다.
+    """
+    from app.domains.content.services import (
+        comic_service, ebook_service, reel_service,
+    )
+
+    doc = {
+        "content_id": "x", "title": "제목", "synopsis": "줄거리",
+        "thumbnail_url": "https://cdn/t.png", "author_uid": "u1",
+        "author_nickname": "작가", "is_adult": False, "created_at": "2026-08-01",
+        "ai_provenance": {"images": True},
+        # 축별 필드 — 없어도 투영은 만들어져야 한다.
+        "chapters": [], "pages": [], "layout": "webtoon",
+    }
+    shared = {
+        "content_id", "title", "synopsis", "thumbnail_url", "author_uid",
+        "author_nickname", "is_adult", "created_at", "ai_provenance",
+    }
+
+    for mod in (ebook_service, comic_service, reel_service):
+        keys = set(mod._projection(doc))
+        assert shared <= keys, f"{mod.__name__}에 없는 공통 필드: {shared - keys}"
+        # 근거가 목록까지 따라와야 표시를 붙일 수 있다.
+        assert mod._projection(doc)["ai_provenance"] == {"images": True}, mod.__name__

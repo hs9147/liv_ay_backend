@@ -486,5 +486,83 @@
     "/health": [
       "GET"
     ]
+  },
+  "universe": {
+    "/api/v1/boardgames": [
+      "GET"
+    ],
+    "/api/v1/boardgames/{game_id}": [
+      "GET"
+    ],
+    "/api/v1/boardgames/{game_id}/rating": [
+      "GET",
+      "PUT"
+    ],
+    "/api/v1/boardgames/{game_id}/versions/{version}": [
+      "GET"
+    ],
+    "/api/v1/comics": [
+      "GET"
+    ],
+    "/api/v1/comics/me": [
+      "GET"
+    ],
+    "/api/v1/comics/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/comics/{content_id}/visibility": [
+      "PATCH"
+    ],
+    "/api/v1/community/authors/{author_uid}": [
+      "GET"
+    ],
+    "/api/v1/community/authors/{author_uid}/comments": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/community/comments/{comment_id}": [
+      "DELETE"
+    ],
+    "/api/v1/community/me/comment-settings": [
+      "GET",
+      "PUT"
+    ],
+    "/api/v1/community/works": [
+      "GET"
+    ],
+    "/api/v1/community/works/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/community/works/{content_id}/comments": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/ebooks": [
+      "GET"
+    ],
+    "/api/v1/ebooks/me": [
+      "GET"
+    ],
+    "/api/v1/ebooks/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/ebooks/{content_id}/visibility": [
+      "PATCH"
+    ],
+    "/api/v1/reels": [
+      "GET"
+    ],
+    "/api/v1/reels/me": [
+      "GET"
+    ],
+    "/api/v1/reels/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/reels/{content_id}/visibility": [
+      "PATCH"
+    ],
+    "/health": [
+      "GET"
+    ]
   }
 }

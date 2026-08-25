@@ -25,6 +25,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
 
+from app.domains.content.services.publication import is_readable
+
 logger = logging.getLogger(__name__)
 
 EBOOKS = "ebooks"
@@ -36,15 +38,6 @@ def _now() -> str:
 
 def _new_content_id() -> str:
     return f"book_{uuid.uuid4().hex[:12]}"
-
-
-def is_readable(doc: dict) -> bool:
-    """플랫폼이 "읽힌다"고 보는 조건. 이름 있는 자리는 여기 하나다.
-
-    성인 콘텐츠는 커뮤니티 열람과 같은 이유로 뺀다 — 성인 인증 경로가 아직
-    이 표면에 연결돼 있지 않다.
-    """
-    return bool(doc.get("is_public")) and not doc.get("is_adult")
 
 
 def _projection(doc: dict) -> dict:
@@ -131,7 +124,7 @@ class EbookService:
             raise AppError("EBOOK_NOT_FOUND")
         return {**_projection(data), "chapters": data.get("chapters") or []}
 
-    def my_books(self, uid: str) -> list[dict]:
+    def mine(self, uid: str) -> list[dict]:
         """내가 낸 전자책 전부 — 공개 여부 상관없이. 공개 스위치를 켜는 자리다."""
         query = self.db.collection(EBOOKS).where(
             filter=FieldFilter("author_uid", "==", uid))

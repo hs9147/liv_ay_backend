@@ -30,7 +30,7 @@ def _http_error(e: Exception) -> HTTPException:
 @router.get("/me")
 async def my_books(current_user: AuthenticatedUser = Depends(get_current_user)):
     """내가 낸 전자책 전부 — 공개 스위치를 여는 자리."""
-    return EbookService(get_db()).my_books(current_user.uid)
+    return EbookService(get_db()).mine(current_user.uid)
 
 
 @router.patch("/{content_id}/visibility")

@@ -20,6 +20,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError, AppPermissionError
 
+from app.domains.content.services.publication import is_readable
+
 logger = logging.getLogger(__name__)
 
 COMICS = "comics"
@@ -31,11 +33,6 @@ def _now() -> str:
 
 def _new_content_id() -> str:
     return f"comic_{uuid.uuid4().hex[:12]}"
-
-
-def is_readable(doc: dict) -> bool:
-    """플랫폼이 "읽힌다"고 보는 조건 — 전자책과 같은 기준을 같은 모양으로 둔다."""
-    return bool(doc.get("is_public")) and not doc.get("is_adult")
 
 
 def _projection(doc: dict) -> dict:

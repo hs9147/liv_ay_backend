@@ -5,8 +5,8 @@
     UPDATE_OPENAPI_SNAPSHOT=1 pytest tests/test_openapi_snapshot.py
 
 로 스냅숏을 재생성하고, 같은 파일을 프론트엔드
-liv_ay_frontend/test/core/openapi_paths.json 에도 복사한다
-(프론트의 api_paths_contract_test.dart 가 이 사본과 대조한다).
+liv_ay_frontend/test/core/openapi_paths.json 과 liv_ay_universe/test/core/openapi_paths.json
+에도 복사한다 (두 앱의 경로 계약 검사가 이 사본과 대조한다).
 
 **배포 단위별로 나눠 적는다.** 앱은 이제 두 곳을 부른다 — 대부분은 app-api,
 미디어는 media-api다. 합쳐서 적으면 "백엔드 어딘가에는 있다"까지만 보게 되고,
@@ -34,8 +34,16 @@ def _paths(app) -> dict:
 def _current() -> dict:
     from app.entrypoints.app_api import app as app_api
     from app.entrypoints.media_api import app as media_api
+    from app.entrypoints.universe_api import app as universe_api
 
-    return {"app": _paths(app_api), "media": _paths(media_api)}
+    return {
+        "app": _paths(app_api),
+        "media": _paths(media_api),
+        # universe 앱은 이쪽만 부른다. 여기 없으면 그 앱의 21개 경로가 **아무
+        # 계약에도 묶이지 않는다** — 라우트 이름이 바뀌면 앱이 404를 받고 화면에는
+        # "목록을 불러오지 못했습니다"만 뜬다.
+        "universe": _paths(universe_api),
+    }
 
 
 def test_openapi_paths_snapshot():
