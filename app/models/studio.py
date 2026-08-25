@@ -84,6 +84,15 @@ class StudioAssetGenerateRequest(BaseModel):
                        pattern="^(anime|webtoon|semi_realistic|realistic|comics|diorama|pixel_art|game_cg)$")
 
 
+class StudioComicUploadGrantRequest(BaseModel):
+    """웹툰 페이지를 올릴 자리 요청 (universe 업로드 스키마 v1 §2).
+
+    장별 바이트 수를 미리 받는다 — 서명에 크기를 박아 어긋난 업로드를 GCS가 먼저
+    거절하게 하려는 것이다. 상한은 서비스가 판정한다(여기서 두 번 적으면 갈린다).
+    """
+    sizes: list[int] = Field(..., min_length=1, max_length=200)
+
+
 class StudioNodeExtractRequest(BaseModel):
     """원문 → 노드 시드 생성 온램프 (기존 구조 추출 재사용)."""
     context: str = Field(..., min_length=100, max_length=100_000)
