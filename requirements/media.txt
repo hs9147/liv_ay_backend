@@ -1,18 +1,16 @@
-# AI 생성/미디어 의존성 — ③ media-api 분리(Step 3) 시 이 파일이 해당 이미지에 추가된다
-google-cloud-aiplatform==1.67.1
-
-# 텍스트 생성 AI(google-genai)는 requirements/ai.txt로 옮겼다 — 장면 생성·모더레이션도
-# 쓰는 것이라 media를 떼는 단위에서 같이 떨어지면 안 된다.
+# 이미지·영상 생성 의존성 — media-api 전용.
+#
+# 여기 있는 것은 **그림과 영상**뿐이다. 텍스트 생성 AI는 requirements/ai.txt로,
+# 음성은 requirements/audio.txt로 갈라졌다 — 셋을 한 파일에 두면 하나만 필요한
+# 배포 단위가 셋을 다 지게 된다.
+#
+# `google-cloud-aiplatform`은 뺐다(2026-08). 코드 어디에서도 import하지 않는다 —
+# Vertex는 google-genai를 `vertexai=True`로 쓰고, genai는 aiplatform을 의존하지
+# 않는다(패키지 메타데이터 확인). 가장 무거운 항목이었다.
 
 # Image generation
 replicate==0.34.1
 Pillow==10.4.0
 
-# TTS (Kokoro-82M ONNX / Chirp 3 / ElevenLabs)
-# kokoro-onnx>=0.4.0  # 비활성화: onnxruntime 하위 의존성이 ARM(armv7 등) wheel 미제공으로 로컬 빌드 실패, 운영은 chirp3 사용 중이라 미사용
-soundfile>=0.12.1
-# huggingface-hub>=0.24.0  # kokoro 전용(hf_hub_download) — kokoro 비활성화에 맞춰 함께 비활성화
-google-cloud-texttospeech>=2.16.3
-
-# Video/Audio muxing (img2vid + TTS)
+# Video/Audio muxing (img2vid + TTS 합성, 표식 인코딩)
 imageio-ffmpeg>=0.5.1

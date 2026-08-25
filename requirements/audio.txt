@@ -1,0 +1,15 @@
+# 음성·오디오 — **그림·영상과 분리한다.**
+#
+# studio-api는 `audio.router`를 마운트하지만 이미지/영상 생성은 하지 않는다(에셋
+# 생성은 media-api에 위임한다). 그런데 이 둘이 media.txt에 함께 있어서, TTS 하나
+# 때문에 replicate와 ffmpeg까지 지고 있었다 — studio-api도 MIN_INSTANCES=0이라
+# 그만큼이 콜드 스타트로 나온다.
+#
+# `numpy`는 여기 적지 않는다. soundfile이 자기 의존성으로 끌고 오고,
+# tts_service가 그것을 쓴다(전부터 그랬다).
+
+# TTS (Kokoro-82M ONNX / Chirp 3 / ElevenLabs)
+# kokoro-onnx>=0.4.0  # 비활성화: onnxruntime 하위 의존성이 ARM(armv7 등) wheel 미제공으로 로컬 빌드 실패, 운영은 chirp3 사용 중이라 미사용
+soundfile>=0.12.1
+# huggingface-hub>=0.24.0  # kokoro 전용(hf_hub_download) — kokoro 비활성화에 맞춰 함께 비활성화
+google-cloud-texttospeech>=2.16.3
