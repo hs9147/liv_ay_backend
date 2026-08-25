@@ -828,3 +828,106 @@ def test_republishing_recomputes_provenance(svc):
 
     svc.publish_ebook(UID, work["node_id"])
     assert ref.get().to_dict()["ai_provenance"]["text_ai_assisted"] is False
+
+
+# ── 웹툰 발행 (D-f 해소 2026-08 — 클라이언트가 굽고 서버가 검증) ──
+
+PAGES = [{"page_no": 1, "url": "https://x/p1.webp", "width": 800, "bytes": 100},
+         {"page_no": 2, "url": "https://x/p2.webp", "width": 800, "bytes": 100}]
+
+
+def _verified(pages=PAGES):
+    """올라온 페이지 확인을 통과한 셈 친다 — 저장소는 여기서 볼 것이 아니다."""
+    return patch(
+        "app.domains.studio.services.upload_grant_service"
+        ".StudioUploadGrantService.verify_comic_pages",
+        return_value=pages)
+
+
+def _comic_work(svc, **data):
+    return svc.graph.create_node(UID, StudioGraphNodeCreateRequest(
+        type="work", data={"title": "달빛", **data}))
+
+
+def test_publish_comic_writes_the_pages_it_verified(svc):
+    work = _comic_work(svc)
+    with _verified():
+        out = svc.publish_comic(UID, work["node_id"], "sess1", 2)
+
+    doc = svc.db.collection("comics").document(out["content_id"]).get().to_dict()
+    assert [p["url"] for p in doc["pages"]] == ["https://x/p1.webp", "https://x/p2.webp"]
+    assert out["page_count"] == 2
+
+
+def test_publish_comic_carries_the_layout_the_author_chose(svc):
+    work = _comic_work(svc, publish_settings={"comic_layout": "comics"})
+    with _verified():
+        out = svc.publish_comic(UID, work["node_id"], "sess1", 2)
+    doc = svc.db.collection("comics").document(out["content_id"]).get().to_dict()
+    assert doc["layout"] == "comics"
+
+
+def test_publish_comic_is_private_by_default(svc):
+    # 안전 기본값 — 공개는 universe에서 작가가 켠다.
+    work = _comic_work(svc)
+    with _verified():
+        out = svc.publish_comic(UID, work["node_id"], "sess1", 2)
+    doc = svc.db.collection("comics").document(out["content_id"]).get().to_dict()
+    assert doc["is_public"] is False
+
+
+def test_publish_comic_requires_a_title(svc):
+    work = svc.graph.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={}))
+    with _verified(), pytest.raises(AppError) as e:
+        svc.publish_comic(UID, work["node_id"], "sess1", 2)
+    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
+
+
+def test_publish_comic_refuses_a_node_that_is_not_a_work(svc):
+    scene = svc.graph.create_node(UID, StudioGraphNodeCreateRequest(
+        type="scene", data={"text": "본문"}))
+    with _verified(), pytest.raises(AppError) as e:
+        svc.publish_comic(UID, scene["node_id"], "sess1", 2)
+    assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
+
+
+def test_publishing_again_updates_the_same_comic(svc):
+    work = _comic_work(svc)
+    with _verified():
+        first = svc.publish_comic(UID, work["node_id"], "sess1", 2)
+        second = svc.publish_comic(UID, work["node_id"], "sess2", 2)
+    assert second["content_id"] == first["content_id"]
+    assert second["publish_no"] == 2
+
+
+def test_republishing_does_not_close_what_the_author_opened(svc):
+    # 공개 여부는 universe에서 작가가 정한 값이다 — 재발행이 조용히 되돌리면 안 된다.
+    work = _comic_work(svc)
+    with _verified():
+        out = svc.publish_comic(UID, work["node_id"], "sess1", 2)
+        ref = svc.db.collection("comics").document(out["content_id"])
+        ref.update({"is_public": True})
+        svc.publish_comic(UID, work["node_id"], "sess2", 2)
+    assert ref.get().to_dict()["is_public"] is True
+
+
+def test_a_failed_verification_publishes_nothing(svc):
+    work = _comic_work(svc)
+    with patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.verify_comic_pages",
+               side_effect=AppError("UNIVERSE_UPLOAD_MISSING")):
+        with pytest.raises(AppError) as e:
+            svc.publish_comic(UID, work["node_id"], "sess1", 2)
+    assert e.value.code == "UNIVERSE_UPLOAD_MISSING"
+    # 확인을 통과하지 못한 것이 문서로 남으면 안 된다.
+    assert list(svc.db.collection("comics").stream()) == []
+
+
+def test_publish_comic_keeps_its_history_apart_from_the_vn_one(svc):
+    # 섞이면 `_live_publications`가 웹툰 content_id를 contents_public으로 찾는다.
+    work = _comic_work(svc)
+    with _verified():
+        svc.publish_comic(UID, work["node_id"], "sess1", 2)
+    stored = svc.graph.get_node(UID, work["node_id"])
+    assert (stored.get("studio") or {}).get("published_comic")
+    assert not (stored.get("studio") or {}).get("published")

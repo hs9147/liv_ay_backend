@@ -23,8 +23,10 @@ from app.domains.content.services.content_service import (
     evaluate_content_for_studio,
     register_content_for_studio,
 )
+from app.domains.content.services.comic_service import publish_comic_for_studio
 from app.domains.content.services.ebook_service import publish_ebook_for_studio
 from app.shared.content_publishing import (
+    register_comic_publisher,
     register_content_creator,
     register_content_evaluator,
     register_content_registrar,
@@ -35,6 +37,7 @@ register_content_creator(create_content_for_publishing)
 register_content_evaluator(evaluate_content_for_studio)
 register_content_registrar(register_content_for_studio)
 register_ebook_publisher(publish_ebook_for_studio)
+register_comic_publisher(publish_comic_for_studio)
 
 settings = get_settings()
 configure_logging("studio-api", debug=settings.debug, project_id=settings.gcp_project_id)

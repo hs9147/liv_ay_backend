@@ -14,6 +14,7 @@ D-f 해소(총괄 2026-08)로 **컴퓨팅은 클라이언트에서** 한다. 브
 쓸 수 있으므로 경로는 서버가 정한다.
 """
 import logging
+import urllib.parse
 import uuid
 from datetime import timedelta
 
@@ -47,11 +48,16 @@ def _signing_identity() -> tuple[str, str]:
         _credentials.refresh(GoogleAuthRequest())
     return _credentials.service_account_email, _credentials.token
 
+
 # 업로드 스키마 v1 §4 — 웹툰
 PAGE_MAX_BYTES = 4 * 1024 * 1024
 PAGES_MAX = 200
 TOTAL_MAX_BYTES = 120 * 1024 * 1024
 PAGE_CONTENT_TYPE = "image/webp"
+PAGE_MIN_WIDTH = 690
+PAGE_MAX_WIDTH = 1600
+# WebP 머리에서 폭을 읽는 데 필요한 만큼. 파일을 통째로 받지 않는다.
+HEADER_BYTES = 32
 
 # 한 번의 발행 동작에 필요한 만큼. 길면 유출된 URL의 수명이 길어진다.
 URL_TTL = timedelta(minutes=15)
@@ -59,6 +65,25 @@ URL_TTL = timedelta(minutes=15)
 
 def _bucket():
     return storage.Client().bucket(get_settings().gcs_bucket_name)
+
+
+def webp_width(header: bytes) -> int | None:
+    """WebP 머리에서 폭을 읽는다. 못 읽으면 None — 추측하지 않는다.
+
+    세 가지 꼴이 있다(VP8·VP8L·VP8X). 우리 렌더러가 내는 것은 한 가지지만, 여기는
+    **클라이언트가 보낸 것을 믿지 않는 자리**라 남이 만든 파일도 읽을 수 있어야 한다.
+    """
+    if len(header) < 30 or header[0:4] != b"RIFF" or header[8:12] != b"WEBP":
+        return None
+    chunk = header[12:16]
+    if chunk == b"VP8X":
+        return int.from_bytes(header[24:27], "little") + 1
+    if chunk == b"VP8 ":
+        return int.from_bytes(header[26:28], "little") & 0x3FFF
+    if chunk == b"VP8L":
+        bits = int.from_bytes(header[21:25], "little")
+        return (bits & 0x3FFF) + 1
+    return None
 
 
 class StudioUploadGrantService:
@@ -115,3 +140,54 @@ class StudioUploadGrantService:
             "expires_in_seconds": int(URL_TTL.total_seconds()),
             "items": items,
         }
+
+    def verify_comic_pages(self, uid: str, work_node_id: str, session: str,
+                           page_count: int) -> list[dict]:
+        """올라온 것을 확인한다 (C7). 통과한 것만 발행 문서에 들어간다.
+
+        바이트를 받지 않았으므로 여기서 볼 수 있는 것은 객체 메타데이터와 **머리 몇
+        바이트**뿐이다. 그것이 이 경계에서 가능한 최대치이고, 그래서 검증했다고
+        말할 수 있는 것도 딱 그만큼이다.
+
+        확인하면서 다운로드 토큰을 심는다 — 버킷을 공개로 열지 않고도 universe가
+        그 URL로 받아 갈 수 있게 하는 기존 규약(`media_storage.upload_bytes`)과 같다.
+        """
+        if not 0 < page_count <= PAGES_MAX:
+            raise AppError("UNIVERSE_UPLOAD_COUNT", max_pages=PAGES_MAX, given=page_count)
+
+        bucket = _bucket()
+        pages, total = [], 0
+        for page_no in range(1, page_count + 1):
+            path = f"comics/{uid}/{work_node_id}/{session}/p{page_no}.webp"
+            blob = bucket.get_blob(path)
+            if blob is None:
+                raise AppError("UNIVERSE_UPLOAD_MISSING", path=path)
+            if blob.content_type != PAGE_CONTENT_TYPE:
+                raise AppError("UNIVERSE_UPLOAD_TYPE",
+                               expected=PAGE_CONTENT_TYPE, given=blob.content_type)
+            size = blob.size or 0
+            if size <= 0 or size > PAGE_MAX_BYTES:
+                raise AppError("UNIVERSE_UPLOAD_TOO_LARGE", max_bytes=PAGE_MAX_BYTES, given=size)
+            total += size
+            if total > TOTAL_MAX_BYTES:
+                raise AppError("UNIVERSE_UPLOAD_TOO_LARGE",
+                               max_bytes=TOTAL_MAX_BYTES, given=total)
+
+            width = webp_width(blob.download_as_bytes(start=0, end=HEADER_BYTES - 1))
+            if width is None or not PAGE_MIN_WIDTH <= width <= PAGE_MAX_WIDTH:
+                raise AppError("UNIVERSE_UPLOAD_DIMENSION",
+                               min_width=PAGE_MIN_WIDTH, max_width=PAGE_MAX_WIDTH, given=width)
+
+            token = str(uuid.uuid4())
+            blob.metadata = {"firebaseStorageDownloadTokens": token}
+            blob.patch()
+            pages.append({
+                "page_no": page_no,
+                "url": (f"https://firebasestorage.googleapis.com/v0/b/{bucket.name}/o/"
+                        f"{urllib.parse.quote(path, safe='')}?alt=media&token={token}"),
+                "width": width,
+                "bytes": size,
+            })
+
+        logger.info(f"comic pages verified: {len(pages)} for work {work_node_id} by {uid}")
+        return pages

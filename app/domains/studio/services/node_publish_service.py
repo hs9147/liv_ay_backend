@@ -486,6 +486,61 @@ class StudioNodePublishService:
         return {"content_id": content_id, "publish_no": publish_no,
                 "source_version_no": version["version_no"]}
 
+    def publish_comic(self, uid: str, work_node_id: str, session: str,
+                      page_count: int) -> dict:
+        """Work 노드 → 웹툰 (D-f 해소, 총괄 2026-08).
+
+        전자책과 같은 규칙이다 — 평가 관문 없고, 공개 전환은 universe에 있다. 다른 것은
+        **페이지가 이미 올라와 있다**는 것뿐이다. 브라우저가 굽고 서명 URL로 올린 뒤
+        여기로 오며(업로드 스키마 v1), 이 메서드가 하는 첫 일은 그것을 확인하는 것이다.
+
+        AI 표시는 올라온 파일이 아니라 **소스 그래프에서** 계산한다. 페이지는 이 노드들을
+        구워 낸 것이라 근거는 여전히 여기 있고, 파일만 보고 판정하려 들면 없는 증거를
+        만들어 내게 된다(스키마 §1 규칙 1).
+        """
+        from app.domains.studio.services.upload_grant_service import (
+            StudioUploadGrantService,
+        )
+
+        work = self.graph.get_node(uid, work_node_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
+        title = (work.get("title") or "").strip()
+        if not title:
+            raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
+
+        pages = StudioUploadGrantService(self.db, self.graph).verify_comic_pages(
+            uid, work_node_id, session, page_count)
+
+        layout = ((work.get("publish_settings") or {}).get("comic_layout")) or "webtoon"
+        by_id, _, _ = self._gather(uid, work)
+
+        history = ((work.get("studio") or {}).get("published_comic")) or []
+        live = [e for e in history if not e.get("released_at")]
+        existing = live[-1] if live else None
+        publish_no = (existing["publish_no"] + 1) if existing else 1
+
+        version = self.graph.create_version(uid, work_node_id, "publish_comic")
+
+        from app.shared.content_publishing import publish_comic
+        content_id = publish_comic(
+            self.db, uid, existing["content_id"] if existing else None,
+            title, (work.get("synopsis") or "").strip(), bool(work.get("is_adult")),
+            layout, pages, work_node_id, version["version_no"], publish_no,
+            ai_provenance(by_id),
+        )
+
+        entry = {"content_id": content_id, "publish_no": publish_no,
+                 "published_at": datetime.now(timezone.utc),
+                 "source_version_no": version["version_no"]}
+        self._write_studio_field(work, work_node_id, "published_comic", history + [entry])
+
+        logger.info(
+            f"comic published: {content_id} (no={publish_no}, {len(pages)}p) "
+            f"from work {work_node_id} by {uid}")
+        return {"content_id": content_id, "publish_no": publish_no,
+                "page_count": len(pages), "source_version_no": version["version_no"]}
+
     @staticmethod
     def _live_publications(work: dict) -> list[dict]:
         """아직 해제하지 않은 발행 이력. 해제한 것은 더 이상 이 Work의 것이 아니다."""
