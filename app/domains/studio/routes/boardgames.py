@@ -13,8 +13,10 @@ from app.domains.studio.deps import require_pro, require_studio_read
 from app.domains.studio.services.boardgame_pnp_service import BoardgamePnpService
 from app.domains.studio.services.boardgame_publish_service import BoardgamePublishService
 from app.domains.studio.services.boardgame_service import StudioBoardgameService
+from app.domains.studio.services.boardgame_import_service import BoardgameImportService
 from app.models.studio import (
     StudioBoardgameCreateRequest,
+    StudioBoardgameImportRequest,
     StudioBoardgameUpdateRequest,
     StudioBoardgameVisibilityRequest,
 )
@@ -57,6 +59,28 @@ async def create_game(
         return get_service().create_game(current_user.uid, req)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+
+
+@router.post("/import")
+async def import_from_rulebook(
+    req: StudioBoardgameImportRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """룰북 산문 → Game Definition 초안.
+
+    **저장하지 않는다.** 초안을 돌려줄 뿐이고, 작가가 편집기에서 보고 고친 뒤 기존
+    경로로 저장한다. 여기서 프로젝트를 만들어 버리면 "모델이 만든 것"과 "작가가
+    받아들인 것"이 저장소에서 구분되지 않는다.
+
+    결함(`faults`)이 비어 있어도 **맞다는 뜻이 아니다.** 스키마를 통과한 정의가 작가의
+    게임인지는 사람만 안다 — 화면이 이 결과를 룰북으로 되돌려 원문과 나란히 놓는 것이
+    수용 검사다.
+
+    생성 권한을 그대로 쓴다(require_pro): 결과물이 프로젝트가 되는 길목이고, 모델 호출은
+    공짜가 아니다.
+    """
+    service = BoardgameImportService()
+    return await service.from_rulebook(req.rulebook, req.locale)
 
 
 @router.get("/{game_id}")

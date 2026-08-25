@@ -1,0 +1,118 @@
+"""룰북 → 정의. **되먹임 고리와 판정**을 본다.
+
+모델을 부르지 않는다 — 확인하려는 것은 "LLM이 똑똑한가"가 아니라 **틀린 것이 통과하지
+못하는가**다. 그건 가짜 모델로 더 정확히 볼 수 있다.
+"""
+import json
+
+import pytest
+
+from app.domains.studio.services.boardgame_import_service import (
+    MAX_ATTEMPTS,
+    BoardgameImportService,
+    allowed_vocabulary,
+    parse_definition,
+    retry_message,
+    system_prompt,
+)
+
+GOOD = {
+    "schemaVersion": "1.0.0",
+    "id": "x",
+    "metadata": {"name": {"ko": "예시"}},
+    "board": {"type": "squareGrid", "width": 3, "height": 3},
+    "players": ["X", "O"],
+    "turn": {"order": ["X", "O"], "mode": "sequential"},
+    "pieces": [{"id": "x1", "owner": "X"}],
+    "moves": [{"id": "place", "rule": "place"}],
+    "winConditions": [
+        {"primitive": "lineOfN", "subject": "lastMoved", "outcome": "subjectWins",
+         "params": {"n": 3}}
+    ],
+}
+
+
+class _Fake:
+    """정해진 답을 차례로 내놓는 모델. 부른 메시지를 남긴다."""
+
+    def __init__(self, *replies: str):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    async def generate_summary(self, prompt, max_output_tokens=0, max_chars=0):
+        self.prompts.append(prompt)
+        return (self.replies.pop(0) if self.replies else "{}"), 0.0
+
+
+def test_어휘는_스키마에서_온다():
+    """손으로 적은 목록이면 계약이 늘어도 프롬프트가 따라가지 않는다."""
+    v = allowed_vocabulary()
+    assert "place" in v["rules"] and "step" in v["rules"]
+    assert "lineOfN" in v["primitives"]
+    assert set(v["outcomes"]) == {"activeLoses", "subjectWins", "draw", "mostPointsWins"}
+    # 프롬프트가 그 목록을 실제로 싣는지 — 안 실으면 모델이 지어낸다.
+    prompt = system_prompt()
+    for value in v["primitives"]:
+        assert value in prompt
+
+
+def test_울타리를_벗긴다():
+    assert parse_definition('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_definition('{"a": 1}') == {"a": 1}
+
+
+@pytest.mark.asyncio
+async def test_한_번에_맞으면_되먹이지_않는다():
+    fake = _Fake(json.dumps(GOOD))
+    result = await BoardgameImportService(fake).from_rulebook("세 칸을 먼저 이으면 이긴다")
+    assert result["faults"] == []
+    assert result["attempts"] == 1
+    assert len(fake.prompts) == 1
+
+
+@pytest.mark.asyncio
+async def test_결함을_경로째_되먹이고_고쳐지면_통과한다():
+    broken = dict(GOOD)
+    broken["players"] = "X"  # 배열이어야 한다
+    fake = _Fake(json.dumps(broken), json.dumps(GOOD))
+    result = await BoardgameImportService(fake).from_rulebook("룰북")
+
+    assert result["faults"] == []
+    assert result["attempts"] == 2
+    # 두 번째 프롬프트가 **어느 자리가 틀렸는지**를 담아야 모델이 고칠 수 있다.
+    assert "/players" in fake.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_끝까지_안_고쳐지면_결함을_들고_돌아온다():
+    broken = json.dumps({"id": "x"})
+    fake = _Fake(broken, broken, broken)
+    result = await BoardgameImportService(fake).from_rulebook("룰북")
+
+    # 조용히 성공으로 만들지 않는다 — 통과하지 못한 것은 통과하지 못한 것이다.
+    assert result["faults"]
+    assert result["attempts"] == MAX_ATTEMPTS
+
+
+@pytest.mark.asyncio
+async def test_JSON이_아니면_그것도_되먹인다():
+    fake = _Fake("여기 정의를 만들었습니다:", json.dumps(GOOD))
+    result = await BoardgameImportService(fake).from_rulebook("룰북")
+
+    assert result["faults"] == []
+    assert "not valid JSON" in fake.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_표현할_수_없다고_말한_것을_숨기지_않는다():
+    """못 옮긴 규칙을 조용히 빠뜨리면 작가는 자기 게임이 줄어든 것을 모른다."""
+    said = dict(GOOD)
+    said["metadata"] = {**GOOD["metadata"], "unsupported": ["경매는 이 어휘로 못 옮긴다"]}
+    result = await BoardgameImportService(_Fake(json.dumps(said))).from_rulebook("룰북")
+
+    assert result["unsupported"] == ["경매는 이 어휘로 못 옮긴다"]
+
+
+def test_되먹임_문구는_경로와_사유를_함께_준다():
+    msg = retry_message([{"path": "/moves/0/rule", "message": "'jump' is not one of [...]"}])
+    assert "/moves/0/rule" in msg and "not one of" in msg

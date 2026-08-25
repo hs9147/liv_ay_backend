@@ -1,0 +1,179 @@
+"""룰북 → Game Definition 초안. **초안이지 정답이 아니다.**
+
+작가가 가진 것은 산문이고 필요한 것은 정의다. 그 사이를 메우는 자리다.
+
+**왜 LLM인가.** 같은 규칙이 사람마다 다르게 쓰인다("상대 말을 뛰어넘어 잡는다" /
+"점프로 포획" / "건너뛰며 먹는다"). 문법을 고정하려면 작가에게 우리 문법으로 쓰라고
+해야 하는데, 그러면 그건 룰북이 아니라 표기만 바꾼 JSON이다.
+
+**왜 LLM 단독이 아닌가.** 이 도메인에서 LLM의 실패는 조용하다:
+`lineOfN`을 쓰면서 `n`을 빠뜨리면 **스키마는 통과하고 게임은 오목이 된다.** 그래서
+세 겹으로 받는다:
+
+1. **닫힌 어휘** — 계약 스키마가 `rule`·`primitive`·`outcome`을 enum으로 못 박아 두었다.
+   프롬프트에 그 목록을 그대로 싣고, 없는 것은 만들지 말라고 한다.
+2. **기계 판정** — `schema_faults()`가 경로와 문구를 그대로 낸다
+   (`/moves/9/withinNodes/0: ...`). 그걸 **되먹여** 고치게 한다. 사람이 읽고 고치는
+   것보다 훨씬 빠르고, 이 되먹임 고리가 있다는 것이 LLM 쪽에 유리한 결정적 이유다.
+3. **사람 확정** — 통과해도 **작가가 쓴 게임인지는 아무도 모른다.** 그래서 결과를
+   룰북으로 되돌려 원문과 나란히 놓는 것이 수용 검사다(Studio 룰북 탭).
+
+여기서 프리미티브를 새로 만들지 않는다. 룰북이 요구하는 메커닉이 계약에 없으면 순서는
+여전히 계약 → TS 참조 엔진 → 픽스처 → 런타임이다(U3/B2). 변환기가 그 순서를 건너뛰게
+해서는 안 되므로, 표현할 수 없으면 **표현할 수 없다고 말하게** 한다.
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+from app.domains.studio.contract import game_definition_schema
+from app.domains.studio.services.boardgame_publish_service import schema_faults
+
+logger = logging.getLogger(__name__)
+
+# 되먹임 횟수. 한 번은 대개 형식 실수(빠진 필드)라 고쳐지고, 두 번째에도 남는 결함은
+# 대개 "룰북에 그 규칙이 없다"는 뜻이라 더 돌려도 같은 자리를 맴돈다.
+MAX_ATTEMPTS = 3
+
+_SYSTEM = """You convert a board game rulebook into a Game Definition JSON.
+
+Hard rules:
+- Output JSON only. No prose, no markdown fence.
+- Use ONLY the enum values listed below. Never invent a rule name, primitive, or outcome.
+- If the rulebook needs a mechanic that is not in the lists, do NOT approximate it with a
+  different primitive. Put the sentence you could not express into
+  `metadata.unsupported` (an array of strings) and leave that rule out.
+- Do not add rules the rulebook does not state. A missing rule is recoverable; an invented
+  one silently becomes a different game.
+- Every winCondition that takes a parameter must carry it. `lineOfN` without `n` is a
+  different game.
+
+Allowed values:
+  moves[].rule: {rules}
+  winConditions[].primitive: {primitives}
+  winConditions[].outcome: {outcomes}
+
+Shape (abridged): {shape}
+"""
+
+
+def _enum_at(schema: dict, *path: str) -> list[str]:
+    node = schema
+    for key in path:
+        node = (node or {}).get(key, {})
+    return list(node.get("enum") or [])
+
+
+def allowed_vocabulary() -> dict[str, list[str]]:
+    """계약이 못 박아 둔 어휘. **여기서 목록을 손으로 적지 않는다** — 스키마가 곧 목록이고,
+    계약이 늘리면 프롬프트도 따라 늘어난다."""
+    s = game_definition_schema()
+    p = s.get("properties", {})
+    return {
+        "rules": _enum_at(p, "moves", "items", "properties", "rule"),
+        "primitives": _enum_at(p, "winConditions", "items", "properties", "primitive"),
+        "outcomes": _enum_at(p, "winConditions", "items", "properties", "outcome"),
+    }
+
+
+def _shape_hint() -> str:
+    """스키마 전체를 프롬프트에 넣으면 토큰만 먹는다. 최상위 키와 필수 항목만 준다."""
+    s = game_definition_schema()
+    props = list((s.get("properties") or {}).keys())
+    required = list(s.get("required") or [])
+    return json.dumps({"topLevelKeys": props, "required": required}, ensure_ascii=False)
+
+
+def system_prompt() -> str:
+    vocab = allowed_vocabulary()
+    return _SYSTEM.format(
+        rules=", ".join(vocab["rules"]),
+        primitives=", ".join(vocab["primitives"]),
+        outcomes=", ".join(vocab["outcomes"]),
+        shape=_shape_hint(),
+    )
+
+
+def parse_definition(raw: str) -> dict:
+    """모델이 낸 문자열에서 JSON을 꺼낸다.
+
+    울타리(```json)를 치는 경우가 있어 벗긴다. 그것 말고는 고쳐 주지 않는다 —
+    깨진 JSON을 여기서 기워 맞추면 무엇이 잘못됐는지 되먹일 수 없다.
+    """
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return json.loads(text)
+
+
+def retry_message(faults: list[dict]) -> str:
+    """결함을 **경로째** 돌려준다. 요약하면 모델이 어느 자리를 고쳐야 하는지 잃는다."""
+    lines = "\n".join(f"- {f['path']}: {f['message']}" for f in faults)
+    return (
+        "The JSON you produced violates the contract schema at these paths. "
+        "Fix exactly these and output the whole corrected JSON again.\n" + lines
+    )
+
+
+class BoardgameImportService:
+    def __init__(self, vertex=None):
+        # 주입 가능하게 두는 이유는 검사 때문이다 — 실제 모델을 부르지 않고도
+        # 되먹임 고리와 판정을 확인할 수 있어야 한다.
+        self._vertex = vertex
+
+    def _client(self):
+        if self._vertex is None:
+            from app.shared.vertex_ai_service import VertexAIService
+            self._vertex = VertexAIService()
+        return self._vertex
+
+    async def from_rulebook(self, rulebook: str, locale: str = "ko") -> dict:
+        """룰북 텍스트 → 초안. 통과 여부와 **무관하게** 결함을 함께 돌려준다.
+
+        결함이 비었다고 "맞다"는 뜻이 아니다. 스키마를 통과한 정의가 작가의 게임인지는
+        사람만 안다 — 그래서 화면이 이 결과를 룰북으로 되돌려 원문과 나란히 놓는다.
+        """
+        vertex = self._client()
+        message = f"Rulebook ({locale}):\n\n{rulebook.strip()}"
+        definition: dict = {}
+        faults: list[dict] = []
+        parse_error = ""
+
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            raw, _cost = await vertex.generate_summary(
+                system_prompt() + "\n\n" + message, max_output_tokens=8192, max_chars=0)
+            try:
+                definition = parse_definition(raw)
+                parse_error = ""
+            except (json.JSONDecodeError, TypeError) as e:
+                # 파싱 실패도 되먹인다 — 사람에게 "JSON이 아니다"라고 넘기면 할 일이 없다.
+                parse_error = str(e)
+                message = (
+                    "Your previous output was not valid JSON "
+                    f"({parse_error}). Output the whole Game Definition as JSON only."
+                )
+                continue
+
+            faults = schema_faults(definition)
+            if not faults:
+                return _result(definition, [], attempt, "")
+            message = retry_message(faults)
+
+        return _result(definition, faults, MAX_ATTEMPTS, parse_error)
+
+
+def _result(definition: dict, faults: list[dict], attempts: int, parse_error: str) -> dict:
+    unsupported = ((definition.get("metadata") or {}).get("unsupported")
+                   if isinstance(definition, dict) else None)
+    return {
+        "definition": definition,
+        "faults": faults,
+        "attempts": attempts,
+        "parse_error": parse_error,
+        # 모델이 "이건 표현할 수 없다"고 말한 문장들. **비어 있는 것이 좋은 신호는
+        # 아니다** — 못 옮긴 규칙을 조용히 빠뜨렸을 수도 있다. 작가가 대조해야 한다.
+        "unsupported": unsupported or [],
+    }

@@ -37,6 +37,16 @@ class StudioBoardgameUpdateRequest(BaseModel):
     definition: Optional[dict] = None
 
 
+class StudioBoardgameImportRequest(BaseModel):
+    """룰북 → 정의 초안. **초안이지 정답이 아니다** — 작가가 대조해야 한다.
+
+    저장하지 않는다. 만들어 준 것을 편집기에 띄우고, 저장은 작가가 기존 경로로 한다.
+    자동으로 프로젝트를 만들면 "AI가 만든 것"과 "작가가 받아들인 것"이 구분되지 않는다.
+    """
+    rulebook: str = Field(..., min_length=1, max_length=20000)
+    locale: str = Field(default="ko", max_length=8)
+
+
 class StudioBoardgameVisibilityRequest(BaseModel):
     """공개 전환 — 발행과 별개다(발행은 판을 굳히고, 이건 게임 섹션에 내보낸다)."""
     visibility: Literal["private", "public"]
