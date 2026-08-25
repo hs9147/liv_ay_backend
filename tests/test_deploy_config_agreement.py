@@ -127,3 +127,25 @@ def test_the_env_file_exists():
     env = ROOT / _script_vars()["ENV_VARS_FILE"]
     assert env.exists()
     assert isinstance(yaml.safe_load(env.read_text(encoding="utf-8")), dict)
+
+
+def test_bucket_cors_covers_every_app_origin():
+    """웹에서 그림 바이트를 읽으려면 그 오리진이 버킷 CORS에 있어야 한다.
+
+    오리진을 하나 추가하고 `cors.json`을 잊으면, **그 도메인에서만** 미리보기가
+    깨지고 다운로드가 실패한다 — 서버 로그에는 아무것도 안 남는다(브라우저가
+    막는 것이라 요청이 서버에 오지도 않는다).
+    """
+    env = yaml.safe_load(
+        (ROOT / _script_vars()["ENV_VARS_FILE"]).read_text(encoding="utf-8"))
+    app_origins = {o.strip() for o in env["ALLOWED_ORIGINS"].split(",") if o.strip()}
+
+    import json
+    rules = json.loads((ROOT / "cors.json").read_text(encoding="utf-8"))
+    allowed = {o for rule in rules for o in rule["origin"]}
+
+    assert app_origins <= allowed, (
+        f"cors.json에 없는 앱 오리진: {sorted(app_origins - allowed)}")
+    # 읽기만 열어 둔다 — 쓰기를 열 이유가 없다.
+    for rule in rules:
+        assert set(rule["method"]) <= {"GET", "HEAD"}, rule["method"]

@@ -1,0 +1,15 @@
+[
+  {
+    "origin": [
+      "https://liv-ay.com",
+      "https://www.liv-ay.com",
+      "https://liv-ay.web.app",
+      "https://liv-ay.cho-fam.com",
+      "http://localhost:8080",
+      "http://localhost:5000"
+    ],
+    "method": ["GET", "HEAD"],
+    "responseHeader": ["Content-Type", "Content-Length"],
+    "maxAgeSeconds": 3600
+  }
+]
