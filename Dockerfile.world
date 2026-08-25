@@ -1,5 +1,5 @@
 # ⑤ livay-world-api 이미지 (liv_ay_world ADR-019)
-# world-api는 미디어 생성을 하지 않는다 — base.txt만 설치한다.
+# world-api는 미디어 생성을 하지 않는다 — media.txt·audio.txt는 안 깐다.
 # ── 빌드 스테이지 ──────────────────────────────────────────
 FROM python:3.12-slim AS builder
 
@@ -11,7 +11,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements/ requirements/
-RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt
+# ai.txt는 미디어와 무관하게 필요하다: scenes 라우트가 vertex_ai_service를 타고,
+# 그게 `from google import genai`다. 빼면 이미지는 빌드되지만 컨테이너가
+# ImportError로 못 뜬다 — 2026-08 world-api 배포가 이걸로 막혔다.
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/ai.txt
 
 
 # ── 런타임 스테이지 ────────────────────────────────────────
