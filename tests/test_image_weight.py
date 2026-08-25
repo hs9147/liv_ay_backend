@@ -90,7 +90,11 @@ EXPECTED = {
     "Dockerfile.studio": {"base", "ai", "audio"},              # audio.router (TTS)
     "Dockerfile.media": {"base", "ai", "audio", "media"},
     "Dockerfile.universe": {"base"},
-    "Dockerfile.world": {"base"},
+    # world는 base만 깔던 이미지였다. scenes 라우트가 world_api에 붙으면서
+    # vertex_ai_service를 타게 됐고, 그건 `from google import genai`다(ai.txt).
+    # 빼면 이미지는 빌드되지만 컨테이너가 ImportError로 못 뜬다 — 2026-08 world-api
+    # 배포가 실제로 그것으로 막혔다.
+    "Dockerfile.world": {"base", "ai"},
 }
 
 

@@ -498,6 +498,9 @@
       "GET",
       "PUT"
     ],
+    "/api/v1/boardgames/{game_id}/rules": [
+      "GET"
+    ],
     "/api/v1/boardgames/{game_id}/versions/{version}": [
       "GET"
     ],

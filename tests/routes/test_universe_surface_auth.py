@@ -17,6 +17,10 @@ from app.entrypoints.universe_api import app
 OPEN = {
     ("GET", "/health"),
     ("GET", "/api/v1/boardgames"),
+    # 규칙은 **게임을 열기 전에** 읽는 것이다. 목록이 비로그인으로 열리는데 무슨
+    # 게임인지 알아보려고 로그인해야 하면 목록을 연 이유가 사라진다. 패키지 수신
+    # (GET /boardgames/{id})은 여전히 인증이다 — 그건 실행이고, 주인 판정에 uid를 쓴다.
+    ("GET", "/api/v1/boardgames/{game_id}/rules"),
     ("GET", "/api/v1/community/authors/{author_uid}"),
     ("GET", "/api/v1/community/works"),
     ("GET", "/api/v1/community/works/{content_id}"),

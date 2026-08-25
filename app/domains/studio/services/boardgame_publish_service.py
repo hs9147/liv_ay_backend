@@ -143,6 +143,15 @@ class BoardgamePublishService:
         games.sort(key=lambda g: g["published_at"] or "", reverse=True)
         return games
 
+    def get_public_package(self, game_id: str) -> dict:
+        """공개 게임의 최신 패키지 — **신원 없이** 읽는다.
+
+        비공개는 통과하지 못한다: 요청자 uid가 비어 있으면 owner_uid와 같아질 수 없다.
+        빈 문자열을 넘기는 대신 이 이름을 두는 이유는, 부르는 쪽이 "인증을 빠뜨린 것"이
+        아니라 "인증 없이 읽는 자리"라는 것을 코드에서 읽히게 하기 위해서다.
+        """
+        return self.get_package(game_id, requester_uid="")
+
     def get_package(self, game_id: str, requester_uid: str, version: int | None = None) -> dict:
         """발행된 패키지. version 생략 시 최신.
 

@@ -17,6 +17,7 @@ from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.studio.services.boardgame_publish_service import BoardgamePublishService
 from app.domains.studio.services.boardgame_rating_service import BoardgameRatingService
+from app.domains.studio.services.boardgame_rulebook_service import rulebook
 from app.models.studio import BoardgameRatingRequest
 
 router = APIRouter(prefix="/boardgames", tags=["boardgames"])
@@ -53,6 +54,23 @@ async def get_latest_package(
         return BoardgamePublishService(get_db()).get_package(game_id, current_user.uid)
     except ValueError as e:
         raise _http_error(e)
+
+
+@router.get("/{game_id}/rules")
+async def get_rules(game_id: str, locale: str = "ko"):
+    """플레이어가 **게임을 열기 전에** 읽는 룰북.
+
+    비로그인으로 읽힌다 — 목록과 같은 자리다(결정 33). 규칙을 읽는 데 신원이 필요하면
+    무슨 게임인지 알아보려고 로그인해야 하고, 그건 목록을 비로그인으로 연 이유와 어긋난다.
+
+    패키지(`GET /{game_id}`)와 다른 라우트인 이유: 저쪽은 인증이 필요하고 정의 전체를
+    준다(Unity가 실행 직전에 받는 것). 규칙을 읽으려고 실행 권한을 요구할 이유가 없다.
+    """
+    try:
+        package = BoardgamePublishService(get_db()).get_public_package(game_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=error_detail(e))
+    return rulebook(package.get("definition") or {}, locale)
 
 
 @router.get("/{game_id}/rating")
