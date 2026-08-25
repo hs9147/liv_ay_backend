@@ -7,8 +7,9 @@
 2. **배포 주기** — app-api는 상용 개시로 들어가 릴리스 통제를 받는다. universe는 아직
    만들어지는 중이라 매일 바뀐다. 게임 섹션 한 줄 고치자고 결제가 도는 서비스를 다시
    배포할 이유가 없다.
-3. **의존성 무게** — app-api 이미지는 aiplatform·genai·replicate·Pillow·ffmpeg를 지고
-   있다. 여기 필요한 것은 Firestore뿐이라 base만 깐다(Dockerfile.universe).
+3. **의존성 무게** — 여기 필요한 것은 Firestore뿐이라 base만 깐다
+   (Dockerfile.universe). app-api도 그 뒤 media를 덜어 base+ai로 줄었고, 그림·영상은
+   media-api가 진다 — 그래도 genai(장면 생성)만큼의 차이는 남는다.
 4. **장애 격리** — 아직 출시하지 않은 제품이 매출 경로와 같은 인스턴스 풀을 나눠 쓸
    이유가 없다.
 

@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements/ requirements/
-RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/ai.txt -r requirements/media.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements/base.txt -r requirements/ai.txt -r requirements/audio.txt
 
 
 # ── 런타임 스테이지 ────────────────────────────────────────
