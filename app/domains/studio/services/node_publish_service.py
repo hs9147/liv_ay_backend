@@ -509,8 +509,8 @@ class StudioNodePublishService:
         if not title:
             raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
 
-        pages = StudioUploadGrantService(self.db, self.graph).verify_comic_pages(
-            uid, work_node_id, session, page_count)
+        grants = StudioUploadGrantService(self.db, self.graph)
+        pages = grants.verify_comic_pages(uid, work_node_id, session, page_count)
 
         layout = ((work.get("publish_settings") or {}).get("comic_layout")) or "webtoon"
         by_id, _, _ = self._gather(uid, work)
@@ -534,6 +534,8 @@ class StudioNodePublishService:
                  "published_at": datetime.now(timezone.utc),
                  "source_version_no": version["version_no"]}
         self._write_studio_field(work, work_node_id, "published_comic", history + [entry])
+        # 낸 것만 남기고 옛 회차·버리고 간 시도를 쓸어 낸다 (스키마 U-1·U-3).
+        grants.sweep_other_sessions(uid, "comics", work_node_id, session)
 
         logger.info(
             f"comic published: {content_id} (no={publish_no}, {len(pages)}p) "
@@ -560,8 +562,8 @@ class StudioNodePublishService:
         if not title:
             raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
 
-        video = StudioUploadGrantService(self.db, self.graph).verify_reel_video(
-            uid, work_node_id, session, content_type)
+        grants = StudioUploadGrantService(self.db, self.graph)
+        video = grants.verify_reel_video(uid, work_node_id, session, content_type)
 
         by_id, _, _ = self._gather(uid, work)
 
@@ -584,6 +586,7 @@ class StudioNodePublishService:
                  "published_at": datetime.now(timezone.utc),
                  "source_version_no": version["version_no"]}
         self._write_studio_field(work, work_node_id, "published_reel", history + [entry])
+        grants.sweep_other_sessions(uid, "reels", work_node_id, session)
 
         logger.info(f"reel published: {content_id} (no={publish_no}) "
                     f"from work {work_node_id} by {uid}")

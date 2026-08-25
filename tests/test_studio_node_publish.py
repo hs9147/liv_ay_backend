@@ -836,12 +836,36 @@ PAGES = [{"page_no": 1, "url": "https://x/p1.webp", "width": 800, "bytes": 100},
          {"page_no": 2, "url": "https://x/p2.webp", "width": 800, "bytes": 100}]
 
 
-def _verified(pages=PAGES):
-    """올라온 페이지 확인을 통과한 셈 친다 — 저장소는 여기서 볼 것이 아니다."""
+def _swept():
+    """청소는 저장소를 만진다 — 발행 시험이 네트워크를 타지 않게 막아 둔다."""
     return patch(
         "app.domains.studio.services.upload_grant_service"
+        ".StudioUploadGrantService.sweep_other_sessions",
+        return_value=0)
+
+
+class _Both:
+    """확인 통과 + 청소 차단을 한 번에."""
+
+    def __init__(self, *cms):
+        self._cms = cms
+
+    def __enter__(self):
+        self._entered = [c.__enter__() for c in self._cms]
+        return self._entered[0]
+
+    def __exit__(self, *exc):
+        for c in reversed(self._cms):
+            c.__exit__(*exc)
+        return False
+
+
+def _verified(pages=PAGES):
+    """올라온 페이지 확인을 통과한 셈 친다 — 저장소는 여기서 볼 것이 아니다."""
+    return _Both(patch(
+        "app.domains.studio.services.upload_grant_service"
         ".StudioUploadGrantService.verify_comic_pages",
-        return_value=pages)
+        return_value=pages), _swept())
 
 
 def _comic_work(svc, **data):
@@ -939,10 +963,10 @@ VIDEO = {"url": "https://x/v.webm", "content_type": "video/webm", "bytes": 5000}
 
 
 def _video_verified(video=VIDEO):
-    return patch(
+    return _Both(patch(
         "app.domains.studio.services.upload_grant_service"
         ".StudioUploadGrantService.verify_reel_video",
-        return_value=video)
+        return_value=video), _swept())
 
 
 def test_publish_reel_stores_the_verified_video(svc):
@@ -1010,3 +1034,28 @@ def test_reel_and_comic_histories_do_not_share_a_shelf(svc):
     studio = svc.graph.get_node(UID, work["node_id"]).get("studio") or {}
     assert len(studio["published_comic"]) == 1
     assert len(studio["published_reel"]) == 1
+
+
+def test_publishing_sweeps_the_sessions_it_did_not_publish(svc):
+    """옛 회차와 버리고 간 시도는 다음 발행 때 함께 쓸려 나간다 (스키마 U-1·U-3)."""
+    work = _comic_work(svc)
+    with patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.verify_comic_pages", return_value=PAGES), \
+         patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.sweep_other_sessions", return_value=3) as sweep:
+        svc.publish_comic(UID, work["node_id"], "sess_new", 2)
+
+    sweep.assert_called_once_with(UID, "comics", work["node_id"], "sess_new")
+
+
+def test_a_reel_publish_sweeps_its_own_kind(svc):
+    # 웹툰과 쇼츠는 다른 자리에 쌓인다 — 서로를 지우면 안 된다.
+    work = _comic_work(svc)
+    with patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.verify_reel_video", return_value=VIDEO), \
+         patch("app.domains.studio.services.upload_grant_service"
+               ".StudioUploadGrantService.sweep_other_sessions", return_value=0) as sweep:
+        svc.publish_reel(UID, work["node_id"], "sess_new", "video/webm", 10)
+
+    sweep.assert_called_once_with(UID, "reels", work["node_id"], "sess_new")
+
