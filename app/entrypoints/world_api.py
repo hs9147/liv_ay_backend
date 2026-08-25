@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app.core.config import get_settings
 from app.core.firebase import init_firebase
-from app.domains.world.routes import events, maintenance, worlds
+from app.domains.world.routes import events, maintenance, scenes, worlds
 
 logging.basicConfig(
     level=logging.DEBUG if get_settings().debug else logging.INFO,
@@ -47,6 +47,7 @@ app = FastAPI(
 app.include_router(worlds.router, prefix="/api/v1")
 app.include_router(events.router, prefix="/api/v1")
 app.include_router(maintenance.router, prefix="/api/v1")
+app.include_router(scenes.router, prefix="/api/v1")
 
 
 @app.get("/health")

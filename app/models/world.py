@@ -20,6 +20,22 @@ class WorldReportedEvent(BaseModel):
     data: dict[str, str] | None = None
 
 
+class WorldRegionBrief(BaseModel):
+    """장면이 열릴 곳을 고르는 데 필요한 최소치.
+
+    **지도 전체가 아니다.** 칸 배치는 world가 저작된 등장 지점에서 하므로 차단 셀도
+    크기도 필요 없다. 이만큼이면 작아서 요청마다 실어 보낼 수 있고, 그래서 서버가
+    지도를 저장하지 않아도 된다 — 저장하면 편집한 순간부터 낡는다.
+    """
+    regionId: str = Field(min_length=1)
+    description: str = ""
+
+
+class WorldScenePayloadRequest(BaseModel):
+    sessionId: str = Field(min_length=1)
+    regions: list[WorldRegionBrief] = Field(min_length=1)
+
+
 class WorldEventReport(BaseModel):
     """앱 셸 → world-api 이벤트 보고.
 
