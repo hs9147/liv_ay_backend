@@ -94,7 +94,16 @@ async def extract_to_nodes(
     background_tasks: BackgroundTasks,
     current_user: AuthenticatedUser = Depends(require_pro),
 ):
-    """원문 → 노드 시드 생성 (character/scene/event + Work). AI 생성이라 require_pro."""
+    """원문 → 노드 시드 생성 (character/scene/event + Work). AI 생성이라 require_pro.
+
+    **등급 한도를 걸지 않는다 (총괄 확정 2026-08).** 앱 쪽 추출은
+    `creator_limits`로 인물·사건 수를 조이는데, 여기는 그러지 않는다 — 조이는 축이
+    Pro 구독이고, 그것을 통과한 작가에게 다시 등급으로 상한을 씌우지 않는다.
+    요청값의 상한은 `StudioNodeExtractRequest`의 검증(인물 30·사건 100)뿐이다.
+
+    앱과 다른 것이 눈에 띄어 "빠뜨렸다"고 보이기 쉬우므로 여기 적어 둔다.
+    과금도 마찬가지로 없다 — 앱 쪽 추출도 크레딧을 받지 않는다(실측 2026-08).
+    """
     try:
         result = await StudioNodeExtractService(get_db()).extract_to_nodes(
             current_user.uid,
