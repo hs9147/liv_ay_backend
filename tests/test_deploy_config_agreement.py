@@ -146,6 +146,17 @@ def test_bucket_cors_covers_every_app_origin():
 
     assert app_origins <= allowed, (
         f"cors.json에 없는 앱 오리진: {sorted(app_origins - allowed)}")
-    # 읽기만 열어 둔다 — 쓰기를 열 이유가 없다.
+
+    # 쓰기는 Studio 웹에만 열린다. D-f 해소(총괄 2026-08)로 웹툰 페이지를 브라우저가
+    # 구워 서명 URL로 올리므로 그 오리진에는 PUT이 필요하다 — 그러나 **앱 오리진은
+    # 여전히 읽기 전용**이다. 앱은 올릴 일이 없고, 열어 두면 그만큼이 공격면이다.
     for rule in rules:
-        assert set(rule["method"]) <= {"GET", "HEAD"}, rule["method"]
+        methods = set(rule["method"])
+        if methods <= {"GET", "HEAD"}:
+            continue
+        assert methods <= {"GET", "HEAD", "PUT"}, rule["method"]
+        assert not (set(rule["origin"]) & app_origins), (
+            f"앱 오리진에 쓰기가 열렸다: {sorted(set(rule['origin']) & app_origins)}")
+        # 서명이 이 헤더를 요구한다 — 허용 목록에 없으면 브라우저가 preflight에서
+        # 끊어 업로드가 시작조차 못 한다(GCS는 responseHeader를 요청 허용 헤더로도 쓴다).
+        assert "x-goog-content-length-range" in rule["responseHeader"], rule["responseHeader"]
