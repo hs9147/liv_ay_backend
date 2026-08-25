@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.core.errors import AppError, AppPermissionError
+
 logger = logging.getLogger(__name__)
 
 REELS = "reels"
@@ -114,6 +116,42 @@ class ReelService:
                 reels.append(_projection(data))
         reels.sort(key=lambda r: r["created_at"] or "", reverse=True)
         return reels[:limit]
+
+
+    def read(self, content_id: str) -> dict:
+        """쇼츠 한 편 — 영상 주소 포함. 공개가 아니면 없는 것으로 답한다.
+
+        비공개 작품의 존재를 확인시켜 주는 응답은 비공개가 아니다 — 전자책과 같은
+        판단이다.
+        """
+        doc = self._ref(content_id).get()
+        data = (doc.to_dict() or {}) if doc.exists else {}
+        if not data or not is_readable(data):
+            raise AppError("REEL_NOT_FOUND")
+        return {**_projection(data), "video_url": data.get("video_url")}
+
+    def mine(self, uid: str) -> list[dict]:
+        """내가 낸 쇼츠 전부 — 공개 여부 상관없이. 공개 스위치를 켜는 자리다."""
+        query = self.db.collection(REELS).where(
+            filter=FieldFilter("author_uid", "==", uid))
+        items = [doc.to_dict() or {} for doc in query.stream()]
+        items.sort(key=lambda d: d.get("created_at") or "", reverse=True)
+        return [{**_projection(d), "is_public": bool(d.get("is_public"))} for d in items]
+
+    def set_public(self, uid: str, content_id: str, is_public: bool) -> dict:
+        """공개 전환 — **여기서만** 한다. 켠 사람이 그 작품의 작가인지 본다.
+
+        이 자리가 없으면 발행된 쇼츠은 영영 비공개다 — 발행은 성공하고, 아무
+        데서도 실패가 나지 않으며, 보는 사람에게는 존재하지 않는다.
+        """
+        doc = self._ref(content_id).get()
+        data = (doc.to_dict() or {}) if doc.exists else {}
+        if not data:
+            raise AppError("REEL_NOT_FOUND")
+        if data.get("author_uid") != uid:
+            raise AppPermissionError("ACCESS_DENIED")
+        self._ref(content_id).update({"is_public": bool(is_public), "updated_at": _now()})
+        return {"content_id": content_id, "is_public": bool(is_public)}
 
 
 def publish_reel_for_studio(

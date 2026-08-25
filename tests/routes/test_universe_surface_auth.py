@@ -22,6 +22,12 @@ OPEN = {
     ("GET", "/api/v1/community/works/{content_id}"),
     ("GET", "/api/v1/ebooks"),
     ("GET", "/api/v1/ebooks/{content_id}"),
+    # 웹툰·쇼츠도 전자책과 같은 서가다. 셋에 인증 태도가 갈리면 같은 화면에서
+    # 어떤 칸은 열리고 어떤 칸은 로그인을 요구하게 된다.
+    ("GET", "/api/v1/comics"),
+    ("GET", "/api/v1/comics/{content_id}"),
+    ("GET", "/api/v1/reels"),
+    ("GET", "/api/v1/reels/{content_id}"),
     # 덧글 **읽기**는 페이지의 일부다. 페이지가 비로그인으로 열리는데 그 안의 덧글만
     # 로그인을 요구하면 한 화면에 인증 태도가 둘이 된다. 쓰기·지우기·설정은 아래처럼
     # 전부 인증이다 — 신원이 거기서 규칙의 일부가 된다.
@@ -57,11 +63,14 @@ def test_writing_a_comment_stays_gated():
     assert ("PUT", "/api/v1/community/me/comment-settings") in gated
 
 
-def test_ebook_visibility_and_my_books_stay_gated():
-    # 공개 전환은 그 책의 작가만 한다 — 신원이 규칙의 일부다.
+def test_visibility_and_my_works_stay_gated():
+    """공개 전환은 그 작품의 작가만 한다 — 신원이 규칙의 일부다.
+
+    **세 발행물 모두** 본다. 하나만 검사하면 나머지 둘이 열려도 통과한다."""
     gated = {(m, p) for m, p, r in _routes() if _is_gated(r)}
-    assert ("GET", "/api/v1/ebooks/me") in gated
-    assert ("PATCH", "/api/v1/ebooks/{content_id}/visibility") in gated
+    for kind in ("ebooks", "comics", "reels"):
+        assert ("GET", f"/api/v1/{kind}/me") in gated, kind
+        assert ("PATCH", "/api/v1/%s/{content_id}/visibility" % kind) in gated, kind
 
 
 def test_rating_and_package_fetch_stay_gated():

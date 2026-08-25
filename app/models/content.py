@@ -673,6 +673,15 @@ class CommentSettingsRequest(BaseModel):
     work_pages: bool = False
 
 
-class EbookVisibilityRequest(BaseModel):
-    """전자책 공개 전환 — universe에서만 받는다(결정 28을 universe에 옮긴 것)."""
+class WorkVisibilityRequest(BaseModel):
+    """발행물 공개 전환 — universe에서만 받는다(결정 28을 universe에 옮긴 것).
+
+    전자책·웹툰·쇼츠가 같은 몸체를 쓴다. `Ebook…`이라는 이름으로 셋이 쓰면 이름이
+    거짓말을 하므로 발행물 공통 이름으로 둔다.
+    """
     is_public: bool
+
+
+# 전자책 라우트가 쓰던 이름. 세 발행물이 같은 몸체를 쓰게 되면서 공통 이름으로
+# 옮겼고, 이건 그 자리를 지키는 별명이다.
+EbookVisibilityRequest = WorkVisibilityRequest
