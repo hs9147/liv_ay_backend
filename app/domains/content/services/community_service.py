@@ -90,11 +90,38 @@ class CommunityService:
             works.append(_projection(data))
 
         works.sort(key=lambda w: w["created_at"] or "", reverse=True)
+
+        # **네 축을 다 모은다**(총괄 확정 2026-08). 전에는 `contents_public`만 읽어서,
+        # 작가가 전자책·웹툰·쇼츠를 공개해도 자기 페이지에는 안 나왔다 — 독자가 작가를
+        # 눌러 들어가면 그 작가가 낸 것의 일부만 보였다.
+        #
+        # 컬렉션을 넷으로 갈라 둔 것은 목록 조회가 서로의 content_id를 자기 것으로
+        # 착각하지 않게 하려는 것이고(각 서비스 서문), 그 판단은 그대로다. 합치는 것은
+        # **여기 한 자리**이고 축은 축대로 남는다 — 화면이 축마다 다르게 열기 때문이다.
+        from app.domains.content.services.comic_service import ComicService
+        from app.domains.content.services.ebook_service import EbookService
+        from app.domains.content.services.reel_service import ReelService
+
+        ebooks = EbookService(self.db).by_author(author_uid, limit)
+        comics = ComicService(self.db).by_author(author_uid, limit)
+        reels = ReelService(self.db).by_author(author_uid, limit)
+
+        # 닉네임은 어느 축에서 와도 같은 사람의 것이다. VN이 하나도 없는 작가도
+        # 이름이 있어야 한다 — 없으면 제목만 있는 페이지가 된다.
+        for axis in (ebooks, comics, reels):
+            if nickname:
+                break
+            nickname = next((w.get("author_nickname", "") for w in axis if w.get("author_nickname")), "")
+
         return {
             "author_uid": author_uid,
             "nickname": nickname,
-            "work_count": len(works),
+            # 네 축을 합한 수다. 한 축만 세면 "작품 3" 옆에 10개가 보인다.
+            "work_count": len(works) + len(ebooks) + len(comics) + len(reels),
             "works": works[:limit],
+            "ebooks": ebooks,
+            "comics": comics,
+            "reels": reels,
         }
 
     def browse(self, limit: int = 50) -> list[dict]:

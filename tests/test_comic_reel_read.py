@@ -156,3 +156,25 @@ def test_남의_목록은_안_섞인다(kind):
     publish()
 
     assert svc.mine(STRANGER) == []
+
+
+# ── 작가 페이지 — 네 축을 다 모은다 ─────────────────────────────
+
+def test_공개한_것만_작가_페이지에_간다(kind):
+    """`mine`은 관리 화면용이라 비공개도 준다 — 그걸 작가 페이지에 쓰면 남의
+    비공개 작품이 보인다."""
+    svc, publish, _ = kind
+    hidden = publish()
+    shown = publish()
+    svc.set_public(AUTHOR, shown, True)
+
+    assert [w["content_id"] for w in svc.by_author(AUTHOR)] == [shown]
+    assert hidden not in [w["content_id"] for w in svc.by_author(AUTHOR)]
+
+
+def test_남의_것은_작가_페이지에_안_섞인다(kind):
+    svc, publish, _ = kind
+    cid = publish()
+    svc.set_public(AUTHOR, cid, True)
+
+    assert svc.by_author(STRANGER) == []

@@ -152,6 +152,23 @@ class EbookService:
         return {"content_id": content_id, "is_public": bool(is_public)}
 
 
+    def by_author(self, uid: str, limit: int = 50) -> list[dict]:
+        """그 작가가 **공개한** 전자책만. 작가 페이지가 쓴다.
+
+        `mine`과 다르다 — 저쪽은 관리 화면용이라 비공개도 준다. 여기 그것을 쓰면
+        작가 페이지가 남의 비공개 작품을 보여 준다.
+        """
+        query = self.db.collection(EBOOKS).where(
+            filter=FieldFilter("author_uid", "==", uid))
+        items = []
+        for doc in query.stream():
+            data = doc.to_dict() or {}
+            if is_readable(data):
+                items.append(_projection(data))
+        items.sort(key=lambda d: d["created_at"] or "", reverse=True)
+        return items[:limit]
+
+
 def publish_ebook_for_studio(
     db: Client, author_uid: str, content_id: str | None, title: str, synopsis: str,
     is_adult: bool, chapters: list[dict], source_work_id: str, source_version_no: int,
