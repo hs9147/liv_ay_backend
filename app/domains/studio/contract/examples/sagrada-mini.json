@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "sagrada-mini",
+  "metadata": {
+    "name": {
+      "ko": "사그라다 st. — 창문 패턴 (미니)",
+      "en": "Sagrada st. — window pattern (mini)"
+    },
+    "note": "Real published game (Sagrada, 2017), reduced to the cell this increment adds: DICE AS PIECES. Every die's kind is rolled at setup with the seeded PRNG — a piece whose identity is dealt rather than written — and from there nothing in the engine knows what a die is: the rolled kind flows through the ordinary kind filter. That is what makes Sagrada's pattern rule fall out of cells that already existed. A window cell demanding a six is `place` with `kind: \"6\"` and `withinNodes` naming that cell; the open cells are the same rule without the kind. The tension the replay measures is the one the game is built on: you must place what you rolled, and a value you never rolled is a cell you can never use. Reduced away: the full 4x5 window, dice colours (a second kind axis), the round draft from a shared bag, favour tokens, and the objective-card scoring — this fixture ends the moment a player cannot place, which is Sagrada's penalty pressure taken to its limit."
+  },
+  "board": { "type": "squareGrid", "width": 2, "height": 3 },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "rngSeed": 1,
+  "pieces": [
+    { "id": "a1", "owner": "A" },
+    { "id": "a2", "owner": "A" },
+    { "id": "a3", "owner": "A" },
+    { "id": "b1", "owner": "B" },
+    { "id": "b2", "owner": "B" },
+    { "id": "b3", "owner": "B" }
+  ],
+  "diceSetup": {
+    "pieces": ["a1", "a2", "a3", "b1", "b2", "b3"],
+    "faces": ["1", "2", "3", "4", "5", "6"]
+  },
+  "moves": [
+    {
+      "id": "placeOpen",
+      "rule": "place",
+      "withinNodes": ["r0c0", "r0c1", "r1c0", "r1c1"]
+    },
+    {
+      "id": "placeSix",
+      "rule": "place",
+      "kind": "6",
+      "withinNodes": ["r2c0", "r2c1"]
+    }
+  ],
+  "winConditions": [{ "primitive": "noLegalMoves", "subject": "active", "outcome": "activeLoses" }]
+}

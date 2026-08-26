@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "terraforming-mars-draft-mini",
+  "metadata": {
+    "name": {
+      "ko": "테라포밍 마스 st. — 드래프트 (미니)",
+      "en": "Terraforming Mars st. — draft (mini)"
+    },
+    "note": "Fourth reduction of Terraforming Mars, for the cell this increment adds: DRAFTING. Drafting is not a verb — it is playing from hand plus `passHands`, which moves every hand one seat at the round boundary. That single rotation is what makes the choice a draft: the card you leave behind is the card your opponent gets to use. Both players take the better of their two cards in round 1 and are then handed each other's leftovers. Reduced away: the four-card research draft, card costs, the Mars map, and everything else the other three Terraforming Mars fixtures cover."
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "rounds": 2,
+  "cards": {
+    "solarPlant": { "points": 3 },
+    "toolshed": { "points": 1 },
+    "asteroid": { "points": 2 },
+    "microbes": { "points": 1 }
+  },
+  "playerDecks": {
+    "A": ["solarPlant", "toolshed"],
+    "B": ["asteroid", "microbes"]
+  },
+  "initialHandSize": 2,
+  "passHands": { "direction": 1 },
+  "pieces": [],
+  "moves": [{ "id": "pick", "rule": "play" }],
+  "winConditions": [
+    { "primitive": "roundLimit", "subject": "active", "outcome": "mostPointsWins", "params": { "n": 2 } }
+  ]
+}

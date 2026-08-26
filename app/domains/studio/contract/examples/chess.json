@@ -1,0 +1,184 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "chess",
+  "metadata": {
+    "name": {
+      "ko": "체스 (완전판)",
+      "en": "Chess (full)"
+    },
+    "note": "The Phase 3a DoD deliverable: FULL chess as pure data — 8x8, all thirty-two pieces, and every rule of the game expressed in element-matrix vocabulary with no chess-specific code in the engine. Pawn double step = unmovedOnly + range 2. En passant = a diagonal step to an empty square gated by lastMoveThrough, with a removePiece:lastMoved effect. Promotion = transformKind gated by when.farRank on both the advance and the capture. Castling (all four) = a skipping king vector + unmovedOnly (the movePiece-named rook's history counts too) + throughSafety, with queenside's extra b-file square as a requiresEmpty guard config. Check, checkmate and stalemate = the royal filter plus the all(isThreatened, noLegalMoves) combinators from checkmate-mini, unchanged. Reductions, recorded honestly: promotion is auto-queen (the choice of piece is a command-shape question, not a rule capability), and the draw-by-repetition/fifty-move clocks are out of scope for v1. Node map: file a-h = c0-c7, rank 1-8 = r0-r7 (e4 = r3c4).",
+    "reference": "Golden Replay: Réti–Tartakower, Vienna 1910 — queenside castling, a queen sacrifice on d8, a double check, and mate in eleven moves."
+  },
+  "board": { "type": "squareGrid", "width": 8, "height": 8 },
+  "players": ["white", "black"],
+  "turn": { "order": ["white", "black"], "mode": "sequential" },
+  "royal": { "kind": "king" },
+  "pieces": [
+    { "id": "wRa", "owner": "white", "node": "r0c0", "kind": "rook" },
+    { "id": "wNb", "owner": "white", "node": "r0c1", "kind": "knight" },
+    { "id": "wBc", "owner": "white", "node": "r0c2", "kind": "bishop" },
+    { "id": "wQ", "owner": "white", "node": "r0c3", "kind": "queen" },
+    { "id": "wK", "owner": "white", "node": "r0c4", "kind": "king" },
+    { "id": "wBf", "owner": "white", "node": "r0c5", "kind": "bishop" },
+    { "id": "wNg", "owner": "white", "node": "r0c6", "kind": "knight" },
+    { "id": "wRh", "owner": "white", "node": "r0c7", "kind": "rook" },
+    { "id": "wPa", "owner": "white", "node": "r1c0", "kind": "pawn" },
+    { "id": "wPb", "owner": "white", "node": "r1c1", "kind": "pawn" },
+    { "id": "wPc", "owner": "white", "node": "r1c2", "kind": "pawn" },
+    { "id": "wPd", "owner": "white", "node": "r1c3", "kind": "pawn" },
+    { "id": "wPe", "owner": "white", "node": "r1c4", "kind": "pawn" },
+    { "id": "wPf", "owner": "white", "node": "r1c5", "kind": "pawn" },
+    { "id": "wPg", "owner": "white", "node": "r1c6", "kind": "pawn" },
+    { "id": "wPh", "owner": "white", "node": "r1c7", "kind": "pawn" },
+    { "id": "bRa", "owner": "black", "node": "r7c0", "kind": "rook" },
+    { "id": "bNb", "owner": "black", "node": "r7c1", "kind": "knight" },
+    { "id": "bBc", "owner": "black", "node": "r7c2", "kind": "bishop" },
+    { "id": "bQ", "owner": "black", "node": "r7c3", "kind": "queen" },
+    { "id": "bK", "owner": "black", "node": "r7c4", "kind": "king" },
+    { "id": "bBf", "owner": "black", "node": "r7c5", "kind": "bishop" },
+    { "id": "bNg", "owner": "black", "node": "r7c6", "kind": "knight" },
+    { "id": "bRh", "owner": "black", "node": "r7c7", "kind": "rook" },
+    { "id": "bPa", "owner": "black", "node": "r6c0", "kind": "pawn" },
+    { "id": "bPb", "owner": "black", "node": "r6c1", "kind": "pawn" },
+    { "id": "bPc", "owner": "black", "node": "r6c2", "kind": "pawn" },
+    { "id": "bPd", "owner": "black", "node": "r6c3", "kind": "pawn" },
+    { "id": "bPe", "owner": "black", "node": "r6c4", "kind": "pawn" },
+    { "id": "bPf", "owner": "black", "node": "r6c5", "kind": "pawn" },
+    { "id": "bPg", "owner": "black", "node": "r6c6", "kind": "pawn" },
+    { "id": "bPh", "owner": "black", "node": "r6c7", "kind": "pawn" }
+  ],
+  "moves": [
+    {
+      "id": "pawnStep",
+      "rule": "step",
+      "kind": "pawn",
+      "effects": [{ "op": "transformKind", "kind": "queen" }],
+      "when": { "farRank": true },
+      "params": { "vectors": [[0, 1]], "forward": true, "target": "empty", "range": 1 }
+    },
+    {
+      "id": "pawnDouble",
+      "rule": "step",
+      "kind": "pawn",
+      "unmovedOnly": true,
+      "params": { "vectors": [[0, 1]], "forward": true, "target": "empty", "range": 2 }
+    },
+    {
+      "id": "pawnCapture",
+      "rule": "step",
+      "kind": "pawn",
+      "effects": [{ "op": "transformKind", "kind": "queen" }],
+      "when": { "farRank": true },
+      "params": { "vectors": [[1, 1], [-1, 1]], "forward": true, "target": "enemy", "capture": "replace", "range": 1 }
+    },
+    {
+      "id": "enPassant",
+      "rule": "step",
+      "kind": "pawn",
+      "lastMoveThrough": true,
+      "effects": [{ "op": "removePiece", "target": "lastMoved" }],
+      "params": { "vectors": [[1, 1], [-1, 1]], "forward": true, "target": "empty", "range": 1 }
+    },
+    {
+      "id": "knightMove",
+      "rule": "step",
+      "kind": "knight",
+      "params": {
+        "vectors": [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]],
+        "target": "move-or-capture",
+        "capture": "replace",
+        "range": 1
+      }
+    },
+    {
+      "id": "bishopMove",
+      "rule": "step",
+      "kind": "bishop",
+      "params": { "vectors": [[1, 1], [1, -1], [-1, -1], [-1, 1]], "target": "move-or-capture", "capture": "replace", "range": 7 }
+    },
+    {
+      "id": "rookMove",
+      "rule": "step",
+      "kind": "rook",
+      "params": { "vectors": [[0, 1], [0, -1], [1, 0], [-1, 0]], "target": "move-or-capture", "capture": "replace", "range": 7 }
+    },
+    {
+      "id": "queenMove",
+      "rule": "step",
+      "kind": "queen",
+      "params": {
+        "vectors": [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, -1], [-1, 1]],
+        "target": "move-or-capture",
+        "capture": "replace",
+        "range": 7
+      }
+    },
+    {
+      "id": "kingMove",
+      "rule": "step",
+      "kind": "king",
+      "params": {
+        "vectors": [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, -1], [-1, 1]],
+        "target": "move-or-capture",
+        "capture": "replace",
+        "range": 1
+      }
+    },
+    {
+      "id": "castleKingsideWhite",
+      "rule": "step",
+      "kind": "king",
+      "players": ["white"],
+      "unmovedOnly": true,
+      "throughSafety": true,
+      "effects": [{ "op": "movePiece", "piece": "wRh", "to": "r0c5" }],
+      "params": { "vectors": [[2, 0]], "target": "empty", "range": 1 }
+    },
+    {
+      "id": "castleQueensideWhite",
+      "rule": "step",
+      "kind": "king",
+      "players": ["white"],
+      "unmovedOnly": true,
+      "throughSafety": true,
+      "requiresEmpty": ["r0c1"],
+      "effects": [{ "op": "movePiece", "piece": "wRa", "to": "r0c3" }],
+      "params": { "vectors": [[-2, 0]], "target": "empty", "range": 1 }
+    },
+    {
+      "id": "castleKingsideBlack",
+      "rule": "step",
+      "kind": "king",
+      "players": ["black"],
+      "unmovedOnly": true,
+      "throughSafety": true,
+      "effects": [{ "op": "movePiece", "piece": "bRh", "to": "r7c5" }],
+      "params": { "vectors": [[2, 0]], "target": "empty", "range": 1 }
+    },
+    {
+      "id": "castleQueensideBlack",
+      "rule": "step",
+      "kind": "king",
+      "players": ["black"],
+      "unmovedOnly": true,
+      "throughSafety": true,
+      "requiresEmpty": ["r7c1"],
+      "effects": [{ "op": "movePiece", "piece": "bRa", "to": "r7c3" }],
+      "params": { "vectors": [[-2, 0]], "target": "empty", "range": 1 }
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "all",
+      "subject": "active",
+      "outcome": "activeLoses",
+      "of": [{ "primitive": "isThreatened" }, { "primitive": "noLegalMoves" }]
+    },
+    {
+      "primitive": "all",
+      "subject": "active",
+      "outcome": "draw",
+      "of": [{ "primitive": "isThreatened", "not": true }, { "primitive": "noLegalMoves" }]
+    }
+  ]
+}

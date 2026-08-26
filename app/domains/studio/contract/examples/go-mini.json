@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "go-mini",
+  "metadata": {
+    "name": {
+      "ko": "바둑 (미니)",
+      "en": "Go (mini)"
+    },
+    "note": "Go on a 3x3 board, for the two cells this increment adds: PASSING and MAJORITY. Go is the game that defines what passing is for — you may always decline, and the game ends when both players decline in succession, not after a fixed number of turns. `passStreak` counts consecutive declines and any real move resets it, so `allPassed` is simply the streak reaching the player count. Scoring is the other cell: `majority` holds for whoever has strictly more stones on the board. Reduced away: capture and liberties, ko, territory and seki — the whole of Go's actual scoring. What remains is the shape of its ending, which is the part no other fixture had."
+  },
+  "board": {
+    "type": "squareGrid",
+    "width": 3,
+    "height": 3
+  },
+  "players": [
+    "A",
+    "B"
+  ],
+  "turn": {
+    "order": [
+      "A",
+      "B"
+    ],
+    "mode": "sequential"
+  },
+  "pieces": [
+    {
+      "id": "a1",
+      "owner": "A",
+      "kind": "stone"
+    },
+    {
+      "id": "a2",
+      "owner": "A",
+      "kind": "stone"
+    },
+    {
+      "id": "a3",
+      "owner": "A",
+      "kind": "stone"
+    },
+    {
+      "id": "b1",
+      "owner": "B",
+      "kind": "stone"
+    },
+    {
+      "id": "b2",
+      "owner": "B",
+      "kind": "stone"
+    },
+    {
+      "id": "b3",
+      "owner": "B",
+      "kind": "stone"
+    }
+  ],
+  "moves": [
+    {
+      "id": "stone",
+      "rule": "place"
+    },
+    {
+      "id": "pass",
+      "rule": "pass"
+    }
+  ],
+  "objectives": [
+    {
+      "id": "territory",
+      "primitive": "majority",
+      "points": 1
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "allPassed",
+      "subject": "active",
+      "outcome": "mostPointsWins"
+    }
+  ]
+}

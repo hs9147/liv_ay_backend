@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "scotland-yard-hidden-mini",
+  "metadata": {
+    "name": {
+      "ko": "스코틀랜드 야드 st. — 잠행 (미니)",
+      "en": "Scotland Yard st. — hidden (mini)"
+    },
+    "note": "Companion to scotland-yard-mini, for two cells no surveyed game needed but this one defines: RANDOM SETUP and HIDDEN POSITION. Mr. X does not start where the definition says — his opening node is dealt from the seeded PRNG out of four candidates, so the detective cannot learn it by reading the file, only by playing. And `hidden: true` means the table never sees where he is: view() returns his node as null to everyone but him, while the engine keeps the real position and resolves the capture on it. Same reduction as its companion otherwise (a six-space line, one detective, three rounds); what is added is that the chase has something to chase."
+  },
+  "board": {
+    "type": "squareGrid",
+    "width": 6,
+    "height": 1
+  },
+  "players": [
+    "D",
+    "X"
+  ],
+  "turn": {
+    "order": [
+      "D",
+      "X"
+    ],
+    "mode": "sequential"
+  },
+  "rounds": 3,
+  "pieces": [
+    {
+      "id": "det",
+      "owner": "D",
+      "node": "r0c0",
+      "kind": "runner"
+    },
+    {
+      "id": "mrx",
+      "owner": "X",
+      "kind": "runner",
+      "hidden": true
+    }
+  ],
+  "moves": [
+    {
+      "id": "detectiveStep",
+      "rule": "step",
+      "players": [
+        "D"
+      ],
+      "params": {
+        "vectors": [
+          [
+            1,
+            0
+          ],
+          [
+            -1,
+            0
+          ]
+        ],
+        "target": "move-or-capture",
+        "capture": "replace",
+        "range": 1
+      }
+    },
+    {
+      "id": "mrXDoubleStep",
+      "rule": "step",
+      "players": [
+        "X"
+      ],
+      "params": {
+        "vectors": [
+          [
+            1,
+            0
+          ],
+          [
+            -1,
+            0
+          ]
+        ],
+        "target": "empty",
+        "range": 2
+      }
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "elimination",
+      "subject": "D",
+      "outcome": "subjectWins"
+    },
+    {
+      "primitive": "roundLimit",
+      "subject": "X",
+      "outcome": "subjectWins",
+      "params": {
+        "n": 3
+      }
+    }
+  ],
+  "rngSeed": 4,
+  "randomSetup": {
+    "pieces": [
+      "mrx"
+    ],
+    "nodes": [
+      "r0c2",
+      "r0c3",
+      "r0c4",
+      "r0c5"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "hanabi-mini",
+  "metadata": {
+    "name": { "ko": "하나비 st. (미니)", "en": "Hanabi st. (mini)" },
+    "note": "Real cooperative card game (Hanabi), reduced to its cooperative + inverted-information core: 2 players build one ascending stack 1..3 by playing cards from hand. Defines K.cooperative (both players share one outcome — nobody wins alone), G.handVisibility \"others\" (you see your partner's hand but NOT your own — the exact inverse of every other card game here, which is why playSequence addresses cards by hand POSITION, never by id), C.deal (initialHandSize deals from each player's deck at setup), J.sequenceComplete (stack reaches max -> the group wins) and J.strikeLimit (misplays reach n -> the group loses, expressed as outcome \"draw\": nobody wins). Hint actions and the shared draw deck are deferred cells; each player draws from their own pile here."
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "pieces": [],
+  "handVisibility": "others",
+  "initialHandSize": 2,
+  "sequence": { "max": 3 },
+  "cards": {
+    "c1": { "points": 0, "value": 1 },
+    "c2": { "points": 0, "value": 2 },
+    "c3": { "points": 0, "value": 3 }
+  },
+  "playerDecks": {
+    "A": ["c1", "c3"],
+    "B": ["c2", "c3"]
+  },
+  "moves": [{ "id": "playCard", "rule": "playSequence" }],
+  "winConditions": [
+    { "primitive": "sequenceComplete", "subject": "team", "outcome": "subjectWins" },
+    { "primitive": "strikeLimit", "subject": "team", "outcome": "draw", "params": { "n": 2 } }
+  ]
+}

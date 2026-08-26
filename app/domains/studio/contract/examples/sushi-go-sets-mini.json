@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "sushi-go-sets-mini",
+  "metadata": {
+    "name": { "ko": "스시고 st. — 세트 (미니)", "en": "Sushi Go st. — sets (mini)" },
+    "note": "Companion to sushi-go-mini, for the last scoring cell: SET COLLECTION. A sashimi is worth nothing at all until you have three, and then the three together are worth 5 — the card's own points cannot express that, because the value is in the group. `setCollection` counts complete groups of n identical cards in the pile a player has laid down (not in the hand they were still holding, which is what makes committing to a set a gamble). Both players lay down four cards and A completes a set while B splits evenly and scores nothing. Reduced away: drafting (sushi-go-mini's half), the rest of the menu, and puddings."
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "rounds": 4,
+  "cards": {
+    "sashimi": { "points": 0 },
+    "tempura": { "points": 0 }
+  },
+  "playerDecks": {
+    "A": ["sashimi", "sashimi", "sashimi", "tempura"],
+    "B": ["sashimi", "sashimi", "tempura", "tempura"]
+  },
+  "initialHandSize": 4,
+  "pieces": [],
+  "moves": [{ "id": "lay", "rule": "play" }],
+  "objectives": [{ "id": "sashimiSet", "primitive": "setCollection", "points": 5, "params": { "n": 3 } }],
+  "winConditions": [
+    { "primitive": "roundLimit", "subject": "active", "outcome": "mostPointsWins", "params": { "n": 4 } }
+  ]
+}

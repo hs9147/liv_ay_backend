@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "splendor-shuffled",
+  "metadata": {
+    "name": { "ko": "스플렌더 st. (셔플)", "en": "Splendor st. (shuffled)" },
+    "note": "splendor-mini made faithful: real Splendor shuffles its decks. Defines seeded shuffle (axis H) — the deck is shuffled at setup with the PRNG (rngSeed), so the face-up market and the refill order are randomized yet reproducible (B4). Reuses the same cards, gain/buy, and threshold as splendor-mini; only the deck order is now shuffled data."
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "pieces": [],
+  "rngSeed": 3,
+  "resourceTypes": ["r", "g"],
+  "supply": { "r": 4, "g": 4 },
+  "cards": {
+    "c1": { "cost": { "r": 1 }, "points": 1, "bonus": "r" },
+    "c2": { "cost": { "g": 1 }, "points": 1, "bonus": "g" },
+    "c3": { "cost": { "r": 1 }, "points": 2, "bonus": "r" },
+    "c4": { "cost": { "g": 2 }, "points": 1 }
+  },
+  "market": { "size": 2, "deck": ["c1", "c2", "c3", "c4"], "shuffle": true },
+  "moves": [
+    { "id": "take", "rule": "gain" },
+    { "id": "purchase", "rule": "buy" }
+  ],
+  "winConditions": [
+    { "primitive": "threshold", "subject": "lastMoved", "outcome": "subjectWins", "params": { "n": 1 } }
+  ]
+}

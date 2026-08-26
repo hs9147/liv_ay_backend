@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "dead-of-winter-mini",
+  "metadata": {
+    "name": {
+      "ko": "데드 오브 윈터 st. — 개인 목표 (미니)",
+      "en": "Dead of Winter st. — personal objective (mini)"
+    },
+    "note": "Real published game (Dead of Winter, 2014), reduced to the ruling this increment makes rather than to a new cell. Semi-cooperative was registered as an interaction option, and it is not one: the interaction here is plain cooperation, and what makes the game semi-co-op is that each player ALSO holds a private objective of their own. That is one field on an objective — `player` — not a mode. The fixture isolates the field rather than merely using it: the two survivors hold DIFFERENT cards, and the replay's companion test strips the `player` fields to show the winner flip, because a goal nobody else can claim is exactly what a private goal is. Reduced away: the crossroads cards, the crisis deck, the exile vote, and the betrayer role (which is `information:hiddenRoles`, a cell that already exists and mafia-mini already demonstrates)."
+  },
+  "board": {
+    "type": "squareGrid",
+    "width": 3,
+    "height": 4
+  },
+  "players": [
+    "A",
+    "B"
+  ],
+  "turn": {
+    "order": [
+      "A",
+      "B"
+    ],
+    "mode": "sequential"
+  },
+  "rounds": 4,
+  "pieces": [
+    {
+      "id": "a1",
+      "owner": "A"
+    },
+    {
+      "id": "a2",
+      "owner": "A"
+    },
+    {
+      "id": "a3",
+      "owner": "A"
+    },
+    {
+      "id": "a4",
+      "owner": "A"
+    },
+    {
+      "id": "b1",
+      "owner": "B"
+    },
+    {
+      "id": "b2",
+      "owner": "B"
+    },
+    {
+      "id": "b3",
+      "owner": "B"
+    },
+    {
+      "id": "b4",
+      "owner": "B"
+    }
+  ],
+  "moves": [
+    {
+      "id": "sendSurvivor",
+      "rule": "place"
+    }
+  ],
+  "objectives": [
+    {
+      "id": "colonyDefended",
+      "primitive": "adjacencyScoring",
+      "points": 1
+    },
+    {
+      "id": "aBarricadesTheStreet",
+      "player": "A",
+      "primitive": "lineOfN",
+      "params": {
+        "n": 3
+      },
+      "points": 5
+    },
+    {
+      "id": "bReachesTheHighway",
+      "player": "B",
+      "primitive": "raceToGoal",
+      "points": 3
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "roundLimit",
+      "subject": "active",
+      "outcome": "mostPointsWins",
+      "params": {
+        "n": 4
+      }
+    }
+  ]
+}

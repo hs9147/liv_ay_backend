@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "terraforming-mars-solo-mini",
+  "metadata": {
+    "name": {
+      "ko": "테라포밍 마스 솔로 st. — 시계와의 경주 (미니)",
+      "en": "Terraforming Mars solo st. — beat the clock (mini)"
+    },
+    "note": "Real published mode (Terraforming Mars solo, 2016), reduced to the ruling §6.8 recorded: solo's beat-the-challenge form needs NO new capability — every trigger it uses already exists — and the one thing in its way was the schema's own players-minimum of two. That constraint is now one, which is the entire increment; nothing in the engine changed. What makes a solo game a game is the composition: the clock is roundLimit with activeLoses (and with one player, every turn IS a round — the wrap happens after each move, which is why production pays per turn here, exactly as a solo TM generation does), the challenge is a threshold, and losing is an ended state with winner null — the record stood, nobody beat it. The other solo form, the automa, is a runtime bot policy and stays out of the definition (§6.8's split). Reduced away: the full project deck, the oxygen/temperature tracks, and the awards."
+  },
+  "players": [
+    "solo"
+  ],
+  "turn": {
+    "order": [
+      "solo"
+    ],
+    "mode": "sequential"
+  },
+  "resourceTypes": [
+    "credit",
+    "income"
+  ],
+  "supply": {
+    "credit": 99,
+    "income": 0
+  },
+  "production": [
+    {
+      "resource": "credit",
+      "from": "income"
+    }
+  ],
+  "initialState": {
+    "resources": {
+      "solo": {
+        "credit": 0,
+        "income": 2
+      }
+    }
+  },
+  "cards": {
+    "greenery": {
+      "cost": {
+        "credit": 2
+      },
+      "points": 1
+    },
+    "city": {
+      "cost": {
+        "credit": 2
+      },
+      "points": 1
+    }
+  },
+  "market": {
+    "size": 2,
+    "deck": [
+      "greenery",
+      "city"
+    ]
+  },
+  "rounds": 3,
+  "moves": [
+    {
+      "id": "project",
+      "rule": "buy"
+    },
+    {
+      "id": "research",
+      "rule": "pass"
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "threshold",
+      "subject": "lastMoved",
+      "outcome": "subjectWins",
+      "params": {
+        "n": 2
+      }
+    },
+    {
+      "primitive": "roundLimit",
+      "subject": "active",
+      "outcome": "activeLoses",
+      "params": {
+        "n": 3
+      }
+    }
+  ]
+}

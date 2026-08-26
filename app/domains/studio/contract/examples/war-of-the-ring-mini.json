@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "war-of-the-ring-mini",
+  "metadata": {
+    "name": {
+      "ko": "반지전쟁 st. (미니)",
+      "en": "War of the Ring st. (mini)"
+    },
+    "note": "Real asymmetric war game (War of the Ring 2e), reduced to the cell this increment adds: ACTION DICE. Each round a pool of dice is rolled from the seeded PRNG, and a move is only available if its face is in the pool — what you rolled decides what you may do, and taking the move spends that die. The two sides also pursue different paths, faithful to the original: the Fellowship walks the Ring toward Mordor (raceToGoal ends the game at once), while the Shadow marches its army down its own track and scores for reaching the far end (an end-game objective, counted only if the Fellowship never arrives). Each side travels its own column so neither blocks the other. Reduced away: the Middle-earth map, armies and combat, the corruption track, event cards, and the real 5-6 dice with their many faces."
+  },
+  "board": {
+    "type": "squareGrid",
+    "width": 2,
+    "height": 6
+  },
+  "players": [
+    "F",
+    "S"
+  ],
+  "turn": {
+    "order": [
+      "F",
+      "S"
+    ],
+    "mode": "sequential"
+  },
+  "rounds": 6,
+  "rngSeed": 13,
+  "actionDice": {
+    "count": 3,
+    "faces": [
+      "muster",
+      "travel"
+    ]
+  },
+  "pieces": [
+    {
+      "id": "ring",
+      "owner": "F",
+      "node": "r0c0",
+      "kind": "fellowship"
+    },
+    {
+      "id": "army",
+      "owner": "S",
+      "node": "r5c1",
+      "kind": "army"
+    }
+  ],
+  "moves": [
+    {
+      "id": "fellowshipTravel",
+      "rule": "step",
+      "players": [
+        "F"
+      ],
+      "requiresDie": "travel",
+      "params": {
+        "vectors": [
+          [
+            0,
+            1
+          ]
+        ],
+        "target": "empty",
+        "range": 1
+      }
+    },
+    {
+      "id": "shadowMuster",
+      "rule": "step",
+      "players": [
+        "S"
+      ],
+      "requiresDie": "muster",
+      "params": {
+        "vectors": [
+          [
+            0,
+            -1
+          ]
+        ],
+        "target": "empty",
+        "range": 1
+      }
+    }
+  ],
+  "objectives": [
+    {
+      "id": "conquest",
+      "primitive": "raceToGoal",
+      "points": 3
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "raceToGoal",
+      "subject": "F",
+      "outcome": "subjectWins"
+    },
+    {
+      "primitive": "roundLimit",
+      "subject": "active",
+      "outcome": "mostPointsWins",
+      "params": {
+        "n": 6
+      }
+    }
+  ]
+}

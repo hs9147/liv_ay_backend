@@ -18,6 +18,61 @@ import sys
 
 DEST = pathlib.Path(__file__).resolve().parent / "app" / "domains" / "studio" / "contract"
 
+# 정의가 드러내는 축. 값이 아니라 **키의 존재**가 축을 말한다.
+AXIS_KEYS = (
+    "cards playerDecks initialHandSize resourceTypes supply market production "
+    "playerRoles roleTeams kindVisibility handVisibility rngSeed actionDice diceSetup "
+    "randomSetup phases rounds objectives initialState nodeEffects recall modules "
+    "sequence auction ranks passHands royal mandatoryCapture actionPoints "
+    "questTeamSize maxRejections questFailTeams questOutcomeTeams"
+).split()
+
+
+def _features(d: dict) -> set:
+    """이 정의가 실행하는 어휘. 프롬프트가 보여 줘야 하는 것들이다."""
+    f = {f"board:{(d.get('board') or {}).get('type')}",
+         f"turn:{(d.get('turn') or {}).get('mode')}"}
+    for m in d.get("moves") or []:
+        f.add(f"rule:{m.get('rule')}")
+        for e in m.get("effects") or []:
+            f.add(f"op:{e.get('op')}")
+    for w in d.get("winConditions") or []:
+        f.add(f"win:{w.get('primitive')}")
+        f.add(f"out:{w.get('outcome')}")
+        for o in w.get("of") or []:
+            f.add(f"win:{o.get('primitive')}")
+    for o in d.get("objectives") or []:
+        f.add(f"obj:{o.get('primitive')}")
+    f.update(f"key:{k}" for k in AXIS_KEYS if k in d)
+    if len(d.get("players") or []) == 1:
+        f.add("solo")
+    return f
+
+
+def _cover_set(contract: pathlib.Path) -> list:
+    """어휘 전체를 덮는 최소 픽스처 집합 (그리디).
+
+    같은 이득이면 **짧은 정의**를 고른다 — 프롬프트가 그만큼 짧아진다.
+    최적해는 아니지만(집합 덮기는 NP-hard) 손으로 고른 목록과 달리 **빠뜨리지 않는다.**
+    """
+    fixtures = {}
+    for folder in sorted((contract / "fixtures").iterdir()):
+        src = folder / "definition.json"
+        if src.is_file():
+            text = src.read_text(encoding="utf-8")
+            fixtures[folder.name] = (_features(json.loads(text)), len(text))
+
+    universe = set().union(*(v[0] for v in fixtures.values())) if fixtures else set()
+    chosen, covered = [], set()
+    while covered != universe:
+        name, (feats, _size) = max(
+            fixtures.items(), key=lambda kv: (len(kv[1][0] - covered), -kv[1][1]))
+        if not feats - covered:
+            break
+        chosen.append(name)
+        covered |= feats
+    return sorted(chosen)
+
 
 def main() -> int:
     contract = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "../liv_ay_contract").resolve()
@@ -31,19 +86,13 @@ def main() -> int:
     #
     # 우물고누·오목처럼 흔한 전통 게임은 넣지 않는다. 변환기 검증에 그 룰북을 쓰는데,
     # 예시로 답을 미리 주면 무엇을 측정하는지 알 수 없게 된다.
-    # **게임 유형을 골고루** 담는다. 여기 없는 유형은 모델이 있는 예시를 베낀다 —
-    # 실측에서 카드 게임 룰북에 3×3 틱택토가, 투표 게임 룰북에 1×1 보드가 나왔다.
-    # 보드 토폴로지도 마찬가지였다(squareGrid만 보여 주니 그래프 보드를 버렸다).
+    # 예시는 **계산해서 고른다.** 손으로 적은 목록은 계약이 픽스처를 늘릴 때
+    # 따라가지 못하고, 그 자리에서 변환기가 조용히 나빠진다 — 실측에서 그랬다:
+    # 격자 예시만 주었더니 카드 게임 룰북에 3×3 틱택토가, 투표 게임에 1×1 보드가
+    # 나왔고, 카드·역할 예시를 넣었더니 이번엔 주사위 계열이 무너졌다.
     #
-    #   tic-tac-toe    격자 + 놓기          squareGrid
-    #   fox-and-hounds 격자 + 이동          squareGrid
-    #   pandemic-mini  그래프 + 협력        nodeGraph
-    #   splendor-mini  자원·카드·시장       보드 없음
-    #   mafia-mini     역할·투표            보드 없음
-    EXAMPLES = [
-        "tic-tac-toe", "fox-and-hounds", "pandemic-mini",
-        "splendor-mini", "mafia-mini",
-    ]
+    # **룰북은 어느 축이든 들고 온다.** 그래서 어휘 전체를 덮는 최소 집합을 고른다.
+    EXAMPLES = _cover_set(contract)
 
     version = json.loads((contract / "package.json").read_text(encoding="utf-8"))["version"]
     stamp = DEST / "VERSION"

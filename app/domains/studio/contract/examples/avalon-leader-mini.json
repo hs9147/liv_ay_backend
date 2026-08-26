@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "avalon-leader-mini",
+  "metadata": {
+    "name": { "ko": "아발론 st. (리더 제안 미니)", "en": "Avalon st. (leader-proposal mini)" },
+    "note": "avalon-mini extended with Avalon's real leader/proposal flow: the current leader proposes a subset of players (questTeamSize) for the quest; everyone votes to approve/reject (open majority); only on approval does the quest proceed, restricted to the proposed team (the Minion may be excluded from a quest entirely, unlike avalon-mini where everyone always quests). A reject rotates leadership and grows a rejection streak; reaching maxRejections would let Evil win outright via rejectionLimit (not exercised by the golden path, which is unanimous approval)."
+  },
+  "players": ["V1", "V2", "M"],
+  "turn": { "order": ["V1", "V2", "M"], "mode": "simultaneous" },
+  "pieces": [],
+  "playerRoles": { "V1": "servant", "V2": "servant", "M": "minion" },
+  "roleTeams": { "servant": "good", "minion": "evil" },
+  "questFailTeams": ["evil"],
+  "questOutcomeTeams": { "succeed": "good", "fail": "evil" },
+  "questTeamSize": 2,
+  "maxRejections": 3,
+  "moves": [
+    { "id": "propose", "rule": "propose" },
+    { "id": "approve", "rule": "approve" },
+    { "id": "quest", "rule": "questVote" }
+  ],
+  "winConditions": [
+    { "primitive": "teamThreshold", "subject": "good", "outcome": "subjectWins", "params": { "n": 2 } },
+    { "primitive": "teamThreshold", "subject": "evil", "outcome": "subjectWins", "params": { "n": 1 } },
+    { "primitive": "rejectionLimit", "subject": "evil", "outcome": "subjectWins", "params": { "n": 3 } }
+  ]
+}

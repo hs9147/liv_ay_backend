@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "stratego-contact-mini",
+  "metadata": {
+    "name": {
+      "ko": "스트라테고 st. — 접촉 판정 (미니)",
+      "en": "Stratego st. — contact (mini)"
+    },
+    "note": "Real published game (Stratego, 1947), reduced to the cell stratego-mini honestly declined to smuggle in: CAPTURE BY RANK. Every other capture in this engine is decided by which piece moved; this one is decided by COMPARING the two pieces — `def.ranks` of their effective kinds, lower removed, attacker advancing only on a win, dying in place on a loss, both removed on a tie. Composed with `kindVisibility`, the comparison is the whole information economy of the game: you attack not knowing what you are attacking, and the scout that dies against a sergeant has bought its owner exactly one fact. The replay stages all three outcomes — a probe that loses, a marshal that wins, and a lieutenant trade that removes both. Reduced away, and recorded rather than hidden: the cyclic exceptions (the spy beating only the marshal, the miner alone defusing bombs) are not expressible by a scalar rank; a bomb without those would be an unkillable piece, so no bomb appears here. Revelation-on-contact (real Stratego shows both ranks after a fight) is a view() refinement not yet made — the loser's removal itself is the information."
+  },
+  "board": { "type": "squareGrid", "width": 3, "height": 4 },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "kindVisibility": "own",
+  "ranks": { "scout": 2, "sergeant": 4, "lieutenant": 5, "marshal": 10 },
+  "pieces": [
+    { "id": "aMarshal", "owner": "A", "node": "r0c0", "kind": "marshal" },
+    { "id": "aLieut", "owner": "A", "node": "r0c1", "kind": "lieutenant" },
+    { "id": "aScout", "owner": "A", "node": "r1c0", "kind": "scout" },
+    { "id": "bSergeant", "owner": "B", "node": "r2c0", "kind": "sergeant" },
+    { "id": "bLieut", "owner": "B", "node": "r3c1", "kind": "lieutenant" }
+  ],
+  "moves": [
+    {
+      "id": "advance",
+      "rule": "step",
+      "params": {
+        "vectors": [[0, 1], [0, -1], [1, 0], [-1, 0]],
+        "target": "move-or-capture",
+        "capture": "byRank",
+        "range": 1
+      }
+    }
+  ],
+  "winConditions": [{ "primitive": "elimination", "subject": "lastMoved", "outcome": "subjectWins" }]
+}

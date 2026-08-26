@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "checkers-forced-mini",
+  "metadata": {
+    "name": {
+      "ko": "체커 — 강제 포획 (미니)",
+      "en": "Checkers — forced capture (mini)"
+    },
+    "note": "Real classic game (checkers/draughts), reduced to the two cells this increment adds: MANDATORY CAPTURE (when any capture is legal, only captures are — a definition-level legality policy of the royal filter's shape) and CHAIN CAPTURE (after a capture, if the same piece can capture again the turn stays with it, pinned to that piece — a conditional turn keep; pig's roll is the unconditional precedent). Together they are what makes the game's signature tactic possible, and the replay stages it: the two-for-one shot. A offers a man as bait; B has quiet moves but no legal way to decline, because captures are mandatory; the forced jump drags B's man onto the very square A's hunter jumps — twice, in one turn, the chained ledger pinning the turn to the hunter until its captures run out. B's obedience to the rules is the engine of B's defeat. Reduced away: the full 8x8 board and twelve men, kings (promotion is the moveEffects cell, demonstrated in chess-promotion-mini), and the blocked-player loss rule."
+  },
+  "board": { "type": "squareGrid", "width": 5, "height": 5 },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "mandatoryCapture": true,
+  "pieces": [
+    { "id": "hunter", "owner": "A", "node": "r0c0", "kind": "man" },
+    { "id": "bait", "owner": "A", "node": "r1c3", "kind": "man" },
+    { "id": "b1", "owner": "B", "node": "r3c3", "kind": "man" },
+    { "id": "b2", "owner": "B", "node": "r3c1", "kind": "man" }
+  ],
+  "moves": [
+    {
+      "id": "manStep",
+      "rule": "step",
+      "kind": "man",
+      "params": {
+        "vectors": [[1, 1], [-1, 1]],
+        "forward": true,
+        "target": "empty",
+        "range": 1
+      }
+    },
+    {
+      "id": "manJump",
+      "rule": "jump-capture",
+      "kind": "man",
+      "chainCapture": true,
+      "params": {
+        "vectors": [[1, 1], [-1, 1]],
+        "forward": true,
+        "capture": "replace"
+      }
+    }
+  ],
+  "winConditions": [{ "primitive": "elimination", "subject": "lastMoved", "outcome": "subjectWins" }]
+}

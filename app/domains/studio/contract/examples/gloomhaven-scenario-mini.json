@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "gloomhaven-scenario-mini",
+  "metadata": {
+    "name": {
+      "ko": "글룸헤이븐 st. — 시나리오 (미니)",
+      "en": "Gloomhaven st. — scenario (mini)"
+    },
+    "note": "Companion to gloomhaven-mini, for the cell this increment adds: MODULAR BOARDS. A scenario map is not laid out at setup — it is revealed room by room as the party opens doors, so the topology itself grows during play. The board here starts as one room of three tiles; playing the door card adds the second room's tiles and the corridor joining them, and only then can a hero walk there. The board is built from the definition plus what play has added, which is why `buildBoard` takes the state. Reduced away: monster spawns tied to revealed rooms, treasure, obstacles and difficult terrain, and the hex geometry itself — that is gloomhaven-mini's half; rooms and doors are a graph."
+  },
+  "board": {
+    "type": "nodeGraph",
+    "nodes": ["r1a", "r1b", "r1c"],
+    "edges": [["r1a", "r1b"], ["r1b", "r1c"]]
+  },
+  "modules": {
+    "room2": {
+      "nodes": ["r2a", "r2b"],
+      "edges": [["r1c", "r2a"], ["r2a", "r2b"]]
+    }
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "pieces": [
+    { "id": "hero", "owner": "A", "node": "r1a", "kind": "hero" },
+    { "id": "ally", "owner": "B", "node": "r1b", "kind": "hero" }
+  ],
+  "cards": {
+    "openDoor": { "points": 0, "effects": [{ "op": "addModule", "module": "room2" }] },
+    "advance": { "points": 1 }
+  },
+  "playerDecks": {
+    "A": ["openDoor", "advance"],
+    "B": ["advance", "advance"]
+  },
+  "initialHandSize": 2,
+  "moves": [
+    { "id": "card", "rule": "play" },
+    { "id": "walk", "rule": "slide-adjacent-empty" }
+  ],
+  "winConditions": [
+    { "primitive": "threshold", "subject": "lastMoved", "outcome": "subjectWins", "params": { "n": 2 } }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "modern-art-mini",
+  "metadata": {
+    "name": {
+      "ko": "모던 아트 st. — 원어라운드 경매 (미니)",
+      "en": "Modern Art st. — once-around auction (mini)"
+    },
+    "note": "Real published game (Modern Art, 1992), reduced to the cell this increment adds: the AUCTION. A painting comes up, each player in turn either raises the standing bid or declines, and when the turn order has come around once the high bidder pays what they said and takes the lot. The one thing here that no existing cell could express is the payload: every other command selects from a set the rule fixes (a node, a card, a partner, a hand position), while a bid carries a NUMBER THE PLAYER NAMES. It stays enumerable — the legal bids are the ladder from the standing bid up to the bidder's purse — so legal moves remain a list and determinism holds (B4). The other half is that losing costs nothing: a bid is a promise, and only the winner is charged, which is exactly what separates an auction from `moves[].cost`. Reduced away: the four other auction formats, the artist-column market that makes a painting's value depend on how many of that artist sold, the double auctions, and the seller receiving the price."
+  },
+  "players": ["A", "B", "C"],
+  "turn": { "order": ["A", "B", "C"], "mode": "sequential" },
+  "resourceTypes": ["coin"],
+  "supply": { "coin": 0 },
+  "auction": { "resource": "coin" },
+  "cards": {
+    "lite-metal": { "points": 3 },
+    "yoko": { "points": 5 },
+    "krypto": { "points": 1 }
+  },
+  "market": { "size": 1, "deck": ["lite-metal", "yoko", "krypto"] },
+  "rounds": 2,
+  "initialState": {
+    "resources": { "A": { "coin": 6 }, "B": { "coin": 4 }, "C": { "coin": 5 } }
+  },
+  "moves": [
+    { "id": "raise", "rule": "bid" },
+    { "id": "decline", "rule": "pass" }
+  ],
+  "winConditions": [{ "primitive": "roundLimit", "subject": "active", "outcome": "mostPointsWins", "params": { "n": 2 } }]
+}

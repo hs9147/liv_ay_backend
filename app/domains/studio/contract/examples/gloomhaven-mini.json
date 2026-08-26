@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "gloomhaven-mini",
+  "metadata": {
+    "name": {
+      "ko": "글룸헤이븐 st. (미니)",
+      "en": "Gloomhaven st. (mini)"
+    },
+    "note": "Real hex-map campaign game (Gloomhaven), reduced to two cells this increment adds: HEX GEOMETRY and TURN ORDER DECIDED IN PLAY. The map is axial (q, r): six neighbours, and a `step` vector reads in the same coordinates, so [1,-1] slides along a hex direction the way a rook slides on a square. Each round opens with both heroes committing a card, and the card's `value` is its initiative — the order for the rest of the round comes out of what was just played, not out of the definition. The two heroes are asymmetric in exactly the genre's way: the brute hits for 3 and acts last, the scoundrel hits for 1 and acts first. Reduced away: monsters and their decks, the full ability-card hand with two halves per turn, exhaustion, elements, and the scenario map — that is gloomhaven-scenario-mini's half."
+  },
+  "board": {
+    "type": "hex",
+    "width": 4,
+    "height": 3
+  },
+  "players": [
+    "A",
+    "B"
+  ],
+  "turn": {
+    "order": [
+      "A",
+      "B"
+    ],
+    "mode": "sequential",
+    "orderBy": "initiative"
+  },
+  "rounds": 2,
+  "phases": [
+    {
+      "id": "cards",
+      "moves": [
+        "ability"
+      ]
+    },
+    {
+      "id": "actions",
+      "moves": [
+        "stride"
+      ]
+    }
+  ],
+  "pieces": [
+    {
+      "id": "brute",
+      "owner": "A",
+      "node": "q0r0",
+      "kind": "hero"
+    },
+    {
+      "id": "scoundrel",
+      "owner": "B",
+      "node": "q3r2",
+      "kind": "hero"
+    }
+  ],
+  "cards": {
+    "heavyStrike": {
+      "value": 9,
+      "points": 0,
+      "effects": [
+        {
+          "op": "score",
+          "amount": 3
+        }
+      ]
+    },
+    "quickCut": {
+      "value": 1,
+      "points": 0,
+      "effects": [
+        {
+          "op": "score",
+          "amount": 1
+        }
+      ]
+    }
+  },
+  "playerDecks": {
+    "A": [
+      "heavyStrike",
+      "heavyStrike"
+    ],
+    "B": [
+      "quickCut",
+      "quickCut"
+    ]
+  },
+  "initialHandSize": 2,
+  "moves": [
+    {
+      "id": "ability",
+      "rule": "play"
+    },
+    {
+      "id": "stride",
+      "rule": "step",
+      "params": {
+        "vectors": [
+          [
+            1,
+            0
+          ],
+          [
+            -1,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            -1
+          ],
+          [
+            1,
+            -1
+          ],
+          [
+            -1,
+            1
+          ]
+        ],
+        "target": "empty",
+        "range": 2
+      }
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "roundLimit",
+      "subject": "active",
+      "outcome": "mostPointsWins",
+      "params": {
+        "n": 2
+      }
+    }
+  ]
+}

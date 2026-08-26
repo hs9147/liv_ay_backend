@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "pig",
+  "metadata": {
+    "name": { "ko": "피그", "en": "Pig" },
+    "note": "Real press-your-luck dice game. Defines axis H (seeded randomness): roll draws a die from the deterministic PRNG (B4). A roll of 1 busts — the turn's pending points are lost and play passes; any other roll accumulates and the SAME player keeps rolling (axis D: turn continuation). hold banks the pending points and passes. First to the point threshold wins. Deterministic: same rngSeed + commands => same states."
+  },
+  "players": ["A", "B"],
+  "turn": { "order": ["A", "B"], "mode": "sequential" },
+  "pieces": [],
+  "rngSeed": 42,
+  "moves": [
+    { "id": "roll", "rule": "roll" },
+    { "id": "hold", "rule": "hold" }
+  ],
+  "winConditions": [
+    { "primitive": "threshold", "subject": "lastMoved", "outcome": "subjectWins", "params": { "n": 6 } }
+  ]
+}

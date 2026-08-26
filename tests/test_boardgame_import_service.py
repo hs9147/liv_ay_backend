@@ -72,22 +72,49 @@ def test_보드_토폴로지가_프롬프트에_실린다():
         assert n in prompt
 
 
-def test_예시가_한_유형에_치우치지_않는다():
-    """여기 없는 유형은 모델이 있는 예시를 베낀다 — 실측에서 카드 게임 룰북에 3×3
-    틱택토가, 투표 게임 룰북에 1×1 보드가 나왔다."""
+def test_예시가_어휘_전체를_덮는다():
+    """**룰북은 어느 축이든 들고 온다.** 프롬프트가 보여 주지 않은 축은 모델에게
+    없는 것이고, 실측에서 매번 있는 예시를 베꼈다 — 카드 게임 룰북에 3×3 틱택토가,
+    투표 게임에 1×1 보드가 나왔다.
+
+    그래서 예시는 손으로 고르지 않고 `sync_contract.py`가 **어휘 전체를 덮도록**
+    계산한다. 여기서는 그 결과가 실제로 덮는지 본다."""
     from app.domains.studio.contract import worked_examples
 
     examples = worked_examples()
-    kinds = {(ex.get("board") or {}).get("type") for ex in examples}
-    assert "squareGrid" in kinds
-    assert "nodeGraph" in kinds, f"그래프 보드 예시가 없다: {kinds}"
-    assert None in kinds, "보드 없는 게임(카드·투표) 예시가 없다"
+    prompt = system_prompt()
+    vocab = allowed_vocabulary()
 
-    # 축마다 적어도 하나씩은 보여 준다.
+    # 허용 어휘로 적어 둔 것은 예시에서 적어도 한 번 쓰이는 모습이 보여야 한다.
+    used_rules = {m.get("rule") for ex in examples for m in (ex.get("moves") or [])}
+    missing = [r for r in vocab["rules"] if r not in used_rules]
+    assert not missing, f"예시에서 한 번도 쓰이지 않는 rule: {missing}"
+
+    # `objectives`도 함께 본다. `majority`·`setCollection`은 winConditions enum에
+    # 있지만 어떤 픽스처도 거기서 쓰지 않고 점수 목표로만 쓴다 — 모델이 봐야 하는
+    # 것은 "그 프리미티브가 어떻게 생겼는가"이지 어느 필드에 놓였는가가 아니다.
+    used_wins = set()
+    for ex in examples:
+        for w in ex.get("winConditions") or []:
+            used_wins.add(w.get("primitive"))
+            used_wins.update(o.get("primitive") for o in (w.get("of") or []))
+        for o in ex.get("objectives") or []:
+            used_wins.add(o.get("primitive"))
+    missing = [p for p in vocab["primitives"] if p not in used_wins]
+    assert not missing, f"예시에서 한 번도 쓰이지 않는 primitive: {missing}"
+
+    # 보드 토폴로지 셋과 "보드 없는 게임"(카드·투표)이 모두 있어야 한다.
+    kinds = {(ex.get("board") or {}).get("type") for ex in examples}
+    for t in ("squareGrid", "nodeGraph", "hex", None):
+        assert t in kinds, f"보드 유형 예시 없음: {t}"
+
+    # 축을 드러내는 키들도 마찬가지.
     has = lambda key: any(key in ex for ex in examples)
-    assert has("cards"), "카드 예시가 없다"
-    assert has("playerRoles"), "역할 예시가 없다"
-    assert has("resourceTypes"), "자원 예시가 없다"
+    for key in ("cards", "playerRoles", "resourceTypes", "actionDice", "diceSetup",
+                "objectives", "phases", "handVisibility", "kindVisibility"):
+        assert has(key), f"축 예시 없음: {key}"
+
+    assert '"tic-tac-toe"' in prompt
 
 
 def test_완성된_예시가_프롬프트에_실린다():
