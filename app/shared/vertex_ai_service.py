@@ -255,11 +255,6 @@ class SceneResponseSchema(BaseModel):
     history_reference_need: float = 0.0
 
 
-# `_call_gemini`는 response_schema가 None이 아닐 때만 JSON 모드로 간다. 스키마를 실제로
-# 강제하지는 않되 그 분기는 타야 하므로, "형식만 JSON"이라는 뜻의 최소 스키마를 둔다.
-_JSON_MODE = {"type": "object"}
-
-
 class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1, is_adult: bool = False) -> tuple[dict, float]:
@@ -290,11 +285,14 @@ class VertexAIService:
 
         스키마는 넘기지 않는다 — 게임 정의처럼 중첩이 깊은 스키마는 Gemini의
         response_schema 부분집합에 들어가지 않는다. 형식 판정은 부르는 쪽이 한다.
+
+        빈 스키마(`{"type": "object"}`)로 JSON 분기를 타려는 우회는 쓰지 않는다.
+        모델이 그것을 **속성 없는 객체**로 강제해 `{}`만 돌려준다 — 실측에서 그랬다.
         """
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=max_output_tokens,
-            response_schema=_JSON_MODE,
+            json_mime=True,
         )
         return raw.strip(), cost
 
@@ -408,7 +406,7 @@ class VertexAIService:
     async def _call_gemini(
         self, system_prompt: str, user_message: str,
         max_output_tokens: int = 2048, response_schema=None,
-        is_adult: bool = False,
+        is_adult: bool = False, json_mime: bool = False,
     ) -> tuple[str, float]:
         from app.models.monitor import gemini_cost_krw
 
@@ -438,7 +436,13 @@ class VertexAIService:
             system_instruction=system_prompt,
             temperature=0.0,
             max_output_tokens=max_output_tokens,
-            response_mime_type="application/json" if response_schema is not None else "text/plain",
+            # 스키마 **없이** JSON만 받고 싶을 때가 있다(json_mime). 빈 스키마를 넘겨
+            # 그 분기를 타려 하면 모델이 그것을 "속성 없는 객체"로 강제해 `{}`만 낸다 —
+            # 실측에서 실제로 그랬다.
+            response_mime_type=(
+                "application/json"
+                if (response_schema is not None or json_mime) else "text/plain"
+            ),
             response_schema=response_schema,
             safety_settings=safety_settings,
         )
