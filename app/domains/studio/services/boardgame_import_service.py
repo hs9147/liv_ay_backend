@@ -320,6 +320,12 @@ class BoardgameImportService:
                 return _result(definition, [], attempt, "")
             message = retry_message(faults)
 
+        if parse_error:
+            # **파싱 실패를 결함 0으로 내보내면 안 된다.** 화면이 "형식 통과"로 읽고,
+            # 작가는 빈 정의를 통과한 초안으로 받는다 — 실측에서 실제로 그랬다
+            # (`definition: {}`, `faults: []`). 결함 목록은 화면이 판정에 쓰는 값이므로,
+            # 판정할 정의가 아예 없었다는 사실도 그 목록으로 말해야 한다.
+            faults = [{"path": "/", "message": f"model did not return valid JSON: {parse_error}"}]
         return _result(definition, faults, MAX_ATTEMPTS, parse_error)
 
 

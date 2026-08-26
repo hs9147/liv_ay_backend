@@ -314,3 +314,15 @@ async def test_previous가_없으면_평소대로_돈다():
     fake = _Fake(json.dumps(GOOD))
     await BoardgameImportService(fake).from_rulebook(RULEBOOK)
     assert "playing it out showed" not in fake.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_끝까지_JSON이_아니면_결함_0으로_내보내지_않는다():
+    """실측에서 파싱이 3회 다 실패했는데 `faults: []`로 나왔다 — 화면이 "형식 통과"로
+    읽고 작가가 **빈 정의를 통과한 초안으로** 받았다."""
+    fake = _Fake("not json", "still not json", "nope")
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
+
+    assert result["definition"] == {}
+    assert result["faults"], "판정할 정의가 없었다는 사실도 결함으로 말해야 한다"
+    assert "valid JSON" in result["faults"][0]["message"]
