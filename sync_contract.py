@@ -31,7 +31,9 @@ def main() -> int:
     #
     # 우물고누·오목처럼 흔한 전통 게임은 넣지 않는다. 변환기 검증에 그 룰북을 쓰는데,
     # 예시로 답을 미리 주면 무엇을 측정하는지 알 수 없게 된다.
-    EXAMPLES = ["tic-tac-toe", "fox-and-hounds"]
+    # **보드 토폴로지를 골고루** 담는다. squareGrid만 보여 주었더니 모델이 그래프
+    # 보드를 "스키마가 지원하지 않는다"고 판단하고 규칙을 통째로 버렸다.
+    EXAMPLES = ["tic-tac-toe", "fox-and-hounds", "pandemic-mini"]
 
     version = json.loads((contract / "package.json").read_text(encoding="utf-8"))["version"]
     stamp = DEST / "VERSION"

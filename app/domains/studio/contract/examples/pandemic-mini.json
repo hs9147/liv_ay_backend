@@ -1,0 +1,171 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "pandemic-mini",
+  "metadata": {
+    "name": {
+      "ko": "팬데믹 st. (미니)",
+      "en": "Pandemic st. (mini)"
+    },
+    "note": "Real cooperative containment game (Pandemic Legacy S1), reduced to the cells this increment adds: ACTION POINTS, STACKING CUBES with an outbreak limit, and the EPIDEMIC insert. A turn is a budget, not a move: each player spends 2 action points before the turn passes. Cubes pile on a city because their placement is declared stacking, and a third cube on any one city ends the game for everyone (`pileLimit` -> `draw`, the shared loss hanabi-mini already uses). The epidemic card shuffles a player's discard back on top of their deck, so what they have already been through comes round again. Reduced away: the real map, roles and their powers, curing and treating (cubes here only accumulate), the infection deck as a separate deck, and the campaign layer — that is pandemic-campaign-mini's half."
+  },
+  "board": {
+    "type": "nodeGraph",
+    "nodes": [
+      "c1",
+      "c2",
+      "c3",
+      "c4"
+    ],
+    "edges": [
+      [
+        "c1",
+        "c2"
+      ],
+      [
+        "c2",
+        "c3"
+      ],
+      [
+        "c3",
+        "c4"
+      ]
+    ]
+  },
+  "players": [
+    "A",
+    "B"
+  ],
+  "turn": {
+    "order": [
+      "A",
+      "B"
+    ],
+    "mode": "sequential"
+  },
+  "rngSeed": 5,
+  "actionPoints": 2,
+  "phases": [
+    {
+      "id": "infect",
+      "moves": [
+        "infect"
+      ]
+    },
+    {
+      "id": "research",
+      "moves": [
+        "research",
+        "refill"
+      ]
+    }
+  ],
+  "pieces": [
+    {
+      "id": "a1",
+      "owner": "A",
+      "kind": "cube"
+    },
+    {
+      "id": "a2",
+      "owner": "A",
+      "kind": "cube"
+    },
+    {
+      "id": "a3",
+      "owner": "A",
+      "kind": "cube"
+    },
+    {
+      "id": "a4",
+      "owner": "A",
+      "kind": "cube"
+    },
+    {
+      "id": "b1",
+      "owner": "B",
+      "kind": "cube"
+    },
+    {
+      "id": "b2",
+      "owner": "B",
+      "kind": "cube"
+    },
+    {
+      "id": "b3",
+      "owner": "B",
+      "kind": "cube"
+    },
+    {
+      "id": "b4",
+      "owner": "B",
+      "kind": "cube"
+    }
+  ],
+  "cards": {
+    "cure": {
+      "points": 0,
+      "effects": [
+        {
+          "op": "score",
+          "amount": 1
+        }
+      ]
+    },
+    "epidemic": {
+      "points": 0,
+      "effects": [
+        {
+          "op": "deckInsert"
+        }
+      ]
+    }
+  },
+  "playerDecks": {
+    "A": [
+      "cure",
+      "cure",
+      "epidemic",
+      "cure"
+    ],
+    "B": [
+      "cure",
+      "cure",
+      "epidemic",
+      "cure"
+    ]
+  },
+  "initialHandSize": 2,
+  "moves": [
+    {
+      "id": "infect",
+      "rule": "place",
+      "stack": true
+    },
+    {
+      "id": "research",
+      "rule": "play"
+    },
+    {
+      "id": "refill",
+      "rule": "draw"
+    }
+  ],
+  "winConditions": [
+    {
+      "primitive": "pileLimit",
+      "subject": "active",
+      "outcome": "draw",
+      "params": {
+        "n": 3
+      }
+    },
+    {
+      "primitive": "threshold",
+      "subject": "lastMoved",
+      "outcome": "subjectWins",
+      "params": {
+        "n": 4
+      }
+    }
+  ]
+}

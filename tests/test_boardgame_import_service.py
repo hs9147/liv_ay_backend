@@ -59,6 +59,28 @@ def test_어휘는_스키마에서_온다():
         assert value in prompt
 
 
+def test_보드_토폴로지가_프롬프트에_실린다():
+    """빼먹었더니 모델이 그래프 보드를 만나 **"스키마가 지원하지 않는다"**며 보드를
+    통째로 버렸다. 스키마에는 nodeGraph가 있는데도 그랬다."""
+    from app.domains.studio.services.boardgame_import_service import board_topologies
+
+    names = board_topologies()
+    assert any(n.startswith("nodeGraph") for n in names)
+    assert any(n.startswith("squareGrid") for n in names)
+    prompt = system_prompt()
+    for n in names:
+        assert n in prompt
+
+
+def test_예시가_한_토폴로지에_치우치지_않는다():
+    """squareGrid만 보여 주면 모델은 그 밖의 보드를 본 적이 없다."""
+    from app.domains.studio.contract import worked_examples
+
+    kinds = {(ex.get("board") or {}).get("type") for ex in worked_examples()}
+    assert "squareGrid" in kinds
+    assert "nodeGraph" in kinds, f"그래프 보드 예시가 없다: {kinds}"
+
+
 def test_완성된_예시가_프롬프트에_실린다():
     """최상위 키 이름만 주면 모델은 구조를 알아내지 못한다 — 실측에서 `turn`을
     `{"order": "clockwise"}`로, pieces를 `{"type","player"}`로 냈다."""

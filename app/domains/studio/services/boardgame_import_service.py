@@ -50,6 +50,7 @@ Hard rules:
   different game.
 
 Allowed values:
+  board.type (with its required fields): {boards}
   moves[].rule: {rules}
   winConditions[].primitive: {primitives}
   winConditions[].outcome: {outcomes}
@@ -82,6 +83,24 @@ def allowed_vocabulary() -> dict[str, list[str]]:
     }
 
 
+def board_topologies() -> list[str]:
+    """`board.type`으로 쓸 수 있는 것과 각자의 필수 필드.
+
+    이것을 빼먹었더니 모델이 그래프 보드를 만난 룰북에서 **"현재 스키마가 지원하지
+    않는다"**며 보드를 통째로 버렸다. 스키마에는 nodeGraph가 있는데도 그랬다 —
+    프롬프트가 말해 주지 않으면 없는 것이다.
+    """
+    board = game_definition_schema().get("properties", {}).get("board", {})
+    out = []
+    for variant in board.get("oneOf", []):
+        props = variant.get("properties", {})
+        name = (props.get("type") or {}).get("const")
+        fields = [f for f in variant.get("required", []) if f != "type"]
+        if name:
+            out.append(f"{name}({', '.join(fields)})")
+    return out
+
+
 def _shape_hint() -> str:
     """최상위 키와 필수 항목. 구조는 아래 예시가 가르친다."""
     s = game_definition_schema()
@@ -109,6 +128,7 @@ def system_prompt() -> str:
         rules=", ".join(vocab["rules"]),
         primitives=", ".join(vocab["primitives"]),
         outcomes=", ".join(vocab["outcomes"]),
+        boards=", ".join(board_topologies()),
         shape=_shape_hint(),
         examples=_examples_block(),
     )
