@@ -72,13 +72,22 @@ def test_보드_토폴로지가_프롬프트에_실린다():
         assert n in prompt
 
 
-def test_예시가_한_토폴로지에_치우치지_않는다():
-    """squareGrid만 보여 주면 모델은 그 밖의 보드를 본 적이 없다."""
+def test_예시가_한_유형에_치우치지_않는다():
+    """여기 없는 유형은 모델이 있는 예시를 베낀다 — 실측에서 카드 게임 룰북에 3×3
+    틱택토가, 투표 게임 룰북에 1×1 보드가 나왔다."""
     from app.domains.studio.contract import worked_examples
 
-    kinds = {(ex.get("board") or {}).get("type") for ex in worked_examples()}
+    examples = worked_examples()
+    kinds = {(ex.get("board") or {}).get("type") for ex in examples}
     assert "squareGrid" in kinds
     assert "nodeGraph" in kinds, f"그래프 보드 예시가 없다: {kinds}"
+    assert None in kinds, "보드 없는 게임(카드·투표) 예시가 없다"
+
+    # 축마다 적어도 하나씩은 보여 준다.
+    has = lambda key: any(key in ex for ex in examples)
+    assert has("cards"), "카드 예시가 없다"
+    assert has("playerRoles"), "역할 예시가 없다"
+    assert has("resourceTypes"), "자원 예시가 없다"
 
 
 def test_완성된_예시가_프롬프트에_실린다():

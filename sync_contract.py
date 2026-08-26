@@ -31,9 +31,19 @@ def main() -> int:
     #
     # 우물고누·오목처럼 흔한 전통 게임은 넣지 않는다. 변환기 검증에 그 룰북을 쓰는데,
     # 예시로 답을 미리 주면 무엇을 측정하는지 알 수 없게 된다.
-    # **보드 토폴로지를 골고루** 담는다. squareGrid만 보여 주었더니 모델이 그래프
-    # 보드를 "스키마가 지원하지 않는다"고 판단하고 규칙을 통째로 버렸다.
-    EXAMPLES = ["tic-tac-toe", "fox-and-hounds", "pandemic-mini"]
+    # **게임 유형을 골고루** 담는다. 여기 없는 유형은 모델이 있는 예시를 베낀다 —
+    # 실측에서 카드 게임 룰북에 3×3 틱택토가, 투표 게임 룰북에 1×1 보드가 나왔다.
+    # 보드 토폴로지도 마찬가지였다(squareGrid만 보여 주니 그래프 보드를 버렸다).
+    #
+    #   tic-tac-toe    격자 + 놓기          squareGrid
+    #   fox-and-hounds 격자 + 이동          squareGrid
+    #   pandemic-mini  그래프 + 협력        nodeGraph
+    #   splendor-mini  자원·카드·시장       보드 없음
+    #   mafia-mini     역할·투표            보드 없음
+    EXAMPLES = [
+        "tic-tac-toe", "fox-and-hounds", "pandemic-mini",
+        "splendor-mini", "mafia-mini",
+    ]
 
     version = json.loads((contract / "package.json").read_text(encoding="utf-8"))["version"]
     stamp = DEST / "VERSION"

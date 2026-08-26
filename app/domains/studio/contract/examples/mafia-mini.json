@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "mafia-mini",
+  "metadata": {
+    "name": { "ko": "마피아 (미니)", "en": "Mafia (mini)" },
+    "note": "Real hidden-role social deduction game (Mafia/Werewolf), reduced to its lynch mechanic: 2 villagers + 1 wolf, a single open simultaneous vote. Defines axis G (hidden roles — each player's role is secret except to themselves, via view()), axis D (simultaneous turn mode — every living player votes; resolution happens once all have), and axis K/J team victory: Good wins by eliminating the Wolf (teamElimination); Evil wins by reaching parity if a Villager is lynched instead (teamParity). No night phase / wolf kill action — deliberately reduced to the single day-vote cell."
+  },
+  "players": ["V1", "V2", "W"],
+  "turn": { "order": ["V1", "V2", "W"], "mode": "simultaneous" },
+  "pieces": [],
+  "playerRoles": { "V1": "villager", "V2": "villager", "W": "wolf" },
+  "roleTeams": { "villager": "good", "wolf": "evil" },
+  "moves": [{ "id": "vote", "rule": "vote" }],
+  "winConditions": [
+    { "primitive": "teamElimination", "subject": "good", "outcome": "subjectWins" },
+    { "primitive": "teamParity", "subject": "evil", "outcome": "subjectWins" }
+  ]
+}
