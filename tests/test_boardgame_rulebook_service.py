@@ -139,3 +139,27 @@ def test_한국어와_영어_표가_같은_어휘를_덮는다() -> None:
 
     for ko, en in (("_RULE_KO", "_RULE_EN"), ("_WIN_KO", "_WIN_EN"), ("_OUTCOME_KO", "_OUTCOME_EN")):
         assert set(getattr(svc, ko)) == set(getattr(svc, en)), f"{ko} ↔ {en} 불일치"
+
+
+def test_수식어가_룰북에_나온다() -> None:
+    """규칙 이름만으로는 게임이 안 되는 자리. 루도에서 잡기가 빠지면 룰북이
+    "말을 옮긴다"만 말하고, 그 게임의 핵심이 사라진다."""
+    from app.domains.studio.services.boardgame_rulebook_service import rulebook
+
+    definition = {
+        "moves": [
+            {"id": "roll", "rule": "roll"},
+            {"id": "walk", "rule": "trackMove", "hitReturn": True},
+        ],
+        "winConditions": [],
+    }
+    ko = [l["text"] for s in rulebook(definition, "ko")["sections"] for l in s["lines"]]
+    assert any("처음 자리로 돌아간다" in t for t in ko), ko
+    en = [l["text"] for s in rulebook(definition, "en")["sections"] for l in s["lines"]]
+    assert any("back to where it started" in t for t in en), en
+
+
+def test_수식어_표도_두_언어가_같은_어휘를_덮는다() -> None:
+    from app.domains.studio.services import boardgame_rulebook_service as svc
+
+    assert set(svc._MODIFIER_KO) == set(svc._MODIFIER_EN)

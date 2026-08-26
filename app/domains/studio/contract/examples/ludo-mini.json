@@ -1,12 +1,12 @@
 {
   "schemaVersion": "1.0.0",
-  "id": "roll-and-move-loop",
+  "id": "ludo-mini",
   "metadata": {
     "name": {
-      "ko": "순환 트랙",
-      "en": "Looping Track"
+      "ko": "루도 (미니)",
+      "en": "Ludo (mini)"
     },
-    "note": "Axis E — trackMove on a LOOPING track, with nodeEffects paying on arrival (matrix §6.13). Two widenings at once: track.loop wraps the walk past the last space back to the first, and nodeEffects — which until now only paid a worker being PLACED — pays whoever LANDS on a space. The space carries the reward either way; what changed is which rule can put a piece there. There is no finish line: the pawns circle and the game ends on a score threshold, which is the skeleton every 'go round the board collecting things' game shares."
+    "note": "Axis E — move:hitReturn (matrix §6.14). Contact's third outcome: landing on an opposing pawn neither takes it (capture \"replace\") nor compares it (\"byRank\") — it sends the pawn back to where it started and it loses every space it had walked. The two pawns start seven spaces apart on the same eight-space loop, so B is three steps from the goal and A is seven; the only way A wins is to land on B first."
   },
   "board": {
     "type": "nodeGraph",
@@ -16,7 +16,9 @@
       "s2",
       "s3",
       "s4",
-      "s5"
+      "s5",
+      "s6",
+      "s7"
     ],
     "edges": [
       [
@@ -41,6 +43,14 @@
       ],
       [
         "s5",
+        "s6"
+      ],
+      [
+        "s6",
+        "s7"
+      ],
+      [
+        "s7",
         "s0"
       ]
     ]
@@ -65,7 +75,7 @@
     {
       "id": "b1",
       "owner": "B",
-      "node": "s0"
+      "node": "s4"
     }
   ],
   "track": {
@@ -75,25 +85,13 @@
       "s2",
       "s3",
       "s4",
-      "s5"
+      "s5",
+      "s6",
+      "s7"
     ],
     "loop": true
   },
-  "nodeEffects": {
-    "s2": [
-      {
-        "op": "score",
-        "amount": 2
-      }
-    ],
-    "s4": [
-      {
-        "op": "score",
-        "amount": 1
-      }
-    ]
-  },
-  "rngSeed": 7,
+  "rngSeed": 3,
   "moves": [
     {
       "id": "roll",
@@ -102,16 +100,19 @@
     },
     {
       "id": "walk",
-      "rule": "trackMove"
+      "rule": "trackMove",
+      "hitReturn": true
     }
   ],
   "winConditions": [
     {
-      "primitive": "threshold",
+      "primitive": "raceToGoal",
       "subject": "lastMoved",
       "outcome": "subjectWins",
       "params": {
-        "n": 5
+        "nodes": [
+          "s7"
+        ]
       }
     }
   ]

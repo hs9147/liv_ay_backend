@@ -118,6 +118,19 @@ _RULE_EN = {
     "trade": "trade",
 }
 
+# 규칙 이름은 수의 **종류**만 말한다. 수식어 필드는 그 수가 실제로 무엇을 하는지를
+# 정하고, 빠지면 룰북이 게임을 잘못 설명한다 — 루도에서 잡기가 사라지는 식이다.
+#
+# **정직 기록:** 여기 있는 것은 이 표가 덮는 전부다. 계약의 필드 셀은 16개이고,
+# 체스 룰북은 아직 13줄 전부가 "인접한 칸으로 옮긴다"로 나온다 — 더블스텝·앙파상·
+# 캐슬링·프로모션이 하나도 표현되지 않는다. 그 갭은 이 증분보다 크고 별도 판단이다.
+_MODIFIER_KO = {
+    "hitReturn": "상대 말이 있는 칸에 닿으면 그 말은 처음 자리로 돌아간다",
+}
+_MODIFIER_EN = {
+    "hitReturn": "landing on an opposing pawn sends it back to where it started",
+}
+
 _SECTION_KO = {"note": "", "actions": "할 수 있는 것", "ending": "게임이 끝나는 조건", "scoring": "점수"}
 _SECTION_EN = {"note": "", "actions": "What you can do", "ending": "How the game ends", "scoring": "Scoring"}
 
@@ -134,8 +147,8 @@ def _localized(text, locale: str) -> str:
 def _tables(locale: str):
     ko = locale.split("-")[0] == "ko"
     return (
-        (_RULE_KO, _WIN_KO, _OUTCOME_KO, _SECTION_KO) if ko
-        else (_RULE_EN, _WIN_EN, _OUTCOME_EN, _SECTION_EN)
+        (_RULE_KO, _WIN_KO, _OUTCOME_KO, _SECTION_KO, _MODIFIER_KO) if ko
+        else (_RULE_EN, _WIN_EN, _OUTCOME_EN, _SECTION_EN, _MODIFIER_EN)
     )
 
 
@@ -146,7 +159,7 @@ def rulebook(definition: dict, locale: str = "ko") -> dict:
     불완전한 룰북이 쓸모 있다(PnP가 같은 태도를 취한다).
     """
     d = definition or {}
-    rule_t, win_t, outcome_t, section_t = _tables(locale)
+    rule_t, win_t, outcome_t, section_t, modifier_t = _tables(locale)
     ko = locale.split("-")[0] == "ko"
 
     sections: list[dict] = []
@@ -174,6 +187,11 @@ def rulebook(definition: dict, locale: str = "ko") -> dict:
                 extra.append(("" if ko else "") + ", ".join(mv["players"]))
             if extra:
                 text = f"{text} ({' · '.join(extra)})"
+            # 수식어는 괄호 밖의 문장이다 — 누가 쓰는 수인지가 아니라 그 수가
+            # 무엇을 하는지이므로, 읽는 사람에게는 규칙 본문과 같은 무게다.
+            for field, sentence in modifier_t.items():
+                if mv.get(field):
+                    text = f"{text}. {sentence}"
             lines.append({"label": mv.get("id", ""), "text": text})
         sections.append({"key": "actions", "title": section_t["actions"], "lines": lines})
 

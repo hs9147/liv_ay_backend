@@ -469,6 +469,10 @@
           "pressLuck": {
             "type": "boolean",
             "description": "`roll` only. Default true — pig's press-your-luck: a 1 busts the turn's pending and passes, anything else adds to pending and KEEPS the turn. False rolls a plain value into pending with no bust, for a race where the die says how far, not whether you survived. Widening of an existing rule, not a cell."
+          },
+          "hitReturn": {
+            "type": "boolean",
+            "description": "`trackMove` only. Landing on an opposing pawn sends it back to where it started (the node its `pieces[]` entry names). A third outcome of contact beside removing the occupant (capture \"replace\") and comparing ranks (\"byRank\") — the pawn is neither taken nor compared, it loses its progress."
           }
         }
       }
