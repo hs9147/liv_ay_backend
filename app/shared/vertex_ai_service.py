@@ -255,6 +255,11 @@ class SceneResponseSchema(BaseModel):
     history_reference_need: float = 0.0
 
 
+# `_call_gemini`는 response_schema가 None이 아닐 때만 JSON 모드로 간다. 스키마를 실제로
+# 강제하지는 않되 그 분기는 타야 하므로, "형식만 JSON"이라는 뜻의 최소 스키마를 둔다.
+_JSON_MODE = {"type": "object"}
+
+
 class VertexAIService:
 
     async def generate_scene(self, system_prompt: str, user_message: str, num_players: int = 1, is_adult: bool = False) -> tuple[dict, float]:
@@ -271,6 +276,27 @@ class VertexAIService:
         """선택지 힌트 생성 — 반환: ({hint: str}, cost_krw)"""
         raw, cost = await self._call_gemini(system_prompt, user_message, is_adult=is_adult)
         return self._parse_hint(raw), cost
+
+    async def generate_json(
+        self, system_prompt: str, user_message: str, max_output_tokens: int = 2048,
+    ) -> tuple[str, float]:
+        """**JSON을 받아야 하는 호출.** 반환: (원문, cost_krw)
+
+        `generate_summary`와 두 가지가 다르다:
+        - 지시가 **시스템 자리**로 간다. 사용자 메시지에 합쳐 넣으면 모델이 그것을
+          자료의 일부로 읽고, 지시를 따르는 강도가 떨어진다.
+        - `response_mime_type`이 JSON이다. 텍스트 모드에서는 설명이나 울타리가 섞여
+          나오고, 그걸 벗기는 일이 부르는 쪽마다 생긴다.
+
+        스키마는 넘기지 않는다 — 게임 정의처럼 중첩이 깊은 스키마는 Gemini의
+        response_schema 부분집합에 들어가지 않는다. 형식 판정은 부르는 쪽이 한다.
+        """
+        raw, cost = await self._call_gemini(
+            system_prompt, user_message,
+            max_output_tokens=max_output_tokens,
+            response_schema=_JSON_MODE,
+        )
+        return raw.strip(), cost
 
     async def generate_summary(self, prompt: str, max_output_tokens: int = 2048, max_chars: int = 600) -> tuple[str, float]:
         """단계 요약 등 자유형식 텍스트 생성 — 반환: (원문, cost_krw)"""

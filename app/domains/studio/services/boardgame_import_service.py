@@ -143,8 +143,10 @@ class BoardgameImportService:
         parse_error = ""
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            raw, _cost = await vertex.generate_summary(
-                system_prompt() + "\n\n" + message, max_output_tokens=8192, max_chars=0)
+            # 지시는 **시스템 자리**로, 룰북과 되먹임은 사용자 메시지로. 하나로 합치면
+            # 모델이 지시를 자료의 일부로 읽는다 — 첫 실측에서 실제로 그랬다.
+            raw, _cost = await vertex.generate_json(
+                system_prompt(), message, max_output_tokens=8192)
             try:
                 definition = parse_definition(raw)
                 parse_error = ""

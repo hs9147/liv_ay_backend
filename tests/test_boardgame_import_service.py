@@ -38,9 +38,12 @@ class _Fake:
     def __init__(self, *replies: str):
         self.replies = list(replies)
         self.prompts: list[str] = []
+        self.systems: list[str] = []
 
-    async def generate_summary(self, prompt, max_output_tokens=0, max_chars=0):
-        self.prompts.append(prompt)
+    async def generate_json(self, system_prompt, user_message, max_output_tokens=0):
+        # 시스템 지시와 사용자 메시지를 **따로** 받는지도 여기서 지켜진다.
+        self.systems.append(system_prompt)
+        self.prompts.append(user_message)
         return (self.replies.pop(0) if self.replies else "{}"), 0.0
 
 
@@ -111,6 +114,18 @@ async def test_표현할_수_없다고_말한_것을_숨기지_않는다():
     result = await BoardgameImportService(_Fake(json.dumps(said))).from_rulebook("룰북")
 
     assert result["unsupported"] == ["경매는 이 어휘로 못 옮긴다"]
+
+
+@pytest.mark.asyncio
+async def test_지시는_시스템_자리로_간다():
+    """사용자 메시지에 합쳐 넣으면 모델이 지시를 자료의 일부로 읽는다 — 첫 실측에서
+    실제로 그랬다(룰북에 없는 규칙을 지어내고 승리 조건을 비웠다)."""
+    fake = _Fake(json.dumps(GOOD))
+    await BoardgameImportService(fake).from_rulebook("룰북 본문")
+
+    assert "lineOfN" in fake.systems[0], "어휘 목록이 시스템 자리에 없다"
+    assert "룰북 본문" in fake.prompts[0]
+    assert "룰북 본문" not in fake.systems[0], "룰북이 시스템 자리에 섞였다"
 
 
 def test_되먹임_문구는_경로와_사유를_함께_준다():
