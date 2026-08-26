@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "tic-tac-toe",
+  "metadata": {
+    "name": { "ko": "틱택토", "en": "Tic-tac-toe" },
+    "note": "Reference game that defines three element cells: A.squareGrid (3x3 grid), E.place (put a reserve token on an empty cell), J.lineOfN (three in a row). No movement, no capture. Each player has a bounded token supply (X:5, O:4 = 9 cells)."
+  },
+  "board": { "type": "squareGrid", "width": 3, "height": 3 },
+  "players": ["X", "O"],
+  "turn": { "order": ["X", "O"], "mode": "sequential" },
+  "pieces": [
+    { "id": "x1", "owner": "X" },
+    { "id": "x2", "owner": "X" },
+    { "id": "x3", "owner": "X" },
+    { "id": "x4", "owner": "X" },
+    { "id": "x5", "owner": "X" },
+    { "id": "o1", "owner": "O" },
+    { "id": "o2", "owner": "O" },
+    { "id": "o3", "owner": "O" },
+    { "id": "o4", "owner": "O" }
+  ],
+  "moves": [{ "id": "place", "rule": "place" }],
+  "winConditions": [
+    { "primitive": "lineOfN", "subject": "lastMoved", "outcome": "subjectWins", "params": { "n": 3 } },
+    { "primitive": "noLegalMoves", "subject": "active", "outcome": "draw" }
+  ]
+}

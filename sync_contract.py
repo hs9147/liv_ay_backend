@@ -26,6 +26,13 @@ def main() -> int:
         print(f"no schema at {schema_src}", file=sys.stderr)
         return 2
 
+    # 프롬프트용 예시. **완성된 정의 한두 개가 스키마 24KB보다 구조를 잘 가르친다** —
+    # 룰북 변환기가 최상위 키 이름만 보고는 `turn`이 무엇인지 알아내지 못했다.
+    #
+    # 우물고누·오목처럼 흔한 전통 게임은 넣지 않는다. 변환기 검증에 그 룰북을 쓰는데,
+    # 예시로 답을 미리 주면 무엇을 측정하는지 알 수 없게 된다.
+    EXAMPLES = ["tic-tac-toe", "fox-and-hounds"]
+
     version = json.loads((contract / "package.json").read_text(encoding="utf-8"))["version"]
     stamp = DEST / "VERSION"
     schema_dst = DEST / "schema" / "game-definition.schema.json"
@@ -41,8 +48,21 @@ def main() -> int:
 
     schema_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(schema_src, schema_dst)
+
+    examples_dst = DEST / "examples"
+    shutil.rmtree(examples_dst, ignore_errors=True)
+    examples_dst.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for name in EXAMPLES:
+        src = contract / "fixtures" / name / "definition.json"
+        if not src.exists():
+            print(f"no fixture {name} at {src}", file=sys.stderr)
+            return 2
+        shutil.copyfile(src, examples_dst / f"{name}.json")
+        copied.append(name)
+
     stamp.write_text(version + "\n", encoding="utf-8")
-    print(f"vendored schema from liv_ay_contract@{version}")
+    print(f"vendored schema + {len(copied)} examples from liv_ay_contract@{version}")
     return 0
 
 

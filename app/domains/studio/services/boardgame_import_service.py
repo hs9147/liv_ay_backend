@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import logging
 
-from app.domains.studio.contract import game_definition_schema
+from app.domains.studio.contract import game_definition_schema, worked_examples
 from app.domains.studio.services.boardgame_publish_service import schema_faults
 
 logger = logging.getLogger(__name__)
@@ -54,7 +54,12 @@ Allowed values:
   winConditions[].primitive: {primitives}
   winConditions[].outcome: {outcomes}
 
-Shape (abridged): {shape}
+Top-level keys: {shape}
+
+Worked examples — copy this SHAPE, not this content. The rulebook you are given is a
+different game; its board, pieces, moves and win conditions come from the rulebook alone.
+
+{examples}
 """
 
 
@@ -78,11 +83,24 @@ def allowed_vocabulary() -> dict[str, list[str]]:
 
 
 def _shape_hint() -> str:
-    """스키마 전체를 프롬프트에 넣으면 토큰만 먹는다. 최상위 키와 필수 항목만 준다."""
+    """최상위 키와 필수 항목. 구조는 아래 예시가 가르친다."""
     s = game_definition_schema()
     props = list((s.get("properties") or {}).keys())
     required = list(s.get("required") or [])
     return json.dumps({"topLevelKeys": props, "required": required}, ensure_ascii=False)
+
+
+def _examples_block() -> str:
+    """완성된 정의를 통째로 보여준다.
+
+    **스키마 24KB를 싣는 대신 예시를 쓰는 이유**: 최상위 키 이름만 주었을 때 모델은
+    `turn`을 `{"order": "clockwise"}`로, `pieces[]`를 `{"type","player"}`로 냈다.
+    구조를 말로 설명하는 것보다 맞는 것을 한 번 보여주는 편이 짧고 정확하다.
+    """
+    return "\n\n".join(
+        json.dumps(ex, ensure_ascii=False, separators=(",", ":"))
+        for ex in worked_examples()
+    )
 
 
 def system_prompt() -> str:
@@ -92,6 +110,7 @@ def system_prompt() -> str:
         primitives=", ".join(vocab["primitives"]),
         outcomes=", ".join(vocab["outcomes"]),
         shape=_shape_hint(),
+        examples=_examples_block(),
     )
 
 

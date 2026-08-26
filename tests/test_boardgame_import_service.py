@@ -59,6 +59,15 @@ def test_어휘는_스키마에서_온다():
         assert value in prompt
 
 
+def test_완성된_예시가_프롬프트에_실린다():
+    """최상위 키 이름만 주면 모델은 구조를 알아내지 못한다 — 실측에서 `turn`을
+    `{"order": "clockwise"}`로, pieces를 `{"type","player"}`로 냈다."""
+    prompt = system_prompt()
+    assert '"tic-tac-toe"' in prompt, "예시가 벤더링되지 않았거나 실리지 않았다"
+    # 예시가 답을 미리 주면 안 된다 — 검증에 쓰는 룰북의 게임은 예시에서 뺀다.
+    assert "well-gonu" not in prompt and "우물고누" not in prompt
+
+
 def test_울타리를_벗긴다():
     assert parse_definition('```json\n{"a": 1}\n```') == {"a": 1}
     assert parse_definition('{"a": 1}') == {"a": 1}

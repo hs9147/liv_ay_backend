@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "fox-and-hounds",
+  "metadata": {
+    "name": { "ko": "여우와 사냥개", "en": "Fox and Hounds" },
+    "note": "Traditional trapping game, reduced to a 3x3 instance. Defines typed movement (axis B): the fox and the hounds are different kinds that move by different rules — the fox steps one square along any diagonal, a hound steps one square diagonally forward only. No capture. The fox wins by reaching the far rank (raceToGoal); a side that cannot move loses (noLegalMoves). Movement-by-kind is expressed by keying each step rule to a piece kind."
+  },
+  "board": { "type": "squareGrid", "width": 3, "height": 3 },
+  "players": ["F", "H"],
+  "turn": { "order": ["F", "H"], "mode": "sequential" },
+  "pieces": [
+    { "id": "fox", "owner": "F", "node": "r0c1", "kind": "fox" },
+    { "id": "h1", "owner": "H", "node": "r2c0", "kind": "hound" },
+    { "id": "h2", "owner": "H", "node": "r2c2", "kind": "hound" }
+  ],
+  "moves": [
+    { "id": "foxMove", "rule": "step", "kind": "fox", "params": { "vectors": [[-1, 1], [1, 1], [-1, -1], [1, -1]], "forward": false, "target": "empty" } },
+    { "id": "houndMove", "rule": "step", "kind": "hound", "params": { "vectors": [[-1, 1], [1, 1]], "forward": true, "target": "empty" } }
+  ],
+  "winConditions": [
+    { "primitive": "raceToGoal", "subject": "F", "outcome": "subjectWins" },
+    { "primitive": "noLegalMoves", "subject": "active", "outcome": "activeLoses" }
+  ]
+}
