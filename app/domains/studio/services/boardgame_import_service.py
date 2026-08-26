@@ -180,24 +180,41 @@ def _norm(text: str) -> str:
 
 
 def _path_exists(definition: dict, path: str) -> bool:
-    """`moves[1]`·`winConditions[0]`·`board` 같은 경로가 실제로 있는가.
+    """`moves[1]`·`winConditions[0]`·`board`·`moves[1].hitReturn` 같은 경로가 실제로 있는가.
 
     모델이 매핑을 형식적으로만 채우는 것을 막는다 — 없는 자리를 가리키면 그 줄은
     반영되지 않은 것이다.
+
+    **점 경로를 따라간다.** 처음 구현은 `moves[1]`까지만 알아서, 모델이 더 정확하게
+    `moves[1].hitReturn`을 적으면 인덱스가 `"1].hitReturn"`이 되어 언제나 실패했다 —
+    **정확할수록 벌을 받았다.** 배포본이 루도 룰북에서 실제로 그랬다.
+
+    묻는 것은 값이 아니라 자리다. `hitReturn: false`도 있는 것이고, 없는 것과 다르다.
     """
     path = (path or "").strip()
     if not path or path == "unsupported":
         return True
-    key, _, rest = path.partition("[")
-    node = definition.get(key.strip())
-    if node is None:
-        return False
-    if not rest:
-        return True
-    index = rest.rstrip("]").strip()
-    if not index.isdigit():
-        return False
-    return isinstance(node, list) and int(index) < len(node)
+    node: object = definition
+    for segment in path.split("."):
+        key, bracket, rest = segment.partition("[")
+        key = key.strip()
+        if key:
+            # 값이 아니라 **자리**를 묻는다. `hitReturn: false`도 있는 것이다.
+            if not isinstance(node, dict) or key not in node:
+                return False
+            node = node[key]
+        while bracket:
+            index, closed, rest = rest.partition("]")
+            if not closed or not index.strip().isdigit():
+                return False
+            i = int(index.strip())
+            if not isinstance(node, list) or i >= len(node):
+                return False
+            node = node[i]
+            bracket, _, rest = rest.partition("[")
+            bracket = "[" if _ else ""
+            rest = rest if _ else ""
+    return True
 
 
 def coverage_faults(definition: dict, rulebook: str) -> list[dict]:

@@ -326,3 +326,34 @@ async def test_끝까지_JSON이_아니면_결함_0으로_내보내지_않는다
     assert result["definition"] == {}
     assert result["faults"], "판정할 정의가 없었다는 사실도 결함으로 말해야 한다"
     assert "valid JSON" in result["faults"][0]["message"]
+
+
+# ── 커버리지 경로 ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("path", "exists"),
+    [
+        ("board", True),
+        ("board.type", True),
+        ("moves[1]", True),
+        ("moves[1].hitReturn", True),   # 배포본이 실제로 적은 경로
+        ("moves[1].off", True),          # false 인 필드도 **자리는 있다**
+        ("winConditions[0].params.nodes[0]", True),
+        ("unsupported", True),
+        ("moves[9]", False),
+        ("moves[1].nope", False),
+        ("nope", False),
+        ("moves[x]", False),
+    ],
+)
+def test_커버리지_경로는_점을_따라간다(path: str, exists: bool) -> None:
+    """처음 구현은 `moves[1]`까지만 알았다. 모델이 더 정확하게 `moves[1].hitReturn`을
+    적으면 인덱스가 `"1].hitReturn"`이 되어 언제나 실패했다 — **정확할수록 벌을
+    받았고**, 배포본이 루도 룰북에서 실제로 그 오탐을 냈다."""
+    from app.domains.studio.services.boardgame_import_service import _path_exists
+
+    definition = {
+        "board": {"type": "nodeGraph"},
+        "moves": [{"rule": "roll"}, {"rule": "trackMove", "hitReturn": True, "off": False}],
+        "winConditions": [{"primitive": "raceToGoal", "params": {"nodes": ["s7"]}}],
+    }
+    assert _path_exists(definition, path) is exists
