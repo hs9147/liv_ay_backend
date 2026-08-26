@@ -198,3 +198,14 @@ async def test_지시는_시스템_자리로_간다():
 def test_되먹임_문구는_경로와_사유를_함께_준다():
     msg = retry_message([{"path": "/moves/0/rule", "message": "'jump' is not one of [...]"}])
     assert "/moves/0/rule" in msg and "not one of" in msg
+
+
+def test_되먹임이_축소를_막는다():
+    """실측에서 되먹임을 받은 모델이 결함을 없애는 가장 쉬운 길을 택했다 — 보드와
+    규칙을 통째로 버리고 최소 정의를 냈다(`id: "minimal-game-fixed"`). 결함 0건이
+    되었고 게임은 사라졌다. **스키마는 그것을 잡지 못한다** — 유효하지만 다른
+    게임이기 때문이다."""
+    msg = retry_message([{"path": "/moves", "message": "[] should be non-empty"}])
+    lowered = msg.lower()
+    assert "do not delete" in lowered
+    assert "unsupported" in lowered, "못 옮길 때 갈 자리를 알려 주지 않으면 그냥 버린다"

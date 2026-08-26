@@ -149,11 +149,24 @@ def parse_definition(raw: str) -> dict:
 
 
 def retry_message(faults: list[dict]) -> str:
-    """결함을 **경로째** 돌려준다. 요약하면 모델이 어느 자리를 고쳐야 하는지 잃는다."""
+    """결함을 **경로째** 돌려준다. 요약하면 모델이 어느 자리를 고쳐야 하는지 잃는다.
+
+    **축소를 막는 문구가 함께 간다.** 실측에서 되먹임을 받은 모델이 결함을 없애는
+    가장 쉬운 길을 택했다 — 보드와 규칙을 통째로 버리고 최소 정의를 냈다
+    (`id: "minimal-game-fixed"`, `"generic-game"`). 결함 0건이 되었고 게임은 사라졌다.
+    스키마는 그것을 잡지 못한다. 유효하지만 다른 게임이기 때문이다.
+    """
     lines = "\n".join(f"- {f['path']}: {f['message']}" for f in faults)
     return (
         "The JSON you produced violates the contract schema at these paths. "
-        "Fix exactly these and output the whole corrected JSON again.\n" + lines
+        "Fix exactly these and output the whole corrected JSON again.\n"
+        + lines
+        + "\n\nDo NOT delete the board, pieces, moves or win conditions to make an error "
+          "go away, and do not replace them with simpler ones. Every rule the rulebook "
+          "states must still be there after the fix. A definition that validates but has "
+          "lost the game is worse than one that still carries faults — if you genuinely "
+          "cannot express something, leave it in metadata.unsupported instead of dropping "
+          "it silently."
     )
 
 
