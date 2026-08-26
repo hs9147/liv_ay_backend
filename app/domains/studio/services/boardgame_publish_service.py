@@ -132,7 +132,22 @@ class BoardgamePublishService:
                 continue
             games.append({
                 "game_id": game.get("game_id"),
+                # 작업실 라벨. 작가가 생성 다이얼로그에 친 단일 문자열이고 번역이 없다.
+                # 아래 names가 비었을 때의 폴백으로만 남는다.
                 "name": game.get("name"),
+                # **화면에 뜨는 제목.** 계약의 metadata.name은 로케일 맵이고
+                # (game-definition.schema.json — "Localized display name"), 발행은
+                # 스키마를 통과해야 하므로 공개된 게임은 예외 없이 이것을 갖는다.
+                # 여기서 고르지 않고 맵째 보내는 이유: 고르는 일이 서버에 있으면
+                # 언어를 바꿀 때마다 목록을 다시 받아야 한다. 룰북은 산문을 서버가
+                # 만들어서 locale이 서버에 있어야 하지만, 이름은 완성된 문자열
+                # 둘 중 하나를 고르는 일뿐이다.
+                #
+                # 발행된 패키지가 아니라 **초안의 정의**에서 읽는다. 지금 name도
+                # 초안 문서의 것이라 작가가 고치면 목록이 곧바로 따라간다 — 그
+                # 성질을 바꾸지 않는다. 이름이 발행 시점에 얼어붙으면 오타를 고쳐도
+                # 다시 발행할 때까지 목록에 남는다.
+                "names": ((game.get("definition") or {}).get("metadata") or {}).get("name") or {},
                 "owner_uid": game.get("owner_uid"),
                 "version": version,
                 "published_at": game.get("published_at"),
