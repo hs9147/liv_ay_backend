@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 # 대개 "룰북에 그 규칙이 없다"는 뜻이라 더 돌려도 같은 자리를 맴돈다.
 MAX_ATTEMPTS = 3
 
+# 한 번에 돌려주는 커버리지 결함 수. 전부 실으면 되먹임이 길어지고, 모델이 앞쪽만
+# 고치다 만다.
+MAX_FAULTS_REPORTED = 8
+
 _SYSTEM = """You convert a board game rulebook into a Game Definition JSON.
 
 Hard rules:
@@ -55,6 +59,12 @@ Hard rules:
   actually list them; an empty `pieces` array means the game has no opening move and
   cannot start. When the rulebook says "plenty of stones", give each player enough to
   fill the board.
+- **Account for every line of the rulebook.** Put a `metadata.coverage` array in the
+  output: one entry per rulebook line, `{{"from": "<the line, quoted>", "to": "<where it
+  went>"}}` where `to` is a path in your own JSON such as `moves[1]`, `winConditions[0]`,
+  `board` or `pieces`. If a line states a rule you could not express, still list it with
+  `"to": "unsupported"` and repeat it in `metadata.unsupported`. Writing this array is
+  how you check yourself — a line you cannot point at is a rule you dropped.
 
 Allowed values:
   board.type (with its required fields): {boards}
@@ -155,6 +165,81 @@ def parse_definition(raw: str) -> dict:
     return json.loads(text)
 
 
+def _lines_of(rulebook: str) -> list[str]:
+    """룰북에서 **규칙을 말하는 줄**만 골라 낸다.
+
+    제목처럼 짧은 줄은 뺀다 — 규칙이 아니고, 매핑을 요구하면 모델이 억지로 채운다.
+    문장 단위로 더 잘게 쪼개지 않는 이유는 룰북이 자유 형식이라서다. 줄이면 작가가
+    쓴 그대로이고, 무엇이 빠졌는지 지목할 때도 그 줄을 그대로 보여 줄 수 있다.
+    """
+    return [ln.strip() for ln in (rulebook or "").splitlines() if len(ln.strip()) >= 10]
+
+
+def _norm(text: str) -> str:
+    return "".join((text or "").split())
+
+
+def _path_exists(definition: dict, path: str) -> bool:
+    """`moves[1]`·`winConditions[0]`·`board` 같은 경로가 실제로 있는가.
+
+    모델이 매핑을 형식적으로만 채우는 것을 막는다 — 없는 자리를 가리키면 그 줄은
+    반영되지 않은 것이다.
+    """
+    path = (path or "").strip()
+    if not path or path == "unsupported":
+        return True
+    key, _, rest = path.partition("[")
+    node = definition.get(key.strip())
+    if node is None:
+        return False
+    if not rest:
+        return True
+    index = rest.rstrip("]").strip()
+    if not index.isdigit():
+        return False
+    return isinstance(node, list) and int(index) < len(node)
+
+
+def coverage_faults(definition: dict, rulebook: str) -> list[dict]:
+    """룰북의 어느 줄이 정의에 닿지 않았는가.
+
+    **스키마가 못 보는 실패를 여기서 본다.** 실측에서 카드 게임은 "값만큼 치르고
+    카드를 산다"를, 경주는 "나온 눈만큼 옮긴다"를 통째로 빠뜨렸고 둘 다 결함 0건이었다.
+    형식은 완전하고 규칙만 없었다.
+
+    `neverEnds` 같은 플레이아웃 신호보다 이르고 곧다 — 고칠 자리가 문장으로 지목된다.
+    """
+    coverage = (definition.get("metadata") or {}).get("coverage")
+    lines = _lines_of(rulebook)
+    if not lines:
+        return []
+
+    if not isinstance(coverage, list):
+        return [{"path": "/metadata/coverage",
+                 "message": "missing: map every rulebook line to where it went"}]
+
+    mapped = {_norm(e.get("from", "")): e.get("to", "")
+              for e in coverage if isinstance(e, dict)}
+
+    faults = []
+    for line in lines:
+        key = _norm(line)
+        hit = next((v for k, v in mapped.items() if k and (k in key or key in k)), None)
+        if hit is None:
+            faults.append({
+                "path": "/metadata/coverage",
+                "message": f'rulebook line not accounted for: "{line[:80]}"',
+            })
+        elif not _path_exists(definition, hit):
+            faults.append({
+                "path": "/metadata/coverage",
+                "message": f'"{line[:50]}" points at {hit}, which does not exist',
+            })
+        if len(faults) >= MAX_FAULTS_REPORTED:
+            break
+    return faults
+
+
 def retry_message(faults: list[dict]) -> str:
     """결함을 **경로째** 돌려준다. 요약하면 모델이 어느 자리를 고쳐야 하는지 잃는다.
 
@@ -173,7 +258,10 @@ def retry_message(faults: list[dict]) -> str:
           "states must still be there after the fix. A definition that validates but has "
           "lost the game is worse than one that still carries faults — if you genuinely "
           "cannot express something, leave it in metadata.unsupported instead of dropping "
-          "it silently."
+          "it silently.\n\nIf a fault says a rulebook line is not accounted for, either "
+          "implement that line and point metadata.coverage at where it went, or — when it "
+          "truly cannot be expressed — map it to \"unsupported\" and repeat it in "
+          "metadata.unsupported. Do not drop the line from coverage."
     )
 
 
@@ -218,7 +306,9 @@ class BoardgameImportService:
                 )
                 continue
 
-            faults = schema_faults(definition)
+            # 형식과 **누락**을 함께 본다. 스키마만 보면 "형식은 완전하고 규칙만 없는"
+            # 정의가 통과한다 — 실측에서 두 번 그랬다.
+            faults = schema_faults(definition) + coverage_faults(definition, rulebook)
             if not faults:
                 return _result(definition, [], attempt, "")
             message = retry_message(faults)

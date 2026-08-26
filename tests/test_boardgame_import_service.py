@@ -9,6 +9,7 @@ import pytest
 
 from app.domains.studio.services.boardgame_import_service import (
     MAX_ATTEMPTS,
+    coverage_faults,
     BoardgameImportService,
     allowed_vocabulary,
     parse_definition,
@@ -16,10 +17,15 @@ from app.domains.studio.services.boardgame_import_service import (
     system_prompt,
 )
 
+RULEBOOK = "세 칸을 먼저 이으면 이긴다는 아주 단순한 놀이다."
+
 GOOD = {
     "schemaVersion": "1.0.0",
     "id": "x",
-    "metadata": {"name": {"ko": "예시"}},
+    "metadata": {
+        "name": {"ko": "예시"},
+        "coverage": [{"from": RULEBOOK, "to": "winConditions[0]"}],
+    },
     "board": {"type": "squareGrid", "width": 3, "height": 3},
     "players": ["X", "O"],
     "turn": {"order": ["X", "O"], "mode": "sequential"},
@@ -134,7 +140,7 @@ def test_울타리를_벗긴다():
 @pytest.mark.asyncio
 async def test_한_번에_맞으면_되먹이지_않는다():
     fake = _Fake(json.dumps(GOOD))
-    result = await BoardgameImportService(fake).from_rulebook("세 칸을 먼저 이으면 이긴다")
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
     assert result["faults"] == []
     assert result["attempts"] == 1
     assert len(fake.prompts) == 1
@@ -145,7 +151,7 @@ async def test_결함을_경로째_되먹이고_고쳐지면_통과한다():
     broken = dict(GOOD)
     broken["players"] = "X"  # 배열이어야 한다
     fake = _Fake(json.dumps(broken), json.dumps(GOOD))
-    result = await BoardgameImportService(fake).from_rulebook("룰북")
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
 
     assert result["faults"] == []
     assert result["attempts"] == 2
@@ -157,7 +163,7 @@ async def test_결함을_경로째_되먹이고_고쳐지면_통과한다():
 async def test_끝까지_안_고쳐지면_결함을_들고_돌아온다():
     broken = json.dumps({"id": "x"})
     fake = _Fake(broken, broken, broken)
-    result = await BoardgameImportService(fake).from_rulebook("룰북")
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
 
     # 조용히 성공으로 만들지 않는다 — 통과하지 못한 것은 통과하지 못한 것이다.
     assert result["faults"]
@@ -167,7 +173,7 @@ async def test_끝까지_안_고쳐지면_결함을_들고_돌아온다():
 @pytest.mark.asyncio
 async def test_JSON이_아니면_그것도_되먹인다():
     fake = _Fake("여기 정의를 만들었습니다:", json.dumps(GOOD))
-    result = await BoardgameImportService(fake).from_rulebook("룰북")
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
 
     assert result["faults"] == []
     assert "not valid JSON" in fake.prompts[1]
@@ -178,7 +184,7 @@ async def test_표현할_수_없다고_말한_것을_숨기지_않는다():
     """못 옮긴 규칙을 조용히 빠뜨리면 작가는 자기 게임이 줄어든 것을 모른다."""
     said = dict(GOOD)
     said["metadata"] = {**GOOD["metadata"], "unsupported": ["경매는 이 어휘로 못 옮긴다"]}
-    result = await BoardgameImportService(_Fake(json.dumps(said))).from_rulebook("룰북")
+    result = await BoardgameImportService(_Fake(json.dumps(said))).from_rulebook(RULEBOOK)
 
     assert result["unsupported"] == ["경매는 이 어휘로 못 옮긴다"]
 
@@ -188,11 +194,11 @@ async def test_지시는_시스템_자리로_간다():
     """사용자 메시지에 합쳐 넣으면 모델이 지시를 자료의 일부로 읽는다 — 첫 실측에서
     실제로 그랬다(룰북에 없는 규칙을 지어내고 승리 조건을 비웠다)."""
     fake = _Fake(json.dumps(GOOD))
-    await BoardgameImportService(fake).from_rulebook("룰북 본문")
+    await BoardgameImportService(fake).from_rulebook(RULEBOOK)
 
     assert "lineOfN" in fake.systems[0], "어휘 목록이 시스템 자리에 없다"
-    assert "룰북 본문" in fake.prompts[0]
-    assert "룰북 본문" not in fake.systems[0], "룰북이 시스템 자리에 섞였다"
+    assert RULEBOOK in fake.prompts[0]
+    assert RULEBOOK not in fake.systems[0], "룰북이 시스템 자리에 섞였다"
 
 
 def test_되먹임_문구는_경로와_사유를_함께_준다():
@@ -209,3 +215,64 @@ def test_되먹임이_축소를_막는다():
     lowered = msg.lower()
     assert "do not delete" in lowered
     assert "unsupported" in lowered, "못 옮길 때 갈 자리를 알려 주지 않으면 그냥 버린다"
+
+
+# ── 커버리지: 스키마가 못 보는 누락 ──────────────────────────────
+
+def test_반영되지_않은_줄을_지목한다():
+    """실측에서 카드 게임은 "값만큼 치르고 카드를 산다"를, 경주는 "나온 눈만큼
+    옮긴다"를 통째로 빠뜨렸고 **둘 다 결함 0건이었다.** 형식은 완전하고 규칙만 없었다."""
+    rulebook = "보드: 다섯 자리가 선으로 이어져 있다.\n상대가 옮길 수 없으면 그 사람이 진다."
+    definition = {"board": {}, "metadata": {"coverage": [
+        {"from": "보드: 다섯 자리가 선으로 이어져 있다.", "to": "board"}]}}
+
+    faults = coverage_faults(definition, rulebook)
+    assert len(faults) == 1
+    assert "상대가 옮길 수 없으면" in faults[0]["message"]
+
+
+def test_없는_자리를_가리키면_반영되지_않은_것이다():
+    """매핑을 형식적으로만 채우는 것을 막는다."""
+    rulebook = "차례에는 자기 말 하나를 옮긴다."
+    definition = {"moves": [], "metadata": {"coverage": [
+        {"from": rulebook, "to": "moves[3]"}]}}
+
+    faults = coverage_faults(definition, rulebook)
+    assert faults and "does not exist" in faults[0]["message"]
+
+
+def test_표현할_수_없는_줄은_unsupported로_보낼_수_있다():
+    """못 옮긴 것을 조용히 버리는 것과, 못 옮겼다고 말하는 것은 다르다."""
+    rulebook = "경매로 값을 부른다."
+    definition = {"metadata": {"coverage": [{"from": rulebook, "to": "unsupported"}],
+                               "unsupported": ["경매로 값을 부른다."]}}
+
+    assert coverage_faults(definition, rulebook) == []
+
+
+def test_coverage가_아예_없으면_그것이_결함이다():
+    faults = coverage_faults({"metadata": {}}, "차례에는 자기 말 하나를 옮긴다.")
+    assert faults and "missing" in faults[0]["message"]
+
+
+def test_제목처럼_짧은_줄은_묻지_않는다():
+    """규칙이 아닌 줄까지 매핑을 요구하면 모델이 억지로 채운다."""
+    rulebook = "우물고누\n\n차례에는 자기 말 하나를 이어진 빈 자리로 옮긴다."
+    definition = {"moves": [{"id": "m", "rule": "step"}], "metadata": {"coverage": [
+        {"from": "차례에는 자기 말 하나를 이어진 빈 자리로 옮긴다.", "to": "moves[0]"}]}}
+
+    assert coverage_faults(definition, rulebook) == []
+
+
+@pytest.mark.asyncio
+async def test_누락은_되먹임으로_돌아간다():
+    """형식이 완전해도 규칙이 빠졌으면 통과가 아니다."""
+    thin = json.loads(json.dumps(GOOD))
+    thin["metadata"]["coverage"] = []
+    fake = _Fake(json.dumps(thin), json.dumps(GOOD))
+
+    result = await BoardgameImportService(fake).from_rulebook(RULEBOOK)
+
+    assert result["faults"] == []
+    assert result["attempts"] == 2
+    assert "not accounted for" in fake.prompts[1]
