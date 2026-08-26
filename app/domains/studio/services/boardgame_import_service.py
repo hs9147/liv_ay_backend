@@ -48,6 +48,13 @@ Hard rules:
   one silently becomes a different game.
 - Every winCondition that takes a parameter must carry it. `lineOfN` without `n` is a
   different game.
+- **Copy the numbers the rulebook states** — board size, target score, piece counts,
+  track length. Do not shrink them to something convenient. A ten-space track written
+  as three spaces is a different game that happens to validate.
+- **A move needs something to move.** If a rule places or moves pieces, `pieces[]` must
+  actually list them; an empty `pieces` array means the game has no opening move and
+  cannot start. When the rulebook says "plenty of stones", give each player enough to
+  fill the board.
 
 Allowed values:
   board.type (with its required fields): {boards}
