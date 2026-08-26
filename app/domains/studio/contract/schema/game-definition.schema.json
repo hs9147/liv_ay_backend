@@ -223,6 +223,7 @@
               "gain",
               "buy",
               "roll",
+              "trackMove",
               "hold",
               "draw",
               "play",
@@ -464,6 +465,10 @@
                 "description": "Guard config: kinds this rule may not capture (janggi: a cannon may not take a cannon)."
               }
             }
+          },
+          "pressLuck": {
+            "type": "boolean",
+            "description": "`roll` only. Default true — pig's press-your-luck: a 1 busts the turn's pending and passes, anything else adds to pending and KEEPS the turn. False rolls a plain value into pending with no bust, for a race where the die says how far, not whether you survived. Widening of an existing rule, not a cell."
           }
         }
       }
@@ -523,6 +528,15 @@
               "n": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "nodes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "`raceToGoal` only. The goal as a node set. Without it the primitive reads a squareGrid far rank, which a coordinate-less nodeGraph has no way to express. Same meaning — reaching the goal — read off a different topology (the place+kind/withinNodes precedent)."
               }
             }
           },
@@ -1107,6 +1121,29 @@
         "type": "integer"
       },
       "description": "Element axis E (captureByRank): each kind's combat rank, consumed by capture byRank. A kind with a high rank and no move rule is a bomb. Cyclic exceptions (spy>marshal, miner>bomb) are not expressible by a scalar rank — an honest reduction."
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order"
+      ],
+      "description": "Axis A/E — the track a `trackMove` walks. nodeGraph edges are UNDIRECTED and carry no order, so 'advance n spaces' has nowhere to read a direction from: the order is declared here. Data belonging to the trackMove cell, not a board topology of its own (the dicePool-belongs-to-actionDice precedent).",
+      "properties": {
+        "order": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Board nodes in walking order; index 0 is the start."
+        },
+        "loop": {
+          "type": "boolean",
+          "description": "The last space leads back to the first (Monopoly). Default false: a walk that would pass the end stops on it."
+        }
+      }
     }
   }
 }

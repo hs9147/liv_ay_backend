@@ -98,3 +98,44 @@ def test_픽스처_51개가_모두_읽을_수_있는_룰북이_된다():
             if name and any(name in t for t in ending) and name != "all":
                 leaked.append(f"{d.name}: {name}")
     assert not leaked, f"번역이 빠진 프리미티브: {sorted(set(leaked))}"
+
+
+# ── 산문 표가 계약을 따라가는지 ──────────────────────────────────────────────
+#
+# 이 표들은 닫혀 있다(§5 — 임포터 프롬프트는 스키마 enum에서 자동으로 뽑지만
+# 룰북 산문은 사람이 쓴다). 계약이 규칙 하나를 추가하면 룰북은 **조용히** 그
+# 규칙을 빼먹은 문서를 낸다 — 작가는 자기가 쓴 규칙이 사라진 걸 보게 된다.
+# 실제로 trackMove 증분에서 그럴 뻔했다.
+
+def _schema_enum(*path: str) -> set[str]:
+    from app.domains.studio.contract import game_definition_schema
+
+    node: object = game_definition_schema()
+    for key in path:
+        node = node[key]
+    return set(node["enum"])
+
+
+@pytest.mark.parametrize(
+    ("table_ko", "table_en", "path"),
+    [
+        ("_RULE_KO", "_RULE_EN", ("properties", "moves", "items", "properties", "rule")),
+        ("_WIN_KO", "_WIN_EN", ("properties", "winConditions", "items", "properties", "primitive")),
+        ("_OUTCOME_KO", "_OUTCOME_EN", ("properties", "winConditions", "items", "properties", "outcome")),
+    ],
+)
+def test_모든_계약_어휘가_산문을_갖는다(table_ko: str, table_en: str, path: tuple[str, ...]) -> None:
+    from app.domains.studio.services import boardgame_rulebook_service as svc
+
+    vocabulary = _schema_enum(*path)
+    for name in (table_ko, table_en):
+        missing = vocabulary - set(getattr(svc, name))
+        assert not missing, f"{name}에 산문이 없는 어휘: {sorted(missing)}"
+
+
+def test_한국어와_영어_표가_같은_어휘를_덮는다() -> None:
+    # 한쪽에만 추가하면 그 언어의 룰북만 조용히 빈다.
+    from app.domains.studio.services import boardgame_rulebook_service as svc
+
+    for ko, en in (("_RULE_KO", "_RULE_EN"), ("_WIN_KO", "_WIN_EN"), ("_OUTCOME_KO", "_OUTCOME_EN")):
+        assert set(getattr(svc, ko)) == set(getattr(svc, en)), f"{ko} ↔ {en} 불일치"

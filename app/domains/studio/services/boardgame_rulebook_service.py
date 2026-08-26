@@ -36,6 +36,9 @@ _WIN_KO = {
     "allPassed": "모두가 넘긴다",
     "sequenceComplete": "정해진 순서를 끝낸다",
     "teamParity": "팀 구성으로 갈린다",
+    "isThreatened": "왕이 잡힐 자리에 놓인다",
+    "majority": "과반을 차지한다",
+    "setCollection": "정해진 세트를 모은다",
     "all": "아래를 모두 만족한다",
 }
 _WIN_EN = {
@@ -53,6 +56,9 @@ _WIN_EN = {
     "allPassed": "everyone passes",
     "sequenceComplete": "a required sequence is completed",
     "teamParity": "decided by team composition",
+    "isThreatened": "the royal piece stands where it can be taken",
+    "majority": "hold the majority",
+    "setCollection": "collect a required set",
     "all": "all of the following hold",
 }
 
@@ -86,6 +92,7 @@ _RULE_KO = {
     "approve": "제안에 찬반을 낸다",
     "bid": "값을 부른다",
     "roll": "주사위를 굴린다",
+    "trackMove": "나온 눈만큼 말을 옮긴다",
     "hold": "멈추고 점수를 챙긴다",
     "trade": "교환한다",
 }
@@ -106,6 +113,7 @@ _RULE_EN = {
     "approve": "approve or reject a proposal",
     "bid": "name a bid",
     "roll": "roll the dice",
+    "trackMove": "move a pawn as many spaces as the die shows",
     "hold": "stop and bank the score",
     "trade": "trade",
 }

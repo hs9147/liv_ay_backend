@@ -23,7 +23,7 @@ AXIS_KEYS = (
     "cards playerDecks initialHandSize resourceTypes supply market production "
     "playerRoles roleTeams kindVisibility handVisibility rngSeed actionDice diceSetup "
     "randomSetup phases rounds objectives initialState nodeEffects recall modules "
-    "sequence auction ranks passHands royal mandatoryCapture actionPoints "
+    "sequence auction ranks passHands royal mandatoryCapture actionPoints track "
     "questTeamSize maxRejections questFailTeams questOutcomeTeams"
 ).split()
 
