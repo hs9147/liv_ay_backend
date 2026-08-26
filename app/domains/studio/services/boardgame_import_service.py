@@ -277,7 +277,9 @@ class BoardgameImportService:
             self._vertex = VertexAIService()
         return self._vertex
 
-    async def from_rulebook(self, rulebook: str, locale: str = "ko") -> dict:
+    async def from_rulebook(
+        self, rulebook: str, locale: str = "ko", previous: dict | None = None,
+    ) -> dict:
         """룰북 텍스트 → 초안. 통과 여부와 **무관하게** 결함을 함께 돌려준다.
 
         결함이 비었다고 "맞다"는 뜻이 아니다. 스키마를 통과한 정의가 작가의 게임인지는
@@ -285,6 +287,11 @@ class BoardgameImportService:
         """
         vertex = self._client()
         message = f"Rulebook ({locale}):\n\n{rulebook.strip()}"
+        if previous:
+            # **화면이 본 것을 그대로 잇는다.** 스키마는 통과했지만 게임이 되지 않는
+            # 판정(끝나지 않는다·교착)은 여기서 만들 수 없다 — 그 판정은 TS 참조
+            # 엔진에만 있고(B3), 화면이 이미 돌려 본 뒤 문장으로 넘겨준다.
+            message += "\n\n" + _revision_message(previous)
         definition: dict = {}
         faults: list[dict] = []
         parse_error = ""
@@ -314,6 +321,26 @@ class BoardgameImportService:
             message = retry_message(faults)
 
         return _result(definition, faults, MAX_ATTEMPTS, parse_error)
+
+
+def _revision_message(previous: dict) -> str:
+    """직전 초안을 **고치는** 요청. 새로 쓰라고 하지 않는다.
+
+    새로 쓰게 하면 맞았던 부분까지 흔들린다 — 측정에서 되먹임을 받은 모델이 통째로
+    다시 만들다 게임을 축소한 적이 있다. 고칠 자리를 지목하고 나머지는 지키게 한다.
+    """
+    definition = json.dumps(previous.get("definition") or {}, ensure_ascii=False,
+                            separators=(",", ":"))
+    faults = "\n".join(f"- {f}" for f in (previous.get("faults") or []))
+    return (
+        "You produced this definition for the rulebook above:\n"
+        f"{definition}\n\n"
+        "It passes the schema, but playing it out showed these problems:\n"
+        f"{faults}\n\n"
+        "Fix them and output the whole corrected JSON again. Keep everything that already "
+        "matches the rulebook — do not rewrite the parts that are fine, and do not remove "
+        "rules to make a problem go away."
+    )
 
 
 def _result(definition: dict, faults: list[dict], attempts: int, parse_error: str) -> dict:

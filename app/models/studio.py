@@ -37,6 +37,17 @@ class StudioBoardgameUpdateRequest(BaseModel):
     definition: Optional[dict] = None
 
 
+class StudioBoardgameImportPrevious(BaseModel):
+    """직전 초안과 그것을 두고 나온 지적.
+
+    `faults`는 경로가 아니라 **사람이 읽는 문장**이다. 플레이아웃 결함(끝나지 않는다·
+    교착·첫 수가 없다)에는 가리킬 경로가 없고, 그 판정은 TS 참조 엔진에만 있다(B3).
+    화면이 이미 번역해서 보여 주므로 그 문장을 그대로 싣는다.
+    """
+    definition: dict
+    faults: list[str] = Field(default_factory=list, max_length=20)
+
+
 class StudioBoardgameImportRequest(BaseModel):
     """룰북 → 정의 초안. **초안이지 정답이 아니다** — 작가가 대조해야 한다.
 
@@ -45,6 +56,10 @@ class StudioBoardgameImportRequest(BaseModel):
     """
     rulebook: str = Field(..., min_length=1, max_length=20000)
     locale: str = Field(default="ko", max_length=8)
+    # 작가가 "이 결함으로 다시" 를 눌렀을 때만 온다. 자동으로 여러 번 돌리지 않는
+    # 이유는 측정에 있다 — 서버가 3회를 알아서 돌리면 모델이 결함을 없애려고 게임을
+    # 축소했다. 몇 번 더 볼지는 결과를 본 사람이 정한다.
+    previous: Optional[StudioBoardgameImportPrevious] = None
 
 
 class StudioBoardgameVisibilityRequest(BaseModel):

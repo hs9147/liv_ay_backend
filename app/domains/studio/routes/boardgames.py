@@ -80,7 +80,10 @@ async def import_from_rulebook(
     공짜가 아니다.
     """
     service = BoardgameImportService()
-    return await service.from_rulebook(req.rulebook, req.locale)
+    return await service.from_rulebook(
+        req.rulebook, req.locale,
+        previous=req.previous.model_dump() if req.previous else None,
+    )
 
 
 @router.get("/{game_id}")

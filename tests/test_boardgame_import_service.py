@@ -276,3 +276,41 @@ async def test_누락은_되먹임으로_돌아간다():
     assert result["faults"] == []
     assert result["attempts"] == 2
     assert "not accounted for" in fake.prompts[1]
+
+
+# ── 수동 재시도: 화면이 본 것을 이어 준다 ────────────────────────
+
+@pytest.mark.asyncio
+async def test_직전_초안과_지적을_그대로_잇는다():
+    """플레이아웃 판정은 TS 참조 엔진에만 있다(B3). 화면이 돌려 본 결과를 문장으로
+    넘겨주면 여기서 이어 붙인다."""
+    fake = _Fake(json.dumps(GOOD))
+    previous = {"definition": {"id": "before", "moves": []},
+                "faults": ["30판 중 한 판도 끝나지 않았습니다", "첫 수가 없습니다"]}
+
+    await BoardgameImportService(fake).from_rulebook(RULEBOOK, previous=previous)
+
+    sent = fake.prompts[0]
+    assert '"id":"before"' in sent, "직전 초안을 보여 주지 않으면 무엇을 고칠지 모른다"
+    assert "한 판도 끝나지 않았습니다" in sent
+    assert RULEBOOK in sent, "룰북이 빠지면 고치다 원문을 잃는다"
+
+
+@pytest.mark.asyncio
+async def test_재시도는_맞았던_부분을_지키라고_말한다():
+    """새로 쓰게 하면 맞았던 부분까지 흔들린다 — 측정에서 통째로 다시 만들다 게임을
+    축소한 적이 있다."""
+    fake = _Fake(json.dumps(GOOD))
+    await BoardgameImportService(fake).from_rulebook(
+        RULEBOOK, previous={"definition": {}, "faults": ["교착"]})
+
+    sent = fake.prompts[0].lower()
+    assert "keep everything that already matches" in sent
+    assert "do not remove rules" in sent
+
+
+@pytest.mark.asyncio
+async def test_previous가_없으면_평소대로_돈다():
+    fake = _Fake(json.dumps(GOOD))
+    await BoardgameImportService(fake).from_rulebook(RULEBOOK)
+    assert "playing it out showed" not in fake.prompts[0]
