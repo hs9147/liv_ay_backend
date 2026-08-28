@@ -187,15 +187,10 @@ async def delete_node(
     return {"message": "노드가 삭제되었습니다.", "node_id": node_id}
 
 
-@router.post("/{node_id}/versions", status_code=201)
-async def create_version(
-    node_id: str,
-    current_user: AuthenticatedUser = Depends(require_pro),
-):
-    try:
-        return get_graph_service().create_version(current_user.uid, node_id)
-    except (ValueError, PermissionError) as e:
-        raise _http_error(e)
+# 버전 생성 라우트는 두지 않는다 (버전관리 확정안 §2). 버전은 경계 이벤트
+# — 이관·발행·해제·복원 — 의 부수 효과로만 생긴다. 부를 수 있게 열어 두면
+# 노드 문서 한 벌이 서브컬렉션에 무제한으로 쌓인다. 사용자 수동 스냅샷은 같은 §2가
+# "지금 넣지 않는다"로 남겨 둔 항목이다.
 
 
 @router.get("/{node_id}/versions")
