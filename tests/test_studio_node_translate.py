@@ -24,8 +24,8 @@ def test_collect_missing_skips_existing():
         {"node_id": "c1", "type": "character", "static": {"name": "리나", "intro": "기사"}},
         {"node_id": "e1", "type": "event", "name": "결전", "description": ""},
     ]
-    translations = {"en": {"c1": {"name": "Rina"}}}  # name 이미 번역됨
-    missing = collect_missing(nodes, translations, "en")
+    existing = {"c1": {"name": "Rina"}}  # name 이미 번역됨
+    missing = collect_missing(nodes, existing)
     assert missing == {"c1::intro": "기사", "e1::name": "결전"}  # 빈/기존 제외
 
 
@@ -70,7 +70,11 @@ def test_translate_writes_translations_layer(svc):
 
     assert out["translated"]["en"] == 4  # name/intro + name/description
     refund.assert_not_called()
-    tr = svc.graph.get_node(UID, work["node_id"])["translations"]["en"]
+    # 본문은 Supabase, Firestore에는 색인만 (007)
+    node = svc.graph.get_node(UID, work["node_id"])
+    assert node["translations_locales"] == ["en"]
+    assert "translations" not in node
+    tr = svc.graph.work_translation(UID, work["node_id"], "en")
     assert tr[c1] == {"name": "EN:리나", "intro": "EN:기사"}
     assert tr[ev] == {"name": "EN:결전", "description": "EN:최후의 전투"}
     # 소스 노드는 단일 언어 불변 (K5)
@@ -129,3 +133,59 @@ def test_translate_rejects_non_work(svc):
     with pytest.raises(AppError) as e:
         asyncio.run(svc.translate_work(UID, ch["node_id"], ["en"]))
     assert e.value.code == "STUDIO_NODE_TYPE_MISMATCH"
+
+
+def test_translate_refunds_when_store_fails(svc):
+    """저장이 실패해도 환불이 돈다.
+
+    예전에는 최종 쓰기가 try 밖에 있어서, Firestore가 1MiB로 문서를 거부하면
+    보석은 빠지고 번역은 없는데 환불도 돌지 않았다.
+    """
+    work, _, _ = _seed_work(svc.graph)
+
+    async def _fake_summary(prompt, **kwargs):
+        body = prompt[prompt.find("{"):]
+        return json.dumps({k: f"EN:{v}" for k, v in json.loads(body).items()},
+                          ensure_ascii=False), 0
+
+    credit = MagicMock()
+    credit.return_value.apply_gem = MagicMock(return_value={"balance_after": 90})
+    vertex = MagicMock()
+    vertex.return_value.generate_summary = AsyncMock(side_effect=_fake_summary)
+
+    with patch("app.shared.credit_engine.CreditEngine", credit), \
+         patch("app.shared.vertex_ai_service.VertexAIService", vertex), \
+         patch("app.shared.credit_guard.refund_credit") as refund, \
+         patch.object(svc.graph, "write_work_translation",
+                      side_effect=RuntimeError("payload too large")):
+        with pytest.raises(AppError):
+            asyncio.run(svc.translate_work(UID, work["node_id"], ["en"]))
+
+    refund.assert_called_once()
+
+
+def test_translate_moves_other_legacy_locales(svc):
+    """옛 자리에 있던 **다른** locale도 함께 옮긴다 — 지우면서 잃지 않는다."""
+    work, c1, _ = _seed_work(svc.graph)
+    svc.graph._ref(work["node_id"]).update(
+        {"translations": {"ja": {c1: {"name": "リナ"}}}})
+
+    async def _fake_summary(prompt, **kwargs):
+        body = prompt[prompt.find("{"):]
+        return json.dumps({k: f"EN:{v}" for k, v in json.loads(body).items()},
+                          ensure_ascii=False), 0
+
+    credit = MagicMock()
+    credit.return_value.apply_gem = MagicMock(return_value={"balance_after": 90})
+    vertex = MagicMock()
+    vertex.return_value.generate_summary = AsyncMock(side_effect=_fake_summary)
+
+    with patch("app.shared.credit_engine.CreditEngine", credit), \
+         patch("app.shared.vertex_ai_service.VertexAIService", vertex), \
+         patch("app.shared.credit_guard.refund_credit"):
+        asyncio.run(svc.translate_work(UID, work["node_id"], ["en"]))
+
+    node = svc.graph.get_node(UID, work["node_id"])
+    assert node["translations_locales"] == ["en", "ja"]
+    assert "translations" not in node
+    assert svc.graph.work_translation(UID, work["node_id"], "ja") == {c1: {"name": "リナ"}}

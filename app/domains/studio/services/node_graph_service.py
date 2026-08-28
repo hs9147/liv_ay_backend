@@ -43,10 +43,15 @@ _FIELDS: dict[str, set[str]] = {
     # goods: POD 굿즈 디자인 항목 (v1.3 §5.2). 상품 종류 + 쓸 에셋 + 이름.
     # 주문·정산은 POD 파트너 계약(D-2)에 걸려 있지만 **디자인 저작은 안 걸린다** —
     # 어느 캐릭터를 무슨 상품으로 낼지는 계약 없이도 정해 둘 수 있다.
-    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations",
+    # translations는 여기 없다 — 본문은 Supabase(`studio_work_translations`, 007)에 있고
+    # Firestore에는 `translations_locales` 색인만 서버가 적는다. 노드 편집으로 쓰는 길을
+    # 열어 두면 다시 문서 하나에 원문 3배가 쌓인다. 수동 오버라이드가 필요해지면
+    # locale 단위 라우트로 받는다 — 그 편이 크기도 유계다.
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings",
              "is_adult", "goods"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
+_TRANSLATIONS_TABLE = "studio_work_translations"
 
 
 def _now() -> datetime:
@@ -134,6 +139,34 @@ class StudioNodeGraphService:
             self.sb.table("studio_scene_nodes").update(row).eq("node_id", node_id).execute()
         else:
             self.sb.table("studio_scene_nodes").insert(row).execute()
+
+    # ── work 번역 레이어 Supabase 접근 (studio_work_translations — work+locale 키) ──
+    def work_translation(self, uid: str, work_node_id: str, locale: str) -> dict:
+        """그 locale의 번역 본문. 없으면 빈 dict — 추측하지 않는다.
+
+        이전에는 `work.translations`에 전 locale이 함께 들어 있었다. 그 자리에 남아
+        있는 작품이 익스포트에서 번역을 잃지 않도록 여기서 함께 읽는다. 다시 번역하면
+        새 자리로 옮겨 가고(`node_translate_service`), 그때 옛 필드는 지워진다.
+        """
+        work = self._get_owned(uid, work_node_id)
+        resp = (self.sb.table(_TRANSLATIONS_TABLE).select("*")
+                .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        rows = resp.data or []
+        if rows:
+            return rows[0].get("payload") or {}
+        return (work.get("translations") or {}).get(locale) or {}
+
+    def write_work_translation(self, uid: str, work_node_id: str, locale: str,
+                               payload: dict) -> None:
+        row = {"work_node_id": work_node_id, "owner_uid": uid, "locale": locale,
+               "payload": payload, "updated_at": _now().isoformat()}
+        existing = (self.sb.table(_TRANSLATIONS_TABLE).select("work_node_id")
+                    .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        if existing.data:
+            (self.sb.table(_TRANSLATIONS_TABLE).update(row)
+             .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        else:
+            self.sb.table(_TRANSLATIONS_TABLE).insert(row).execute()
 
     @staticmethod
     def _split_scene(data: dict) -> tuple[dict, dict]:
@@ -234,6 +267,9 @@ class StudioNodeGraphService:
             raise AppError("STUDIO_NODE_REFERENCED", referrers=referrers[:20])
         if node.get("type") == "scene":
             self.sb.table("studio_scene_nodes").delete().eq("node_id", node_id).execute()
+        elif node.get("type") == "work":
+            (self.sb.table(_TRANSLATIONS_TABLE).delete()
+             .eq("work_node_id", node_id).execute())
         for snap in self._ref(node_id).collection("versions").stream():
             self._ref(node_id).collection("versions").document(snap.to_dict()["version_no"]).delete()
         self._ref(node_id).delete()

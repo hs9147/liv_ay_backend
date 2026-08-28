@@ -450,6 +450,26 @@ async def translate_work(
         raise _http_error(e)
 
 
+@router.get("/{node_id}/translations/{locale}")
+async def work_translation(
+    node_id: str,
+    locale: str,
+    current_user: AuthenticatedUser = Depends(require_studio_read),
+):
+    """그 locale의 번역 본문 (익스포트가 고른 순간에만 받아 간다).
+
+    노드 응답에 실어 보내지 않는다 — 번역문은 원문만 한 덩어리라 목록·발행이
+    그것을 매번 끌고 다니게 된다. 어떤 locale이 있는지는 work 노드의
+    `translations_locales`에 있어서 화면은 이 호출 없이도 그려진다.
+    """
+    try:
+        return {"locale": locale,
+                "entries": get_graph_service().work_translation(
+                    current_user.uid, node_id, locale)}
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
 @router.get("/{node_id}/character-state")
 async def character_state(
     node_id: str,

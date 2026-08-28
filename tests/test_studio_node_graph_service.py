@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore import DELETE_FIELD
 
 from app.core.errors import AppError, AppPermissionError
 from app.domains.studio.services.node_graph_service import (
@@ -40,7 +41,12 @@ class FakeDocRef:
         self._coll.docs[self._id] = dict(data)
 
     def update(self, updates):
-        self._coll.docs[self._id].update(updates)
+        doc = self._coll.docs[self._id]
+        for key, value in updates.items():
+            if value is DELETE_FIELD:
+                doc.pop(key, None)
+            else:
+                doc[key] = value
 
     def delete(self):
         self._coll.docs.pop(self._id, None)

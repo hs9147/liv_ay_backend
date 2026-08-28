@@ -1,15 +1,23 @@
 """번역 초벌 (E3) — 작업물 translations 레이어. 소스 노드는 단일 언어(K5) 불변.
 
-Work가 참조하는 노드들의 원문을 대상 locale로 AI 초벌 번역해 `work.translations
-{locale → {node_id → {field → text}}}`에 저장한다(소스 노드엔 쓰지 않음).
+Work가 참조하는 노드들의 원문을 대상 locale로 AI 초벌 번역해 Supabase
+`studio_work_translations`(007)에 locale당 한 행으로 저장한다(소스 노드엔 쓰지 않음).
+Firestore work 문서에는 어떤 locale이 있는지(`translations_locales`)만 남는다.
+
+**본문을 Firestore에 두면 안 된다.** 번역 대상에 씬 본문이 들어가므로 원문 3배가
+work 문서 하나에 쌓여 1MiB 한도에서 쓰기가 거부된다 — 씬 본문을 Supabase로 뺀
+이유(migration 004)를 이 레이어가 그대로 되돌리고 있었다.
+
 과금(C10): 대상 locale당 STUDIO_TRANSLATE_GEM_COST 선차감, 실패 시 환불.
+**저장까지가 try 안이다** — 예전에는 최종 쓰기가 밖에 있어서, 한도로 거부되면
+보석은 빠지고 번역은 없는데 환불도 돌지 않았다.
 기존 값(수동 오버라이드 포함)은 보존 — 비어 있는 필드만 번역.
 """
 import json
 import logging
 from datetime import datetime, timezone
 
-from google.cloud.firestore import Client
+from google.cloud.firestore import DELETE_FIELD, Client
 
 from app.core.errors import AppError
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
@@ -36,14 +44,13 @@ def _read(node: dict, field: str):
     return node.get(field)
 
 
-def collect_missing(nodes: list[dict], translations: dict, target: str) -> dict[str, str]:
-    """대상 locale에 아직 없는 필드만 수집 — 기존 번역/수동값 보존 (순수 함수)."""
-    tr = translations.get(target) or {}
+def collect_missing(nodes: list[dict], existing: dict) -> dict[str, str]:
+    """그 locale에 아직 없는 필드만 수집 — 기존 번역/수동값 보존 (순수 함수)."""
     missing: dict[str, str] = {}
     for n in nodes:
         for field in _FIELDS.get(n.get("type") or "", []):
             src = (_read(n, field) or "").strip()
-            if src and not ((tr.get(n["node_id"]) or {}).get(field) or "").strip():
+            if src and not ((existing.get(n["node_id"]) or {}).get(field) or "").strip():
                 missing[f"{n['node_id']}::{field}"] = src
     return missing
 
@@ -86,7 +93,6 @@ class StudioNodeTranslateService:
             return {"translated": {}}
 
         nodes = [self.graph.get_node(uid, r.get("node_id")) for r in work.get("refs") or []]
-        translations = dict(work.get("translations") or {})
 
         # E8 용어집 = 번역의 용어 기준 (v3.0 §2.5 — 소스 공용 데이터). 작고 저빈도라 직접 주입.
         glossary_lines = [
@@ -109,9 +115,9 @@ class StudioNodeTranslateService:
         try:
             counts: dict[str, int] = {}
             for target in targets:
-                missing = collect_missing(nodes, translations, target)
+                tr_target = dict(self.graph.work_translation(uid, work_node_id, target))
+                missing = collect_missing(nodes, tr_target)
                 counts[target] = len(missing)
-                tr_target = dict(translations.get(target) or {})
                 for batch in _chunks(missing):
                     prompt = (
                         f"다음 JSON의 값들을 {_LANG_NAME.get(target, target)}로 번역하라. "
@@ -124,7 +130,24 @@ class StudioNodeTranslateService:
                             continue
                         node_id, field = key.split("::", 1)
                         tr_target.setdefault(node_id, {})[field] = str(value).strip()
-                translations[target] = tr_target
+                self.graph.write_work_translation(uid, work_node_id, target, tr_target)
+
+            # 옛 자리(`work.translations`)에 남아 있던 **다른** locale도 함께 옮긴다.
+            # 이번에 번역한 것만 옮기고 필드를 지우면 나머지 locale이 사라진다.
+            legacy = work.get("translations") or {}
+            for locale, payload in legacy.items():
+                if locale not in targets and payload:
+                    self.graph.write_work_translation(uid, work_node_id, locale, payload)
+
+            # 색인만 Firestore에. 옮긴 뒤 옛 필드는 지운다 — 남겨 두면 그 문서가
+            # 계속 무겁고, 두 자리가 갈라진다.
+            locales = sorted(set(work.get("translations_locales") or [])
+                             | set(targets) | set(legacy))
+            self.graph._ref(work_node_id).update({
+                "translations_locales": locales,
+                "translations": DELETE_FIELD,
+                "updated_at": datetime.now(timezone.utc),
+            })
         except Exception as e:
             from app.shared.credit_guard import refund_credit
             logger.error(
@@ -136,7 +159,5 @@ class StudioNodeTranslateService:
                           TransactionType.STUDIO_TRANSLATE_REFUND)
             raise e if isinstance(e, AppError) else AppError("STUDIO_TRANSLATE_FAILED")
 
-        self.graph._ref(work_node_id).update(
-            {"translations": translations, "updated_at": datetime.now(timezone.utc)})
         logger.info(f"Studio translate: {sum(counts.values())} fields for work {work_node_id} by {uid}")
         return {"translated": counts}
