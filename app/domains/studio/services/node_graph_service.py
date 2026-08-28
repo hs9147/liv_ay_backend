@@ -8,6 +8,7 @@ v2.0(B: 임베드)·v1.0(프로젝트 종속 노드)를 대체하는 노드 그�
 - scene 노드 본문(text/summary)은 Supabase `studio_scene_nodes`(node_id 키, backend 전용).
 - E9 인물 상수/변수(variables 델타) + display/final 파생.
 """
+import json
 import logging
 import math
 import uuid
@@ -22,6 +23,14 @@ from app.core.supabase_client import get_supabase
 logger = logging.getLogger(__name__)
 
 MAX_NODES_PER_USER = 5000  # 운영 조정 가능 (owner 스코프 노드 총량)
+
+# Firestore 문서 하나의 한도는 1MiB다. 노드 문서에는 cuts·shots처럼 **편집할수록
+# 자라는** 구조가 들어가고, 발행은 그 문서를 버전 스냅샷으로 한 벌 더 쓴다. 한도에
+# 닿으면 그때부터 저장도 발행도 거부되는데, 그건 작가가 이미 다 그려 놓은 뒤다.
+# 여기서 미리 막고, 씬은 본문(Supabase)이 스냅샷에 합쳐지므로 그만큼 여유를 둔다.
+NODE_MAX_BYTES = 400_000
+# migration 004가 "본문은 최대 100KB"라고 적어 둔 값. 지금까지 그건 주석이었다.
+SCENE_TEXT_MAX_BYTES = 100_000
 
 # 타입별 Firestore 허용 필드 (단일 언어 — K5). scene의 text/summary는 Supabase(아래).
 _FIELDS: dict[str, set[str]] = {
@@ -133,6 +142,10 @@ class StudioNodeGraphService:
         body = {k: data[k] for k in _SCENE_SUPABASE_FIELDS if k in data}
         if not body:
             return
+        text_bytes = len((body.get("text") or "").encode("utf-8"))
+        if text_bytes > SCENE_TEXT_MAX_BYTES:
+            raise AppError("STUDIO_SCENE_TEXT_TOO_LARGE",
+                           bytes=text_bytes, max_bytes=SCENE_TEXT_MAX_BYTES)
         row = {"node_id": node_id, "owner_uid": uid, "updated_at": _now().isoformat(), **body}
         existing = self.sb.table("studio_scene_nodes").select("node_id").eq("node_id", node_id).execute()
         if existing.data:
@@ -173,6 +186,13 @@ class StudioNodeGraphService:
         fs = {k: v for k, v in data.items() if k not in _SCENE_SUPABASE_FIELDS}
         sb = {k: v for k, v in data.items() if k in _SCENE_SUPABASE_FIELDS}
         return fs, sb
+
+    @staticmethod
+    def _check_size(data: dict) -> None:
+        """Firestore로 갈 부분의 크기. 넘으면 저장이 아니라 **발행이** 먼저 깨진다."""
+        size = len(json.dumps(data, ensure_ascii=False, default=str).encode("utf-8"))
+        if size > NODE_MAX_BYTES:
+            raise AppError("STUDIO_NODE_TOO_LARGE", bytes=size, max_bytes=NODE_MAX_BYTES)
 
     def _validate(self, node_type: str, data: dict) -> None:
         allowed = _FIELDS[node_type] | (_SCENE_SUPABASE_FIELDS if node_type == "scene" else set())
@@ -216,6 +236,7 @@ class StudioNodeGraphService:
         if req.type == "scene":
             fs_data, sb_data = self._split_scene(req.data)
             self._write_scene_body(uid, node_id, sb_data)
+        self._check_size(fs_data)
         node = {
             "node_id": node_id,
             "type": req.type,
@@ -256,6 +277,9 @@ class StudioNodeGraphService:
             updates["order"] = req.order
         if not updates:
             return self.get_node(uid, node_id)
+        # 패치가 아니라 **합친 결과**를 잰다 — cuts를 조금씩 더하는 편집에서는 매 패치가
+        # 작고, 한도에 닿는 것은 쌓인 쪽이다.
+        self._check_size({**node, **updates})
         updates["updated_at"] = _now()
         self._ref(node_id).update(updates)
         return self.get_node(uid, node_id)

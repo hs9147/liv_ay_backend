@@ -514,3 +514,32 @@ def test_delete_work_removes_its_translations(svc):
 
     svc.delete_node(UID, work["node_id"])
     assert svc.sb.table("studio_work_translations").select("*").execute().data == []
+
+
+# ── 크기 상한 ────────────────────────────────────────────────
+
+def test_node_too_large_is_refused(svc):
+    """한도에 닿으면 저장이 아니라 발행이 먼저 깨진다 — 다 그린 뒤에."""
+    import app.domains.studio.services.node_graph_service as mod
+    cuts = [{"id": f"c{i}", "bubbles": [{"text": "가" * 200}]} for i in range(3000)]
+    with pytest.raises(AppError) as e:
+        _create(svc, "scene", {"cuts": cuts})
+    assert e.value.code == "STUDIO_NODE_TOO_LARGE"
+    assert e.value.params["max_bytes"] == mod.NODE_MAX_BYTES
+
+
+def test_growing_edits_are_measured_merged_not_per_patch(svc):
+    """패치는 작은데 쌓인 쪽이 한도에 닿는다."""
+    scene = _create(svc, "scene", {"cuts": [{"id": "c0"}]})
+    big = [{"id": f"c{i}", "bubbles": [{"text": "가" * 200}]} for i in range(3000)]
+    with pytest.raises(AppError) as e:
+        svc.update_node(UID, scene["node_id"], StudioGraphNodeUpdateRequest(
+            base_updated_at=scene["updated_at"], data={"cuts": big}))
+    assert e.value.code == "STUDIO_NODE_TOO_LARGE"
+
+
+def test_scene_text_over_the_documented_limit_is_refused(svc):
+    import app.domains.studio.services.node_graph_service as mod
+    with pytest.raises(AppError) as e:
+        _create(svc, "scene", {"text": "가" * mod.SCENE_TEXT_MAX_BYTES})
+    assert e.value.code == "STUDIO_SCENE_TEXT_TOO_LARGE"
