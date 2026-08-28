@@ -34,6 +34,7 @@ def _paths(app) -> dict:
 def _current() -> dict:
     from app.entrypoints.app_api import app as app_api
     from app.entrypoints.media_api import app as media_api
+    from app.entrypoints.studio_api import app as studio_api
     from app.entrypoints.universe_api import app as universe_api
 
     return {
@@ -43,6 +44,10 @@ def _current() -> dict:
         # 계약에도 묶이지 않는다** — 라우트 이름이 바뀌면 앱이 404를 받고 화면에는
         # "목록을 불러오지 못했습니다"만 뜬다.
         "universe": _paths(universe_api),
+        # studio 웹은 경로 계약 검사를 두지 않는다(비교할 사본이 없다). 그래도 여기
+        # 적어 두면 **백엔드 쪽에서** 라우트가 사라지거나 이름이 바뀔 때 이 테스트가
+        # 잡는다 — studio-api는 지금까지 어느 스냅숏에도 없었다.
+        "studio": _paths(studio_api),
     }
 
 

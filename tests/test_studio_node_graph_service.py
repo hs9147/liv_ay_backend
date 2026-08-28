@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore import DELETE_FIELD
 
 from app.core.errors import AppError, AppPermissionError
 from app.domains.studio.services.node_graph_service import (
@@ -18,8 +19,9 @@ from app.models.studio import (
 # ── Fake Firestore (서브컬렉션 + where) ──────────────────────
 
 class FakeSnapshot:
-    def __init__(self, data):
+    def __init__(self, data, doc_id=None):
         self._data = data
+        self.id = doc_id
 
     @property
     def exists(self):
@@ -34,13 +36,18 @@ class FakeDocRef:
         self._coll, self._id = coll, doc_id
 
     def get(self):
-        return FakeSnapshot(self._coll.docs.get(self._id))
+        return FakeSnapshot(self._coll.docs.get(self._id), self._id)
 
     def set(self, data):
         self._coll.docs[self._id] = dict(data)
 
     def update(self, updates):
-        self._coll.docs[self._id].update(updates)
+        doc = self._coll.docs[self._id]
+        for key, value in updates.items():
+            if value is DELETE_FIELD:
+                doc.pop(key, None)
+            else:
+                doc[key] = value
 
     def delete(self):
         self._coll.docs.pop(self._id, None)
@@ -59,12 +66,39 @@ class FakeAggregate:
         return [[SimpleNamespace(value=self._n)]]
 
 
+def _field(doc, path):
+    """`subscription.expires_at` 같은 중첩 경로도 실물처럼 따라간다."""
+    value = doc
+    for part in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+def _matches(actual, op_string, expected):
+    """where가 쓰는 연산자만 흉내 낸다.
+
+    Firestore는 `!= None`을 IS_NOT_NULL로 바꾸고, 그 질의는 **필드가 없는 문서를
+    아예 제외한다** — 표식이 붙은 적 없는 사용자가 코호트에 들지 않는 이유다.
+    부등호도 마찬가지로 필드가 없는 문서를 제외한다.
+    """
+    op = getattr(op_string, "name", op_string)
+    if op == "IS_NOT_NULL":
+        return actual is not None
+    if op in ("EQUAL", "=="):
+        return actual == expected
+    if op in ("LESS_THAN", "<"):
+        return actual is not None and actual < expected
+    raise NotImplementedError(f"FakeCollection.where: {op}")
+
+
 class FakeQuery:
     def __init__(self, docs):
         self._docs = docs
 
     def stream(self):
-        return [FakeSnapshot(d) for d in self._docs]
+        return [FakeSnapshot(d, i) for i, d in self._docs]
 
     def count(self):
         return FakeAggregate(len(self._docs))
@@ -79,10 +113,12 @@ class FakeCollection:
         return FakeDocRef(self, doc_id)
 
     def stream(self):
-        return [FakeSnapshot(d) for d in list(self.docs.values())]
+        return [FakeSnapshot(d, i) for i, d in list(self.docs.items())]
 
     def where(self, filter):
-        return FakeQuery([d for d in self.docs.values() if d.get(filter.field_path) == filter.value])
+        return FakeQuery([(i, d) for i, d in self.docs.items()
+                          if _matches(_field(d, filter.field_path),
+                                      filter.op_string, filter.value)])
 
 
 class FakeDB:
@@ -477,3 +513,63 @@ def test_deleting_an_asset_used_by_goods_is_blocked(svc):
     with pytest.raises(AppError) as e:
         svc.delete_node(UID, art["node_id"])
     assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+# ── 삭제가 남기는 것 ─────────────────────────────────────────
+
+def test_delete_asset_removes_the_object(svc, monkeypatch):
+    """노드만 지우면 그림 파일은 아무도 못 찾는 채로 남아 요금만 낸다."""
+    deleted: list[str] = []
+    monkeypatch.setattr("app.shared.media_storage.delete_by_url",
+                        lambda url: deleted.append(url) or True)
+
+    asset = _create(svc, "asset", {"kind": "background", "gcs_url": "https://x/a.webp"})
+    svc.delete_node(UID, asset["node_id"])
+    assert deleted == ["https://x/a.webp"]
+
+
+def test_delete_world_removes_its_rag_rows(svc):
+    """인덱싱 훅은 저장할 때만 청소한다 — 노드가 사라지면 여기서 지워야 한다."""
+    world = _create(svc, "world", {"name": "에테르"})
+    svc.sb.table("studio_rag").insert(
+        {"node_id": world["node_id"], "unit_type": "lore", "unit_id": "lore"}).execute()
+
+    svc.delete_node(UID, world["node_id"])
+    assert svc.sb.table("studio_rag").select("*").execute().data == []
+
+
+def test_delete_work_removes_its_translations(svc):
+    work = _create(svc, "work", {"kind": "vn", "title": "달빛"})
+    svc.write_work_translation(UID, work["node_id"], "en", {"nd_x": {"name": "Moon"}})
+
+    svc.delete_node(UID, work["node_id"])
+    assert svc.sb.table("studio_work_translations").select("*").execute().data == []
+
+
+# ── 크기 상한 ────────────────────────────────────────────────
+
+def test_node_too_large_is_refused(svc):
+    """한도에 닿으면 저장이 아니라 발행이 먼저 깨진다 — 다 그린 뒤에."""
+    import app.domains.studio.services.node_graph_service as mod
+    cuts = [{"id": f"c{i}", "bubbles": [{"text": "가" * 200}]} for i in range(3000)]
+    with pytest.raises(AppError) as e:
+        _create(svc, "scene", {"cuts": cuts})
+    assert e.value.code == "STUDIO_NODE_TOO_LARGE"
+    assert e.value.params["max_bytes"] == mod.NODE_MAX_BYTES
+
+
+def test_growing_edits_are_measured_merged_not_per_patch(svc):
+    """패치는 작은데 쌓인 쪽이 한도에 닿는다."""
+    scene = _create(svc, "scene", {"cuts": [{"id": "c0"}]})
+    big = [{"id": f"c{i}", "bubbles": [{"text": "가" * 200}]} for i in range(3000)]
+    with pytest.raises(AppError) as e:
+        svc.update_node(UID, scene["node_id"], StudioGraphNodeUpdateRequest(
+            base_updated_at=scene["updated_at"], data={"cuts": big}))
+    assert e.value.code == "STUDIO_NODE_TOO_LARGE"
+
+
+def test_scene_text_over_the_documented_limit_is_refused(svc):
+    import app.domains.studio.services.node_graph_service as mod
+    with pytest.raises(AppError) as e:
+        _create(svc, "scene", {"text": "가" * mod.SCENE_TEXT_MAX_BYTES})
+    assert e.value.code == "STUDIO_SCENE_TEXT_TOO_LARGE"

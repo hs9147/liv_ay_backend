@@ -548,12 +548,21 @@ class UserService:
                 raise AppError("WITHDRAW_HOLD_NOT_EXPIRED")
 
         # 개인정보 익명화
+        #
+        # `studio_purge_requested_at`은 **표식이다.** 이 사람의 Studio 데이터(노드,
+        # 씬 산문, 번역문, 임베딩, 생성 이미지)를 지우라는 뜻이고, 실제 삭제는
+        # studio-api가 이 표식을 읽어서 한다(`studio/services/purge_service`).
+        # 여기서 직접 지울 수 없다: 이 모듈은 shared라 domains를 import할 수 없고
+        # (.importlinter 계약 2), studio는 별개 배포 단위이며, 서비스 간 동기 HTTP도
+        # 분산 체제 규칙이 막는다. 공유 데이터 계층에 쓰고 소비 측이 읽는 것이
+        # 그 규칙이 남겨 둔 길이다.
         user_ref.update({
             "is_withdrawn": True,
             "email": None,
             "nickname": "탈퇴한 사용자",
             "phone_number": None,
             "device_id": None,
+            "studio_purge_requested_at": _now(),
             "updated_at": _now(),
         })
         try:

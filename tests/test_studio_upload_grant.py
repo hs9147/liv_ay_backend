@@ -67,8 +67,18 @@ def test_the_server_chooses_the_path(svc, bucket):
     # 클라이언트가 경로를 고르면 남의 자리에 쓸 수 있다.
     out = svc.grant_comic_pages(UID, WORK, [100])
     path = out["items"][0]["path"]
-    assert path.startswith(f"comics/{UID}/{WORK}/")
+    assert path.startswith(f"contents/{UID}/{WORK}/comics/")
     assert path.endswith("/p1.webp")
+
+
+def test_upload_lands_outside_the_studio_namespace(svc, bucket):
+    """발행물은 A-2 수명주기 대상이 아니다 — 그런데 웹툰은 올라온 객체를 그대로
+    콘텐츠 문서가 가리킨다. studio prefix에 두면 그 규칙이 켜지는 날 함께 지워진다."""
+    comic = svc.grant_comic_pages(UID, WORK, [100])["items"][0]["path"]
+    reel = svc.grant_reel_video(UID, WORK, 100, "video/mp4")["item"]["path"]
+    for path in (comic, reel):
+        assert path.startswith("contents/")
+        assert not path.startswith(("comics/", "reels/", "studio_assets/"))
 
 
 def test_each_publish_gets_its_own_session(svc, bucket):
@@ -189,7 +199,7 @@ def store(monkeypatch, blobs):
 
 
 def paths(count, session="s1"):
-    return [f"comics/{UID}/{WORK}/{session}/p{i}.webp" for i in range(1, count + 1)]
+    return [f"contents/{UID}/{WORK}/comics/{session}/p{i}.webp" for i in range(1, count + 1)]
 
 
 class TestWebpWidth:
@@ -305,7 +315,7 @@ class TestReelGrant:
     def test_gives_one_place_for_one_video(self, svc, bucket):
         out = svc.grant_reel_video(UID, WORK, 5000, "video/webm")
         assert out["item"]["path"].endswith("/v.webm")
-        assert out["item"]["path"].startswith(f"reels/{UID}/{WORK}/")
+        assert out["item"]["path"].startswith(f"contents/{UID}/{WORK}/reels/")
 
     def test_the_extension_follows_the_type(self, svc, bucket):
         assert svc.grant_reel_video(UID, WORK, 5000, "video/mp4")["item"]["path"].endswith("/v.mp4")
@@ -329,7 +339,7 @@ class TestReelGrant:
 
 class TestReelVerify:
     def path(self, ext="webm", session="s1"):
-        return f"reels/{UID}/{WORK}/{session}/v.{ext}"
+        return f"contents/{UID}/{WORK}/reels/{session}/v.{ext}"
 
     def test_accepts_what_the_browser_recorded(self, svc, monkeypatch):
         blobs = {self.path(): FakeVideoBlob(5000)}
@@ -386,38 +396,38 @@ class TestSweep:
         return deleted
 
     def test_keeps_what_was_just_published(self, svc, monkeypatch):
-        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
-                 f"comics/{UID}/{WORK}/old/p1.webp"]
+        names = [f"contents/{UID}/{WORK}/comics/keep/p1.webp",
+                 f"contents/{UID}/{WORK}/comics/old/p1.webp"]
         deleted = self._client(monkeypatch, names)
         assert svc.sweep_other_sessions(UID, "comics", WORK, "keep") == 1
-        assert deleted == [f"comics/{UID}/{WORK}/old/p1.webp"]
+        assert deleted == [f"contents/{UID}/{WORK}/comics/old/p1.webp"]
 
     def test_sweeps_an_abandoned_attempt_too(self, svc, monkeypatch):
         # 굽다 그만둔 자리는 서버가 그때는 못 지운다 — 다음 발행이 데려간다.
-        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
-                 f"comics/{UID}/{WORK}/gaveup/p1.webp",
-                 f"comics/{UID}/{WORK}/gaveup/p2.webp"]
+        names = [f"contents/{UID}/{WORK}/comics/keep/p1.webp",
+                 f"contents/{UID}/{WORK}/comics/gaveup/p1.webp",
+                 f"contents/{UID}/{WORK}/comics/gaveup/p2.webp"]
         deleted = self._client(monkeypatch, names)
         assert svc.sweep_other_sessions(UID, "comics", WORK, "keep") == 2
         assert all("gaveup" in n for n in deleted)
 
     def test_does_not_reach_another_work(self, svc, monkeypatch):
-        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
-                 f"comics/{UID}/nd_other/sess/p1.webp"]
+        names = [f"contents/{UID}/{WORK}/comics/keep/p1.webp",
+                 f"contents/{UID}/nd_other/comics/sess/p1.webp"]
         deleted = self._client(monkeypatch, names)
         svc.sweep_other_sessions(UID, "comics", WORK, "keep")
         assert deleted == []
 
     def test_does_not_reach_another_author(self, svc, monkeypatch):
-        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
-                 f"comics/someone_else/{WORK}/sess/p1.webp"]
+        names = [f"contents/{UID}/{WORK}/comics/keep/p1.webp",
+                 f"contents/someone_else/{WORK}/comics/sess/p1.webp"]
         deleted = self._client(monkeypatch, names)
         svc.sweep_other_sessions(UID, "comics", WORK, "keep")
         assert deleted == []
 
     def test_comics_and_reels_do_not_sweep_each_other(self, svc, monkeypatch):
-        names = [f"comics/{UID}/{WORK}/keep/p1.webp",
-                 f"reels/{UID}/{WORK}/sess/v.webm"]
+        names = [f"contents/{UID}/{WORK}/comics/keep/p1.webp",
+                 f"contents/{UID}/{WORK}/reels/sess/v.webm"]
         deleted = self._client(monkeypatch, names)
         svc.sweep_other_sessions(UID, "comics", WORK, "keep")
         assert deleted == []

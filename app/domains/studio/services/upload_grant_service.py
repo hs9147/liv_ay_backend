@@ -12,6 +12,8 @@ D-f 해소(총괄 2026-08)로 **컴퓨팅은 클라이언트에서** 한다. 브
 **제약은 서명에 박는다.** 경로·Content-Type·크기 범위를 서명이 품고 있어서, 어긋난
 업로드는 검증 이전에 GCS가 거절한다. 클라이언트가 경로를 고르게 두면 남의 자리에
 쓸 수 있으므로 경로는 서버가 정한다.
+
+서버가 고르는 그 경로가 `contents/` 아래인 이유는 `PUBLISH_ROOT`에 적어 두었다.
 """
 import logging
 import urllib.parse
@@ -67,6 +69,29 @@ VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
 
 # 한 번의 발행 동작에 필요한 만큼. 길면 유출된 URL의 수명이 길어진다.
 URL_TTL = timedelta(minutes=15)
+
+
+# 올라간 바이트가 사는 자리. **studio 네임스페이스가 아니다.**
+#
+# A-2 수명주기(요구사항 §수명주기)는 Studio 데이터를 아카이브하고 1년 뒤 지운다.
+# 그런데 웹툰·쇼츠는 VN과 달리 발행 시 복사본을 만들지 않고 **올라온 객체를 그대로**
+# 콘텐츠 문서가 가리킨다. 그것이 `comics/`·`reels/`에 있으면 그 규칙이 켜지는 날
+# **서비스 중인 웹툰이 함께 지워진다** — "발행물은 수명주기 대상이 아니다"라는 그
+# 문서의 못박음과 정면으로 어긋난다. 발행 문서의 `studio_assets/` 검사도 이건 못 잡는다.
+#
+# VN은 발행 때 에셋을 여기로 복사해서(`node_publish_service._copy_asset`) 같은 선을
+# 지킨다. 여기서는 **처음부터 이 자리로 올린다** — 서명 경로는 어차피 서버가 정하므로
+# 복사할 이유가 없다. 200장을 복사하면 발행 한 번에 GCS 왕복이 그만큼 더 붙는다.
+#
+# 발행까지 못 간 자리가 이 아래 남는 것은 예전과 같다 — 다음 발행의 sweep이 쓸어 간다.
+PUBLISH_ROOT = "contents"
+
+
+def _publish_prefix(uid: str, work_node_id: str, kind: str) -> str:
+    """이 작가·이 작품·이 종류의 자리. **종류를 섞지 않는다** — 한 작품이 웹툰과
+    쇼츠를 함께 내면, 섞인 자리에서는 한쪽 발행의 sweep이 다른 쪽 발행물을 지운다.
+    """
+    return f"{PUBLISH_ROOT}/{uid}/{work_node_id}/{kind}/"
 
 
 def _bucket():
@@ -137,7 +162,7 @@ class StudioUploadGrantService:
         signer_email, signer_token = _signing_identity()
         items = []
         for page_no, size in enumerate(sizes, start=1):
-            path = f"comics/{uid}/{work_node_id}/{session}/p{page_no}.webp"
+            path = f"{_publish_prefix(uid, work_node_id, 'comics')}{session}/p{page_no}.webp"
             url = bucket.blob(path).generate_signed_url(
                 version="v4",
                 expiration=URL_TTL,
@@ -178,7 +203,7 @@ class StudioUploadGrantService:
         bucket = _bucket()
         pages, total = [], 0
         for page_no in range(1, page_count + 1):
-            path = f"comics/{uid}/{work_node_id}/{session}/p{page_no}.webp"
+            path = f"{_publish_prefix(uid, work_node_id, 'comics')}{session}/p{page_no}.webp"
             blob = bucket.get_blob(path)
             if blob is None:
                 raise AppError("UNIVERSE_UPLOAD_MISSING", path=path)
@@ -226,7 +251,7 @@ class StudioUploadGrantService:
 
         session = uuid.uuid4().hex[:12]
         ext = "mp4" if content_type == "video/mp4" else "webm"
-        path = f"reels/{uid}/{work_node_id}/{session}/v.{ext}"
+        path = f"{_publish_prefix(uid, work_node_id, 'reels')}{session}/v.{ext}"
         signer_email, signer_token = _signing_identity()
         url = _bucket().blob(path).generate_signed_url(
             version="v4", expiration=URL_TTL, method="PUT",
@@ -251,7 +276,7 @@ class StudioUploadGrantService:
             raise AppError("UNIVERSE_UPLOAD_TYPE",
                            expected=list(VIDEO_CONTENT_TYPES), given=content_type)
         ext = "mp4" if content_type == "video/mp4" else "webm"
-        path = f"reels/{uid}/{work_node_id}/{session}/v.{ext}"
+        path = f"{_publish_prefix(uid, work_node_id, 'reels')}{session}/v.{ext}"
 
         bucket = _bucket()
         blob = bucket.get_blob(path)
@@ -295,7 +320,7 @@ class StudioUploadGrantService:
         **발행을 실패시키지 않는다.** 청소가 안 됐다고 이미 성공한 발행을 되돌리면,
         작가는 낸 것이 안 났다고 듣는다. 못 지운 것은 로그로 남긴다.
         """
-        prefix = f"{kind}/{uid}/{work_node_id}/"
+        prefix = _publish_prefix(uid, work_node_id, kind)
         keep = f"{prefix}{keep_session}/"
         removed = 0
         try:

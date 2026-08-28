@@ -8,6 +8,7 @@ v2.0(B: 임베드)·v1.0(프로젝트 종속 노드)를 대체하는 노드 그�
 - scene 노드 본문(text/summary)은 Supabase `studio_scene_nodes`(node_id 키, backend 전용).
 - E9 인물 상수/변수(variables 델타) + display/final 파생.
 """
+import json
 import logging
 import math
 import uuid
@@ -22,6 +23,14 @@ from app.core.supabase_client import get_supabase
 logger = logging.getLogger(__name__)
 
 MAX_NODES_PER_USER = 5000  # 운영 조정 가능 (owner 스코프 노드 총량)
+
+# Firestore 문서 하나의 한도는 1MiB다. 노드 문서에는 cuts·shots처럼 **편집할수록
+# 자라는** 구조가 들어가고, 발행은 그 문서를 버전 스냅샷으로 한 벌 더 쓴다. 한도에
+# 닿으면 그때부터 저장도 발행도 거부되는데, 그건 작가가 이미 다 그려 놓은 뒤다.
+# 여기서 미리 막고, 씬은 본문(Supabase)이 스냅샷에 합쳐지므로 그만큼 여유를 둔다.
+NODE_MAX_BYTES = 400_000
+# migration 004가 "본문은 최대 100KB"라고 적어 둔 값. 지금까지 그건 주석이었다.
+SCENE_TEXT_MAX_BYTES = 100_000
 
 # 타입별 Firestore 허용 필드 (단일 언어 — K5). scene의 text/summary는 Supabase(아래).
 _FIELDS: dict[str, set[str]] = {
@@ -43,10 +52,15 @@ _FIELDS: dict[str, set[str]] = {
     # goods: POD 굿즈 디자인 항목 (v1.3 §5.2). 상품 종류 + 쓸 에셋 + 이름.
     # 주문·정산은 POD 파트너 계약(D-2)에 걸려 있지만 **디자인 저작은 안 걸린다** —
     # 어느 캐릭터를 무슨 상품으로 낼지는 계약 없이도 정해 둘 수 있다.
-    "work": {"kind", "title", "synopsis", "refs", "publish_settings", "translations",
+    # translations는 여기 없다 — 본문은 Supabase(`studio_work_translations`, 007)에 있고
+    # Firestore에는 `translations_locales` 색인만 서버가 적는다. 노드 편집으로 쓰는 길을
+    # 열어 두면 다시 문서 하나에 원문 3배가 쌓인다. 수동 오버라이드가 필요해지면
+    # locale 단위 라우트로 받는다 — 그 편이 크기도 유계다.
+    "work": {"kind", "title", "synopsis", "refs", "publish_settings",
              "is_adult", "goods"},
 }
 _SCENE_SUPABASE_FIELDS = {"text", "summary"}
+_TRANSLATIONS_TABLE = "studio_work_translations"
 
 
 def _now() -> datetime:
@@ -128,6 +142,10 @@ class StudioNodeGraphService:
         body = {k: data[k] for k in _SCENE_SUPABASE_FIELDS if k in data}
         if not body:
             return
+        text_bytes = len((body.get("text") or "").encode("utf-8"))
+        if text_bytes > SCENE_TEXT_MAX_BYTES:
+            raise AppError("STUDIO_SCENE_TEXT_TOO_LARGE",
+                           bytes=text_bytes, max_bytes=SCENE_TEXT_MAX_BYTES)
         row = {"node_id": node_id, "owner_uid": uid, "updated_at": _now().isoformat(), **body}
         existing = self.sb.table("studio_scene_nodes").select("node_id").eq("node_id", node_id).execute()
         if existing.data:
@@ -135,11 +153,46 @@ class StudioNodeGraphService:
         else:
             self.sb.table("studio_scene_nodes").insert(row).execute()
 
+    # ── work 번역 레이어 Supabase 접근 (studio_work_translations — work+locale 키) ──
+    def work_translation(self, uid: str, work_node_id: str, locale: str) -> dict:
+        """그 locale의 번역 본문. 없으면 빈 dict — 추측하지 않는다.
+
+        이전에는 `work.translations`에 전 locale이 함께 들어 있었다. 그 자리에 남아
+        있는 작품이 익스포트에서 번역을 잃지 않도록 여기서 함께 읽는다. 다시 번역하면
+        새 자리로 옮겨 가고(`node_translate_service`), 그때 옛 필드는 지워진다.
+        """
+        work = self._get_owned(uid, work_node_id)
+        resp = (self.sb.table(_TRANSLATIONS_TABLE).select("*")
+                .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        rows = resp.data or []
+        if rows:
+            return rows[0].get("payload") or {}
+        return (work.get("translations") or {}).get(locale) or {}
+
+    def write_work_translation(self, uid: str, work_node_id: str, locale: str,
+                               payload: dict) -> None:
+        row = {"work_node_id": work_node_id, "owner_uid": uid, "locale": locale,
+               "payload": payload, "updated_at": _now().isoformat()}
+        existing = (self.sb.table(_TRANSLATIONS_TABLE).select("work_node_id")
+                    .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        if existing.data:
+            (self.sb.table(_TRANSLATIONS_TABLE).update(row)
+             .eq("work_node_id", work_node_id).eq("locale", locale).execute())
+        else:
+            self.sb.table(_TRANSLATIONS_TABLE).insert(row).execute()
+
     @staticmethod
     def _split_scene(data: dict) -> tuple[dict, dict]:
         fs = {k: v for k, v in data.items() if k not in _SCENE_SUPABASE_FIELDS}
         sb = {k: v for k, v in data.items() if k in _SCENE_SUPABASE_FIELDS}
         return fs, sb
+
+    @staticmethod
+    def _check_size(data: dict) -> None:
+        """Firestore로 갈 부분의 크기. 넘으면 저장이 아니라 **발행이** 먼저 깨진다."""
+        size = len(json.dumps(data, ensure_ascii=False, default=str).encode("utf-8"))
+        if size > NODE_MAX_BYTES:
+            raise AppError("STUDIO_NODE_TOO_LARGE", bytes=size, max_bytes=NODE_MAX_BYTES)
 
     def _validate(self, node_type: str, data: dict) -> None:
         allowed = _FIELDS[node_type] | (_SCENE_SUPABASE_FIELDS if node_type == "scene" else set())
@@ -183,6 +236,7 @@ class StudioNodeGraphService:
         if req.type == "scene":
             fs_data, sb_data = self._split_scene(req.data)
             self._write_scene_body(uid, node_id, sb_data)
+        self._check_size(fs_data)
         node = {
             "node_id": node_id,
             "type": req.type,
@@ -223,6 +277,9 @@ class StudioNodeGraphService:
             updates["order"] = req.order
         if not updates:
             return self.get_node(uid, node_id)
+        # 패치가 아니라 **합친 결과**를 잰다 — cuts를 조금씩 더하는 편집에서는 매 패치가
+        # 작고, 한도에 닿는 것은 쌓인 쪽이다.
+        self._check_size({**node, **updates})
         updates["updated_at"] = _now()
         self._ref(node_id).update(updates)
         return self.get_node(uid, node_id)
@@ -234,6 +291,19 @@ class StudioNodeGraphService:
             raise AppError("STUDIO_NODE_REFERENCED", referrers=referrers[:20])
         if node.get("type") == "scene":
             self.sb.table("studio_scene_nodes").delete().eq("node_id", node_id).execute()
+        elif node.get("type") == "work":
+            (self.sb.table(_TRANSLATIONS_TABLE).delete()
+             .eq("work_node_id", node_id).execute())
+        elif node.get("type") == "world":
+            # glossary/lore 사본+임베딩. 인덱싱 훅은 저장할 때만 청소하므로 여기서
+            # 안 지우면 노드가 사라진 뒤에도 RAG가 그 세계관을 계속 물어 온다.
+            self.sb.table("studio_rag").delete().eq("node_id", node_id).execute()
+        elif node.get("type") == "asset" and node.get("gcs_url"):
+            # 그림 파일. 참조 중인 에셋은 위에서 이미 막혔고, 발행물은 제 사본을
+            # 들고 있으므로(VN은 contents/로 복제, 웹툰은 클라가 구운 픽셀) 지워도
+            # 나간 것이 깨지지 않는다. 안 지우면 아무도 못 찾는 채로 요금만 낸다.
+            from app.shared.media_storage import delete_by_url
+            delete_by_url(node["gcs_url"])
         for snap in self._ref(node_id).collection("versions").stream():
             self._ref(node_id).collection("versions").document(snap.to_dict()["version_no"]).delete()
         self._ref(node_id).delete()

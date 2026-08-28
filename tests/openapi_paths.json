@@ -567,5 +567,142 @@
     "/health": [
       "GET"
     ]
+  },
+  "studio": {
+    "/api/v1/audio/bgm/generate": [
+      "POST"
+    ],
+    "/api/v1/audio/bgm/prompt/character": [
+      "POST"
+    ],
+    "/api/v1/audio/bgm/prompt/theme": [
+      "POST"
+    ],
+    "/api/v1/audio/catalog": [
+      "GET"
+    ],
+    "/api/v1/audio/tts": [
+      "POST"
+    ],
+    "/api/v1/studio/admin/archive-expired": [
+      "POST"
+    ],
+    "/api/v1/studio/admin/purge-studio-data": [
+      "POST"
+    ],
+    "/api/v1/studio/archive": [
+      "GET"
+    ],
+    "/api/v1/studio/archive/restore": [
+      "POST"
+    ],
+    "/api/v1/studio/boardgames": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/studio/boardgames/import": [
+      "POST"
+    ],
+    "/api/v1/studio/boardgames/{game_id}": [
+      "DELETE",
+      "GET",
+      "PUT"
+    ],
+    "/api/v1/studio/boardgames/{game_id}/print": [
+      "GET"
+    ],
+    "/api/v1/studio/boardgames/{game_id}/publish": [
+      "POST"
+    ],
+    "/api/v1/studio/boardgames/{game_id}/visibility": [
+      "PUT"
+    ],
+    "/api/v1/studio/client-errors": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes": [
+      "GET",
+      "POST"
+    ],
+    "/api/v1/studio/nodes/assets/generate": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/extract": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/import/candidates": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/import/{content_id}": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/publications": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}": [
+      "DELETE",
+      "GET",
+      "PATCH"
+    ],
+    "/api/v1/studio/nodes/{node_id}/character-state": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/comic": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/diff": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/ebook": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/evaluate": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/reel": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/register": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/release": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/publish/vn": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/ref-updates": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/ref-updates/{ref_node_id}/apply": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/ref-updates/{ref_node_id}/diff": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/translate": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/translations/{locale}": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/uploads/comic-pages": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/uploads/reel-video": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{node_id}/versions": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/versions/{version_no}": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/{node_id}/versions/{version_no}/restore": [
+      "POST"
+    ],
+    "/health": [
+      "GET"
+    ]
   }
 }

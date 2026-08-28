@@ -5,10 +5,13 @@
 """
 from fastapi.routing import APIRoute
 
+from app.core.dependencies import get_admin_user
 from app.domains.studio.deps import require_pro, require_studio_read
 from app.entrypoints.studio_api import app
 
-_GATES = {require_pro, require_studio_read}
+# 작가가 부르는 문은 A-1(Pro)로 잠근다. `get_admin_user`는 사람이 아니라 스케줄러가
+# 부르는 운영 라우트용이다 — 그쪽에 Pro를 걸면 서비스 계정이 구독을 들고 있어야 한다.
+_GATES = {require_pro, require_studio_read, get_admin_user}
 
 
 def _studio_routes():
@@ -20,7 +23,7 @@ def test_studio_routes_exist():
     assert _studio_routes(), "studio 라우트가 하나도 마운트되지 않음"
 
 
-def test_every_studio_route_is_pro_gated():
+def test_every_studio_route_is_gated():
     ungated = []
     for r in _studio_routes():
         gate_calls = {d.call for d in r.dependant.dependencies}
