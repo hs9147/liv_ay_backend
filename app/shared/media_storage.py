@@ -56,3 +56,25 @@ async def upload_bytes(
     except Exception as e:
         logger.error(f"GCS upload failed: {e}")
         raise
+
+
+def delete_by_url(url: str) -> bool:
+    """`upload_bytes`가 돌려준 URL이 가리키는 객체를 지운다.
+
+    **던지지 않는다.** 부르는 쪽은 노드를 지우는 중이고, 그 요청이 실패하면 작가는
+    "지워지지 않았다"고 듣는데 문서는 이미 없다. 못 지운 객체는 요금이지만 그건
+    로그로 남기면 되고, 되돌릴 수 없는 쪽은 반대편이다.
+
+    URL 모양을 모르면 아무것도 안 한다 — 다른 무언가를 지우는 것보다 남기는 편이 낫다.
+    """
+    marker = "/o/"
+    if not url.startswith("https://firebasestorage.googleapis.com/") or marker not in url:
+        logger.warning(f"GCS delete skipped, unrecognized url: {url}")
+        return False
+    path = urllib.parse.unquote(url.split(marker, 1)[1].split("?", 1)[0])
+    try:
+        storage.Client().bucket(get_settings().gcs_bucket_name).blob(path).delete()
+        return True
+    except Exception as e:
+        logger.warning(f"GCS delete failed for {path}: {e}")
+        return False

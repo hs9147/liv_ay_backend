@@ -1340,7 +1340,11 @@ class ImageGenService:
                 },
             )
             resp.raise_for_status()
-            return await upload_bytes(resp.content, "image/webp")
+            # 버킷에 올리지 않는다. 부르는 쪽은 이 URL의 바이트를 받아 **다시** 제 자리에
+            # 올리므로(`_load_from_url` → `_save_to_storage`, studio는 `studio_assets/`),
+            # 여기서 올린 객체는 그 순간 고아가 된다 — 경로가 `image/{uuid}`라 나중에
+            # 어느 생성물의 잔해인지 알 수도 없다. Vertex 쪽이 이미 이렇게 돌려준다.
+            return f"data:image/webp;base64,{base64.b64encode(resp.content).decode()}"
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int, target: ImageTarget = ImageTarget.SCENE) -> str:
         """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""

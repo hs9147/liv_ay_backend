@@ -270,6 +270,16 @@ class StudioNodeGraphService:
         elif node.get("type") == "work":
             (self.sb.table(_TRANSLATIONS_TABLE).delete()
              .eq("work_node_id", node_id).execute())
+        elif node.get("type") == "world":
+            # glossary/lore 사본+임베딩. 인덱싱 훅은 저장할 때만 청소하므로 여기서
+            # 안 지우면 노드가 사라진 뒤에도 RAG가 그 세계관을 계속 물어 온다.
+            self.sb.table("studio_rag").delete().eq("node_id", node_id).execute()
+        elif node.get("type") == "asset" and node.get("gcs_url"):
+            # 그림 파일. 참조 중인 에셋은 위에서 이미 막혔고, 발행물은 제 사본을
+            # 들고 있으므로(VN은 contents/로 복제, 웹툰은 클라가 구운 픽셀) 지워도
+            # 나간 것이 깨지지 않는다. 안 지우면 아무도 못 찾는 채로 요금만 낸다.
+            from app.shared.media_storage import delete_by_url
+            delete_by_url(node["gcs_url"])
         for snap in self._ref(node_id).collection("versions").stream():
             self._ref(node_id).collection("versions").document(snap.to_dict()["version_no"]).delete()
         self._ref(node_id).delete()

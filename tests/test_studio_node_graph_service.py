@@ -483,3 +483,34 @@ def test_deleting_an_asset_used_by_goods_is_blocked(svc):
     with pytest.raises(AppError) as e:
         svc.delete_node(UID, art["node_id"])
     assert e.value.code == "STUDIO_NODE_REFERENCED"
+
+
+# ── 삭제가 남기는 것 ─────────────────────────────────────────
+
+def test_delete_asset_removes_the_object(svc, monkeypatch):
+    """노드만 지우면 그림 파일은 아무도 못 찾는 채로 남아 요금만 낸다."""
+    deleted: list[str] = []
+    monkeypatch.setattr("app.shared.media_storage.delete_by_url",
+                        lambda url: deleted.append(url) or True)
+
+    asset = _create(svc, "asset", {"kind": "background", "gcs_url": "https://x/a.webp"})
+    svc.delete_node(UID, asset["node_id"])
+    assert deleted == ["https://x/a.webp"]
+
+
+def test_delete_world_removes_its_rag_rows(svc):
+    """인덱싱 훅은 저장할 때만 청소한다 — 노드가 사라지면 여기서 지워야 한다."""
+    world = _create(svc, "world", {"name": "에테르"})
+    svc.sb.table("studio_rag").insert(
+        {"node_id": world["node_id"], "unit_type": "lore", "unit_id": "lore"}).execute()
+
+    svc.delete_node(UID, world["node_id"])
+    assert svc.sb.table("studio_rag").select("*").execute().data == []
+
+
+def test_delete_work_removes_its_translations(svc):
+    work = _create(svc, "work", {"kind": "vn", "title": "달빛"})
+    svc.write_work_translation(UID, work["node_id"], "en", {"nd_x": {"name": "Moon"}})
+
+    svc.delete_node(UID, work["node_id"])
+    assert svc.sb.table("studio_work_translations").select("*").execute().data == []
