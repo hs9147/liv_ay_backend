@@ -19,8 +19,9 @@ from app.models.studio import (
 # ── Fake Firestore (서브컬렉션 + where) ──────────────────────
 
 class FakeSnapshot:
-    def __init__(self, data):
+    def __init__(self, data, doc_id=None):
         self._data = data
+        self.id = doc_id
 
     @property
     def exists(self):
@@ -35,7 +36,7 @@ class FakeDocRef:
         self._coll, self._id = coll, doc_id
 
     def get(self):
-        return FakeSnapshot(self._coll.docs.get(self._id))
+        return FakeSnapshot(self._coll.docs.get(self._id), self._id)
 
     def set(self, data):
         self._coll.docs[self._id] = dict(data)
@@ -65,12 +66,26 @@ class FakeAggregate:
         return [[SimpleNamespace(value=self._n)]]
 
 
+def _matches(actual, op_string, expected):
+    """where가 쓰는 연산자만 흉내 낸다.
+
+    Firestore는 `!= None`을 IS_NOT_NULL로 바꾸고, 그 질의는 **필드가 없는 문서를
+    아예 제외한다** — 표식이 붙은 적 없는 사용자가 코호트에 들지 않는 이유다.
+    """
+    op = getattr(op_string, "name", op_string)
+    if op == "IS_NOT_NULL":
+        return actual is not None
+    if op in ("EQUAL", "=="):
+        return actual == expected
+    raise NotImplementedError(f"FakeCollection.where: {op}")
+
+
 class FakeQuery:
     def __init__(self, docs):
         self._docs = docs
 
     def stream(self):
-        return [FakeSnapshot(d) for d in self._docs]
+        return [FakeSnapshot(d, i) for i, d in self._docs]
 
     def count(self):
         return FakeAggregate(len(self._docs))
@@ -85,10 +100,11 @@ class FakeCollection:
         return FakeDocRef(self, doc_id)
 
     def stream(self):
-        return [FakeSnapshot(d) for d in list(self.docs.values())]
+        return [FakeSnapshot(d, i) for i, d in list(self.docs.items())]
 
     def where(self, filter):
-        return FakeQuery([d for d in self.docs.values() if d.get(filter.field_path) == filter.value])
+        return FakeQuery([(i, d) for i, d in self.docs.items()
+                          if _matches(d.get(filter.field_path), filter.op_string, filter.value)])
 
 
 class FakeDB:

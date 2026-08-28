@@ -78,3 +78,22 @@ def delete_by_url(url: str) -> bool:
     except Exception as e:
         logger.warning(f"GCS delete failed for {path}: {e}")
         return False
+
+
+def delete_prefix(prefix: str) -> int:
+    """그 접두사 아래를 전부 지우고 지운 개수를 돌려준다.
+
+    한 사람의 것을 통째로 지울 때 문서를 읽어 URL을 하나씩 파싱할 이유가 없다 —
+    경로가 이미 uid로 시작한다. 객체 수만큼 돌지만 노드 수만큼 읽지는 않는다.
+
+    **접두사가 비면 아무것도 안 한다.** 빈 문자열은 버킷 전체를 뜻한다.
+    """
+    if not prefix:
+        raise ValueError("prefix must not be empty")
+    client = storage.Client()
+    bucket = client.bucket(get_settings().gcs_bucket_name)
+    removed = 0
+    for blob in client.list_blobs(bucket, prefix=prefix):
+        blob.delete()
+        removed += 1
+    return removed
