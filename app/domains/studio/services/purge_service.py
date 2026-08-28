@@ -84,6 +84,8 @@ class StudioPurgeService:
 
         try:
             assets = delete_prefix(f"studio_assets/{uid}/")
+            # 이관본도 함께. 남기면 지운 산문이 그 JSON 안에 그대로 남는다.
+            delete_prefix(f"studio_archive/{uid}/")
         except Exception as e:
             logger.warning(f"purge: asset delete failed for {uid}: {e}")
             assets = 0

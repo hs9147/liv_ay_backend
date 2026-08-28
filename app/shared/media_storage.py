@@ -10,6 +10,7 @@
 
 (`bgm_gen_service`에도 같은 이름의 메서드가 따로 있다. 건드리지 않았다.)
 """
+import json
 import logging
 import urllib.parse
 import uuid
@@ -97,3 +98,41 @@ def delete_prefix(prefix: str) -> int:
         blob.delete()
         removed += 1
     return removed
+
+
+def upload_json(payload: dict, path: str) -> None:
+    """JSON 한 덩이를 그 자리에 쓴다. 다운로드 토큰은 심지 않는다 — 이건 앱이 받아
+    가는 그림이 아니라 서버만 읽는 이관본이다."""
+    blob = storage.Client().bucket(get_settings().gcs_bucket_name).blob(path)
+    blob.upload_from_string(
+        json.dumps(payload, ensure_ascii=False, default=str), content_type="application/json")
+
+
+def download_json(path: str) -> Optional[dict]:
+    """그 자리의 JSON. 없으면 None — 없는 것과 못 읽는 것을 구분한다."""
+    from google.cloud.exceptions import NotFound
+
+    blob = storage.Client().bucket(get_settings().gcs_bucket_name).blob(path)
+    try:
+        return json.loads(blob.download_as_text())
+    except NotFound:
+        return None
+
+
+def set_prefix_storage_class(prefix: str, storage_class: str) -> int:
+    """그 접두사 아래의 스토리지 클래스를 바꾸고 바뀐 개수를 돌려준다.
+
+    아카이브 단계는 파일을 지우지 않는다 — 재구독하면 돌려줘야 하므로 **싸게 재워
+    둘 뿐이다**(A-2 ②). 되살릴 때 같은 함수로 되돌린다.
+    """
+    if not prefix:
+        raise ValueError("prefix must not be empty")
+    client = storage.Client()
+    bucket = client.bucket(get_settings().gcs_bucket_name)
+    changed = 0
+    for blob in client.list_blobs(bucket, prefix=prefix):
+        if blob.storage_class == storage_class:
+            continue
+        blob.update_storage_class(storage_class)
+        changed += 1
+    return changed

@@ -13,7 +13,13 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
 from app.domains.media.routes import audio
-from app.domains.studio.routes import admin, boardgames, client_errors, graph_nodes
+from app.domains.studio.routes import (
+    admin,
+    archive,
+    boardgames,
+    client_errors,
+    graph_nodes,
+)
 
 # 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
 # 도메인끼리 직접 import하지 않으므로 구현 연결은 이 조립 지점의 책임이다.
@@ -96,6 +102,9 @@ app.include_router(boardgames.router, prefix="/api/v1")
 # shared는 domains를 import할 수 없고 서비스 간 동기 HTTP도 막혀 있어, 경계를
 # 넘는 길은 공유 데이터 계층뿐이다.
 app.include_router(admin.router, prefix="/api/v1")
+
+# 재구독 복원 (A-2 ②) — 이관본이 있는지 보고, 있으면 되살린다.
+app.include_router(archive.router, prefix="/api/v1")
 
 # 오디오 — 에디터가 BGM 카탈로그(`GET /audio/catalog`)를 읽는다. 발행 전 작품에는
 # 트랙을 만들 수단이 없고(생성은 발행된 content_id를 요구한다), 작가가 이미 가진 것

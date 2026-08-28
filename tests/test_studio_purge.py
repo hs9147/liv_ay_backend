@@ -48,7 +48,9 @@ def test_purges_every_store_for_that_owner(svc):
         out = svc.purge_owner(UID)
 
     assert out == {"nodes": 3, "assets": 3}
-    prefix.assert_called_once_with(f"studio_assets/{UID}/")
+    # 그림과 이관본 둘 다. 이관본을 남기면 지운 산문이 그 JSON 안에 그대로 남는다.
+    assert [c.args[0] for c in prefix.call_args_list] == [
+        f"studio_assets/{UID}/", f"studio_archive/{UID}/"]
     assert svc.db.collection("studio_nodes").docs == {}
     for table in ("studio_scene_nodes", "studio_work_translations", "studio_rag"):
         assert _rows(svc, table) == []

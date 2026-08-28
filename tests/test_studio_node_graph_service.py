@@ -66,17 +66,30 @@ class FakeAggregate:
         return [[SimpleNamespace(value=self._n)]]
 
 
+def _field(doc, path):
+    """`subscription.expires_at` 같은 중첩 경로도 실물처럼 따라간다."""
+    value = doc
+    for part in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
 def _matches(actual, op_string, expected):
     """where가 쓰는 연산자만 흉내 낸다.
 
     Firestore는 `!= None`을 IS_NOT_NULL로 바꾸고, 그 질의는 **필드가 없는 문서를
     아예 제외한다** — 표식이 붙은 적 없는 사용자가 코호트에 들지 않는 이유다.
+    부등호도 마찬가지로 필드가 없는 문서를 제외한다.
     """
     op = getattr(op_string, "name", op_string)
     if op == "IS_NOT_NULL":
         return actual is not None
     if op in ("EQUAL", "=="):
         return actual == expected
+    if op in ("LESS_THAN", "<"):
+        return actual is not None and actual < expected
     raise NotImplementedError(f"FakeCollection.where: {op}")
 
 
@@ -104,7 +117,8 @@ class FakeCollection:
 
     def where(self, filter):
         return FakeQuery([(i, d) for i, d in self.docs.items()
-                          if _matches(d.get(filter.field_path), filter.op_string, filter.value)])
+                          if _matches(_field(d, filter.field_path),
+                                      filter.op_string, filter.value)])
 
 
 class FakeDB:
