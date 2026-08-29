@@ -7,3 +7,9 @@
 -r requirements/ai.txt
 -r requirements/audio.txt
 -r requirements/media.txt
+
+# 개발 도구 — 이미지에는 들어가지 않는다(어느 Dockerfile도 이 파일을 안 읽는다).
+# `.importlinter`가 도메인 경계를 규정하고 operations-checklist가 배포 전에
+# `lint-imports`를 돌리라고 하는데, 그 도구가 어디에도 선언돼 있지 않았다 —
+# 규칙은 있고 그것을 실행할 방법이 없으면 규칙이 아니다.
+import-linter==2.3
