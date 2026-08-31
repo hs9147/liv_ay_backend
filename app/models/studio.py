@@ -148,6 +148,10 @@ class StudioReelPublishRequest(BaseModel):
     session: str = Field(..., min_length=1, max_length=64, pattern="^[a-f0-9]+$")
     content_type: str = Field(..., pattern="^video/(mp4|webm)$")
     declared_duration_seconds: float = Field(..., gt=0, le=3600)
+    # 어느 길로 구웠는가. **저장하지 않고 로그로만 센다** — 발행물에 실을 값이 아니라
+    # 운영이 세는 값이다(폴백을 지울지의 유일한 근거). content_type은 대리 지표가 못
+    # 된다: 폴백도 브라우저에 따라 mp4를 낸다.
+    encoder: Optional[str] = Field(default=None, pattern="^(webcodecs|mediarecorder)$")
 
 
 class StudioNodeExtractRequest(BaseModel):

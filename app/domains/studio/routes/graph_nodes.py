@@ -327,11 +327,16 @@ async def publish_reel(
 ):
     """Work 노드 → 쇼츠. 길이는 작가 신고값으로 저장한다 — 서버가 재지 않는다."""
     try:
-        return StudioNodePublishService(get_db()).publish_reel(
+        result = StudioNodePublishService(get_db()).publish_reel(
             current_user.uid, node_id, req.session, req.content_type,
             req.declared_duration_seconds)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
+    # 경로를 센다. 폴백(MediaRecorder)을 지울지는 «몇 %가 새 길로 굽는가»가 정하고,
+    # 그 답은 추측이 아니라 이 줄이 쌓여야 나온다(D-o).
+    logger.info(
+        "reel encoder: %s (%s, work=%s)", req.encoder or "unknown", req.content_type, node_id)
+    return result
 
 
 @router.post("/{node_id}/publish/evaluate")
