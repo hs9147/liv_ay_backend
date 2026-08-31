@@ -25,6 +25,7 @@ from app.models.studio import (
     StudioAssetGenerateRequest,
     StudioComicPublishRequest,
     StudioComicUploadGrantRequest,
+    StudioEpisodeAddRequest,
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
@@ -129,6 +130,24 @@ async def generate_asset(
     """AI 이미지 생성 → asset 노드 (보석 선차감·실패 환불)."""
     try:
         return await StudioNodeAssetService(get_db()).generate(current_user.uid, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+
+
+@router.post("/{work_id}/episodes", status_code=201)
+async def add_episode(
+    work_id: str,
+    req: StudioEpisodeAddRequest,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    """작품에 회차를 더한다 — 노드 세우기와 잇기를 **한 요청에서.**
+
+    클라이언트가 둘로 나눠 하면 사이에서 끊길 때 미아가 남는다. 여기서는 잇지 못하면
+    세운 것도 도로 지운다.
+    """
+    try:
+        return StudioNodeGraphService(get_db()).add_episode(
+            current_user.uid, work_id, req.title)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

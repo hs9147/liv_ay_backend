@@ -17,6 +17,11 @@ class StudioGraphNodeCreateRequest(BaseModel):
     data: dict = Field(default_factory=dict)
 
 
+class StudioEpisodeAddRequest(BaseModel):
+    """작품에 회차 하나. 제목을 안 주면 서버가 「n화」로 짓는다."""
+    title: Optional[str] = Field(default=None, max_length=200)
+
+
 class StudioGraphNodeUpdateRequest(BaseModel):
     """노드 단위 편집 — base_updated_at 조건부 쓰기(409, AD5)."""
     base_updated_at: datetime

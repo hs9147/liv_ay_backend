@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.models.studio import StudioGraphNodeCreateRequest
+
 from app.core.errors import AppError, AppPermissionError
 from app.core.supabase_client import get_supabase
 
@@ -252,6 +254,44 @@ class StudioNodeGraphService:
         }
         self._ref(node_id).set(node)
         return self.get_node(uid, node_id) if req.type == "scene" else node
+
+    def add_episode(self, uid: str, work_id: str, title: str | None) -> dict:
+        """작품에 회차를 하나 더한다 — **노드 세우기와 잇기를 한 요청에서.**
+
+        클라이언트가 둘로 나눠 하면 사이에서 끊길 때 미아가 생긴다(노드는 섰는데 어느
+        작품도 가리키지 않는다). 여기서는 잇는 데 실패하면 **방금 만든 노드를 도로
+        지운다** — 서버가 만든 것은 서버가 치운다.
+
+        회차도 work 노드다(계층은 관계로만 표현한다). 매체(`kind`)는 작품이 정하므로
+        물려준다 — 회차마다 다른 매체로 나가는 시리즈는 없다.
+        """
+        work = self._get_owned(uid, work_id)
+        if work.get("type") != "work":
+            raise AppError("STUDIO_NODE_NOT_FOUND")
+
+        refs = [r.get("node_id") for r in (work.get("refs") or []) if r.get("node_id")]
+        episodes = [
+            r for r in refs
+            if (self._ref(r).get().to_dict() or {}).get("type") == "work"
+        ]
+        data: dict = {"title": title or f"{len(episodes) + 1}화"}
+        if isinstance(work.get("kind"), str):
+            data["kind"] = work["kind"]
+
+        episode = self.create_node(
+            uid,
+            StudioGraphNodeCreateRequest(type="work", order=float(len(episodes)), data=data),
+        )
+        try:
+            self._ref(work_id).update({
+                "refs": [{"node_id": r} for r in refs] + [{"node_id": episode["node_id"]}],
+                "updated_at": _now(),
+            })
+        except Exception:
+            # 잇지 못했으면 세운 것도 없던 일로 한다.
+            self._ref(episode["node_id"]).delete()
+            raise
+        return episode
 
     def get_node(self, uid: str, node_id: str) -> dict:
         node = self._get_owned(uid, node_id)
