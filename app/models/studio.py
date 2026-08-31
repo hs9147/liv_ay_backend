@@ -112,6 +112,10 @@ class StudioAssetGenerateRequest(BaseModel):
     negative_prompt: str = Field(default="", max_length=1000)
     style: str = Field(default="anime",
                        pattern="^(anime|webtoon|semi_realistic|realistic|comics|diorama|pixel_art|game_cg)$")
+    # 이 그림에 서는 인물 노드들. **URL이 아니라 노드로 받는다** — 클라이언트가 URL을
+    # 고르면 남의 그림도 넣을 수 있고, 어느 그림이 그 인물의 것인지는 서버가 안다.
+    # 과금은 그대로 보석 3이다: ref를 넘겨도 AI 호출은 한 번이다(D-p).
+    ref_node_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
 class StudioComicUploadGrantRequest(BaseModel):

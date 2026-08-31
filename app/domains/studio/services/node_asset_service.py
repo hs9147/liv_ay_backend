@@ -14,6 +14,7 @@ from app.core.errors import AppError
 from app.core.internal_auth import call_internal
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.shared.media_storage import upload_bytes
+from app.models.image import MAX_CHAR_REFS
 from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
 from app.models.transaction import TransactionType
 
@@ -53,14 +54,18 @@ class StudioNodeAssetService:
         tx = credit.apply_gem(uid=uid, amount=-STUDIO_ASSET_GEM_COST, rate=0,
                               tx_type=TransactionType.STUDIO_ASSET_GEN)
 
+        ref_urls = self._reference_images(uid, req.ref_node_ids)
+
         try:
             raw_url = await self._generate_image(
                 req.prompt, req.negative_prompt,
-                ImageTarget(_KIND_TO_TARGET[req.kind]), ImageStyle(req.style))
+                ImageTarget(_KIND_TO_TARGET[req.kind]), ImageStyle(req.style),
+                ref_urls)
             data, content_type = await self._fetch_bytes(raw_url)
             node = self.graph.create_node(uid, StudioGraphNodeCreateRequest(type="asset", data={
                 "kind": req.kind, "gcs_url": "", "mime": content_type, "bytes": len(data),
                 "gen_meta": {"prompt": req.prompt, "style": req.style,
+                             "ref_node_ids": list(req.ref_node_ids),
                              "credit_tx_id": tx.get("tx_id") or tx.get("transaction_id")},
             }))
             ext = "webp" if "webp" in content_type else "png"
@@ -83,7 +88,41 @@ class StudioNodeAssetService:
             params = getattr(e, "params", {}) if getattr(e, "code", None) else {}
             raise AppError(code, **params)
 
-    async def _generate_image(self, prompt, negative_prompt, target, style) -> str:
+    def _reference_images(self, uid: str, node_ids: list[str]) -> list[str]:
+        """인물 노드 → 레퍼런스 그림 주소.
+
+        **같은 인물이 컷마다 다른 얼굴로 나오지 않게 하는 수단**이고, VN이 클로즈업·
+        표지에서 이미 쓰는 길이다(`image_gen_service`의 `ref_urls`).
+
+        그림이 있는 자리가 둘이다. 스튜디오에서 붙인 것은 `static.base_image`(asset
+        노드 id)이고, **이관해 온 인물은 `static.base_image_url`(외부 URL)만 들고
+        온다** — 발행이 asset 노드를 되돌려 주지 않기 때문이다(node_import_service).
+        둘 다 본다. 한쪽만 보면 이관한 작품에서 인물이 통째로 빠진다.
+        """
+        urls: list[str] = []
+        for node_id in node_ids[:MAX_CHAR_REFS]:
+            try:
+                node = self.graph.get_node(uid, node_id)
+            except Exception:
+                continue          # 지워진 인물 하나가 그림 생성을 막지 않는다
+            if node.get("type") != "character":
+                continue
+            static = node.get("static") or {}
+            asset_id = static.get("base_image")
+            if isinstance(asset_id, str) and asset_id:
+                try:
+                    asset = self.graph.get_node(uid, asset_id)
+                    if asset.get("gcs_url"):
+                        urls.append(asset["gcs_url"])
+                        continue
+                except Exception:
+                    pass
+            url = static.get("base_image_url")
+            if isinstance(url, str) and url:
+                urls.append(url)
+        return urls
+
+    async def _generate_image(self, prompt, negative_prompt, target, style, ref_urls=None) -> str:
         """그림 하나를 만들어 프로바이더 URL을 받는다.
 
         `MEDIA_API_URL`이 채워져 있으면 media-api에 넘긴다. 비어 있으면 예전처럼
@@ -97,13 +136,15 @@ class StudioNodeAssetService:
             res = await call_internal(f"{base}/internal/generate-image", {
                 "prompt": prompt, "negative_prompt": negative_prompt,
                 "target": target.value, "style": style.value, "is_adult": False,
+                "ref_urls": ref_urls or [],
             }, timeout=MEDIA_CALL_TIMEOUT)
             return res["url"]
 
         from app.domains.media.services.image_gen_service import ImageGenService
 
         return await ImageGenService(self.db)._call_provider(
-            prompt, negative_prompt, target, style, is_adult=False)
+            prompt, negative_prompt, target, style,
+            ref_urls=ref_urls or None, is_adult=False)
 
     async def _fetch_bytes(self, url: str) -> tuple[bytes, str]:
         async with httpx.AsyncClient(timeout=60) as client:

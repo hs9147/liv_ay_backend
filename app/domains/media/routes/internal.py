@@ -60,6 +60,9 @@ class GenerateImageRequest(BaseModel):
     target: ImageTarget
     style: ImageStyle
     is_adult: bool = False
+    # 레퍼런스 그림 — 같은 인물이 컷마다 다른 얼굴로 나오지 않게 한다.
+    # VN은 클로즈업·표지에서 이미 이 길을 쓴다(image_gen_service).
+    ref_urls: list[str] = []
 
 
 @router.post("/generate-image")
@@ -78,6 +81,7 @@ async def generate_image(
     """
     url = await ImageGenService(get_db())._call_provider(
         body.prompt, body.negative_prompt, body.target, body.style,
+        ref_urls=body.ref_urls or None,
         is_adult=body.is_adult,
     )
     return {"url": url}
