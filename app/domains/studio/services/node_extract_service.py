@@ -9,6 +9,7 @@ import logging
 
 from google.cloud.firestore import Client
 
+from app.core.errors import AppError
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
 
@@ -20,7 +21,8 @@ class StudioNodeExtractService:
         self.graph = StudioNodeGraphService(db, sb)
 
     async def extract_to_nodes(self, uid: str, *, context: str, source_language: str,
-                               max_characters: int, max_events: int, work_kind: str = "vn") -> dict:
+                               max_characters: int, max_events: int, work_kind: str = "vn",
+                               into_work_id: str | None = None) -> dict:
         # 무거운 AI 의존성은 지연 임포트 (기존 content 라우트와 동일 패턴)
         from app.shared.content_structure_extract_service import ContentStructureExtractService
         result = await ContentStructureExtractService().extract(
@@ -29,9 +31,10 @@ class StudioNodeExtractService:
             max_characters=max_characters,
             max_events=max_events,
         )
-        return self._materialize(uid, result, work_kind, source_language)
+        return self._materialize(uid, result, work_kind, source_language, into_work_id)
 
-    def _materialize(self, uid: str, result: dict, work_kind: str, primary: str) -> dict:
+    def _materialize(self, uid: str, result: dict, work_kind: str, primary: str,
+                     into_work_id: str | None = None) -> dict:
         # 생성형 AI 산출물 표시의 근거 — 이 노드들은 AI 추출을 거쳐 나왔다.
         #
         # **"AI가 썼다"는 뜻이 아니다.** 본문은 작가가 붙여넣은 원문이고(위 §6 "원문
@@ -88,8 +91,22 @@ class StudioNodeExtractService:
         title = (result.get("title_i18n") or {}).get(primary, "")
         synopsis = (result.get("synopsis_i18n") or {}).get(primary, "")
         refs = [{"node_id": n} for n in scene_ids + event_ids + char_ids]
-        work_id = _create("work", {
-            "kind": work_kind, "title": title, "synopsis": synopsis, "refs": refs})["node_id"]
+
+        if into_work_id:
+            # **회차를 채운다.** 있던 참조를 지우지 않고 뒤에 잇는다 — 두 번 추출하면
+            # 두 벌이 쌓이는 것이 맞다(작가가 빼는 것은 언제나 할 수 있지만, 없어진
+            # 것을 되살리지는 못한다). 제목·시놉시스는 건드리지 않는다: 회차 이름은
+            # 작가가 지은 것이고 원문이 그것을 덮으면 안 된다.
+            target = self.graph.get_node(uid, into_work_id)
+            if target.get("type") != "work":
+                raise AppError("STUDIO_NODE_NOT_FOUND")
+            merged = (target.get("refs") or []) + refs
+            self.graph.update_node(uid, into_work_id, StudioGraphNodeUpdateRequest(
+                base_updated_at=target["updated_at"], data={"refs": merged}))
+            work_id = into_work_id
+        else:
+            work_id = _create("work", {
+                "kind": work_kind, "title": title, "synopsis": synopsis, "refs": refs})["node_id"]
 
         logger.info(f"Studio extract→nodes: work={work_id} "
                     f"({len(char_ids)}c/{len(scene_ids)}s/{len(event_ids)}e) by {uid}")

@@ -165,3 +165,6 @@ class StudioNodeExtractRequest(BaseModel):
     max_characters: int = Field(default=10, ge=1, le=30)
     max_events: int = Field(default=20, ge=1, le=100)
     work_kind: str = Field(default="vn", pattern="^(vn|book|reel|game)$")
+    # 채울 대상. 주면 **새 작품을 만들지 않고 그 회차(work)에 이어 붙인다** — 백지
+    # 회차를 채우는 길이 이것뿐이다. 안 주면 예전처럼 새 작품이 선다.
+    into_work_id: Optional[str] = Field(default=None, max_length=64)

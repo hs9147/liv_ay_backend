@@ -113,6 +113,7 @@ async def extract_to_nodes(
             max_characters=req.max_characters,
             max_events=req.max_events,
             work_kind=req.work_kind,
+            into_work_id=req.into_work_id,
         )
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
