@@ -19,6 +19,7 @@ from app.domains.studio.routes import (
     boardgames,
     client_errors,
     graph_nodes,
+    reel_audio,
 )
 
 # 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
@@ -114,6 +115,11 @@ app.include_router(archive.router, prefix="/api/v1")
 # 바뀌면 app-api와 studio-api가 함께 재배포된다. 카탈로그와 함께 TTS·BGM 생성도 딸려
 # 오는데, 둘 다 작가 본인의 동작이고 크레딧 판정은 라우트 안에 그대로 있다.
 app.include_router(audio.router, prefix="/api/v1")
+
+# 쇼츠 발행용 음성 — 위 라우터의 `/audio/tts`와 **다른 경로다.** 저쪽은 캐릭터 대사를
+# 한 건씩 듣는 기능이라 코인을 받고, 이쪽은 브라우저가 굽는 쇼츠에 얹는 음성이라
+# 받지 않는다(과금 = AI 호출 비용, 그리고 이 발행에는 영상 모델 호출이 없다).
+app.include_router(reel_audio.router, prefix="/api/v1")
 
 
 @app.get("/health")
