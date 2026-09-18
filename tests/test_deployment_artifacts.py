@@ -11,6 +11,8 @@ app-api는 이 규약 밖이다: 이미지가 `Dockerfile`이고 `app.main:app`(
 import pathlib
 import re
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # 분리 배포 단위: entrypoint 모듈 ↔ 이미지 ↔ 배포 스크립트
@@ -47,3 +49,20 @@ def test_each_deploy_script_builds_its_own_image_and_service():
         assert name, unit
         services[unit] = name.group(1)
     assert len(set(services.values())) == len(services), f"서비스 이름 충돌: {services}"
+
+
+def test_media_image_provider_config_and_secret_are_wired():
+    """장면 제공자 오타나 FAL 키 누락은 배포 성공 후에야 이미지 생성에서 드러난다."""
+    env = yaml.safe_load((ROOT / "env.production.yaml").read_text(encoding="utf-8"))
+    assert env["IMAGE_PROVIDER_SCENE"] == "fal"
+    assert "IMAGE_PROVIDER_SCHENE" not in env
+
+    text = (ROOT / "deploy-media.sh").read_text(encoding="utf-8")
+    block = re.search(r'SECRETS="(.*?)"', text, re.DOTALL)
+    assert block
+    mounted = {
+        pair.split("=", 1)[0].strip()
+        for pair in block.group(1).replace("\\", "").split(",")
+        if pair.strip()
+    }
+    assert "FAL_API_KEY" in mounted

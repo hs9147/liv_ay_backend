@@ -26,7 +26,8 @@ CONCURRENCY=4
 ENV_VARS_FILE="env.production.yaml"
 SECRETS="\
 GCP_PROJECT_ID=liv-ay-project-id:latest,\
-GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest"
+GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
+FAL_API_KEY=fal-api-key:latest"
 
 step() { echo; echo "[$1] $2"; }
 
