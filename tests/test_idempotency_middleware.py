@@ -8,6 +8,7 @@
 목록이 바뀌어도 이 검사는 흔들리지 않는다. 목록이 맞는지는 아래 마지막 두 검사가
 따로 고정한다(그쪽이 실제로 틀리기 쉬운 자리다).
 """
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -15,6 +16,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.idempotency import install_idempotency
+from app.core.idempotency import claim_request, _PROCESSING_TTL_SECONDS
 
 
 @pytest.fixture
@@ -56,6 +58,13 @@ def cached(mocker):
 @pytest.fixture
 def saved(mocker):
     return mocker.patch("app.core.idempotency.save_cached_response")
+
+
+@pytest.fixture(autouse=True)
+def claimed(mocker):
+    mock = mocker.patch("app.core.idempotency.claim_request")
+    mock.return_value = {"state": "claimed"}
+    return mock
 
 
 def test_키가_없으면_그냥_지나간다(client, cached):
@@ -102,6 +111,67 @@ def test_캐시가_없으면_돌리고_결과를_저장한다(client, db, cached
     saved.assert_called_once_with(
         db, "k", 200, {"status": "success", "data": "dummy"},
         endpoint="/test/idempotent/next")
+
+
+def test_진행_중_동일_요청은_완료_응답을_기다려_재사용한다(
+    client, db, cached, claimed, saved, mocker,
+):
+    cached.side_effect = [None, {"status_code": 200, "body": {"status": "cached"}}]
+    claimed.return_value = {"state": "processing"}
+    mocker.patch("app.core.idempotency.asyncio.sleep", return_value=None)
+
+    res = client.post("/test/idempotent/next", headers={"Idempotency-Key": "k"})
+
+    assert res.status_code == 200
+    assert res.json() == {"status": "cached"}
+    saved.assert_not_called()
+
+
+def test_실행권은_firestore_transaction으로_원자적으로_선점한다(mocker):
+    db = MagicMock()
+    transaction = db.transaction.return_value
+    ref = db.collection.return_value.document.return_value
+    snapshot = ref.get.return_value
+    snapshot.exists = False
+    fixed_now = datetime(2026, 9, 24, tzinfo=timezone.utc)
+    mocker.patch("app.core.idempotency._now", return_value=fixed_now)
+    mocker.patch(
+        "app.core.idempotency.firestore.transactional",
+        side_effect=lambda func: func,
+    )
+
+    result = claim_request(db, "key", "owner", "/api/v1/game/generate/video")
+
+    assert result == {"state": "claimed"}
+    ref.get.assert_called_once_with(transaction=transaction)
+    claim = transaction.set.call_args.args[1]
+    assert claim["state"] == "processing"
+    assert claim["owner"] == "owner"
+    assert (claim["expires_at"] - fixed_now).total_seconds() == _PROCESSING_TTL_SECONDS
+
+
+def test_유효한_진행_중_실행권이_있으면_두번째_요청은_선점하지_않는다(mocker):
+    db = MagicMock()
+    transaction = db.transaction.return_value
+    ref = db.collection.return_value.document.return_value
+    snapshot = ref.get.return_value
+    snapshot.exists = True
+    fixed_now = datetime(2026, 9, 24, tzinfo=timezone.utc)
+    snapshot.to_dict.return_value = {
+        "state": "processing",
+        "owner": "first",
+        "expires_at": fixed_now.replace(year=2027),
+    }
+    mocker.patch("app.core.idempotency._now", return_value=fixed_now)
+    mocker.patch(
+        "app.core.idempotency.firestore.transactional",
+        side_effect=lambda func: func,
+    )
+
+    result = claim_request(db, "key", "second")
+
+    assert result == {"state": "processing"}
+    transaction.set.assert_not_called()
 
 
 def test_실패한_응답은_저장하지_않는다(client, db, cached, saved):

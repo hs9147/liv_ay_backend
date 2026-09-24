@@ -5,20 +5,27 @@ Idempotency 캐시 — 클라이언트가 Idempotency-Key 헤더로 동일 요�
 Cloud Run은 다중 인스턴스로 배포되므로 재시도가 다른 인스턴스에 갈 수 있어
 Firestore를 공유 저장소로 사용한다.
 """
+import asyncio
 import json
 import logging
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from fastapi import Request
 from fastapi.responses import Response
+from google.cloud import firestore
 
 from app.core.firebase import get_db
 
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "idempotency_cache"
-_TTL_SECONDS = 120
+_TTL_SECONDS = 600
+_PROCESSING_TTL_SECONDS = 360
+_WAIT_TIMEOUT_SECONDS = 300
+_POLL_INTERVAL_SECONDS = 0.5
 
 
 def _validate_response_schema(body: Any, endpoint: str) -> bool:
@@ -71,6 +78,9 @@ def get_cached_response(db, key: str) -> dict | None:
         expires_at = data.get("expires_at")
         if expires_at is not None and expires_at < _now():
             return None
+        # 첫 요청이 아직 실행 중이면 body 없는 문서를 캐시 응답으로 오인하면 안 된다.
+        if data.get("state") == "processing" or "body" not in data:
+            return None
         return {"status_code": data.get("status_code", 200), "body": data.get("body")}
     except Exception as e:
         logger.warning(f"Idempotency cache read failed: {e}")
@@ -90,6 +100,7 @@ def save_cached_response(db, key: str, status_code: int, body, endpoint: str = "
 
     try:
         db.collection(_COLLECTION).document(key).set({
+            "state": "complete",
             "status_code": status_code,
             "body": body,
             "created_at": _now(),
@@ -98,6 +109,71 @@ def save_cached_response(db, key: str, status_code: int, body, endpoint: str = "
         })
     except Exception as e:
         logger.warning(f"Idempotency cache write failed: {e}")
+
+
+def claim_request(db, key: str, owner: str, endpoint: str = "") -> dict:
+    """동일 키 중 한 요청만 실행권을 얻는다.
+
+    완료 응답은 즉시 반환하고, 유효한 processing lease가 있으면 호출자는 기다린다.
+    Cloud Run 다중 인스턴스에서도 하나만 선점하도록 Firestore transaction을 쓴다.
+    """
+    ref = db.collection(_COLLECTION).document(key)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def _claim(tx):
+        snapshot = ref.get(transaction=tx)
+        now = _now()
+        if snapshot.exists:
+            data = snapshot.to_dict() or {}
+            expires_at = data.get("expires_at")
+            if expires_at is None or expires_at >= now:
+                if data.get("state") != "processing" and "body" in data:
+                    return {
+                        "state": "cached",
+                        "status_code": data.get("status_code", 200),
+                        "body": data.get("body"),
+                    }
+                return {"state": "processing"}
+
+        tx.set(ref, {
+            "state": "processing",
+            "owner": owner,
+            "created_at": now,
+            "expires_at": now + timedelta(seconds=_PROCESSING_TTL_SECONDS),
+            "endpoint": endpoint,
+        })
+        return {"state": "claimed"}
+
+    return _claim(transaction)
+
+
+def release_claim(db, key: str, owner: str) -> None:
+    """실패한 실행권만 해제한다. 다른 요청이 인수한 lease는 지우지 않는다."""
+    ref = db.collection(_COLLECTION).document(key)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def _release(tx):
+        snapshot = ref.get(transaction=tx)
+        if not snapshot.exists:
+            return
+        data = snapshot.to_dict() or {}
+        if data.get("state") == "processing" and data.get("owner") == owner:
+            tx.delete(ref)
+
+    try:
+        _release(transaction)
+    except Exception as e:
+        logger.warning(f"Idempotency claim release failed: {e}")
+
+
+def _cached_response(cached: dict) -> Response:
+    return Response(
+        content=json.dumps(cached["body"]),
+        status_code=cached["status_code"],
+        media_type="application/json",
+    )
 
 
 def install_idempotency(app, is_idempotent: Callable[[str], bool]) -> None:
@@ -117,13 +193,49 @@ def install_idempotency(app, is_idempotent: Callable[[str], bool]) -> None:
         db = get_db()
         cached = get_cached_response(db, key)
         if cached is not None:
-            return Response(
-                content=json.dumps(cached["body"]),
-                status_code=cached["status_code"],
-                media_type="application/json",
-            )
+            return _cached_response(cached)
 
-        response = await call_next(request)
+        owner = uuid.uuid4().hex
+        try:
+            claim = claim_request(db, key, owner, request.url.path)
+        except Exception as e:
+            # 멱등성 저장소 장애가 실제 API를 막아서는 안 된다. 이 경우 중복 방지는
+            # 포기하되 기존처럼 본 요청은 실행하고 경고를 남긴다.
+            logger.warning(f"Idempotency claim failed: {e}")
+            return await call_next(request)
+        if claim["state"] == "cached":
+            return _cached_response(claim)
+
+        # 첫 요청이 아직 처리 중이면 완료 응답을 기다려 그대로 재사용한다. 예전에는
+        # 캐시가 완료 후에만 생겨 60초 재시도가 AI 호출과 과금을 한 번 더 실행했다.
+        if claim["state"] == "processing":
+            deadline = time.monotonic() + _WAIT_TIMEOUT_SECONDS
+            while time.monotonic() < deadline:
+                await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+                cached = get_cached_response(db, key)
+                if cached is not None:
+                    return _cached_response(cached)
+                try:
+                    claim = claim_request(db, key, owner, request.url.path)
+                except Exception as e:
+                    logger.warning(f"Idempotency claim refresh failed: {e}")
+                    continue
+                if claim["state"] == "cached":
+                    return _cached_response(claim)
+                if claim["state"] == "claimed":
+                    break
+            else:
+                return Response(
+                    content=json.dumps({"detail": {"code": "REQUEST_IN_PROGRESS"}}),
+                    status_code=409,
+                    media_type="application/json",
+                )
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            release_claim(db, key, owner)
+            raise
         if response.status_code < 400:
             body = b""
             async for chunk in response.body_iterator:
@@ -141,4 +253,5 @@ def install_idempotency(app, is_idempotent: Callable[[str], bool]) -> None:
                 headers=dict(response.headers),
                 media_type=response.media_type,
             )
+        release_claim(db, key, owner)
         return response
