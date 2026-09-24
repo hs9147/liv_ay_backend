@@ -13,6 +13,8 @@ import re
 from typing import Optional
 import logging
 
+from app.shared.state_memory import StateMemory
+
 logger = logging.getLogger(__name__)
 
 _LANG_INSTRUCTION: dict[str, str] = {
@@ -36,7 +38,8 @@ _PRONOUNS = frozenset({
 
 SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directive}
 [Story generation rules]
-- [Scene source text] is the raw material of the story. Generate situation and dialogue from the scene source text, adapting fluidly to the player's reactions.
+- [Scene source text] is retrieval evidence and raw material for the story. Generate situation and dialogue from it, adapting fluidly to the player's reactions.
+- [Authoritative current state] is the source of truth for mutable state. If scene source text or conversation history conflicts with it, always follow [Authoritative current state].
 - situation reflects the current point of progress within the [Scene source text] and includes visual description of the [Characters] (looks, expressions, poses). Write it in 3-5 sentences (about 500 characters).
 - Return the scene_id of the [Scene source text] that situation and dialogue are chiefly based on as referenced_scene_id (null if none applies).
 - Return where situation falls within the referenced_scene_id source text as referenced_scene_position, a value between 0.0 (start) and 1.0 (end) (null if referenced_scene_id is null).
@@ -143,6 +146,7 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         layer2_state: dict,
+        state_snapshot: dict | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         scene_chunks: list[dict] | None = None,
@@ -175,6 +179,7 @@ class ContextBuilder:
         user_msg = self._build_user_message(
             layer2_state, choice_text,
             chars_to_show=chars_to_show,
+            state_snapshot=state_snapshot,
             stage_summary=stage_summary,
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
@@ -189,6 +194,7 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         layer2_state: dict,
+        state_snapshot: dict | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         scene_chunks: list[dict] | None = None,
@@ -206,6 +212,7 @@ class ContextBuilder:
             background=background,
             is_adult=is_adult,
             layer2_state=layer2_state,
+            state_snapshot=state_snapshot,
             events=events,
             choice_text=choice_text,
             scene_chunks=scene_chunks,
@@ -520,6 +527,7 @@ Era: {bg.get('era', '')}
         layer2_state: dict,
         choice_text: Optional[str],
         chars_to_show: list[dict] | None = None,
+        state_snapshot: dict | None = None,
         stage_summary: Optional[str] = None,
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
@@ -538,9 +546,10 @@ Era: {bg.get('era', '')}
         else:
             player_ref = protagonist_id
         
-        turn = layer2_state.get("turn_count", 0)
+        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        turn = snapshot.get("turn_count", layer2_state.get("turn_count", 0))
         history = layer2_state.get("choices_history", [])
-        world_state = layer2_state.get("world_state", {})
+        world_state = snapshot
 
         window_size = self._history_window_size(layer2_state.get("history_reference_need", 0.0))
         recent = history[-window_size:] if len(history) > window_size else history
@@ -589,7 +598,7 @@ Era: {bg.get('era', '')}
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "unset"
 
-        char_states = layer2_state.get("char_states", {})
+        char_states = snapshot.get("char_states", {})
         show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
         # 호칭은 플레이어 캐릭터 관계에서만 표시 (NPC-NPC 제외)
         player_ids: set[str] = set(player_character_ids or [])
@@ -643,7 +652,7 @@ Era: {bg.get('era', '')}
         stage_section = f"\n[Progress summary]\n{stage_summary}\n" if stage_summary else ""
 
         state_text = f"""
-[Current state]
+[Authoritative current state]
 - Time: {time_str} | Location: {location_str}
 - Turn: {turn}
 {stage_section}- Conversation history:{history_text if history_text else " (game start)"}
