@@ -39,6 +39,7 @@ from app.domains.game.services.temp_char_service import TempCharService
 from app.shared.monitor_service import MonitorService
 from app.shared.rag_service import RagService
 from app.shared.state_memory import StateMemory
+from app.shared.context_metrics import context_size_fields
 from app.domains.game.services.session_manager import SessionManager
 from app.domains.commerce.services.settlement_service import SettlementService
 from app.models.settlement import GEM_TO_COIN_RATE
@@ -84,11 +85,16 @@ class PhaseTimer:
         self._start = time.perf_counter()
         self._last = self._start
         self.phases: list[tuple[str, int]] = []
+        self.metadata: dict = {}
 
     def mark(self, name: str) -> None:
         now = time.perf_counter()
         self.phases.append((name, round((now - self._last) * 1000)))
         self._last = now
+
+    def add_fields(self, fields: dict) -> None:
+        """구간 시간 외 구조화 계측값을 같은 로그에 병합한다."""
+        self.metadata.update(fields)
 
     def fields(self) -> dict:
         """Cloud Logging 구조화 필드(logger의 extra=로 전달).
@@ -99,6 +105,7 @@ class PhaseTimer:
         return {
             "totalMs": round((time.perf_counter() - self._start) * 1000),
             "phaseMs": dict(self.phases),
+            **self.metadata,
         }
 
     @staticmethod
@@ -2598,6 +2605,14 @@ class GameService:
             is_multiplayer=is_multiplayer,
             prev_characters_on_scene=prev_characters_on_scene,
         )
+        if timer:
+            timer.add_fields(context_size_fields(
+                layer2_state=layer2_state,
+                state_snapshot=state_snapshot,
+                scene_chunks=scene_chunks,
+                system_prompt=system_prompt,
+                user_message=user_msg,
+            ))
 
         # 디버그용: 프롬프트에 포함된 캐릭터 목록
         active_event_ids_set = set(world_state_for_rag.get("active_event_ids", []))
