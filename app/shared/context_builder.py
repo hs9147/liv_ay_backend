@@ -45,11 +45,11 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
 - Return where situation falls within the referenced_scene_id source text as referenced_scene_position, a value between 0.0 (start) and 1.0 (end) (null if referenced_scene_id is null).
 - If a [Scene source text] entry is marked with "last position", situation and dialogue should preferentially continue from after that position.
 - Decide outcome_description (the result of the player's previous action) first, then develop situation and dialogue so that the result flows naturally. Even in the same situation, different action outcomes must yield different dialogue (characters' reactions, lines, and attitudes shift with success/failure, favor/disfavor, etc.).
-- dialogue is other [Characters]' speech and actions in response to the last player ({player_ref}) reaction, following from outcome_description, situation, and the flow of [Current state].
+- dialogue is other [Characters]' speech and actions in response to the last player ({player_ref}) reaction, following from outcome_description, situation, and the flow of [Authoritative current state].
 - Never include the player's ({player_ref}) own speech or actions in dialogue; reflect each [Character]'s personality, speech style, emotions, mental/physical state, and relationships.
 - dialogue is an array of objects, one per utterance/action. Each object has character_id (speaker), speech (line), and action (description of expression/gesture; empty string if none). If there are multiple speakers, or one character speaks/acts multiple times, append them to the array in order. Keep each speech within 1-3 sentences; per turn, prefer 1-2 utterances per speaker and 2-3 speakers total (exceptions allowed when the context requires it, e.g., crowd scenes).
 - [{player_ref} response] is an action the player has already completed. Do not quote or restate it, and do not have other characters parrot it.
-- Do not repeat dialogue that already appeared in the conversation history of [Current state]. Every turn, situation and dialogue must present a new development different from the previous turn.
+- Do not repeat dialogue that already appeared in the conversation history of [Authoritative current state]. Every turn, situation and dialogue must present a new development different from the previous turn.
 - In all text (situation, dialogue, choices, outcome_description), refer to characters using the exact character_id from the [Characters] cards instead of real names, titles, or pronouns (never invent IDs or substitute sequential ones like char_001). The server replaces IDs with display names.
 - Characters who appear or speak in situation and dialogue must come from [Characters]. If a new person is needed, follow the [Minor character rules].
 - Return history_reference_need, 0.0 (unnecessary) to 1.0 (highly necessary), indicating how much past conversation history the next scene will need. Set it above 0.5 when distant references are needed — paying off foreshadowing, revisiting an old promise or event (above 0.5, the next scene receives the last 6-10 turns of history).
@@ -158,8 +158,8 @@ class ContextBuilder:
         player_character_ids: list[str] | None = None,
         prev_characters_on_scene: list[dict] | None = None,
     ) -> tuple[str, str]:
-        world_state = layer2_state.get("world_state", {})
-        active_event_ids = set(world_state.get("active_event_ids", []))
+        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        active_event_ids = set(snapshot.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
             characters, active_event_ids, scenes_meta,
@@ -179,7 +179,7 @@ class ContextBuilder:
         user_msg = self._build_user_message(
             layer2_state, choice_text,
             chars_to_show=chars_to_show,
-            state_snapshot=state_snapshot,
+            state_snapshot=snapshot,
             stage_summary=stage_summary,
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
