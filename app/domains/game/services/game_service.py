@@ -38,6 +38,7 @@ from app.shared.credit_engine import CreditEngine
 from app.domains.game.services.temp_char_service import TempCharService
 from app.shared.monitor_service import MonitorService
 from app.shared.rag_service import RagService
+from app.shared.state_memory import StateMemory
 from app.domains.game.services.session_manager import SessionManager
 from app.domains.commerce.services.settlement_service import SettlementService
 from app.models.settlement import GEM_TO_COIN_RATE
@@ -466,6 +467,7 @@ class GameService:
         self.monitor = MonitorService(db)
         self.temp_char = TempCharService()
         self.rag_service = RagService(db)
+        self.state_memory = StateMemory()
         self.session_manager = SessionManager(db)
         self.settlement = SettlementService(db)
 
@@ -2579,11 +2581,13 @@ class GameService:
         if timer:
             timer.mark("rag")
 
+        state_snapshot = self.state_memory.snapshot(layer2_state)
         system_prompt, user_msg = self.context_builder.build_game_prompt(
             characters=priv_data.get("characters", []),
             background=priv_data.get("background", {}),
             is_adult=pub_data.get("is_adult", False),
             layer2_state=layer2_state,
+            state_snapshot=state_snapshot,
             events=priv_data.get("events", []),
             choice_text=choice_text,
             scene_chunks=scene_chunks,
@@ -2928,6 +2932,8 @@ class GameService:
                         chunk["text"] = context_text[off:off + sz]
 
         # ── 공통 Prompt Prefix 생성 ──
+        state_snapshot = self.state_memory.snapshot(layer2_state)
+
         def _get_mode_prompt(mode: OutputMode):
             return self.context_builder.build_split_prompt(
                 output_mode=mode.value,
@@ -2935,6 +2941,7 @@ class GameService:
                 background=priv_data.get("background", {}),
                 is_adult=is_adult,
                 layer2_state=layer2_state,
+                state_snapshot=state_snapshot,
                 events=priv_data.get("events", []),
                 choice_text=choice_text,
                 scene_chunks=scene_chunks,

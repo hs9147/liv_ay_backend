@@ -13,6 +13,8 @@ import re
 from typing import Optional
 import logging
 
+from app.shared.state_memory import StateMemory
+
 logger = logging.getLogger(__name__)
 
 _LANG_INSTRUCTION: dict[str, str] = {
@@ -36,17 +38,18 @@ _PRONOUNS = frozenset({
 
 SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directive}
 [Story generation rules]
-- [Scene source text] is the raw material of the story. Generate situation and dialogue from the scene source text, adapting fluidly to the player's reactions.
+- [Scene source text] is retrieval evidence and raw material for the story. Generate situation and dialogue from it, adapting fluidly to the player's reactions.
+- [Authoritative current state] is the source of truth for mutable state. If scene source text or conversation history conflicts with it, always follow [Authoritative current state].
 - situation reflects the current point of progress within the [Scene source text] and includes visual description of the [Characters] (looks, expressions, poses). Write it in 3-5 sentences (about 500 characters).
 - Return the scene_id of the [Scene source text] that situation and dialogue are chiefly based on as referenced_scene_id (null if none applies).
 - Return where situation falls within the referenced_scene_id source text as referenced_scene_position, a value between 0.0 (start) and 1.0 (end) (null if referenced_scene_id is null).
 - If a [Scene source text] entry is marked with "last position", situation and dialogue should preferentially continue from after that position.
 - Decide outcome_description (the result of the player's previous action) first, then develop situation and dialogue so that the result flows naturally. Even in the same situation, different action outcomes must yield different dialogue (characters' reactions, lines, and attitudes shift with success/failure, favor/disfavor, etc.).
-- dialogue is other [Characters]' speech and actions in response to the last player ({player_ref}) reaction, following from outcome_description, situation, and the flow of [Current state].
+- dialogue is other [Characters]' speech and actions in response to the last player ({player_ref}) reaction, following from outcome_description, situation, and the flow of [Authoritative current state].
 - Never include the player's ({player_ref}) own speech or actions in dialogue; reflect each [Character]'s personality, speech style, emotions, mental/physical state, and relationships.
 - dialogue is an array of objects, one per utterance/action. Each object has character_id (speaker), speech (line), and action (description of expression/gesture; empty string if none). If there are multiple speakers, or one character speaks/acts multiple times, append them to the array in order. Keep each speech within 1-3 sentences; per turn, prefer 1-2 utterances per speaker and 2-3 speakers total (exceptions allowed when the context requires it, e.g., crowd scenes).
 - [{player_ref} response] is an action the player has already completed. Do not quote or restate it, and do not have other characters parrot it.
-- Do not repeat dialogue that already appeared in the conversation history of [Current state]. Every turn, situation and dialogue must present a new development different from the previous turn.
+- Do not repeat dialogue that already appeared in the conversation history of [Authoritative current state]. Every turn, situation and dialogue must present a new development different from the previous turn.
 - In all text (situation, dialogue, choices, outcome_description), refer to characters using the exact character_id from the [Characters] cards instead of real names, titles, or pronouns (never invent IDs or substitute sequential ones like char_001). The server replaces IDs with display names.
 - Characters who appear or speak in situation and dialogue must come from [Characters]. If a new person is needed, follow the [Minor character rules].
 - Return history_reference_need, 0.0 (unnecessary) to 1.0 (highly necessary), indicating how much past conversation history the next scene will need. Set it above 0.5 when distant references are needed — paying off foreshadowing, revisiting an old promise or event (above 0.5, the next scene receives the last 6-10 turns of history).
@@ -143,6 +146,7 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         layer2_state: dict,
+        state_snapshot: dict | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         scene_chunks: list[dict] | None = None,
@@ -154,8 +158,8 @@ class ContextBuilder:
         player_character_ids: list[str] | None = None,
         prev_characters_on_scene: list[dict] | None = None,
     ) -> tuple[str, str]:
-        world_state = layer2_state.get("world_state", {})
-        active_event_ids = set(world_state.get("active_event_ids", []))
+        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        active_event_ids = set(snapshot.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
             characters, active_event_ids, scenes_meta,
@@ -175,6 +179,7 @@ class ContextBuilder:
         user_msg = self._build_user_message(
             layer2_state, choice_text,
             chars_to_show=chars_to_show,
+            state_snapshot=snapshot,
             stage_summary=stage_summary,
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
@@ -189,6 +194,7 @@ class ContextBuilder:
         background: dict,
         is_adult: bool,
         layer2_state: dict,
+        state_snapshot: dict | None = None,
         events: list[dict] | None = None,
         choice_text: Optional[str] = None,
         scene_chunks: list[dict] | None = None,
@@ -206,6 +212,7 @@ class ContextBuilder:
             background=background,
             is_adult=is_adult,
             layer2_state=layer2_state,
+            state_snapshot=state_snapshot,
             events=events,
             choice_text=choice_text,
             scene_chunks=scene_chunks,
@@ -520,6 +527,7 @@ Era: {bg.get('era', '')}
         layer2_state: dict,
         choice_text: Optional[str],
         chars_to_show: list[dict] | None = None,
+        state_snapshot: dict | None = None,
         stage_summary: Optional[str] = None,
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
@@ -538,9 +546,10 @@ Era: {bg.get('era', '')}
         else:
             player_ref = protagonist_id
         
-        turn = layer2_state.get("turn_count", 0)
+        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        turn = snapshot.get("turn_count", layer2_state.get("turn_count", 0))
         history = layer2_state.get("choices_history", [])
-        world_state = layer2_state.get("world_state", {})
+        world_state = snapshot
 
         window_size = self._history_window_size(layer2_state.get("history_reference_need", 0.0))
         recent = history[-window_size:] if len(history) > window_size else history
@@ -589,7 +598,7 @@ Era: {bg.get('era', '')}
         current_place = current_site.get("place", "") if isinstance(current_site, dict) else ""
         location_str = " ".join(filter(None, [current_region, current_place])) or "unset"
 
-        char_states = layer2_state.get("char_states", {})
+        char_states = snapshot.get("char_states", {})
         show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
         # 호칭은 플레이어 캐릭터 관계에서만 표시 (NPC-NPC 제외)
         player_ids: set[str] = set(player_character_ids or [])
@@ -643,7 +652,7 @@ Era: {bg.get('era', '')}
         stage_section = f"\n[Progress summary]\n{stage_summary}\n" if stage_summary else ""
 
         state_text = f"""
-[Current state]
+[Authoritative current state]
 - Time: {time_str} | Location: {location_str}
 - Turn: {turn}
 {stage_section}- Conversation history:{history_text if history_text else " (game start)"}
