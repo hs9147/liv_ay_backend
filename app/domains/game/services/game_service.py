@@ -2948,11 +2948,9 @@ class GameService:
 
         # ── 공통 Prompt Prefix 생성 ──
         state_snapshot = self.state_memory.snapshot(layer2_state)
-        _context_metrics_recorded = False
 
         def _get_mode_prompt(mode: OutputMode):
-            nonlocal _context_metrics_recorded
-            system_prompt, user_message = self.context_builder.build_split_prompt(
+            return self.context_builder.build_split_prompt(
                 output_mode=mode.value,
                 characters=priv_data.get("characters", []),
                 background=priv_data.get("background", {}),
@@ -2969,16 +2967,6 @@ class GameService:
                 is_multiplayer=is_multiplayer,
                 prev_characters_on_scene=prev_characters_on_scene,
             )
-            if timer and not _context_metrics_recorded:
-                timer.add_fields(context_size_fields(
-                    layer2_state=layer2_state,
-                    state_snapshot=state_snapshot,
-                    scene_chunks=scene_chunks,
-                    system_prompt=system_prompt,
-                    user_message=user_message,
-                ))
-                _context_metrics_recorded = True
-            return system_prompt, user_message
 
         # ── [Phase 1] Situation(스트리밍) + Outcome + Dialog 병렬 ──
 
