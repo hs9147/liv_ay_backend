@@ -9,7 +9,30 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  import-boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install import-linter==2.3
+      - run: lint-imports
+
+  offline-memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify memory budget and temporal isolation
+        run: python -m unittest discover -s tests -p 'test_memory_budget_evaluation.py' -v
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -18,7 +41,11 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r requirements.txt
-      - run: pip install import-linter
-      - run: lint-imports
-      - run: pytest
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest --junitxml=test-results/pytest.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pytest-results
+          path: test-results/pytest.xml
+          if-no-files-found: ignore

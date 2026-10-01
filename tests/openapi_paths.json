@@ -701,6 +701,12 @@
     "/api/v1/studio/nodes/{node_id}/versions/{version_no}/restore": [
       "POST"
     ],
+    "/api/v1/studio/nodes/{work_id}/episodes": [
+      "POST"
+    ],
+    "/api/v1/studio/reels/tts": [
+      "POST"
+    ],
     "/health": [
       "GET"
     ]

@@ -13,6 +13,8 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.observability import configure_logging, install_request_observability
 from app.domains.media.routes import audio
+from app.domains.media.services.tts_service import TTSService
+from app.shared.reel_tts import register_reel_synthesizer
 from app.domains.studio.routes import (
     admin,
     archive,
@@ -42,6 +44,7 @@ from app.shared.content_publishing import (
     register_reel_publisher,
 )
 
+register_reel_synthesizer(TTSService().synthesize)
 register_content_creator(create_content_for_publishing)
 register_content_evaluator(evaluate_content_for_studio)
 register_content_registrar(register_content_for_studio)

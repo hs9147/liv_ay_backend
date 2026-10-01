@@ -11,12 +11,14 @@ import pytest
 
 from app.core.errors import AppError
 from app.domains.game.services.game_service import GameService
+from app.shared.state_memory import StateMemory
 
 
 def _service() -> GameService:
     """협력자를 전부 대역으로 채운 GameService (생성자 우회)."""
     svc = GameService.__new__(GameService)
     svc.db = MagicMock()
+    svc.state_memory = StateMemory()
     svc.context_builder = MagicMock()
     svc.context_builder.build_game_prompt.return_value = ("sys", "usr")
     svc.context_builder._resolve_active_characters.return_value = []
