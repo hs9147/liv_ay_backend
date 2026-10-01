@@ -1,0 +1,104 @@
+{
+  "kind": "synthetic_budget_matched_evidence_retention",
+  "scenarios": 20,
+  "limitations": [
+    "Lexical retrieval, not production embeddings",
+    "Explicit fixture links, not inferred causality",
+    "Characters are not provider tokens",
+    "No model reasoning, latency or billing measurement",
+    "Missing gold evidence intentionally counts as incomplete"
+  ],
+  "summary": [
+    {
+      "budget": 600,
+      "mode": "state",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 0,
+      "mean_recall": 0.0,
+      "mean_context_chars": 117,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 600,
+      "mode": "state_lexical",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 120,
+      "mean_recall": 0.6083,
+      "mean_context_chars": 566.25,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 600,
+      "mode": "state_graph",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 300,
+      "mean_recall": 0.875,
+      "mean_context_chars": 551.8,
+      "mean_edge_lookups": 7.5
+    },
+    {
+      "budget": 1000,
+      "mode": "state",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 0,
+      "mean_recall": 0.0,
+      "mean_context_chars": 117,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 1000,
+      "mode": "state_lexical",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 180,
+      "mean_recall": 0.7667,
+      "mean_context_chars": 864.85,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 1000,
+      "mode": "state_graph",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 300,
+      "mean_recall": 0.875,
+      "mean_context_chars": 914.75,
+      "mean_edge_lookups": 7.5
+    },
+    {
+      "budget": 1600,
+      "mode": "state",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 0,
+      "mean_recall": 0.0,
+      "mean_context_chars": 117,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 1600,
+      "mode": "state_lexical",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 200,
+      "mean_recall": 0.7917,
+      "mean_context_chars": 975.9,
+      "mean_edge_lookups": 0
+    },
+    {
+      "budget": 1600,
+      "mode": "state_graph",
+      "queries": 400,
+      "state_correct": 400,
+      "evidence_complete": 300,
+      "mean_recall": 0.875,
+      "mean_context_chars": 1203.75,
+      "mean_edge_lookups": 7.5
+    }
+  ],
+  "evaluated_rows": 3600
+}
