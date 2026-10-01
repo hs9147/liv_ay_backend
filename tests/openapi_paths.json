@@ -600,9 +600,6 @@
       "GET",
       "POST"
     ],
-    "/api/v1/studio/boardgames/import": [
-      "POST"
-    ],
     "/api/v1/studio/boardgames/{game_id}": [
       "DELETE",
       "GET",
@@ -617,27 +614,15 @@
     "/api/v1/studio/boardgames/{game_id}/visibility": [
       "PUT"
     ],
+    "/api/v1/studio/boardgames/import": [
+      "POST"
+    ],
     "/api/v1/studio/client-errors": [
       "POST"
     ],
     "/api/v1/studio/nodes": [
       "GET",
       "POST"
-    ],
-    "/api/v1/studio/nodes/assets/generate": [
-      "POST"
-    ],
-    "/api/v1/studio/nodes/extract": [
-      "POST"
-    ],
-    "/api/v1/studio/nodes/import/candidates": [
-      "GET"
-    ],
-    "/api/v1/studio/nodes/import/{content_id}": [
-      "POST"
-    ],
-    "/api/v1/studio/nodes/publications": [
-      "GET"
     ],
     "/api/v1/studio/nodes/{node_id}": [
       "DELETE",
@@ -699,6 +684,27 @@
       "GET"
     ],
     "/api/v1/studio/nodes/{node_id}/versions/{version_no}/restore": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/{work_id}/episodes": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/assets/generate": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/extract": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/import/{content_id}": [
+      "POST"
+    ],
+    "/api/v1/studio/nodes/import/candidates": [
+      "GET"
+    ],
+    "/api/v1/studio/nodes/publications": [
+      "GET"
+    ],
+    "/api/v1/studio/reels/tts": [
       "POST"
     ],
     "/health": [
