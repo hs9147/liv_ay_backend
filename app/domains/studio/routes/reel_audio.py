@@ -27,6 +27,7 @@ from app.domains.studio.deps import require_pro
 from app.models.monitor import RequestType, TTS_KRW_PER_CHAR
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
 from app.shared.monitor_service import MonitorService
+from app.shared.reel_tts import synthesize_reel_speech
 
 router = APIRouter(prefix="/studio/reels", tags=["studio-reels"])
 logger = logging.getLogger(__name__)
@@ -74,8 +75,6 @@ async def synthesize_reel_tts(
     말한 인물을 주면 **그 인물의 목소리로** 읽는다. 안 주면 기본 목소리다 — 지문처럼
     말한 사람이 없는 샷이 그렇다.
     """
-    from app.domains.media.services.tts_service import TTSService
-
     voice = _voice_of({})
     if body.speaker:
         node = StudioNodeGraphService(get_db()).get_node(current_user.uid, body.speaker)
@@ -83,7 +82,7 @@ async def synthesize_reel_tts(
             voice = _voice_of(node.get("static") or {})
 
     try:
-        wav = await TTSService().synthesize(
+        wav = await synthesize_reel_speech(
             text=body.text, language=body.language, **voice,
         )
     except Exception as e:
