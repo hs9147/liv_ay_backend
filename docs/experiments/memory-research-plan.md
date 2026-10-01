@@ -1,5 +1,9 @@
 # Memory research execution plan
 
+## 2026-10-02 sequence update
+
+Proceed without production logs per user instruction. Stage-1 observations remain unverified, but do not block offline stage-2/3 research. The previous baseline prerequisites below apply to production claims/integration, not further offline experiments. See [budget-matched experiment](memory-budget-without-logs.md) for the completed follow-up, results and validation. Live model/provider measurements still require credentials; synthetic results cannot stand in for them.
+
 ## Scope and sequence
 
 1. Verify State/RAG/History telemetry and build the operating baseline.
