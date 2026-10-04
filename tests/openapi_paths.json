@@ -647,6 +647,9 @@
     "/api/v1/studio/nodes/{node_id}/character-state": [
       "GET"
     ],
+    "/api/v1/studio/nodes/{node_id}/fork": [
+      "POST"
+    ],
     "/api/v1/studio/nodes/{node_id}/publish/comic": [
       "POST"
     ],
@@ -705,6 +708,15 @@
       "POST"
     ],
     "/api/v1/studio/reels/tts": [
+      "POST"
+    ],
+    "/api/v1/studio/vn-preview/sessions/{session_id}": [
+      "DELETE"
+    ],
+    "/api/v1/studio/vn-preview/sessions/{session_id}/next": [
+      "POST"
+    ],
+    "/api/v1/studio/vn-preview/works/{work_id}/start": [
       "POST"
     ],
     "/health": [

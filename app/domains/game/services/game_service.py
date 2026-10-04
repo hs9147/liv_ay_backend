@@ -465,6 +465,8 @@ async def _update_char_goals_impl(
 
 
 class GameService:
+    session_collection = "gameSessions"
+
     def __init__(self, db: Client):
         self.db = db
         self.context_builder = ContextBuilder()
@@ -479,7 +481,7 @@ class GameService:
         self.settlement = SettlementService(db)
 
     def _session_ref(self, session_id: str):
-        return self.db.collection("gameSessions").document(session_id)
+        return self.db.collection(self.session_collection).document(session_id)
 
     def _delete_multi_instance(self, instance_id: str) -> None:
         ref = self.db.collection("multiInstances").document(instance_id)
@@ -538,7 +540,7 @@ class GameService:
     # ── 세션 목록 ────────────────────────────────────────────
     def get_sessions(self, uid: str) -> list[dict]:
         docs = (
-            self.db.collection("gameSessions")
+            self.db.collection(self.session_collection)
             .where("players", "array_contains", uid)
             .order_by("updated_at", direction="DESCENDING")
             .get()
@@ -645,7 +647,7 @@ class GameService:
     async def start_game(self, uid: str, req: GameStartRequest) -> dict:
         assert_not_banned(self.db, uid)
         content_id = req.content_id
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
 
         user_data = self.db.collection("users").document(uid).get().to_dict() or {}
         slot_limit = _get_save_slot_limit(user_data)
@@ -653,7 +655,7 @@ class GameService:
         # 슬롯 한도 확인만 필요하므로 전체 세션 목록(콘텐츠 조인·별점 조회 포함) 대신
         # slot_limit개까지만 가져오는 경량 카운트 쿼리를 사용한다.
         existing_count = len(
-            self.db.collection("gameSessions")
+            self.db.collection(self.session_collection)
             .where("players", "array_contains", uid)
             .limit(slot_limit)
             .get()
@@ -813,7 +815,7 @@ class GameService:
             raise AppError("FIRST_SCENE_NOT_READY")
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
         characters = priv_data.get("characters", [])
         protagonist = next((c for c in characters if c.get("is_protagonist")), None)
         protagonist_id = protagonist.get("character_id", "") if protagonist else ""
@@ -923,7 +925,7 @@ class GameService:
             raise AppError("MIN_PLAYERS_REQUIRED", min_players=2)
 
         content_id = session_data["content_id"]
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
 
         session_ref.update({
             "lobby_status": "playing",
@@ -1046,7 +1048,7 @@ class GameService:
             layer2 = session_data.get("layer2_state", {})
             current_scene = session_data.get("current_scene") or {}
             display_scene = session_data.get("display_scene") or current_scene
-            _, priv_data = load_content(self.db, content_id)
+            _, priv_data = self._load_content(content_id)
             return {"early_return": {
                 **display_scene,
                 "background_image_url": current_scene.get("background_image_url"),
@@ -1093,7 +1095,7 @@ class GameService:
                 ),
             }}
 
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
         if timer:
             timer.mark("content")
         layer2 = session_data.get("layer2_state", {})
@@ -1443,7 +1445,7 @@ class GameService:
             def _bookkeeping() -> None:
                 try:
                     self._update_play_stats(uid, content_id, is_new_session=False)
-                    self.credit.record_play_turn(
+                    self._record_play_turn(
                         uid,
                         mode="multi" if session_data.get("max_players", 1) > 1 else "single",
                     )
@@ -1455,7 +1457,7 @@ class GameService:
                     logger.error(f"Turn bookkeeping failed (uid={uid})", exc_info=True)
                 if _settlement_gems > 0:
                     try:
-                        self.settlement.distribute_revenue(
+                        self._distribute_revenue(
                             content_id=content_id,
                             consumer_uid=uid,
                             gems_consumed=_settlement_gems,
@@ -1611,7 +1613,7 @@ class GameService:
             content_id=content_id,
         )
 
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         events_info = {e.get("event_id", ""): e for e in priv_data.get("events", [])}
@@ -1675,7 +1677,7 @@ class GameService:
             raise AppPermissionError("NOT_YOUR_SESSION")
         content_id = session_data["content_id"]
 
-        pub_data, priv_data = load_content(self.db, content_id)
+        pub_data, priv_data = self._load_content(content_id)
         layer2 = session_data.get("layer2_state", {})
 
         result = self.story_manager.calculate_match_rate(layer2, priv_data)
@@ -1729,19 +1731,7 @@ class GameService:
 
     # ── 내부 헬퍼 ────────────────────────────────────────────
     def _load_content(self, content_id: str) -> tuple[dict, dict]:
-        pub = self._content_pub_ref(content_id).get()
-        if not pub.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        pub_data = pub.to_dict()
-        if pub_data.get("is_deleted"):
-            raise AppError("CONTENT_HIDDEN")
-        priv = self._content_priv_ref(content_id).get()
-        if not priv.exists:
-            raise AppError("CONTENT_DATA_NOT_FOUND")
-        priv_data = priv.to_dict()
-        from app.domains.content.services.content_service import _download_context_cached
-        priv_data["context"] = _download_context_cached(priv_data.get("context_storage_url", ""))
-        return pub_data, priv_data
+        return load_content(self.db, content_id)
 
     async def _process_stage_advances(
         self,
@@ -3272,14 +3262,14 @@ class GameService:
             # start_game과 동일한 초기화
             assert_not_banned(self.db, uid)
             content_id = req.content_id
-            pub_data, priv_data = load_content(self.db, content_id)
+            pub_data, priv_data = self._load_content(content_id)
 
             user_data = self.db.collection("users").document(uid).get().to_dict() or {}
             slot_limit = _get_save_slot_limit(user_data)
             game_language = user_data.get("game_language") or "ko"
             
             existing_count = len(
-                self.db.collection("gameSessions")
+                self.db.collection(self.session_collection)
                 .where("players", "array_contains", uid)
                 .limit(slot_limit)
                 .get()
@@ -3384,3 +3374,10 @@ class GameService:
         except Exception as e:
             logger.error(f"Start game stream error: {e}")
             yield f"data: {_json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+
+    def _record_play_turn(self, uid, mode):
+        self.credit.record_play_turn(uid, mode=mode)
+
+    def _distribute_revenue(self, **kwargs):
+        self.settlement.distribute_revenue(**kwargs)

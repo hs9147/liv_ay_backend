@@ -28,7 +28,6 @@ ignore_imports =
     app.domains.game.services.episode_gen_service -> app.domains.content.services.scene_event_extract_service
     app.domains.game.services.game_service -> app.domains.commerce.services.settlement_service
     app.domains.game.services.game_service -> app.domains.content.services.content_helpers
-    app.domains.game.services.game_service -> app.domains.content.services.content_service
     app.domains.game.services.game_service -> app.domains.content.services.scene_event_extract_service
     app.domains.game.services.party_service -> app.domains.content.services.content_helpers
     app.domains.game.services.party_service -> app.domains.content.services.content_service
@@ -65,3 +64,4 @@ source_modules =
     app.domains
 forbidden_modules =
     app.entrypoints
+
