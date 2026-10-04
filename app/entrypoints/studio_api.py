@@ -22,6 +22,7 @@ from app.domains.studio.routes import (
     client_errors,
     graph_nodes,
     reel_audio,
+    vn_preview,
 )
 
 # 스튜디오 발행(work 노드 → contents_*)은 콘텐츠 생성을 shared 포트로 호출한다.
@@ -31,6 +32,7 @@ from app.domains.content.services.content_service import (
     create_content_for_publishing,
     evaluate_content_for_studio,
     register_content_for_studio,
+    prepare_content_for_preview,
 )
 from app.domains.content.services.comic_service import publish_comic_for_studio
 from app.domains.content.services.ebook_service import publish_ebook_for_studio
@@ -43,6 +45,25 @@ from app.shared.content_publishing import (
     register_ebook_publisher,
     register_reel_publisher,
 )
+
+from app.domains.game.services.studio_preview_service import StudioPreviewGameService
+from app.shared.vn_preview import register_vn_preview
+
+
+async def _start_vn_preview(db, uid, work_id, payload):
+    public, private = prepare_content_for_preview(uid, payload)
+    return await StudioPreviewGameService(db, uid).start_preview(work_id, public, private)
+
+
+async def _next_vn_preview(db, uid, session_id, choice_id, custom_text):
+    return await StudioPreviewGameService(db, uid).next_preview(session_id, choice_id, custom_text)
+
+
+def _delete_vn_preview(db, uid, session_id):
+    return StudioPreviewGameService(db, uid).delete_preview(session_id)
+
+
+register_vn_preview(_start_vn_preview, _next_vn_preview, _delete_vn_preview)
 
 register_reel_synthesizer(TTSService().synthesize)
 register_content_creator(create_content_for_publishing)
@@ -95,6 +116,7 @@ install_request_observability(app, "studio-api")
 
 # v3.0 노드 그래프 (확정 모델) — top-level studio_nodes
 app.include_router(graph_nodes.router, prefix="/api/v1")
+app.include_router(vn_preview.router, prefix="/api/v1")
 
 # 웹 오류 수집 — 브라우저에서만 보이던 오류를 서버 로그로 (관측)
 app.include_router(client_errors.router, prefix="/api/v1")
@@ -128,3 +150,4 @@ app.include_router(reel_audio.router, prefix="/api/v1")
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+

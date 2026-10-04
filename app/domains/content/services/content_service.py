@@ -2461,3 +2461,19 @@ async def evaluate_content_for_studio(db: Client, author_uid: str, content_id: s
 def register_content_for_studio(db: Client, author_uid: str, content_id: str) -> dict:
     """스튜디오 등록용 구현 (포트 구현체). 60점 기준·적합성 판정은 여기 것 그대로."""
     return ContentService(db).register_content(content_id, author_uid)
+
+
+
+def prepare_content_for_preview(uid: str, payload: dict) -> tuple[dict, dict]:
+    """발행·업로드 없이, 실제 게임이 읽는 것과 같은 인물·트리거·오디오 정규화."""
+    req = ContentCreateRequest.model_validate(payload)
+    characters, ids = ContentService(None)._build_characters_private(req.characters)
+    events = [e.model_dump(mode="json") for e in req.events]
+    _resolve_trigger_char_ids(events, build_name_to_id(characters))
+    public = {"author_uid": uid, "title": req.title, "synopsis": req.synopsis,
+              "is_adult": req.is_adult, "ratings_enabled": False, "max_players": 1}
+    private = {**req.model_dump(mode="json"), "author_uid": uid, "characters": characters,
+               "character_ids": ids, "events": events, "max_players": 1,
+               "initial_relations": _filter_nonzero_relations(req.initial_relations),
+               "audio_settings": _resolve_character_bgm_keys(req.audio_settings, characters)}
+    return public, private

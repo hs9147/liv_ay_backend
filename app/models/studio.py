@@ -22,6 +22,11 @@ class StudioEpisodeAddRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=200)
 
 
+class StudioNodeForkRequest(BaseModel):
+    base_updated_at: datetime
+    version_no: Optional[int] = Field(default=None, ge=1)
+
+
 class StudioGraphNodeUpdateRequest(BaseModel):
     """노드 단위 편집 — base_updated_at 조건부 쓰기(409, AD5)."""
     base_updated_at: datetime

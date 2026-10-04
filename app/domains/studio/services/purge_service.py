@@ -28,6 +28,7 @@ from google.cloud.firestore import DELETE_FIELD
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
+from app.shared.vn_preview import delete_owner_preview_data
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ class StudioPurgeService:
             StudioNodePublishService,
         )
         from app.shared.media_storage import delete_prefix
+
+        delete_owner_preview_data(self.db, uid)
 
         col = self.db.collection("studio_nodes")
         docs = [d.to_dict() or {}

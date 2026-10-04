@@ -29,6 +29,7 @@ from app.models.studio import (
     StudioGraphNodeCreateRequest,
     StudioGraphNodeUpdateRequest,
     StudioNodeExtractRequest,
+    StudioNodeForkRequest,
     StudioReelPublishRequest,
     StudioReelUploadGrantRequest,
     StudioTranslateRequest,
@@ -189,6 +190,21 @@ async def update_node(
         raise _http_error(e)
     if req.data is not None:  # 내용 변경 시에만 재인덱싱 (order-only PATCH 제외)
         _schedule_rag_index(background_tasks, current_user.uid, node)
+    return node
+
+
+@router.post("/{node_id}/fork", status_code=201)
+async def fork_node(
+    node_id: str,
+    req: StudioNodeForkRequest,
+    background_tasks: BackgroundTasks,
+    current_user: AuthenticatedUser = Depends(require_pro),
+):
+    try:
+        node = get_graph_service().fork_node(current_user.uid, node_id, req)
+    except (ValueError, PermissionError) as e:
+        raise _http_error(e)
+    _schedule_rag_index(background_tasks, current_user.uid, node)
     return node
 
 

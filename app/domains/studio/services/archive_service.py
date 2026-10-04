@@ -19,6 +19,7 @@ from google.cloud.firestore import DELETE_FIELD
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.errors import AppError
+from app.shared.vn_preview import delete_owner_preview_data, delete_expired_preview_data
 from app.domains.studio.services.node_graph_service import (
     _SCENE_SUPABASE_FIELDS,
     _TRANSLATIONS_TABLE,
@@ -76,6 +77,7 @@ class StudioArchiveService:
         payload = {"uid": uid, "archived_at": _now().isoformat(),
                    "nodes": nodes, "translations": translations}
         upload_json(payload, archive_path(uid))
+        delete_owner_preview_data(self.db, uid)
 
         for node in raw:
             ref = col.document(node["node_id"])
@@ -104,6 +106,7 @@ class StudioArchiveService:
         그 사람의 작업물은 만료 사용자의 것이 아니다.
         """
         users = self.db.collection("users")
+        delete_expired_preview_data(self.db, _now())
         cutoff = _now() - ARCHIVE_AFTER
         candidates = users.where(
             filter=FieldFilter("subscription.expires_at", "<", cutoff)).stream()

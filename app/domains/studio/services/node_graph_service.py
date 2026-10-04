@@ -9,6 +9,7 @@ v2.0(B: 임베드)·v1.0(프로젝트 종속 노드)를 대체하는 노드 그�
 - E9 인물 상수/변수(variables 델타) + display/final 파생.
 """
 import json
+from copy import deepcopy
 import logging
 import math
 import uuid
@@ -221,7 +222,7 @@ class StudioNodeGraphService:
         q = self._col().where(filter=FieldFilter("owner_uid", "==", uid))
         return q.count().get()[0][0].value
 
-    def create_node(self, uid: str, req, origin: dict | None = None) -> dict:
+    def create_node(self, uid: str, req, origin: dict | None = None, primary_locale: str = "ko") -> dict:
         """노드 생성. `origin`은 **서버만 정한다** — 이 노드가 어디서 왔는가.
 
         REST 요청으로는 못 넣는다(`_FIELDS`에 없어 `_validate`가 거른다). 생성형 AI
@@ -247,7 +248,7 @@ class StudioNodeGraphService:
             "order": order,
             "license": {"mode": "private"},   # 기본 원작자 단독 사용 (결정 15-6)
             "origin": origin,
-            "primary_locale": "ko",
+            "primary_locale": primary_locale,
             "created_at": now,
             "updated_at": now,
             **fs_data,
@@ -299,6 +300,21 @@ class StudioNodeGraphService:
             body = self._scene_body(node_id)
             node = {**node, "text": body.get("text", ""), "summary": body.get("summary", "")}
         return node
+
+    def fork_node(self, uid: str, node_id: str, req) -> dict:
+        current = self.get_node(uid, node_id)
+        # 초안 내용도 복사하므로 버전 번호만으로 동시 편집을 검출할 수 없다.
+        if current["updated_at"] != req.base_updated_at:
+            raise AppError("STUDIO_NODE_CONFLICT", server_updated_at=current["updated_at"].isoformat())
+        source = (self.read_version(uid, node_id, req.version_no)
+                  if req.version_no is not None else current)
+        fields = _FIELDS[current["type"]] | (_SCENE_SUPABASE_FIELDS if current["type"] == "scene" else set())
+        data = deepcopy({k: v for k, v in source.items() if k in fields})
+        origin = deepcopy(source.get("origin") or {})
+        origin.update({"forked_from": node_id, "at_version": req.version_no or current["version"],
+                       "at_updated_at": source.get("updated_at")})
+        return self.create_node(uid, StudioGraphNodeCreateRequest(type=current["type"], data=data),
+                                origin=origin, primary_locale=source.get("primary_locale", "ko"))
 
     def update_node(self, uid: str, node_id: str, req) -> dict:
         node = self._get_owned(uid, node_id)
