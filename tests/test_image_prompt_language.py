@@ -5,11 +5,11 @@ SD(Stable Diffusion) 계열 모델만 키워드 프롬프트, 그 외(FLUX/Image
 주고받는지도 함께 검증한다(Cloud Run 환경 대응).
 """
 import base64
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.models.image import ImageProvider, ImageStyle
+from app.models.image import ImageProvider, ImageStyle, ImageTarget
 from app.domains.media.services.image_gen_service import ImageGenService, _classify_model_family, _fal_payload
 
 
@@ -72,6 +72,47 @@ def test_fal_payload_low_quality():
     assert gpt["quality"] == "low"
     flux = _fal_payload("fal-ai/flux/dev", "a cat", 832, 1216, is_adult=False, quality="low")
     assert flux["num_inference_steps"] == 18
+
+
+def test_fal_background_payload_preserves_negative_prompt():
+    payload = _fal_payload(
+        "fal-ai/flux-general", "a medieval shop", 832, 1216,
+        is_adult=False, quality="low", negative_prompt="people, text, traffic signs",
+    )
+    assert payload["num_inference_steps"] == 28
+    assert payload["negative_prompt"] == "people, text, traffic signs"
+    assert "negative_prompt" not in _fal_payload(
+        "fal-ai/flux/dev", "a medieval shop", 832, 1216,
+        is_adult=False, negative_prompt="people",
+    )
+
+
+@pytest.mark.asyncio
+async def test_curated_pool_background_uses_description_without_scene_rewrite():
+    svc = _service()
+    svc.bg_pool = MagicMock()
+    svc.bg_pool.get_image_url.return_value = None
+    svc.bg_pool.mark_generating.return_value = True
+    svc.prompt_gen.scene_prompt = AsyncMock()
+    svc._get_is_adult = MagicMock(return_value=False)
+    svc._call_provider = AsyncMock(return_value="https://example.com/generated.png")
+    svc._load_from_url = AsyncMock(return_value=b"webp")
+    svc._save_to_storage = AsyncMock(return_value="https://example.com/pool.webp")
+
+    result = await svc.generate_pool_background(
+        content_id="cnt_test", era="판타지", location="루멘 잡화점 앞",
+        world_state={}, style=ImageStyle.ANIME,
+        scene_data={"background_description": "A timber-and-stone supply shop fills the frame."},
+    )
+
+    assert result == "https://example.com/pool.webp"
+    svc.prompt_gen.scene_prompt.assert_not_awaited()
+    args, kwargs = svc._call_provider.await_args
+    assert "A timber-and-stone supply shop fills the frame." in args[0]
+    assert "루멘 잡화점 앞" in args[0]
+    assert "traffic signs" in args[1]
+    assert args[2] == ImageTarget.BACKGROUND
+    assert kwargs["quality"] == "low"
 
 
 @pytest.mark.asyncio

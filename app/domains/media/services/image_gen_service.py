@@ -81,22 +81,32 @@ def _classify_model_family(model_id: str) -> str:
     return "sdxl"
 
 
-def _fal_payload(model_id: str, prompt: str, w: int, h: int, is_adult: bool, quality: str | None = None) -> dict:
+def _fal_payload(
+    model_id: str, prompt: str, w: int, h: int, is_adult: bool,
+    quality: str | None = None, negative_prompt: str = "",
+) -> dict:
     """fal.ai txt2img 요청 바디. gpt-image(OpenAI, 예: openai/gpt-image-2)는 diffusion 모델이
     아니라 num_inference_steps/enable_safety_checker를 받지 않으므로 별도 파라미터를 쓴다.
-    quality="low"면 저화질 생성 (gpt-image는 quality 필드, diffusion은 스텝 축소)."""
+    quality="low"면 저화질 생성 (gpt-image는 quality 필드, 일반 diffusion은 스텝 축소).
+    배경 전용 flux-general은 배제 프롬프트 효력을 위해 28스텝을 유지한다."""
     if _classify_model_family(model_id) == "gpt_image":
         return {
             "prompt": prompt,
             "image_size": {"width": w, "height": h},
             "quality": quality or "medium",
         }
-    return {
+    payload = {
         "prompt": prompt,
         "image_size": {"width": w, "height": h},
         "num_inference_steps": 18 if quality == "low" else 28,
         "enable_safety_checker": not is_adult,
     }
+    # flux/dev에는 negative_prompt가 없다. 배경 전용 flux-general에서만 지원한다.
+    if model_id == "fal-ai/flux-general":
+        payload["num_inference_steps"] = 28
+        if negative_prompt:
+            payload["negative_prompt"] = negative_prompt
+    return payload
 
 
 def _dominant_mood(emotion: dict) -> str:
@@ -549,13 +559,29 @@ class ImageGenService:
             return None
 
         try:
-            positive, negative = await self.prompt_gen.scene_prompt(
-                scene_data or {}, [], style,
-                is_adult=self._get_is_adult(content_id),
-                era=era,
-                world_state=world_state,
-            )
-            # 배경 풀은 저화질(low)로 생성 — 재사용 캐시용 순수 배경이라 비용/속도 우선
+            background_description = str((scene_data or {}).get("background_description") or "").strip()[:700]
+            if background_description:
+                # 검증된 장소 묘사는 장면용 LLM이 재해석하지 않도록 원문을 우선한다.
+                positive = (
+                    f"Environment-only {style.value} illustration of {location} in {era}. "
+                    f"{background_description} "
+                    "The described place is the main subject. Empty environment, no people, "
+                    "no lettering, no signage, no modern objects."
+                )
+                negative = STYLE_NEGATIVE_MAP.get(style, "")
+            else:
+                positive, negative = await self.prompt_gen.scene_prompt(
+                    scene_data or {}, [], style,
+                    is_adult=self._get_is_adult(content_id),
+                    era=era,
+                    world_state=world_state,
+                )
+                positive += f" Environment-only view of {location} in {era}; no people or lettering."
+            negative = ", ".join(filter(None, [
+                negative, "people, person, characters, text, letters, writing, signs, "
+                "modern traffic signs, power lines, satellite dishes",
+            ]))
+            # 재사용 배경 풀. flux-general은 배제 프롬프트 효력을 위해 28스텝 사용.
             raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style, ref_urls=[], is_adult=self._get_is_adult(content_id), quality="low")
             webp_bytes = await self._load_from_url(raw_url)
             gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
@@ -948,7 +974,7 @@ class ImageGenService:
         elif provider == "huggingface":
             return await self._call_huggingface(positive, negative, w, h, style, target=target)
         elif provider == "fal":
-            return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target, quality=quality)
+            return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target, quality=quality, negative_prompt=negative)
         elif provider == "vertex":
             # Vertex Imagen은 quality 단계 파라미터가 없음 (기본 1K 생성)
             return await self._call_vertex_imagen(positive, w, h, target=target)
@@ -1299,6 +1325,7 @@ class ImageGenService:
     async def _call_fal(
         self, prompt: str, w: int, h: int, style: ImageStyle = ImageStyle.ANIME, is_adult: bool = False,
         target: ImageTarget = ImageTarget.SCENE, quality: str | None = None,
+        negative_prompt: str = "",
     ) -> str:
         if not settings.fal_api_key:
             raise AppError("PROVIDER_NOT_CONFIGURED")
@@ -1307,7 +1334,7 @@ class ImageGenService:
             resp = await client.post(
                 f"https://fal.run/{model}",
                 headers={"Authorization": f"Key {settings.fal_api_key}"},
-                json=_fal_payload(model, prompt, w, h, is_adult, quality=quality),
+                json=_fal_payload(model, prompt, w, h, is_adult, quality=quality, negative_prompt=negative_prompt),
             )
             resp.raise_for_status()
             data = resp.json()
@@ -1446,5 +1473,3 @@ class ImageGenService:
         except ImportError:
             logger.warning("PIL not installed — skipping WebP conversion")
             return image_bytes
-
-

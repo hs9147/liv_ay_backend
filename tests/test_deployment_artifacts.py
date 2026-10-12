@@ -56,6 +56,7 @@ def test_media_image_provider_config_and_secret_are_wired():
     env = yaml.safe_load((ROOT / "env.production.yaml").read_text(encoding="utf-8"))
     assert env["IMAGE_PROVIDER_SCENE"] == "fal"
     assert env["IMAGE_PROVIDER_BACKGROUND"] == "fal"
+    assert env["FAL_MODEL_ID_BACKGROUND"] == "fal-ai/flux-general"
     assert "IMAGE_PROVIDER_SCHENE" not in env
 
     text = (ROOT / "deploy-media.sh").read_text(encoding="utf-8")
