@@ -52,11 +52,11 @@ def test_each_deploy_script_builds_its_own_image_and_service():
 
 
 def test_media_image_provider_config_and_secret_are_wired():
-    """장면·배경 제공자 오타나 FAL 키 누락은 배포 후 생성에서야 드러난다."""
+    """장면 FAL·배경 Vertex 분기 및 장면용 FAL 키를 배포 전에 검증한다."""
     env = yaml.safe_load((ROOT / "env.production.yaml").read_text(encoding="utf-8"))
     assert env["IMAGE_PROVIDER_SCENE"] == "fal"
-    assert env["IMAGE_PROVIDER_BACKGROUND"] == "fal"
-    assert env["FAL_MODEL_ID_BACKGROUND"] == "fal-ai/flux-general"
+    assert env["IMAGE_PROVIDER_BACKGROUND"] == "vertex"
+    assert env["VERTEX_IMAGE_MODEL_BACKGROUND"] == "gemini-2.5-flash-image"
     assert "IMAGE_PROVIDER_SCHENE" not in env
 
     text = (ROOT / "deploy-media.sh").read_text(encoding="utf-8")

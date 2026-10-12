@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     huggingface_endpoint_cover: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT_COVER")
     replicate_model_id: str | None = Field(default=None, env="REPLICATE_MODEL_ID")
     vertex_imagen_model_background: str | None = Field(default=None, env="VERTEX_IMAGEN_MODEL_BACKGROUND")
+    vertex_image_model_background: str | None = Field(default=None, env="VERTEX_IMAGE_MODEL_BACKGROUND")
     vertex_imagen_model_cover: str | None = Field(default=None, env="VERTEX_IMAGEN_MODEL_COVER")
 
     # Image Generation — style-specific models (Replicate)

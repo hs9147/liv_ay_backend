@@ -977,7 +977,10 @@ class ImageGenService:
             return await self._call_fal(positive, w, h, style, is_adult=is_adult, target=target, quality=quality, negative_prompt=negative)
         elif provider == "vertex":
             # Vertex Imagen은 quality 단계 파라미터가 없음 (기본 1K 생성)
-            return await self._call_vertex_imagen(positive, w, h, target=target)
+            vertex_prompt = positive
+            if target == ImageTarget.BACKGROUND and negative:
+                vertex_prompt += f" Avoid these visual elements: {negative}."
+            return await self._call_vertex_imagen(vertex_prompt, w, h, target=target)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
@@ -1374,21 +1377,41 @@ class ImageGenService:
             return f"data:image/webp;base64,{base64.b64encode(resp.content).decode()}"
 
     async def _call_vertex_imagen(self, positive: str, w: int, h: int, target: ImageTarget = ImageTarget.SCENE) -> str:
-        """Vertex AI Imagen (imagen-3.0-fast-generate-001) 호출."""
+        """Vertex 이미지 생성. 배경 Gemini와 기존 Imagen 호출을 구분한다."""
         from app.shared.vertex_ai_service import _ensure_genai_init
 
-        model_name = (
-            settings.vertex_imagen_model_background
-            if target == ImageTarget.BACKGROUND and settings.vertex_imagen_model_background
-            else settings.vertex_imagen_model_cover
-            if target == ImageTarget.COVER and settings.vertex_imagen_model_cover
-            else settings.vertex_imagen_model
-        )
+        if target == ImageTarget.BACKGROUND:
+            model_name = (
+                settings.vertex_image_model_background
+                or settings.vertex_imagen_model_background
+                or settings.vertex_imagen_model
+            )
+        elif target == ImageTarget.COVER:
+            model_name = settings.vertex_imagen_model_cover or settings.vertex_imagen_model
+        else:
+            model_name = settings.vertex_imagen_model
 
         # 1. Google GenAI 공유 클라이언트 (Vertex AI 모드)
-        client = _ensure_genai_init()
+        client = _ensure_genai_init("global" if model_name.startswith("gemini-") else None)
         if client is None:
             raise ImportError("google-genai client not available")
+
+        if model_name.startswith("gemini-"):
+            response = await client.aio.models.generate_content(
+                model=model_name,
+                contents=positive,
+                config=types.GenerateContentConfig(
+                    response_modalities=[types.Modality.TEXT, types.Modality.IMAGE],
+                    image_config=types.ImageConfig(aspect_ratio="9:16"),
+                ),
+            )
+            for candidate in response.candidates or []:
+                for part in (candidate.content.parts if candidate.content else []) or []:
+                    blob = part.inline_data
+                    if blob and blob.data:
+                        mime_type = blob.mime_type or "image/png"
+                        return f"data:{mime_type};base64,{base64.b64encode(blob.data).decode()}"
+            raise AppError("GENERATION_FAILED")
 
         # 2. 이미지 생성 비동기 호출
         # Imagen은 Gemini 텍스트 생성과 달리 카테고리별 SafetySetting이 아니라
