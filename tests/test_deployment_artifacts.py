@@ -52,9 +52,10 @@ def test_each_deploy_script_builds_its_own_image_and_service():
 
 
 def test_media_image_provider_config_and_secret_are_wired():
-    """장면 제공자 오타나 FAL 키 누락은 배포 성공 후에야 이미지 생성에서 드러난다."""
+    """장면·배경 제공자 오타나 FAL 키 누락은 배포 후 생성에서야 드러난다."""
     env = yaml.safe_load((ROOT / "env.production.yaml").read_text(encoding="utf-8"))
     assert env["IMAGE_PROVIDER_SCENE"] == "fal"
+    assert env["IMAGE_PROVIDER_BACKGROUND"] == "fal"
     assert "IMAGE_PROVIDER_SCHENE" not in env
 
     text = (ROOT / "deploy-media.sh").read_text(encoding="utf-8")
