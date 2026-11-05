@@ -483,6 +483,34 @@
     "/api/v1/media/{media_id}/stamped": [
       "POST"
     ],
+    "/api/v1/model3d/characters": [
+      "POST"
+    ],
+    "/api/v1/model3d/contents/{content_id}/characters/{character_id}/binding": [
+      "DELETE"
+    ],
+    "/api/v1/model3d/jobs/{job_id}": [
+      "DELETE",
+      "GET"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/advance": [
+      "POST"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/apply": [
+      "POST"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/model": [
+      "GET"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/recover": [
+      "POST"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/renders": [
+      "PUT"
+    ],
+    "/api/v1/model3d/jobs/{job_id}/resume": [
+      "POST"
+    ],
     "/health": [
       "GET"
     ]

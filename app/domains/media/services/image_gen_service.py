@@ -434,6 +434,7 @@ class ImageGenService:
         style: ImageStyle,
         instance_id: str | None = None,
         party_id: str | None = None,
+        reference_mode: str = "auto",
     ) -> dict:
         if instance_id and party_id:
             scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
@@ -450,14 +451,11 @@ class ImageGenService:
         # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
         chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
         # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
-        ref_urls = []
-        for c in chars_info:
-            if "front" in (c.get("position") or "").lower():
-                url = c.get("closeup_image_url") or c.get("base_image_url")
-            else:
-                url = c.get("base_image_url")
-            if url:
-                ref_urls.append(url)
+        from app.domains.media.services.model3d_references import character_references
+        ref_urls, reference_model_ids = await character_references(
+            self.db, content_id, chars_info, reference_mode)
+        if reference_model_ids and self._resolve_provider(ImageTarget.SCENE) not in ("fal", "replicate", "sdwebui"):
+            raise AppError("MODEL3D_REFERENCE_PROVIDER_UNSUPPORTED")
         positive, negative = await self.prompt_gen.scene_prompt(
             scene_data, chars_info, style,
             is_adult=is_adult,
@@ -487,6 +485,7 @@ class ImageGenService:
                 url=gs_url,
                 scene_id=scene_id,
                 content_id=content_id,
+                reference_model_ids=reference_model_ids,
             )
 
             if instance_id and party_id:
@@ -508,6 +507,7 @@ class ImageGenService:
                 "gem_balance": gem_balance,
                 "style": style,
                 "media_id": media_id,
+                "reference_model_ids": reference_model_ids,
             }
 
         except Exception as e:
@@ -608,6 +608,7 @@ class ImageGenService:
         character_id: str = "",
         in_use: bool = False,
         paired_media_id: str = "",
+        reference_model_ids: list[str] | None = None,
     ) -> str:
         """in_use=True이면 expires_at=None(만료 없음), False이면 expires_hours 후 만료.
         paired_media_id: 클로즈업 등 다른 미디어를 img2img 참조로 생성한 원본 미디어의 id (있으면 짝지어 표시)."""
@@ -628,6 +629,8 @@ class ImageGenService:
         }
         if paired_media_id:
             doc["paired_media_id"] = paired_media_id
+        if reference_model_ids:
+            doc["reference_model_ids"] = reference_model_ids
         self.db.collection("media_library").document(media_id).set(doc)
         return media_id
 

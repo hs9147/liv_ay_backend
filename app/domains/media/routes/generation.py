@@ -23,6 +23,7 @@ from app.core.firebase import get_db
 from app.domains.media.services.image_gen_service import ImageGenService
 from app.domains.media.services.video_gen_service import VideoGenService
 from app.models.image import CoverGenRequest, ImageStyle
+from app.models.model3d import ReferenceMode
 
 scene_router = APIRouter(prefix="/game", tags=["media-generation"])
 cover_router = APIRouter(prefix="/content", tags=["media-generation"])
@@ -34,6 +35,7 @@ class SceneMediaRequest(BaseModel):
     party_id: str = ""
     scene_id: str
     style: ImageStyle = ImageStyle.ANIME
+    reference_mode: ReferenceMode = "auto"
 
 
 def _gem_status(e: ValueError) -> int:
@@ -55,6 +57,7 @@ async def generate_scene_image(
             style=body.style,
             instance_id=body.instance_id or None,
             party_id=body.party_id or None,
+            reference_mode=body.reference_mode,
         )
     except ValueError as e:
         raise HTTPException(status_code=_gem_status(e), detail=error_detail(e))
@@ -74,6 +77,7 @@ async def generate_scene_video(
             style=body.style,
             instance_id=body.instance_id or None,
             party_id=body.party_id or None,
+            reference_mode=body.reference_mode,
         )
     except ValueError as e:
         raise HTTPException(status_code=_gem_status(e), detail=error_detail(e))

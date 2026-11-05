@@ -90,6 +90,7 @@ class VideoGenService:
         style: ImageStyle,
         instance_id: str | None = None,
         party_id: str | None = None,
+        reference_mode: str = "auto",
     ) -> dict:
         if instance_id and party_id:
             scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
@@ -114,6 +115,12 @@ class VideoGenService:
         all_chars_info = img_svc._get_scene_chars_info(content_id, scene_data, char_states)
         # background 위치(배경 인물)는 키프레임 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
         chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
+        from app.domains.media.services.model3d_references import character_references
+        from app.models.image import ImageTarget
+        ref_urls, reference_model_ids = await character_references(
+            self.db, content_id, chars_info, reference_mode)
+        if reference_model_ids and img_svc._resolve_provider(ImageTarget.SCENE) not in ("fal", "replicate", "sdwebui"):
+            raise AppError("MODEL3D_REFERENCE_PROVIDER_UNSUPPORTED")
         is_adult = self._get_is_adult(content_id)
         image_prompt, video_prompt = await self.prompt_gen.scene_video_prompt(
             scene_data, chars_info, style,
@@ -137,14 +144,6 @@ class VideoGenService:
         try:
             # 2. 키프레임 이미지 생성 (장면 배경 및 썸네일)
             # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
-            ref_urls = []
-            for c in chars_info:
-                if "front" in (c.get("position") or "").lower():
-                    url = c.get("closeup_image_url") or c.get("base_image_url")
-                else:
-                    url = c.get("base_image_url")
-                if url:
-                    ref_urls.append(url)
             keyframe_url, keyframe_gs_url = await self._generate_keyframe(uid, content_id, image_prompt, style, ref_urls)
 
             # 3. 키프레임을 장면 배경으로 저장
@@ -178,6 +177,7 @@ class VideoGenService:
             media_id = await self._save_media_metadata(
                 uid=uid, url=https_url, scene_id=scene_id,
                 content_id=content_id, thumbnail_url=keyframe_url,
+                reference_model_ids=reference_model_ids,
             )
             logger.info(f"Scene video generated: {https_url}")
             self.monitor.log_request(uid, RequestType.SCENE_VIDEO_GEN, success=True, content_id=content_id)
@@ -188,6 +188,7 @@ class VideoGenService:
                 "gem_balance": gem_balance,
                 "style": style,
                 "media_id": media_id,
+                "reference_model_ids": reference_model_ids,
             }
 
         except Exception as e:
@@ -741,10 +742,11 @@ class VideoGenService:
         scene_id: str,
         content_id: str,
         thumbnail_url: str = "",
+        reference_model_ids: list[str] | None = None,
     ) -> str:
         media_id = uuid.uuid4().hex
         now = _now()
-        self.db.collection("media_library").document(media_id).set({
+        metadata = {
             "uid": uid,
             "type": "video",
             "url": url,
@@ -757,5 +759,8 @@ class VideoGenService:
             "character_id": "",
             "created_at": now,
             "expires_at": now + timedelta(days=14),
-        })
+        }
+        if reference_model_ids:
+            metadata["reference_model_ids"] = reference_model_ids
+        self.db.collection("media_library").document(media_id).set(metadata)
         return media_id

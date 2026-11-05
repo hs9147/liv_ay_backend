@@ -1,0 +1,9 @@
+# model3d-worker: FAL HTTP 호출 + GCS/Firestore + Blender subprocess만 필요하다.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+firebase-admin==6.5.0
+google-cloud-storage==2.18.2
+httpx==0.28.1
+Pillow==10.4.0
