@@ -471,6 +471,9 @@ def _build_actor_layer2(layer2_state: dict, actor_id: str) -> dict:
     base_world["current_time"] = dict(actor_state.get("current_time", {}))
     base_world["current_site"] = dict(actor_state.get("current_site", {}))
     actor_layer2["world_state"] = base_world
+    actor_layer2["choices_history"] = [
+        entry for entry in layer2_state.get("choices_history", []) if entry["actor_id"] == actor_id
+    ]
     return actor_layer2
 
 
@@ -490,15 +493,11 @@ def _load_layer2(db, instance_id: str, room: "MultiInstance") -> dict:
 async def _fetch_scene_chunks(rag_service, content_id: str, layer2_state: dict) -> list[dict]:
     world_state = layer2_state.get("world_state", {})
     active_ids = world_state.get("active_event_ids", [])
-    possible_ids = world_state.get("possible_event_ids", [])
     events_state = world_state.get("events", {})
-    current_stage = float(max(
-        (events_state.get(eid, {}).get("stage", 1) for eid in active_ids), default=1,
-    ))
     return await rag_service.fetch_scene_chunks(
         content_id=content_id,
-        event_ids=active_ids + possible_ids,
-        current_stage=current_stage,
+        event_ids=active_ids,
+        event_states=events_state,
     )
 
 
@@ -512,7 +511,7 @@ def _resolve_scene_text(scene_chunks: list[dict], context_text: str) -> None:
 
 
 async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_text: str | None, priv_data: dict) -> list[dict]:
-    query_parts = []
+    query_parts = [choice_text] if choice_text else []
     history = layer2_state.get("choices_history", [])
     if history:
         prev = history[-1]
@@ -521,8 +520,6 @@ async def _fetch_free_play_chunks(content_id: str, layer2_state: dict, choice_te
         dlg = prev.get("dialogue") or []
         if dlg:
             query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
-    if choice_text:
-        query_parts.append(choice_text)
     query = " ".join(query_parts)[:500]
     if not query.strip():
         return []
@@ -712,10 +709,21 @@ def _load_history(db, instance_id: str, limit: int = 20) -> list[dict]:
     return entries
 
 
-def _save_turn_history(db, instance_id: str, entry: dict, seq_index: int = 0) -> None:
-    """entry를 turn_history 서브컬렉션에 저장. seq_index는 같은 turn 내 파티별 순번(동기 모드용)."""
-    seq = entry["turn"] * 1000 + seq_index
-    _history_col(db, instance_id).document(f"{seq:09d}").set({**entry, "seq": seq})
+def _save_turn_history(
+    db, instance_id: str, *, actor_id: str, turn: int, scene: dict,
+    choice_text: str | None, seq_index: int = 0,
+) -> dict:
+    """모든 멀티 모드의 이력 항목을 조립·저장하고 메모리에도 사용할 값을 반환한다."""
+    entry = {
+        "actor_id": actor_id, "turn": turn,
+        "outcome_description": scene.get("outcome_description") or "",
+        "dialogue": scene.get("dialogue") or [],
+        "user_action": choice_text or "",
+        "npc_actions": scene.get("npc_actions") or [],
+    }
+    seq = turn * 1000 + seq_index
+    _history_col(db, instance_id).document(f"{seq:09d}_{entry['actor_id']}").set({**entry, "seq": seq})
+    return entry
 
 
 def _persistable_layer2(layer2_state: dict) -> dict:
@@ -795,18 +803,13 @@ class PartyService:
         uid: str | None = None,
     ) -> dict:
         turn = layer2_state.get("turn_count", 0) + 1
-        history_entry = {
-            "turn": turn,
-            "outcome_description": scene.get("outcome_description") or "",
-            "dialogue": scene.get("dialogue") or [],
-            "user_action": choice_text or "",
-            "npc_actions": scene.get("npc_actions") or [],
-        }
+        history_entry = _save_turn_history(
+            self.db, instance_id, actor_id=party_id, turn=turn, scene=scene, choice_text=choice_text,
+        )
         history = layer2_state.get("choices_history", [])
         history.append(history_entry)
         layer2_state["turn_count"] = turn
         layer2_state["choices_history"] = history[-20:]
-        _save_turn_history(self.db, instance_id, history_entry)
         vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, party_id)
         now2 = _now()
         update_payload: dict = {
@@ -1722,14 +1725,14 @@ class PartyService:
 
         # 씬 청크: 자유 플레이면 벡터 검색, 아니면 이벤트 기반 RAG
         if layer2_state.get("free_play", False):
-            scene_chunks = await _fetch_free_play_chunks(content_id, layer2_state, choice_text, priv_data)
+            scene_chunks = await _fetch_free_play_chunks(content_id, actor_layer2, choice_text, priv_data)
         else:
             scene_chunks = await _fetch_scene_chunks(rag_service, content_id, actor_layer2)
             _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
 
         stage_summary: str | None = None
         if not is_first:
-            s = collect_stage_summaries(layer2_state)
+            s = collect_stage_summaries(actor_layer2)
             if s:
                 stage_summary = s
 
@@ -1755,6 +1758,7 @@ class PartyService:
             game_language=room.game_language or "ko",
             is_multiplayer=True,
             player_character_ids=player_character_ids,
+            prev_characters_on_scene=(party.current_scene or {}).get("characters_on_scene") if party else None,
         )
 
         try:
@@ -2327,8 +2331,11 @@ class PartyService:
 
         # 생성 단계 실패 시 차감 코인을 환불한다.
         try:
+            previous = self.db.collection(_COLLECTION).document(instance_id)\
+                .collection("solo_scenes").document(uid).get()
+            previous_scene = (previous.to_dict() or {}).get("scene", {}) if previous.exists else (party.current_scene or {})
             if layer2_state.get("free_play", False):
-                scene_chunks = await _fetch_free_play_chunks(room.content_id, layer2_state, choice_text, priv_data)
+                scene_chunks = await _fetch_free_play_chunks(room.content_id, actor_layer2, choice_text, priv_data)
             else:
                 scene_chunks = await _fetch_scene_chunks(rag_service, room.content_id, actor_layer2)
                 _resolve_scene_text(scene_chunks, priv_data.get("context", ""))
@@ -2342,12 +2349,13 @@ class PartyService:
                 events=priv_data.get("events", []),
                 choice_text=choice_text,
                 scene_chunks=scene_chunks,
-                stage_summary=collect_stage_summaries(layer2_state),
+                stage_summary=collect_stage_summaries(actor_layer2),
                 game_rules=priv_data.get("game_rules", ""),
                 scenes_meta=priv_data.get("scenes", []),
                 game_language=room.game_language or "ko",
                 is_multiplayer=True,
                 player_character_ids=[member.character_id] if member.character_id else None,
+                prev_characters_on_scene=previous_scene.get("characters_on_scene"),
             )
 
             try:
@@ -2434,10 +2442,16 @@ class PartyService:
                 actor_id=uid,
                 player_character_ids=[member.character_id] if member.character_id else None,
             )
-            self._room_ref(instance_id).update({
-                "layer2_state": _persistable_layer2(layer2_state),
-                "updated_at": _now(),
-            })
+
+        turn = layer2_state.get("turn_count", 0) + 1
+        history_entry = _save_turn_history(
+            self.db, instance_id, actor_id=uid, turn=turn, scene=scene_data, choice_text=choice_text,
+        )
+        layer2_state["turn_count"] = turn
+        layer2_state["choices_history"] = (layer2_state.get("choices_history", []) + [history_entry])[-20:]
+        self._room_ref(instance_id).update({
+            "layer2_state": _persistable_layer2(layer2_state), "updated_at": _now(),
+        })
 
         id_to_nickname = self._id_to_nickname_map(room, viewer_uid=uid)
         display_scene = _build_display_scene(
@@ -2645,16 +2659,12 @@ class PartyService:
                         (item["members_actions"] for item in queue if item["actor_id"] == pid), []
                     )
                 )
-                history_entry = {
-                    "turn": turn,
-                    "outcome_description": scene.get("outcome_description") or "",
-                    "dialogue": scene.get("dialogue") or [],
-                    "user_action": choice_text,
-                    "npc_actions": scene.get("npc_actions") or [],
-                }
+                history_entry = _save_turn_history(
+                    self.db, instance_id, actor_id=pid, turn=turn, scene=scene,
+                    choice_text=choice_text, seq_index=_history_seq,
+                )
                 history.append(history_entry)
                 # 동기 모드는 한 turn에 파티 수만큼 항목이 동시에 쌓이므로 파티별 순번을 부여해 저장
-                _save_turn_history(self.db, instance_id, history_entry, seq_index=_history_seq)
                 _history_seq += 1
                 vote_expiry_updates = self._compute_vote_expiry_updates(party, turn, pid)
                 update_payload.update({

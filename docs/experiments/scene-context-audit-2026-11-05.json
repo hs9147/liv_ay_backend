@@ -1,0 +1,136 @@
+{
+  "scope": "synthetic inputs; model, Firestore and presentation effects mocked",
+  "checks": [
+    {
+      "check": "active_event_descriptions_are_filtered",
+      "status": "satisfied",
+      "observed": "Active event description retained; other event descriptions excluded."
+    },
+    {
+      "check": "offscene_character_details_are_filtered",
+      "status": "satisfied",
+      "observed": "Offscene profile/state excluded, but its ID remains in the full roster."
+    },
+    {
+      "check": "empty_active_set_does_not_expand_to_all_events",
+      "status": "gap_reproduced",
+      "observed": {
+        "descriptions_in_active_events_section": [
+          "LIVE_DESCRIPTION",
+          "DONE_DESCRIPTION",
+          "FUTURE_DESCRIPTION"
+        ]
+      }
+    },
+    {
+      "check": "selected_scene_new_character_has_profile",
+      "status": "gap_reproduced",
+      "observed": {
+        "selected_scene_mentions_NewName": true,
+        "new_character_card_present": false,
+        "previous_character_card_present": true
+      }
+    },
+    {
+      "check": "free_play_selected_scene_can_select_character",
+      "status": "gap_reproduced",
+      "observed": {
+        "selected_scene_character_card_present": false
+      }
+    },
+    {
+      "check": "persisted_revealed_facts_reach_prompt",
+      "status": "gap_reproduced",
+      "observed": {
+        "fact_in_state": true,
+        "fact_in_prompt": false
+      }
+    },
+    {
+      "check": "previous_outfit_reaches_prompt",
+      "status": "gap_reproduced",
+      "observed": {
+        "previous_scene_outfit_present": false
+      }
+    },
+    {
+      "check": "onstage_temporary_character_memory_reaches_prompt",
+      "status": "gap_reproduced",
+      "observed": {
+        "temp_name_in_prompt": false,
+        "temp_goal_in_prompt": false
+      }
+    },
+    {
+      "check": "active_event_numeric_state_is_rendered",
+      "status": "gap_reproduced",
+      "observed": {
+        "stage_in_snapshot": 1.25,
+        "stage_in_user_message": false,
+        "event_id_in_user_message": false
+      }
+    },
+    {
+      "check": "history_turn_count_is_bounded",
+      "status": "satisfied",
+      "observed": {
+        "normal_turns": 5,
+        "expanded_turns": 10
+      }
+    },
+    {
+      "check": "history_has_separate_evidence_boundary",
+      "status": "gap_reproduced",
+      "observed": {
+        "historical_offscene_dialogue_under_authoritative_state": true
+      }
+    },
+    {
+      "check": "history_has_character_or_token_budget",
+      "status": "gap_reproduced",
+      "observed": {
+        "one_history_utterance_chars": 20000,
+        "user_message_chars": 20906
+      }
+    },
+    {
+      "check": "rag_selects_each_event_own_stage",
+      "status": "gap_reproduced",
+      "observed": {
+        "actual_stages": {
+          "evt_live": 1.0,
+          "evt_other": 4.0
+        },
+        "selected_stages": {
+          "evt_live": 4.0,
+          "evt_other": 4.0
+        }
+      }
+    },
+    {
+      "check": "single_anchor_adjacent_budget_1500_is_enforced",
+      "status": "gap_reproduced",
+      "observed": {
+        "configured_budget_chars": 1500,
+        "rendered_source_chars": 2400
+      }
+    },
+    {
+      "check": "unselected_novel_tail_is_excluded",
+      "status": "satisfied",
+      "observed": "Actual single-player generation prompt excludes the unselected source tail."
+    },
+    {
+      "check": "party_summary_uses_actor_scope",
+      "status": "gap_reproduced",
+      "observed": {
+        "actor_active_event_ids": [
+          "evt_live"
+        ],
+        "other_party_summary_present": true
+      }
+    }
+  ],
+  "satisfied": 4,
+  "gaps_reproduced": 12
+}

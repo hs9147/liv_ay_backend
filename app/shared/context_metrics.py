@@ -1,7 +1,7 @@
 """Prompt context size metrics.
 
 These metrics are intentionally cheap and side-effect free. Token counts are
-estimates (UTF-8 text length / 4) so they can be emitted on every turn without an
+estimates (character count / 4) so they can be emitted on every turn without an
 extra model/tokenizer call. Character counts remain the canonical raw measure.
 """
 from __future__ import annotations
@@ -32,9 +32,8 @@ def context_size_fields(
 ) -> dict:
     """Return structured Cloud Logging fields for prompt composition.
 
-    History is measured using the same adaptive window that ContextBuilder uses.
-    The exact history rendering can differ slightly from this JSON measure, so
-    these component values are diagnostic rather than billing-grade token counts.
+    contextChars measures the actual strings sent to the model. Source metrics
+    describe candidates before selection/trimming and are not prompt sections.
     """
     history = layer2_state.get("choices_history") or []
     need = layer2_state.get("history_reference_need", 0.0)
@@ -53,23 +52,22 @@ def context_size_fields(
     total_chars = system_chars + user_chars
 
     return {
-        "contextChars": {
+        "contextSourceChars": {
             "state": state_chars,
             "rag": rag_chars,
             "history": history_chars,
+        },
+        "contextChars": {
             "systemPrompt": system_chars,
             "userMessage": user_chars,
             "totalPrompt": total_chars,
         },
         "contextEstimatedTokens": {
-            "state": _estimated_tokens(state_chars),
-            "rag": _estimated_tokens(rag_chars),
-            "history": _estimated_tokens(history_chars),
             "systemPrompt": _estimated_tokens(system_chars),
             "userMessage": _estimated_tokens(user_chars),
             "totalPrompt": _estimated_tokens(total_chars),
         },
-        "contextMeta": {
+        "contextSourceMeta": {
             "historyTurns": len(recent_history),
             "ragChunks": len(scene_chunks or []),
             "stateCharacters": len(state_snapshot.get("char_states") or {}),

@@ -24,13 +24,13 @@ def test_context_size_fields_separates_state_rag_and_history():
         user_message="user",
     )
 
-    assert fields["contextChars"]["rag"] == 8
+    assert fields["contextSourceChars"]["rag"] == 8
     assert fields["contextChars"]["totalPrompt"] == 10
-    assert fields["contextMeta"]["historyTurns"] == 5
-    assert fields["contextMeta"]["ragChunks"] == 2
-    assert fields["contextMeta"]["stateCharacters"] == 1
-    assert fields["contextMeta"]["activeEvents"] == 1
-    assert fields["contextMeta"]["possibleEvents"] == 1
+    assert fields["contextSourceMeta"]["historyTurns"] == 5
+    assert fields["contextSourceMeta"]["ragChunks"] == 2
+    assert fields["contextSourceMeta"]["stateCharacters"] == 1
+    assert fields["contextSourceMeta"]["activeEvents"] == 1
+    assert fields["contextSourceMeta"]["possibleEvents"] == 1
     assert fields["contextEstimatedTokens"]["totalPrompt"] == 3
 
 
@@ -48,4 +48,4 @@ def test_context_size_fields_expands_history_window_for_high_need():
         user_message="",
     )
 
-    assert fields["contextMeta"]["historyTurns"] == 10
+    assert fields["contextSourceMeta"]["historyTurns"] == 10

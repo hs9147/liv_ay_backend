@@ -1,21 +1,16 @@
-"""
-3-Layer 콘텍스트 빌더
-- Layer 1: 세계관 설정 + 등장인물 + 인물관계 + 사건 목록
-- Layer 2: 유저 진행 상태 (시간·위치·이력·사건단계·캐릭터 현재 상태·연속선택 보정)
-- Layer 3: 현재 유저 입력
-
-rag_chunks가 제공되면 RAG 모드:
-  - 세계관 텍스트: world 타입 청크만 사용
-  - 사건: 검색된 event 청크만 사용 (미검색시 전체 폴백)
-  - 캐릭터: 항상 전체 포함
-"""
+"""선택된 장면의 원문·관련 인물·과거 자료·현재 상태를 조립한다."""
 import re
 from typing import Optional
 import logging
 
 from app.shared.state_memory import StateMemory
+from app.core.errors import AppError
 
 logger = logging.getLogger(__name__)
+
+SCENE_CHUNK_BUDGET_CHARS = 1500
+HISTORY_BUDGET_CHARS = 8000
+CONTEXT_BUDGET_CHARS = 32000
 
 _LANG_INSTRUCTION: dict[str, str] = {
     "ko": "모든 응답을 한국어로 작성해주세요.",
@@ -49,9 +44,9 @@ SYSTEM_PROMPT = """You are the storyteller of an interactive game. {lang_directi
 - Never include the player's ({player_ref}) own speech or actions in dialogue; reflect each [Character]'s personality, speech style, emotions, mental/physical state, and relationships.
 - dialogue is an array of objects, one per utterance/action. Each object has character_id (speaker), speech (line), and action (description of expression/gesture; empty string if none). If there are multiple speakers, or one character speaks/acts multiple times, append them to the array in order. Keep each speech within 1-3 sentences; per turn, prefer 1-2 utterances per speaker and 2-3 speakers total (exceptions allowed when the context requires it, e.g., crowd scenes).
 - [{player_ref} response] is an action the player has already completed. Do not quote or restate it, and do not have other characters parrot it.
-- Do not repeat dialogue that already appeared in the conversation history of [Authoritative current state]. Every turn, situation and dialogue must present a new development different from the previous turn.
+- Do not repeat dialogue in [Historical evidence]. Every turn, situation and dialogue must present a new development different from the previous turn.
 - In all text (situation, dialogue, choices, outcome_description), refer to characters using the exact character_id from the [Characters] cards instead of real names, titles, or pronouns (never invent IDs or substitute sequential ones like char_001). The server replaces IDs with display names.
-- Characters who appear or speak in situation and dialogue must come from [Characters]. If a new person is needed, follow the [Minor character rules].
+- Characters who appear or speak must come from [Characters]; reference cards alone do not make a person enter the scene. If a new person is needed, follow the [Minor character rules].
 - Return history_reference_need, 0.0 (unnecessary) to 1.0 (highly necessary), indicating how much past conversation history the next scene will need. Set it above 0.5 when distant references are needed — paying off foreshadowing, revisiting an old promise or event (above 0.5, the next scene receives the last 6-10 turns of history).
 - Generate names, place names, organization names, personal details, etc. as the situation requires. Persist what you generate so it stays consistent in later turns: a character's form of address goes into relationship_delta's 호칭; other personal facts (hometown, family, etc.) go into reveal_secret; for minor characters, put static info into temp_role.
 
@@ -158,13 +153,15 @@ class ContextBuilder:
         player_character_ids: list[str] | None = None,
         prev_characters_on_scene: list[dict] | None = None,
     ) -> tuple[str, str]:
-        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        snapshot = state_snapshot if state_snapshot is not None else StateMemory.snapshot(layer2_state)
         active_event_ids = set(snapshot.get("active_event_ids", []))
 
         chars_to_show = self._resolve_active_characters(
             characters, active_event_ids, scenes_meta,
             prev_characters_on_scene, player_character_ids,
             events=events or [],
+            scene_chunks=scene_chunks,
+            choice_text=choice_text,
         )
         system = self._build_system(
             chars_to_show, background, is_adult, events or [],
@@ -184,6 +181,10 @@ class ContextBuilder:
             is_multiplayer=is_multiplayer,
             player_character_ids=player_character_ids,
             all_characters=characters,
+            prev_characters_on_scene=prev_characters_on_scene,
+            events=events,
+            scene_chunks=scene_chunks,
+            max_chars=CONTEXT_BUDGET_CHARS - len(system),
         )
         return system, user_msg
 
@@ -228,6 +229,8 @@ class ContextBuilder:
         mode_str = str(output_mode.value if hasattr(output_mode, "value") else output_mode).upper()
         mode_instruction = self._build_mode_instruction(mode_str, game_language)
         full_user_msg = f"{user_msg}\n\nOUTPUT_MODE={mode_str}\n{mode_instruction}"
+        if len(system) + len(full_user_msg) > CONTEXT_BUDGET_CHARS:
+            raise AppError("CONTEXT_BUDGET_EXCEEDED")
         return system, full_user_msg
 
     def _build_mode_instruction(self, mode_str: str, game_language: str) -> str:
@@ -270,6 +273,8 @@ class ContextBuilder:
         prev_characters_on_scene: list[dict] | None = None,
         player_character_ids: list[str] | None = None,
         events: list[dict] | None = None,
+        scene_chunks: list[dict] | None = None,
+        choice_text: str | None = None,
     ) -> list[dict]:
         # active 사건의 required_characters(발생 전제 = 무대에 있어야 하는 인물, character_id)는
         # 항상 등장으로 취급
@@ -280,41 +285,37 @@ class ContextBuilder:
             for cid in ((ev.get("triggers") or {}).get("required_characters") or [])
         }
 
-        if prev_characters_on_scene:
-            onstage_ids = {c.get("character_id", "") for c in prev_characters_on_scene}
-
-            if required_ids:
-                onstage_ids |= required_ids
-
-            if player_character_ids:
-                onstage_ids |= set(player_character_ids)
-            else:
-                protagonist = next((c for c in characters if c.get("is_protagonist")), None)
-                if protagonist:
-                    onstage_ids.add(protagonist["character_id"])
-
-            resolved = [c for c in characters if c.get("character_id", "") in onstage_ids]
-            if resolved:
-                return resolved
-
-        if scenes_meta:
-            canon_names: set[str] = {
-                name
-                for s in scenes_meta
-                if s.get("event_id") in active_event_ids
-                for name in (s.get("canonical_characters") or [])
-            }
-        else:
-            canon_names = set()
-
-        player_ids = set(player_character_ids or [])
-        result = [
-            c for c in characters
-            if c.get("is_protagonist")
-            or (c.get("static", {}).get("name", "") in canon_names)
-            or (c.get("character_id", "") in player_ids)
-            or (c.get("character_id", "") in required_ids)
-        ] or characters
+        selected_ids = {c.get("scene_id") for c in (scene_chunks or [])}
+        canon_names = {
+            name for scene in (scenes_meta or []) if scene.get("scene_id") in selected_ids
+            for name in (scene.get("canonical_characters") or [])
+        }
+        relevant_ids = required_ids | set(player_character_ids or [])
+        relevant_ids.update(c.get("character_id", "") for c in (prev_characters_on_scene or []))
+        for char in characters:
+            cid = char.get("character_id", "")
+            static = char.get("static") or {}
+            labels = [cid, static.get("name", ""), *(static.get("titles") or [])]
+            if (char.get("is_protagonist") and not player_character_ids) or static.get("name") in canon_names:
+                relevant_ids.add(cid)
+            if choice_text and any(
+                label and label.lower() not in _PRONOUNS
+                and re.search(r"(?<!\w)" + re.escape(label) + r"(?![A-Za-z0-9_])", choice_text)
+                for label in labels
+            ):
+                relevant_ids.add(cid)
+        result = [c for c in characters if c.get("character_id", "") in relevant_ids]
+        known_ids = {c.get("character_id") for c in characters}
+        for previous in prev_characters_on_scene or []:
+            cid = previous.get("character_id", "")
+            if cid.startswith("temp_") and cid not in known_ids:
+                role = previous.get("temp_role") or {}
+                result.append({"character_id": cid, "static": {
+                    "name": role.get("name", ""), "titles": [role.get("title", "")],
+                    "gender": role.get("gender", ""), "age_group": role.get("age_group", ""),
+                    "job": role.get("role_hint", ""),
+                }})
+                known_ids.add(cid)
         return result
 
     def _map_names_to_ids(
@@ -370,7 +371,7 @@ class ContextBuilder:
         events_to_use = [
             e for e in events
             if e.get("event_id") in (active_event_ids or set())
-        ] or events
+        ]
 
         char_descriptions = []
         for char in chars_to_show:
@@ -413,6 +414,8 @@ class ContextBuilder:
                 lines.append(f"- Internal info (AI-only, never state directly): {static['hidden']}")
 
             char_text = f"\n[Character: {cid}]\n" + self._map_names_to_ids("\n".join(lines), chars_to_show)
+            if cid.startswith("temp_") and name:
+                char_text += f"\n- Established name: {name}"
 
             # ── 호칭 목록 (AI가 관계 단계에 맞게 선택, ID 치환 제외) ──────────
             titles = [t for t in (static.get("titles") or []) if t and t != name]
@@ -490,11 +493,19 @@ class ContextBuilder:
         scene_section = ""
         if scene_chunks:
             lines = ["\n[Scene source text]"]
+            remaining_by_event: dict[str, int] = {}
             for c in scene_chunks:
                 estage = c.get("event_stage", 0.0)
-                text = (c.get("text") or "")[:1200]
-                text = self._map_names_to_ids(text, chars_to_show)
                 last_position = c.get("last_position")
+                text = c.get("text") or ""
+                if last_position is not None:
+                    text = text[int(len(text) * max(0.0, min(1.0, float(last_position)))):]
+                eid = c.get("event_id") or c.get("scene_id", "")
+                remaining = remaining_by_event.get(eid, SCENE_CHUNK_BUDGET_CHARS)
+                text = self._map_names_to_ids(text, chars_to_show)[:min(1200, remaining)]
+                if not text:
+                    continue
+                remaining_by_event[eid] = remaining - len(text)
                 pos_str = f" last position:{last_position:.2f}" if last_position is not None else ""
                 lines.append(f"[{c.get('scene_id', '')}] stage:{estage}{pos_str}\n{text}")
             scene_section = "\n".join(lines)
@@ -532,10 +543,16 @@ Era: {bg.get('era', '')}
         is_multiplayer: bool = False,
         player_character_ids: list[str] | None = None,
         all_characters: list[dict] | None = None,
+        prev_characters_on_scene: list[dict] | None = None,
+        events: list[dict] | None = None,
+        scene_chunks: list[dict] | None = None,
+        max_chars: int = CONTEXT_BUDGET_CHARS,
     ) -> str:
         # 이름→id 치환은 현재 씬 등장인물(chars_to_show)이 아닌 전체 캐릭터를 기준으로 한다.
         # (이전 씬에만 등장한 인물이나 주소록에서 삽입한 인물도 정상 치환되도록)
-        map_chars = all_characters if all_characters is not None else chars_to_show
+        map_chars = list(all_characters or chars_to_show or [])
+        map_ids = {c.get("character_id") for c in map_chars}
+        map_chars.extend(c for c in (chars_to_show or []) if c.get("character_id") not in map_ids)
         protagonist_id = next(
             (c.get("character_id", "") for c in chars_to_show if c.get("is_protagonist")),
             "",
@@ -546,7 +563,7 @@ Era: {bg.get('era', '')}
         else:
             player_ref = protagonist_id
         
-        snapshot = state_snapshot or StateMemory.snapshot(layer2_state)
+        snapshot = state_snapshot if state_snapshot is not None else StateMemory.snapshot(layer2_state)
         turn = snapshot.get("turn_count", layer2_state.get("turn_count", 0))
         history = layer2_state.get("choices_history", [])
         world_state = snapshot
@@ -560,8 +577,9 @@ Era: {bg.get('era', '')}
                 "",
             )
 
-        history_text = ""
+        history_parts = []
         for h in recent:
+            history_text = ""
             outcome = h.get("outcome_description") or ""
             dialogue = h.get("dialogue") or []
             history_text += f"\n  [Turn {h.get('turn')}]"
@@ -582,6 +600,7 @@ Era: {bg.get('era', '')}
                 npc_text = npc_a.get("text", "")
                 if npc_cid and npc_text:
                     history_text += f"\n({npc_cid} action) {npc_text}"
+            history_parts.append(history_text)
 
         ct = world_state.get("current_time", {})
         if isinstance(ct, dict):
@@ -599,15 +618,15 @@ Era: {bg.get('era', '')}
         location_str = " ".join(filter(None, [current_region, current_place])) or "unset"
 
         char_states = snapshot.get("char_states", {})
-        show_ids = {c.get("character_id", "") for c in chars_to_show} if chars_to_show else None
+        show_ids = {c.get("character_id", "") for c in (chars_to_show or [])}
+        previous_by_id = {c.get("character_id"): c for c in (prev_characters_on_scene or [])}
         # 호칭은 플레이어 캐릭터 관계에서만 표시 (NPC-NPC 제외)
         player_ids: set[str] = set(player_character_ids or [])
         if protagonist_id:
             player_ids.add(protagonist_id)
         char_text = ""
-        for cid, s in char_states.items():
-            if show_ids is not None and cid not in show_ids:
-                continue
+        for cid in sorted(show_ids):
+            s = char_states.get(cid, {})
             emotion = s.get("emotion", {})
             emo_str = "/".join(f"{k}:{v}" for k, v in emotion.items()) if isinstance(emotion, dict) else str(emotion)
             energy = s.get("energy", {})
@@ -625,7 +644,7 @@ Era: {bg.get('era', '')}
             if isinstance(rels, dict) and rels:
                 rel_parts = []
                 for other_id, v in rels.items():
-                    if show_ids is not None and other_id not in show_ids:
+                    if other_id not in show_ids:
                         continue
                     if isinstance(v, dict):
                         nums = (v.get("호의", 0), v.get("악의", 0), v.get("신뢰", 0), v.get("두려움", 0))
@@ -645,18 +664,39 @@ Era: {bg.get('era', '')}
                 line += f", goals={s['goals']}"
             if s.get("plans"):
                 line += f", plans={s['plans']}"
+            if s.get("revealed_secrets"):
+                line += f", established facts={s['revealed_secrets']}"
+            current_appearance = previous_by_id.get(cid, {}).get("current_state") or {}
+            for field in ("outfit", "appearance", "position"):
+                if current_appearance.get(field):
+                    line += f", {field}={current_appearance[field]}"
             char_text += line
 
         char_section = f"\n[Character current states]{char_text}\n" if char_text else ""
 
         stage_section = f"\n[Progress summary]\n{stage_summary}\n" if stage_summary else ""
+        active_ids = set(snapshot.get("active_event_ids", []))
+        relevant_events = set(active_ids)
+        relevant_events.update(c.get("event_id") for c in (scene_chunks or []))
+        for event in events or []:
+            if event.get("event_id") in active_ids:
+                triggers = event.get("triggers") or {}
+                relevant_events.update(ref.get("event_id") for key in ("event_stages", "event_results")
+                                       for ref in triggers.get(key, []))
+        event_lines = []
+        for eid in sorted(relevant_events - {None, ""}):
+            event = snapshot.get("events", {}).get(eid)
+            if event is not None:
+                status = "active" if eid in active_ids else (
+                    "finished" if eid in snapshot.get("finished_event_ids", []) else "possible")
+                event_lines.append(f"- {eid}: status={status}, stage={event.get('stage', 0)}")
+        event_section = "\n[Event current states]\n" + "\n".join(event_lines) if event_lines else ""
 
         state_text = f"""
 [Authoritative current state]
 - Time: {time_str} | Location: {location_str}
 - Turn: {turn}
-{stage_section}- Conversation history:{history_text if history_text else " (game start)"}
-{char_section}"""
+{stage_section}{event_section}{char_section}"""
 
         if is_multiplayer and player_character_ids:
             _exclude = set(player_character_ids)
@@ -671,7 +711,21 @@ Era: {bg.get('era', '')}
             action = ""
             instruction = "\n\nGenerate the first scene of the story."
 
-        return self._map_names_to_ids(state_text + action + instruction, map_chars or [], exclude_ids=_exclude)
+        state_text = self._map_names_to_ids(state_text + action + instruction, map_chars, exclude_ids=_exclude)
+        history_header = "\n[Historical evidence]\n"
+        remaining = min(HISTORY_BUDGET_CHARS, max_chars - len(state_text) - len(history_header))
+        if remaining < 0:
+            raise AppError("CONTEXT_BUDGET_EXCEEDED")
+        selected_history = []
+        for part in reversed(history_parts):
+            part = self._map_names_to_ids(part, map_chars, exclude_ids=_exclude)
+            if len(part) > remaining:
+                if not selected_history:
+                    raise AppError("CONTEXT_BUDGET_EXCEEDED")
+                break
+            selected_history.append(part)
+            remaining -= len(part)
+        return history_header + "".join(reversed(selected_history)) + state_text
 
     def _history_window_size(self, history_reference_need: float) -> int:
         """history_reference_need(0.0~1.0)를 대화 이력 참조 턴 수로 변환.

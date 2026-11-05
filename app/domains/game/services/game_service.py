@@ -139,7 +139,6 @@ def coin_costs(free_play: bool = False) -> dict:
     }
 SCENE_CACHE_TTL_SECONDS = 3600
 SCENE_CACHE_COLLECTION = "scene_cache"
-SCENE_CHUNK_BUDGET_CHARS = 1500  # anchor+adjacent 씬 청크 합산 글자수 예산
 
 _EMOTION_DEFAULTS: dict[str, int] = {"희": 50, "노": 50, "애": 50, "락": 50}
 _ENERGY_DEFAULTS: dict[str, int] = {"체력": 100, "이성": 100, "의지": 100}
@@ -524,12 +523,18 @@ class GameService:
         scenes_meta = priv_data.get("scenes", [])
         characters = priv_data.get("characters", [])
         prev_characters_on_scene = current_scene.get("characters_on_scene")
+        selected_scene_ids = {
+            state.get("last_scene_id") for eid, state in world_state.get("events", {}).items()
+            if eid in active_event_ids_set
+        }
         chars_to_show = self.context_builder._resolve_active_characters(
             characters, active_event_ids_set, scenes_meta, prev_characters_on_scene,
+            events=priv_data.get("events", []),
+            scene_chunks=[{"scene_id": sid} for sid in selected_scene_ids],
         )
         canonical_names: list[str] = []
         for s in scenes_meta:
-            if s.get("event_id") in active_event_ids_set:
+            if s.get("scene_id") in selected_scene_ids:
                 canonical_names.extend(s.get("canonical_characters") or [])
         return {
             "world_state": self._world_state_debug(world_state),
@@ -2487,15 +2492,13 @@ class GameService:
 
         if free_play:
             # 자유 플레이: 벡터 유사도 검색으로 씬 청크 대체
-            query_parts = []
+            query_parts = [choice_text] if choice_text else []
             prev_scene = layer2_state.get("choices_history", [{}])[-1] if layer2_state.get("choices_history") else {}
             if prev_scene.get("outcome_description"):
                 query_parts.append(prev_scene["outcome_description"])
             dlg = prev_scene.get("dialogue") or []
             if dlg:
                 query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
-            if choice_text:
-                query_parts.append(choice_text)
             query = " ".join(query_parts)[:500]
             scene_chunks = []
             if query.strip():
@@ -2523,25 +2526,10 @@ class GameService:
                     })
         else:
             # 이벤트 기반 RAG
-            current_stage = float(max(
-                (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
-                default=1,
-            ))
-            last_scene_ids = {
-                eid: events_state[eid]["last_scene_id"]
-                for eid in active_event_ids_rag
-                if events_state.get(eid, {}).get("last_scene_id") is not None
-            }
-            force_advance_event_ids = {
-                eid for eid in active_event_ids_rag
-                if events_state.get(eid, {}).get("stuck_count", 0) >= 1
-            }
             scene_chunks = await self.rag_service.fetch_scene_chunks(
                 content_id=content_id,
                 event_ids=active_event_ids_rag,
-                current_stage=current_stage,
-                last_scene_ids=last_scene_ids,
-                force_advance_event_ids=force_advance_event_ids,
+                event_states=events_state,
             )
             context_text = priv_data.get("context", "")
             if context_text and scene_chunks:
@@ -2550,30 +2538,6 @@ class GameService:
                     sz = chunk.get("size", 0)
                     if sz > 0:
                         chunk["text"] = context_text[off:off + sz]
-
-            for chunk in scene_chunks:
-                eid = chunk.get("event_id")
-                if last_scene_ids.get(eid) == chunk.get("scene_id"):
-                    last_position = events_state.get(eid, {}).get("last_scene_position")
-                    if last_position is not None:
-                        chunk["last_position"] = last_position
-
-            chunks_by_event: dict[str, list[dict]] = {}
-            for chunk in scene_chunks:
-                chunks_by_event.setdefault(chunk.get("event_id"), []).append(chunk)
-            for eid, group in chunks_by_event.items():
-                anchor = next((c for c in group if c.get("role") == "anchor"), None)
-                adjacent = next((c for c in group if c.get("role") == "adjacent"), None)
-                if not anchor or not adjacent:
-                    continue
-                anchor_text = anchor.get("text", "")
-                adjacent_text = adjacent.get("text", "")
-                if len(anchor_text) + len(adjacent_text) <= SCENE_CHUNK_BUDGET_CHARS:
-                    continue
-                position = events_state.get(eid, {}).get("last_scene_position")
-                position = max(0.0, min(1.0, float(position))) if isinstance(position, (int, float)) else 0.0
-                anchor["text"] = anchor_text[int(len(anchor_text) * position):]
-                adjacent["text"] = adjacent_text[:int(len(adjacent_text) * position)]
 
         if timer:
             timer.mark("rag")
@@ -2611,10 +2575,11 @@ class GameService:
             priv_data.get("characters", []), active_event_ids_set,
             _scenes_meta, prev_characters_on_scene,
             events=priv_data.get("events", []),
+            scene_chunks=scene_chunks, choice_text=choice_text,
         )
         _canonical_names: list[str] = []
         for s in _scenes_meta:
-            if s.get("event_id") in active_event_ids_set:
+            if s.get("scene_id") in {c.get("scene_id") for c in scene_chunks}:
                 _canonical_names.extend(s.get("canonical_characters") or [])
 
         try:
@@ -2882,15 +2847,13 @@ class GameService:
 
         # ── Scene Chunks (RAG) ──
         if free_play:
-            query_parts = []
+            query_parts = [choice_text] if choice_text else []
             prev_scene = layer2_state.get("choices_history", [{}])[-1] if layer2_state.get("choices_history") else {}
             if prev_scene.get("outcome_description"):
                 query_parts.append(prev_scene["outcome_description"])
             dlg = prev_scene.get("dialogue") or []
             if dlg:
                 query_parts.append(" ".join(d.get("speech", "") for d in dlg[:3]))
-            if choice_text:
-                query_parts.append(choice_text)
             query = " ".join(query_parts)[:500]
             scene_chunks = []
             if query.strip():
@@ -2908,25 +2871,10 @@ class GameService:
                     text = context_text[off:off + sz] if sz > 0 else ""
                     scene_chunks.append({"scene_id": sid, "event_id": scene_meta.get("event_id"), "text": text, "role": "reference"})
         else:
-            current_stage = float(max(
-                (events_state.get(eid, {}).get("stage", 1) for eid in active_event_ids_rag),
-                default=1,
-            ))
-            last_scene_ids = {
-                eid: events_state[eid]["last_scene_id"]
-                for eid in active_event_ids_rag
-                if events_state.get(eid, {}).get("last_scene_id") is not None
-            }
-            force_advance_event_ids = {
-                eid for eid in active_event_ids_rag
-                if events_state.get(eid, {}).get("stuck_count", 0) >= 1
-            }
             scene_chunks = await self.rag_service.fetch_scene_chunks(
                 content_id=ctx["content_id"],
                 event_ids=active_event_ids_rag,
-                current_stage=current_stage,
-                last_scene_ids=last_scene_ids,
-                force_advance_event_ids=force_advance_event_ids,
+                event_states=events_state,
             )
             context_text = priv_data.get("context", "")
             if context_text and scene_chunks:

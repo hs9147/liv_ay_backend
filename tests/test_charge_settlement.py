@@ -12,6 +12,8 @@ import pytest
 from app.core.errors import AppError
 from app.domains.game.services.game_service import GameService
 from app.shared.state_memory import StateMemory
+from app.shared.context_builder import ContextBuilder
+from app.shared.rag_service import RagService
 
 
 def _service() -> GameService:
@@ -75,8 +77,38 @@ async def test_charge_is_settled_only_after_the_ai_call():
 
     svc.ai_service.generate_scene = _ai
     await _generate(svc, settle)
-
     assert order == ["ai", "settle"]
+
+
+@pytest.mark.asyncio
+async def test_real_generation_path_selects_each_event_source_without_full_novel():
+    svc = _service()
+    svc.context_builder = ContextBuilder()
+    svc.rag_service = RagService(svc.db)
+    rows = []
+    source = ""
+    for eid in ("a", "b"):
+        for stage in (1, 4):
+            text = f"SOURCE_{eid}_{stage} " + "x" * 2000
+            rows.append({"event_id": eid, "scene_id": f"{eid}_{stage}", "event_stage": stage,
+                         "offset": len(source), "size": len(text)})
+            source += text
+    svc.db.collection.return_value.document.return_value.collection.return_value.where.return_value.stream.return_value = [
+        MagicMock(to_dict=MagicMock(return_value=row)) for row in rows
+    ]
+    await svc._generate_scene(
+        session_id="s1", content_id="c1", pub_data={},
+        priv_data={"characters": [{"character_id": "char_player", "is_protagonist": True}],
+                   "events": [], "context": source + "UNSELECTED_NOVEL_TAIL"},
+        layer2_state={"turn_count": 1, "world_state": {"active_event_ids": ["a", "b"],
+                      "events": {"a": {"stage": 1}, "b": {"stage": 4}}}},
+        choice_text="continue",
+    )
+    system, user = svc.ai_service.generate_scene.await_args.args
+    assert "SOURCE_a_1" in system and "SOURCE_b_4" in system
+    assert "SOURCE_a_4" not in system and "SOURCE_b_1" not in system
+    assert "UNSELECTED_NOVEL_TAIL" not in system + user
+    assert len(system) + len(user) <= 32000
 
 
 @pytest.mark.asyncio

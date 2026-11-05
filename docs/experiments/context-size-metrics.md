@@ -6,22 +6,25 @@ the existing `next_scene timing` structured log.
 ## Fields
 
 ```text
-contextChars.state
-contextChars.rag
-contextChars.history
+contextSourceChars.state
+contextSourceChars.rag
+contextSourceChars.history
 contextChars.systemPrompt
 contextChars.userMessage
 contextChars.totalPrompt
 
 contextEstimatedTokens.*
-contextMeta.historyTurns
-contextMeta.ragChunks
-contextMeta.stateCharacters
-contextMeta.activeEvents
-contextMeta.possibleEvents
+contextSourceMeta.historyTurns
+contextSourceMeta.ragChunks
+contextSourceMeta.stateCharacters
+contextSourceMeta.activeEvents
+contextSourceMeta.possibleEvents
 ```
 
-`contextChars` is the canonical measurement.
+`contextChars` measures the final system/user strings. `contextSourceChars` and
+`contextSourceMeta` describe candidates before rendering and trimming; they are
+not additive sections of the final prompt. `contextEstimatedTokens` only covers
+the final strings.
 
 `contextEstimatedTokens` is deliberately labelled as an estimate and uses
 `ceil(chars / 4)`. It is intended for trend comparison and optimization
