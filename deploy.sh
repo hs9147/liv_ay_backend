@@ -182,6 +182,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --region="$REGION" \
   --platform=managed \
   --allow-unauthenticated \
+  --min=0 \
   --min-instances="$MIN_INSTANCES" \
   --max-instances="$MAX_INSTANCES" \
   --memory="$MEMORY" \

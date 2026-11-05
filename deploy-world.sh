@@ -51,6 +51,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --image "${IMAGE}" \
   --region "${REGION}" \
   --service-account "${SA_EMAIL}" \
+  --min=0 \
   --min-instances "${MIN_INSTANCES}" \
   --max-instances "${MAX_INSTANCES}" \
   --memory "${MEMORY}" \
