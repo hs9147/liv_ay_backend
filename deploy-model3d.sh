@@ -7,13 +7,14 @@ SERVICE_NAME="liv-ay-model3d-worker"
 SA_NAME="liv-ay-backend"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 QUEUE_NAME="liv-ay-model3d"
+MIN_INSTANCES=0
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/liv-ay/model3d-worker:latest"
 
 gcloud services enable cloudtasks.googleapis.com --project "${PROJECT_ID}"
 gcloud builds submit --region="${REGION}" --project "${PROJECT_ID}" \
   --config cloudbuild.model3d.yaml --substitutions="_IMAGE=${IMAGE}" .
 gcloud run deploy "${SERVICE_NAME}" --image "${IMAGE}" --project "${PROJECT_ID}" \
-  --region "${REGION}" --service-account "${SA_EMAIL}" --min-instances 0 --max-instances 2 \
+  --region "${REGION}" --service-account "${SA_EMAIL}" --min=0 --min-instances "${MIN_INSTANCES}" --max-instances 2 \
   --cpu 4 --memory 8Gi --concurrency 1 --timeout 900s --execution-environment gen2 \
   --env-vars-file env.production.yaml \
   --set-secrets "GCP_PROJECT_ID=liv-ay-project-id:latest,GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,FAL_API_KEY=fal-api-key:latest" \
