@@ -21,3 +21,6 @@ CREATE TABLE IF NOT EXISTS studio_work_translations (
 
 CREATE INDEX IF NOT EXISTS idx_studio_work_translations_owner
   ON studio_work_translations (owner_uid);
+
+-- 운영 적용(2026-11-23) 때 다른 studio 테이블과 같이 RLS를 켰다. 접근은 서비스 키(backend)만 한다.
+ALTER TABLE studio_work_translations ENABLE ROW LEVEL SECURITY;
