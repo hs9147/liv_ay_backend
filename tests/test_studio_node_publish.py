@@ -1059,3 +1059,37 @@ def test_a_reel_publish_sweeps_its_own_kind(svc):
 
     sweep.assert_called_once_with(UID, "reels", work["node_id"], "sess_new")
 
+
+
+def test_provenance_stays_in_the_studio(svc):
+    """세계에서 거둔 출처는 작가의 작업 기록이다 — 발행물에는 안 나간다."""
+    g = svc.graph
+    prov = {"source": "society", "world": "secret-world", "event_ids": [42],
+            "harvested_at": "2026-11-23T00:00:00Z", "member": "noe"}
+    work, _ = _seed_work(svc)
+    world = g.create_node(UID, StudioGraphNodeCreateRequest(type="world", data={
+        "lore_text": "달의 도시", "provenance": prov}))
+    event = g.create_node(UID, StudioGraphNodeCreateRequest(type="event", data={
+        "name": "조우", "provenance": prov}))
+    for ref in work["refs"]:
+        node = g.get_node(UID, ref["node_id"])
+        g.update_node(UID, ref["node_id"], StudioGraphNodeUpdateRequest(
+            base_updated_at=node["updated_at"], data={"provenance": prov}))
+    work = g.get_node(UID, work["node_id"])
+    g.update_node(UID, work["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=work["updated_at"],
+        data={"refs": work["refs"] + [{"node_id": world["node_id"]}, {"node_id": event["node_id"]}]}))
+    cid = "cnt_1"
+    svc.db.collection("contents_public").document(cid).set({})
+    svc.db.collection("contents_private").document(cid).set({})
+
+    captured = {}
+    def _fake_create(self, uid, req, user_data=None):
+        captured["req"] = req
+        return cid
+
+    with patch("app.domains.content.services.content_service.ContentService.create_content", _fake_create):
+        svc.publish(UID, work["node_id"])
+
+    dumped = captured["req"].model_dump_json()
+    assert "provenance" not in dumped and "secret-world" not in dumped

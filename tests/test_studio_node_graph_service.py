@@ -573,3 +573,71 @@ def test_scene_text_over_the_documented_limit_is_refused(svc):
     with pytest.raises(AppError) as e:
         _create(svc, "scene", {"text": "가" * mod.SCENE_TEXT_MAX_BYTES})
     assert e.value.code == "STUDIO_SCENE_TEXT_TOO_LARGE"
+
+
+# ── 출처(provenance) ─────────────────────────────────────────
+
+_PROV = {"source": "society", "world": "w1", "event_ids": [3, 7],
+         "harvested_at": "2026-11-23T01:02:03.000Z", "member": "noe",
+         "touches": {"haru": 0.5}, "intensity": 0.8}
+
+
+@pytest.mark.parametrize("node_type", ["world", "character", "event", "scene"])
+def test_provenance_rides_on_harvested_node_types(svc, node_type):
+    node = _create(svc, node_type, {"provenance": _PROV})
+    assert svc.get_node(UID, node["node_id"])["provenance"] == _PROV
+
+
+def test_provenance_minimal_shape_is_enough(svc):
+    prov = {"source": "society", "world": "w1", "event_ids": [], "harvested_at": "2026-11-23T01:02:03+00:00"}
+    assert _create(svc, "event", {"provenance": prov})["provenance"] == prov
+
+
+def test_work_has_no_provenance(svc):
+    with pytest.raises(AppError) as e:
+        _create(svc, "work", {"provenance": _PROV})
+    assert e.value.code == "STUDIO_NODE_UNKNOWN_FIELDS"
+
+
+@pytest.mark.parametrize("bad, field", [
+    ("society", "provenance"),
+    ({**_PROV, "source": "manual"}, "source"),
+    ({**_PROV, "world": ""}, "world"),
+    ({**_PROV, "event_ids": ["3"]}, "event_ids"),
+    ({**_PROV, "event_ids": [True]}, "event_ids"),
+    ({**_PROV, "harvested_at": "어제"}, "harvested_at"),
+    ({**_PROV, "member": 1}, "member"),
+    ({**_PROV, "touches": {"haru": "많이"}}, "touches"),
+    ({**_PROV, "intensity": "0.8"}, "intensity"),
+    ({**_PROV, "extra": 1}, "extra"),
+])
+def test_provenance_of_the_wrong_shape_is_refused(svc, bad, field):
+    with pytest.raises(AppError) as e:
+        _create(svc, "world", {"provenance": bad})
+    assert e.value.code == "STUDIO_NODE_INVALID_PROVENANCE"
+    assert e.value.params["field"] == field
+
+
+def test_provenance_update_replaces_the_whole_object(svc):
+    """노드 편집은 최상위 필드를 통째로 바꾼다 — 사건을 더할 때는 합친 것을 보낸다."""
+    node = _create(svc, "world", {"provenance": _PROV})
+    merged = {**_PROV, "event_ids": [3, 7, 9]}
+    updated = svc.update_node(UID, node["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=node["updated_at"], data={"provenance": {**merged, "touches": {}}}))
+    assert updated["provenance"]["event_ids"] == [3, 7, 9] and updated["provenance"]["touches"] == {}
+    with pytest.raises(AppError):
+        svc.update_node(UID, node["node_id"], StudioGraphNodeUpdateRequest(
+            base_updated_at=updated["updated_at"], data={"provenance": {"event_ids": [1]}}))
+
+
+def test_provenance_survives_fork_and_restore(svc):
+    node = _create(svc, "character", {"name": "노에", "provenance": _PROV})
+    svc.create_version(UID, node["node_id"])
+    current = svc.get_node(UID, node["node_id"])
+    svc.update_node(UID, node["node_id"], StudioGraphNodeUpdateRequest(
+        base_updated_at=current["updated_at"], data={"provenance": {**_PROV, "event_ids": [1]}}))
+    restored = svc.restore_version(UID, node["node_id"], 1)
+    assert restored["provenance"] == _PROV
+    fork = svc.fork_node(UID, node["node_id"], SimpleNamespace(
+        base_updated_at=restored["updated_at"], version_no=None))
+    assert fork["provenance"] == _PROV
