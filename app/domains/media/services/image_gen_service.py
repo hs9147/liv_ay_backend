@@ -22,6 +22,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 import urllib.parse
 
 from app.core.config import get_settings
+from app.shared.self_model import SelfModelUnavailable, sd_generate, self_model_requested
 from app.core.errors import AppError
 from app.utils.scene import fetch_session_scene, fetch_multi_instance_scene
 from app.models.image import (
@@ -959,6 +960,12 @@ class ImageGenService:
         w = ANIMAGINE_WIDTH
         h = ANIMAGINE_HEIGHT
 
+        if self_model_requested() and settings.self_image_url:
+            try:
+                return await self._call_self_image(positive, negative, w, h)
+            except SelfModelUnavailable as e:
+                logger.warning(f"Self image model unavailable, falling back: {e}")
+
         if ref_urls:
             if provider == "sdwebui":
                 return await self._call_sd_webui_img2img(positive, negative, w, h, ref_urls, style)
@@ -986,6 +993,19 @@ class ImageGenService:
             return await self._call_vertex_imagen(vertex_prompt, w, h, target=target)
         else:
             raise ValueError(f"Unknown image provider: {provider}")
+
+    async def _call_self_image(self, positive: str, negative: str, w: int, h: int) -> str:
+        """자체 이미지(PC의 SD WebUI, SDXL). 참조 이미지(ref_urls)는 쓰지 않고 txt2img로 그린다."""
+        payload: dict = {
+            "prompt": positive,
+            "negative_prompt": negative,
+            "width": int(w), "height": int(h),
+            "steps": 25, "cfg_scale": 6.0,
+            "sampler_name": "DPM++ 2M", "scheduler": "Karras",
+        }
+        if settings.self_image_checkpoint:
+            payload["override_settings"] = {"sd_model_checkpoint": settings.self_image_checkpoint}
+        return await sd_generate(payload)
 
     # ── img2img (IP-Adapter + OpenPose) ──────────────────
 

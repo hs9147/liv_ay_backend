@@ -34,6 +34,9 @@
     "/api/v1/admin/rotate-daily-stats": [
       "POST"
     ],
+    "/api/v1/admin/self-model": [
+      "GET"
+    ],
     "/api/v1/admin/trust/suspicious": [
       "GET"
     ],

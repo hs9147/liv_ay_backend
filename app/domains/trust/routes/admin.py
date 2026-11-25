@@ -362,3 +362,13 @@ async def update_android_version(
     return {"message": "Android version config updated"}
 
 
+
+
+@router.get("/self-model")
+async def get_self_model_status(
+    admin: AuthenticatedUser = Depends(get_admin_user),
+):
+    """자체 모델(Ollama) 상태 — 앱의 어드민 설정에서 켜기 전에 본다.
+    어드민이 아니면 403이라, 앱은 이 응답으로 설정 칸을 보일지 정한다."""
+    from app.shared import self_model
+    return await self_model.status()

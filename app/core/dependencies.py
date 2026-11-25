@@ -24,7 +24,8 @@ class AuthenticatedUser:
 
 
 async def get_current_user(
-    authorization: str = Header(..., description="Bearer {Firebase ID Token}")
+    authorization: str = Header(..., description="Bearer {Firebase ID Token}"),
+    x_livay_self_model: str | None = Header(default=None, description="어드민 전용: 1이면 이 요청의 게임 AI를 자체 모델(Ollama)로"),
 ) -> AuthenticatedUser:
     """
     Firebase ID 토큰 검증 → 유저 정보 반환
@@ -64,6 +65,10 @@ async def get_current_user(
                 raise HTTPException(status_code=403, detail={"code": "ACCOUNT_SUSPENDED", "params": {}})
             is_admin = data.get("is_admin", False)
 
+    if is_admin and x_livay_self_model == "1":
+        from app.shared.self_model import request_self_model
+        request_self_model()
+
     return AuthenticatedUser(
         uid=uid,
         email=email,
@@ -84,6 +89,7 @@ async def get_admin_user(
 
 async def get_current_user_optional(
     authorization: str | None = Header(default=None),
+    x_livay_self_model: str | None = Header(default=None),
 ) -> AuthenticatedUser | None:
     """로그인 없이도 접근 가능한 엔드포인트용(웹 비로그인 홈 화면 등).
     Authorization 헤더가 없거나 무효하면 None을 반환하고(차단하지 않음),
@@ -91,6 +97,6 @@ async def get_current_user_optional(
     if not authorization:
         return None
     try:
-        return await get_current_user(authorization=authorization)
+        return await get_current_user(authorization=authorization, x_livay_self_model=x_livay_self_model)
     except HTTPException:
         return None

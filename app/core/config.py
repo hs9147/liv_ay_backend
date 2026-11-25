@@ -38,6 +38,30 @@ class Settings(BaseSettings):
     # ai_provider_gameplay/ai_provider_episode를 "gpt_oss"로 설정하면 사용된다.
     gpt_oss_model: str = Field(default="openai/gpt-oss-120b-maas", env="GPT_OSS_MODEL")
 
+    # AI — 자체 모델(Ollama). 어드민이 앱에서 켠 요청만 게임 AI를 여기로 보낸다.
+    # 비우면 기능이 꺼진다. 연결이 안 되면(PC 꺼짐) 평소 모델로 넘어간다.
+    ollama_base_url: str | None = Field(default=None, env="OLLAMA_BASE_URL")
+    ollama_model: str = Field(default="qwen3:8b", env="OLLAMA_MODEL")
+    ollama_connect_timeout: float = Field(default=3.0, env="OLLAMA_CONNECT_TIMEOUT")
+    ollama_timeout: float = Field(default=180.0, env="OLLAMA_TIMEOUT")
+    # 자체 이미지: SD WebUI(Forge, A1111 호환 API). 비우면 이미지는 평소 공급자
+    self_image_url: str | None = Field(default=None, env="SELF_IMAGE_URL")
+    self_image_checkpoint: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT")
+    self_image_timeout: float = Field(default=240.0, env="SELF_IMAGE_TIMEOUT")
+    # 자체 음성: Mac mini의 mlx-audio 서버(OpenAI 호환 /v1/audio/speech)에서 Qwen3-TTS VoiceDesign.
+    # 목소리는 이름이 아니라 설명(instruct)으로 고르고, seed를 고정해 매번 같은 음색이 나게 한다.
+    self_tts_url: str | None = Field(default=None, env="SELF_TTS_URL")
+    self_tts_model: str = Field(default="mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16", env="SELF_TTS_MODEL")
+    self_tts_instruct_male: str = Field(
+        default="clear, warm baritone voice of an adult man, natural and expressive storytelling delivery",
+        env="SELF_TTS_INSTRUCT_MALE",
+    )
+    self_tts_instruct_female: str = Field(
+        default="clear, warm mezzo-soprano voice of an adult woman, natural and expressive storytelling delivery",
+        env="SELF_TTS_INSTRUCT_FEMALE",
+    )
+    self_tts_seed: int = Field(default=7, env="SELF_TTS_SEED")
+
     # AI — Moderation (유저 입력 유해성 판정; 미설정 시 VERTEX_AI_MODEL 사용)
     ai_model_moderation: str | None = Field(default=None, env="AI_MODEL_MODERATION")
 

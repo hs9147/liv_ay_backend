@@ -2,6 +2,7 @@
 TTS 합성 서비스 - 멀티 provider (TTS_PROVIDER 환경변수로 선택)
   - chirp3:     Google Cloud Text-to-Speech Chirp 3 HD
   - elevenlabs: ElevenLabs API
+  - self:       자체 음성 서버(어드민이 자체 모델을 켠 요청만, app.shared.self_model)
 """
 import asyncio
 import hashlib
@@ -210,9 +211,29 @@ def _synthesize_elevenlabs_sync(text: str, tone: str, pitch: float, speed: float
     raise ValueError("ELEVENLABS_API_KEY or FAL_API_KEY is not configured")
 
 
+def _synthesize_self_sync(text: str, tone: str, pitch: float, speed: float, lang: str, gender: str, voice: str | None) -> bytes:
+    """자체 음성(Mac mini의 Qwen3-TTS). 꺼져 있으면 그 언어의 평소 공급자로 읽는다.
+    voice 자리에는 목소리 설명(instruct)이 온다."""
+    from app.core.config import get_settings
+    from app.shared.self_model import SelfModelUnavailable, speech_sync
+
+    settings = get_settings()
+    tone_speed = _TONE_SPEED.get(tone, _TONE_SPEED[_DEFAULT_TONE])
+    try:
+        raw = speech_sync(text, voice or settings.self_tts_instruct_female, tone_speed * float(speed), lang)
+    except SelfModelUnavailable as e:
+        logger.warning(f"Self TTS unavailable, falling back: {e}")
+        fallback = getattr(settings, f"tts_provider_{lang}", None) or settings.tts_provider
+        fallback_voice = getattr(settings, f"tts_voice_{lang}_{gender}", None)
+        return _PROVIDERS.get(fallback, _synthesize_chirp3_sync)(text, tone, pitch, speed, lang, gender, fallback_voice)
+    samples, sr = _decode_pcm_response(raw, 24000)
+    return _finalize_wav(samples, sr, pitch)
+
+
 _PROVIDERS = {
     "chirp3": _synthesize_chirp3_sync,
     "elevenlabs": _synthesize_elevenlabs_sync,
+    "self": _synthesize_self_sync,
 }
 
 
@@ -234,6 +255,11 @@ class TTSService:
         gender = gender if gender in ("male", "female") else "female"
         pitch = pitch + _AGE_PITCH.get(age_group, _AGE_PITCH[_DEFAULT_AGE_GROUP])
         voice = getattr(settings, f"tts_voice_{language}_{gender}", None)
+        # 어드민이 자체 모델을 켰으면 자체 음성으로(캐시 키도 따로라 일반 사용자 캐시와 안 섞인다)
+        from app.shared.self_model import self_model_requested
+        if self_model_requested() and settings.self_tts_url:
+            provider = "self"
+            voice = getattr(settings, f"self_tts_instruct_{gender}")
         key = _cache_key(provider, text, tone, pitch, speed, language, gender, voice)
         return provider, gender, pitch, voice, key
 

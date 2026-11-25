@@ -9,6 +9,10 @@ import re
 import logging
 from functools import partial
 from typing import Optional
+from app.shared.self_model import (
+    SelfModelUnavailable, call_ollama, self_model_requested, stream_ollama,
+    response_format as self_model_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +315,14 @@ class VertexAIService:
         is_adult: bool = False,
     ):
         """v4.0 Situation 스트리밍 생성기 — (chunk_text, None) yield 후 마지막에 (None, (full_text, cost_krw)) yield"""
+        if self_model_requested():
+            try:
+                async for item in self._stream_self_model(system_prompt, user_message):
+                    yield item
+                return
+            except SelfModelUnavailable as e:
+                logger.warning(f"Self model unavailable, falling back: {e}")
+
         from google.genai import types
         from app.models.monitor import gemini_cost_krw
 
@@ -384,6 +396,21 @@ class VertexAIService:
 
         yield None, (accumulated_text, cost_krw)
 
+    async def _stream_self_model(self, system_prompt: str, user_message: str):
+        """자체 모델 스트리밍. Gemini 경로처럼 띄어쓰기·줄바꿈 단위로 묶어 내보낸다."""
+        accumulated_text = ""
+        buffer = ""
+        async for text in stream_ollama(system_prompt, user_message, max_output_tokens=2048):
+            accumulated_text += text
+            buffer += text
+            cut = max(buffer.rfind(" "), buffer.rfind("\n"))
+            if cut != -1:
+                yield buffer[:cut + 1], None
+                buffer = buffer[cut + 1:]
+        if buffer:
+            yield buffer, None
+        yield None, (accumulated_text, 0.0)
+
     async def generate_split_mode(
         self,
         system_prompt: str,
@@ -411,6 +438,14 @@ class VertexAIService:
         from app.models.monitor import gemini_cost_krw
 
         settings = get_settings()
+        if self_model_requested():
+            try:
+                return await call_ollama(
+                    system_prompt, user_message, max_output_tokens=max_output_tokens,
+                    fmt=self_model_format(response_schema, json_mime),
+                )
+            except SelfModelUnavailable as e:
+                logger.warning(f"Self model unavailable, falling back: {e}")
         if settings.ai_provider_gameplay == "gpt_oss":
             return await _call_gpt_oss(system_prompt, user_message, max_output_tokens=max_output_tokens, is_adult=is_adult)
 
