@@ -577,7 +577,7 @@ def test_scene_text_over_the_documented_limit_is_refused(svc):
 
 # ── 출처(provenance) ─────────────────────────────────────────
 
-_PROV = {"source": "society", "world": "w1", "event_ids": [3, 7],
+_PROV = {"source": "orrery", "world": "w1", "event_ids": [3, 7],
          "harvested_at": "2026-11-23T01:02:03.000Z", "member": "noe",
          "touches": {"haru": 0.5}, "intensity": 0.8}
 
@@ -589,7 +589,13 @@ def test_provenance_rides_on_harvested_node_types(svc, node_type):
 
 
 def test_provenance_minimal_shape_is_enough(svc):
-    prov = {"source": "society", "world": "w1", "event_ids": [], "harvested_at": "2026-11-23T01:02:03+00:00"}
+    prov = {"source": "orrery", "world": "w1", "event_ids": [], "harvested_at": "2026-11-23T01:02:03+00:00"}
+    assert _create(svc, "event", {"provenance": prov})["provenance"] == prov
+
+
+def test_provenance_accepts_legacy_society_source(svc):
+    """옛 이름(society)으로 저장된 출처도 그대로 받는다 — 이미 거둔 노드와의 호환."""
+    prov = {**_PROV, "source": "society"}
     assert _create(svc, "event", {"provenance": prov})["provenance"] == prov
 
 
@@ -600,7 +606,7 @@ def test_work_has_no_provenance(svc):
 
 
 @pytest.mark.parametrize("bad, field", [
-    ("society", "provenance"),
+    ("orrery", "provenance"),
     ({**_PROV, "source": "manual"}, "source"),
     ({**_PROV, "world": ""}, "world"),
     ({**_PROV, "event_ids": ["3"]}, "event_ids"),

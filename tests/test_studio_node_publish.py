@@ -1064,7 +1064,7 @@ def test_a_reel_publish_sweeps_its_own_kind(svc):
 def test_provenance_stays_in_the_studio(svc):
     """세계에서 거둔 출처는 작가의 작업 기록이다 — 발행물에는 안 나간다."""
     g = svc.graph
-    prov = {"source": "society", "world": "secret-world", "event_ids": [42],
+    prov = {"source": "orrery", "world": "secret-world", "event_ids": [42],
             "harvested_at": "2026-11-23T00:00:00Z", "member": "noe"}
     work, _ = _seed_work(svc)
     world = g.create_node(UID, StudioGraphNodeCreateRequest(type="world", data={

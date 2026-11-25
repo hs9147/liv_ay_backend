@@ -62,7 +62,8 @@ _FIELDS: dict[str, set[str]] = {
     "work": {"kind", "title", "synopsis", "refs", "publish_settings",
              "is_adult", "goods"},
 }
-# provenance: 이 노드가 society 세계의 어느 사건들에서 거둬졌는가 (첫 세계 리모델 §4).
+# provenance: 이 노드가 orrery(페르소나 세계 엔진, 옛 이름 society) 세계의 어느 사건들에서
+# 거둬졌는가 (첫 세계 리모델 §4).
 # 작품 노드에 장부로 두면 노드를 다른 작품에 쓰거나 작품을 지울 때 출처가 떨어진다 —
 # 노드가 제 출처를 들고 다닌다. 스튜디오 안에서만 쓰고 발행물에는 안 나간다.
 for _t in ("world", "character", "event", "scene"):
@@ -124,8 +125,13 @@ def _number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+# 세계 엔진 이름이 society → orrery로 바뀌었다. 새로 거두면 "orrery"를 싣지만, 이미 저장된
+# 노드와 옛 클라이언트가 통째로 다시 보내는 출처에는 "society"가 남아 있으니 둘 다 받는다.
+_PROVENANCE_SOURCES = {"orrery", "society"}
+
+
 def _check_provenance(p) -> None:
-    """{source:"society", world, event_ids[], harvested_at, member?, touches?, intensity?}."""
+    """{source:"orrery"|"society", world, event_ids[], harvested_at, member?, touches?, intensity?}."""
     def bad(field: str):
         raise AppError("STUDIO_NODE_INVALID_PROVENANCE", field=field)
 
@@ -134,7 +140,7 @@ def _check_provenance(p) -> None:
     unknown = set(p) - {"source", "world", "event_ids", "harvested_at", "member", "touches", "intensity"}
     if unknown:
         bad(sorted(unknown)[0])
-    if p.get("source") != "society":
+    if p.get("source") not in _PROVENANCE_SOURCES:
         bad("source")
     if not isinstance(p.get("world"), str) or not p["world"]:
         bad("world")
