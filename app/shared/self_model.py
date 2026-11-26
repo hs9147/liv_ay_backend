@@ -228,12 +228,21 @@ async def _reachable(url: str) -> bool:
         return False
 
 
+def image_models() -> list[dict]:
+    """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지. 설정된 것만, 기본(애니)부터."""
+    s = get_settings()
+    pairs = (("anime", s.self_image_checkpoint), ("realistic", s.self_image_checkpoint_realistic),
+             ("semi_realistic", s.self_image_checkpoint_semi_realistic))
+    return [{"style": style, "name": ckpt.rsplit(".", 1)[0] if ckpt.endswith((".safetensors", ".ckpt")) else ckpt}
+            for style, ckpt in pairs if ckpt]
+
+
 async def status() -> dict:
     """어드민 설정 화면용: LLM이 설정됐는지·닿는지·모델이 받아져 있는지, 이미지·음성 서버가 닿는지."""
     s = get_settings()
     out = {
         "configured": bool(s.ollama_base_url), "model": s.ollama_model, "reachable": False, "model_ready": False,
-        "image": {"configured": bool(s.self_image_url), "reachable": False},
+        "image": {"configured": bool(s.self_image_url), "reachable": False, "models": image_models()},
         "tts": {"configured": bool(s.self_tts_url), "reachable": False},
     }
     if s.self_image_url:

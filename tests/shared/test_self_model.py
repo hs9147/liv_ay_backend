@@ -15,6 +15,7 @@ def _settings(base_url, image_url=None, tts_url=None):
         ollama_connect_timeout=0.5, ollama_timeout=5.0,
         ai_provider_gameplay="vertex",
         self_image_url=image_url, self_image_checkpoint=None, self_image_timeout=5.0,
+        self_image_checkpoint_realistic=None, self_image_checkpoint_semi_realistic=None,
         self_model_token=None,
         self_tts_url=tts_url, self_tts_model="qwen-tts", self_tts_seed=7,
         self_tts_instruct_male="male voice", self_tts_instruct_female="female voice",
@@ -107,9 +108,20 @@ def test_status_reports_reachability_and_model(monkeypatch):
     st = asyncio.run(self_model.status())
     assert {k: st[k] for k in ("configured", "model", "reachable", "model_ready")} == \
         {"configured": True, "model": "qwen3:8b", "reachable": True, "model_ready": True}
-    assert st["image"] == {"configured": False, "reachable": False}
+    assert st["image"] == {"configured": False, "reachable": False, "models": []}
     monkeypatch.setattr(self_model, "get_settings", lambda: _settings(None))
     assert asyncio.run(self_model.status())["configured"] is False
+
+
+def test_image_models_list_configured_checkpoints(monkeypatch):
+    st = _settings("http://pc:11434", image_url="http://pc:7860")
+    st.self_image_checkpoint = "animagine-xl-4.0-opt.safetensors"
+    st.self_image_checkpoint_semi_realistic = "DreamShaperXL_Turbo_v2_1.safetensors"
+    monkeypatch.setattr(self_model, "get_settings", lambda: st)
+    assert self_model.image_models() == [
+        {"style": "anime", "name": "animagine-xl-4.0-opt"},
+        {"style": "semi_realistic", "name": "DreamShaperXL_Turbo_v2_1"},
+    ]
 
 
 @pytest.mark.parametrize("is_admin_claim,header,expected", [
