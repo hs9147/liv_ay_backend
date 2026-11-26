@@ -52,7 +52,7 @@ _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 async def _post_quietly(url: str, body: dict | None = None) -> None:
     """상대 모델 내리기. 꺼져 있거나 이미 내려가 있어도 조용히 넘어간다."""
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=get_settings().ollama_connect_timeout)) as client:
+        async with httpx.AsyncClient(headers=_headers(), timeout=httpx.Timeout(30.0, connect=get_settings().ollama_connect_timeout)) as client:
             await client.post(url, json=body or {})
     except httpx.HTTPError as e:
         logger.info(f"Self model swap skipped ({url}): {e}")
@@ -68,6 +68,12 @@ async def _free_image() -> None:
     s = get_settings()
     if s.self_image_url:
         await _post_quietly(f"{s.self_image_url.rstrip('/')}/sdapi/v1/unload-checkpoint")
+
+
+def _headers() -> dict:
+    """공개 주소 뒤의 자체 모델 서버는 Bearer 토큰을 요구한다(로컬 터널이면 토큰 없음)."""
+    token = get_settings().self_model_token
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _timeout() -> httpx.Timeout:
@@ -119,7 +125,7 @@ async def call_ollama(
     async with _gpu:
         await _free_image()
         try:
-            async with httpx.AsyncClient(timeout=_timeout()) as client:
+            async with httpx.AsyncClient(headers=_headers(), timeout=_timeout()) as client:
                 resp = await client.post(url, json=_payload(system_prompt, user_message, max_output_tokens, fmt, False))
         except _CONNECT_ERRORS as e:
             raise SelfModelUnavailable(f"Ollama unreachable: {e}") from e
@@ -137,7 +143,7 @@ async def stream_ollama(system_prompt: str, user_message: str, max_output_tokens
     """조각 텍스트를 흘려보낸다. 첫 조각 전에 연결이 안 되면 SelfModelUnavailable."""
     url = f"{_base_url()}/api/chat"
     await _gpu.acquire()
-    client = httpx.AsyncClient(timeout=_timeout())
+    client = httpx.AsyncClient(headers=_headers(), timeout=_timeout())
     try:
         await _free_image()
         try:
@@ -170,7 +176,7 @@ async def sd_generate(payload: dict, mode: str = "txt2img") -> str:
     async with _gpu:
         await _free_llm()
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(s.self_image_timeout, connect=s.ollama_connect_timeout)) as client:
+            async with httpx.AsyncClient(headers=_headers(), timeout=httpx.Timeout(s.self_image_timeout, connect=s.ollama_connect_timeout)) as client:
                 # 내려 둔 체크포인트를 다시 올린다(올라와 있으면 아무 일도 없다)
                 await client.post(f"{base}/sdapi/v1/reload-checkpoint", json={})
                 resp = await client.post(f"{base}/sdapi/v1/{mode}", json=payload)
@@ -190,7 +196,7 @@ def speech_sync(text: str, instruct: str, speed: float, lang: str) -> bytes:
     if not s.self_tts_url:
         raise SelfModelUnavailable("SELF_TTS_URL is not set")
     try:
-        with httpx.Client(timeout=httpx.Timeout(60.0, connect=s.ollama_connect_timeout)) as client:
+        with httpx.Client(headers=_headers(), timeout=httpx.Timeout(60.0, connect=s.ollama_connect_timeout)) as client:
             resp = client.post(
                 f"{s.self_tts_url.rstrip('/')}/audio/speech",
                 json={"model": s.self_tts_model, "input": text, "instruct": instruct,
@@ -205,7 +211,7 @@ def speech_sync(text: str, instruct: str, speed: float, lang: str) -> bytes:
 
 async def _reachable(url: str) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=get_settings().ollama_connect_timeout)) as client:
+        async with httpx.AsyncClient(headers=_headers(), timeout=httpx.Timeout(5.0, connect=get_settings().ollama_connect_timeout)) as client:
             return (await client.get(url)).status_code < 500
     except httpx.HTTPError:
         return False
@@ -226,7 +232,7 @@ async def status() -> dict:
     if not s.ollama_base_url:
         return out
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=s.ollama_connect_timeout)) as client:
+        async with httpx.AsyncClient(headers=_headers(), timeout=httpx.Timeout(5.0, connect=s.ollama_connect_timeout)) as client:
             resp = await client.get(f"{_base_url()}/api/tags")
             resp.raise_for_status()
     except httpx.HTTPError:

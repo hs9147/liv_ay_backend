@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # 자체 이미지: SD WebUI(Forge, A1111 호환 API). 비우면 이미지는 평소 공급자
     self_image_url: str | None = Field(default=None, env="SELF_IMAGE_URL")
     self_image_checkpoint: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT")
+    # 화풍별 체크포인트(비우면 위 기본 체크포인트로 그린다). 세미리얼 기본 설정은 DreamShaper XL Turbo 기준
+    self_image_checkpoint_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_REALISTIC")
+    self_image_checkpoint_semi_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC")
     self_image_timeout: float = Field(default=240.0, env="SELF_IMAGE_TIMEOUT")
     # 자체 음성: Mac mini의 mlx-audio 서버(OpenAI 호환 /v1/audio/speech)에서 Qwen3-TTS VoiceDesign.
     # 목소리는 이름이 아니라 설명(instruct)으로 고르고, seed를 고정해 매번 같은 음색이 나게 한다.
@@ -61,6 +64,8 @@ class Settings(BaseSettings):
         env="SELF_TTS_INSTRUCT_FEMALE",
     )
     self_tts_seed: int = Field(default=7, env="SELF_TTS_SEED")
+    # 자체 모델 서버가 공개 주소(Caddy) 뒤에 있을 때 보내는 Bearer 토큰. 로컬 터널이면 비운다
+    self_model_token: str | None = Field(default=None, env="SELF_MODEL_TOKEN")
 
     # AI — Moderation (유저 입력 유해성 판정; 미설정 시 VERTEX_AI_MODEL 사용)
     ai_model_moderation: str | None = Field(default=None, env="AI_MODEL_MODERATION")

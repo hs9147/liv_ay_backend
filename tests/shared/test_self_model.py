@@ -15,6 +15,7 @@ def _settings(base_url, image_url=None, tts_url=None):
         ollama_connect_timeout=0.5, ollama_timeout=5.0,
         ai_provider_gameplay="vertex",
         self_image_url=image_url, self_image_checkpoint=None, self_image_timeout=5.0,
+        self_model_token=None,
         self_tts_url=tts_url, self_tts_model="qwen-tts", self_tts_seed=7,
         self_tts_instruct_male="male voice", self_tts_instruct_female="female voice",
     )
@@ -195,7 +196,9 @@ def _image_service(mocker):
     from app.domains.media.services import image_gen_service as igs
     svc = igs.ImageGenService.__new__(igs.ImageGenService)
     mocker.patch.object(igs.settings, "self_image_url", "http://pc:7860", create=True)
-    mocker.patch.object(igs.settings, "self_image_checkpoint", None, create=True)
+    mocker.patch.object(igs.settings, "self_image_checkpoint", "anime.safetensors", create=True)
+    mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "real.safetensors", create=True)
+    mocker.patch.object(igs.settings, "self_image_checkpoint_semi_realistic", None, create=True)
     mocker.patch.object(svc, "_resolve_provider", return_value="vertex")
     mocker.patch.object(svc, "_call_vertex_imagen", mocker.AsyncMock(return_value="https://vertex/img"))
     return igs, svc
@@ -274,3 +277,34 @@ def test_speech_sync_sends_qwen_instruct_language_and_seed(monkeypatch):
     assert seen["url"] == "http://mini:18880/v1/audio/speech"
     assert (seen["model"], seen["instruct"], seen["lang_code"], seen["seed"], seen["response_format"]) == \
         ("qwen-tts", "female voice", "korean", 7, "wav")
+
+
+def test_self_image_picks_checkpoint_by_style(mocker):
+    igs, svc = _image_service(mocker)
+    sd = mocker.patch.object(igs, "sd_generate", mocker.AsyncMock(return_value="data:image/png;base64,X"))
+
+    async def run(style):
+        self_model.request_self_model()
+        await svc._call_provider("cat", "", igs.ImageTarget.SCENE, style)
+        return sd.await_args.args[0]
+
+    real = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
+    assert real["override_settings"]["sd_model_checkpoint"] == "real.safetensors" and real["cfg_scale"] == 4.5
+    # 세미리얼 체크포인트가 없으면 기본(애니)으로 그린다
+    semi = _in_fresh_context(lambda: run(igs.ImageStyle.SEMI_REALISTIC))
+    assert semi["override_settings"]["sd_model_checkpoint"] == "anime.safetensors" and semi["steps"] == 25
+
+
+def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):
+    s = _settings("http://pc:11434")
+    s.self_model_token = "tok"
+    monkeypatch.setattr(self_model, "get_settings", lambda: s)
+    seen = []
+
+    def handler(req):
+        seen.append(req.headers.get("authorization"))
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    _mock_client(monkeypatch, handler)
+    asyncio.run(self_model.call_ollama("", "hi"))
+    assert seen == ["Bearer tok"]

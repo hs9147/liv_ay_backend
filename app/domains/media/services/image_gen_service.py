@@ -521,7 +521,7 @@ class ImageGenService:
 
         if self_model_requested() and settings.self_image_url:
             try:
-                return await self._call_self_image(positive, negative, w, h)
+                return await self._call_self_image(positive, negative, w, h, style)
             except SelfModelUnavailable as e:
                 logger.warning(f"Self image model unavailable, falling back: {e}")
 
@@ -553,17 +553,26 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
-    async def _call_self_image(self, positive: str, negative: str, w: int, h: int) -> str:
-        """자체 이미지(PC의 SD WebUI, SDXL). 참조 이미지(ref_urls)는 쓰지 않고 txt2img로 그린다."""
-        payload: dict = {
-            "prompt": positive,
-            "negative_prompt": negative,
-            "width": int(w), "height": int(h),
-            "steps": 25, "cfg_scale": 6.0,
-            "sampler_name": "DPM++ 2M", "scheduler": "Karras",
-        }
-        if settings.self_image_checkpoint:
-            payload["override_settings"] = {"sd_model_checkpoint": settings.self_image_checkpoint}
+    def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict]:
+        """화풍별 (체크포인트, 샘플링). 화풍 체크포인트가 없으면 기본(애니) 체크포인트와 설정으로."""
+        if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
+            return settings.self_image_checkpoint_realistic, {
+                "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}
+        if style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
+            # 터보 모델: 적은 단계·낮은 CFG(모델 카드 권장값)
+            return settings.self_image_checkpoint_semi_realistic, {
+                "steps": 8, "cfg_scale": 2.0, "sampler_name": "DPM++ SDE", "scheduler": "Karras"}
+        return settings.self_image_checkpoint, {
+            "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}
+
+    async def _call_self_image(self, positive: str, negative: str, w: int, h: int,
+                               style: ImageStyle = ImageStyle.ANIME) -> str:
+        """자체 이미지(PC의 SD WebUI, SDXL). 화풍별 체크포인트로 그리고, 참조 이미지(ref_urls)는 쓰지 않는다."""
+        checkpoint, sampling = self._self_image_profile(style)
+        payload: dict = {"prompt": positive, "negative_prompt": negative,
+                         "width": int(w), "height": int(h), **sampling}
+        if checkpoint:
+            payload["override_settings"] = {"sd_model_checkpoint": checkpoint}
         return await sd_generate(payload)
 
     # ── img2img (IP-Adapter + OpenPose) ──────────────────
