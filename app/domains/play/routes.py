@@ -1,0 +1,93 @@
+"""/api/v1/play — 새 게임(원작 시점 + 자유플레이)."""
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.core.dependencies import AuthenticatedUser, get_current_user
+from app.core.errors import AppError, AppPermissionError, error_detail
+from app.domains.play.models import PlayStartRequest, PlayTurnRequest
+
+router = APIRouter(prefix="/play", tags=["play"])
+
+_NOT_FOUND = {"SESSION_NOT_FOUND", "PROTAGONIST_NOT_FOUND"}
+
+
+def get_engine():
+    """운영 배선: Firestore 세션, 도서관 저장소, 코인·한도·입력 검사."""
+    from app.core.firebase import get_db
+    from app.domains.canon.store import get_canon_store
+    from app.domains.play.engine import PlayEngine
+    from app.domains.play.repo import FirestoreSessionRepo
+    from app.models.monitor import RequestType
+    from app.models.transaction import TransactionType
+    from app.shared.credit_engine import CreditEngine
+    from app.shared.monitor_service import MonitorService
+
+    db = get_db()
+    store = get_canon_store()
+    if store is None:
+        raise AppError("CANON_STORE_UNAVAILABLE")
+    credit, monitor = CreditEngine(db), MonitorService(db)
+
+    def meta(content_id: str) -> dict:
+        priv = db.collection("contents_private").document(content_id).get()
+        pub = db.collection("contents_public").document(content_id).get()
+        p, q = (priv.to_dict() or {}) if priv.exists else {}, (pub.to_dict() or {}) if pub.exists else {}
+        if not priv.exists:
+            raise AppError("CONTENT_NOT_FOUND")
+        return {"canon": p.get("canon") or {}, "is_adult": bool(q.get("is_adult")),
+                "start_chapter": (p.get("canon") or {}).get("start_chapter")}
+
+    def charge(uid, amount, tx, content_id):
+        return credit.apply_coin(uid=uid, amount=amount, tx_type=TransactionType(tx), content_id=content_id)
+
+    async def moderate(uid, text, content_id):
+        from app.shared.moderation_service import check_text
+        r = await check_text(db, uid, "custom_text", text, is_adult=False, content_id=content_id)
+        return r.allowed or bool(r.error)   # 판정 실패는 통과(기존 정책)
+
+    return PlayEngine(store, FirestoreSessionRepo(db), meta, charge=charge, moderate=moderate,
+                      check_limit=lambda uid: monitor.check_limit(uid, RequestType.GAME_NEXT))
+
+
+def _http(e: Exception) -> HTTPException:
+    if isinstance(e, AppPermissionError):
+        return HTTPException(status_code=403, detail=error_detail(e))
+    code = getattr(e, "code", "")
+    return HTTPException(status_code=404 if code in _NOT_FOUND else 400, detail=error_detail(e))
+
+
+@router.post("/start")
+async def start(req: PlayStartRequest, user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        return await get_engine().start(user.uid, req)
+    except (AppError, AppPermissionError) as e:
+        raise _http(e)
+
+
+@router.post("/turn")
+async def turn(req: PlayTurnRequest, user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        return await get_engine().turn(user.uid, req)
+    except (AppError, AppPermissionError) as e:
+        raise _http(e)
+
+
+@router.get("/sessions")
+async def list_sessions(user: AuthenticatedUser = Depends(get_current_user)):
+    return {"sessions": get_engine().list_sessions(user.uid)}
+
+
+@router.get("/sessions/{session_id}")
+async def get_session(session_id: str, user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        return get_engine().get_session(user.uid, session_id)
+    except (AppError, AppPermissionError) as e:
+        raise _http(e)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str, user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        get_engine().delete_session(user.uid, session_id)
+        return {"deleted": session_id}
+    except (AppError, AppPermissionError) as e:
+        raise _http(e)

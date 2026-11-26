@@ -391,6 +391,19 @@
     "/api/v1/multi/{instance_id}/solo-scene": [
       "GET"
     ],
+    "/api/v1/play/sessions": [
+      "GET"
+    ],
+    "/api/v1/play/sessions/{session_id}": [
+      "DELETE",
+      "GET"
+    ],
+    "/api/v1/play/start": [
+      "POST"
+    ],
+    "/api/v1/play/turn": [
+      "POST"
+    ],
     "/api/v1/shop/items": [
       "GET"
     ],

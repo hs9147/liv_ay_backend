@@ -13,6 +13,7 @@ from app.domains.content.routes import content, content_stream, deeplink
 from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
 from app.domains.trust.routes import auth, admin, support
+from app.domains.play import routes as play_routes
 
 settings = get_settings()
 configure_logging("app-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -62,6 +63,7 @@ install_request_observability(app, "app-api")
 # **생성 엔드포인트는 여기 없다** — media-api로 옮겨 갔고, 이 보호도 그쪽에 같이
 # 걸어 뒀다(media_api.py). 옮기면서 안 따라갔으면 재시도 한 번에 보석이 두 번 빠진다.
 _IDEMPOTENT_PATHS = {
+    "/api/v1/play/turn",
     "/api/v1/game/next",
     "/api/v1/game/hint",
 }
@@ -80,6 +82,7 @@ install_idempotency(app, _is_idempotent_path)
 app.include_router(auth.router,    prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
 app.include_router(game.router,    prefix="/api/v1")
+app.include_router(play_routes.router, prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
 app.include_router(admin.router,   prefix="/api/v1")
 # media 라우트(image·media·audio·generation)는 **여기 없다.** 전부 media-api가

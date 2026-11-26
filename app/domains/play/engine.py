@@ -1,0 +1,270 @@
+"""플레이 엔진 — 원작 시점(pointer) + 자유플레이.
+
+한 턴: 도서관 조립(시점까지) + 판의 사실 + 인물 상태 + 최근 장면 + 이번 행동 → LLM 장면 JSON.
+- 시점은 앞으로만, 한 턴에 최대 +3회, 원작 회 수를 넘지 않는다. 원작에서 벗어나면 그대로 둔다.
+- 판의 사실(facts)은 원작보다 우선한다. 최대 100개, 오래된 것부터 버린다.
+- 감정·관계 수치는 canon character_id 기준, 0~100.
+- 처음 장면에 나온 인물은 `seen`에 남기고 응답의 `new_characters`로 알린다(이미지·목소리 생성용).
+예전 콘텐츠 데이터(characters·events·scenes)는 보지 않는다.
+"""
+from datetime import datetime, timezone
+import json
+import logging
+import time
+import uuid
+from typing import Awaitable, Callable
+
+from pydantic import ValidationError
+
+from app.core.errors import AppError, AppPermissionError
+from app.domains.canon.assemble import assemble
+from app.domains.canon.build import Embed, Llm, default_embed, default_llm, parse_json
+from app.domains.canon.store import CanonStore
+from app.domains.play.models import STATS, PlayStartRequest, PlayTurnRequest, Scene
+from app.domains.play.repo import SessionRepo
+
+logger = logging.getLogger(__name__)
+
+TEXT_COIN_COST = 3
+CUSTOM_TEXT_COIN_COST = 10
+MAX_FACTS = 100
+RECENT_SCENES = 6
+MAX_POINTER_STEP = 3
+BUDGET = 30_000
+SELF_MODEL_BUDGET = 12_000
+BASE_STAT = 50
+CHAR_CACHE_TTL = 300.0
+OPENING_ACTION = "이야기를 시작한다."
+
+SYSTEM = """너는 원작 소설을 바탕으로 한 인터랙티브 이야기의 진행자다. 플레이어(주인공)의 행동을 받아 다음 장면 하나를 쓴다.
+규칙:
+- 플레이어는 자유롭다. 원작과 다른 길을 가도 막지 말고 그 결과를 그럴듯하게 쓴다.
+- '판의 사실'은 원작보다 우선한다. 원작과 어긋나면 판의 사실을 따른다.
+- '원작 맥락'은 지금 시점까지의 원작이다. 그 뒤에 일어날 일을 인물이 알거나 서술에 흘리지 않는다.
+- 인물은 원작 인물 카드의 이름을 그대로 쓴다. 원작에 없는 사람이 필요하면 새 이름을 지어도 된다.
+- 주인공의 말과 행동은 플레이어가 정한다. 대사(dialogue)에 주인공을 넣지 않는다.
+출력은 JSON 하나:
+{"narration": "장면 서술(3~6문장)",
+ "dialogue": [{"speaker": "인물 이름", "text": "대사", "emotion": "joy|anger|sadness|pleasure|neutral"}],
+ "choices": ["다음 행동 선택지", "...", "..."],
+ "chapter": 지금 장면과 가장 가까운 원작의 회 번호(정수),
+ "facts": ["이번 장면으로 새로 확정된, 원작과 다른 사실(없으면 빈 배열)"],
+ "changes": [{"character": "인물 이름", "joy": 0, "anger": 0, "sadness": 0, "pleasure": 0,
+              "favor": 0, "hostility": 0, "trust": 0, "fear": 0}],
+ "present": ["이 장면에 있는 인물 이름"]}
+changes의 수치는 이번 장면에서의 증감(-20~+20)이다. favor·hostility·trust·fear는 그 인물이 주인공을 향한 마음이다.
+choices는 정확히 3개."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _clamp(v: int) -> int:
+    return max(0, min(100, v))
+
+
+Charge = Callable[[str, int, str, str], dict | None]   # (uid, amount, tx_type, content_id)
+Moderate = Callable[[str, str, str], Awaitable[bool]]  # (uid, text, content_id) -> allowed
+
+
+class PlayEngine:
+    def __init__(self, store: CanonStore, repo: SessionRepo, meta: Callable[[str], dict],
+                 llm: Llm = default_llm, embed: Embed = default_embed,
+                 charge: Charge | None = None, moderate: Moderate | None = None,
+                 check_limit: Callable[[str], None] | None = None):
+        """meta(content_id) -> {"canon": {...}, "is_adult": bool, "start_chapter": int}"""
+        self.store, self.repo, self.meta = store, repo, meta
+        self.llm, self.embed = llm, embed
+        self.charge, self.moderate, self.check_limit = charge, moderate, check_limit
+        self._chars: dict[str, tuple[float, list[dict]]] = {}
+
+    # ── 인물 ─────────────────────────────────────────────
+
+    async def characters(self, content_id: str) -> list[dict]:
+        hit = self._chars.get(content_id)
+        if hit and time.monotonic() - hit[0] < CHAR_CACHE_TTL:
+            return hit[1]
+        rows = await self.store.get("canon_characters", content_id)
+        self._chars[content_id] = (time.monotonic(), rows)
+        return rows
+
+    @staticmethod
+    def _index(chars: list[dict]) -> dict[str, dict]:
+        idx: dict[str, dict] = {}
+        for c in chars:
+            for k in [c["name"], *(c.get("aliases") or [])]:
+                idx.setdefault(k.strip(), c)
+        return idx
+
+    # ── 시작 ─────────────────────────────────────────────
+
+    async def start(self, uid: str, req: PlayStartRequest) -> dict:
+        meta = self.meta(req.content_id)
+        canon = meta.get("canon") or {}
+        if canon.get("status") != "ready":
+            raise AppError("CANON_NOT_READY", status=canon.get("status") or "missing")
+        total = int(canon.get("chapters") or 1)
+        pointer = min(req.start_chapter or meta.get("start_chapter") or 1, total)
+
+        if req.protagonist_id:
+            hero = next((c for c in await self.characters(req.content_id)
+                         if c["character_id"] == req.protagonist_id), None)
+            if hero is None:
+                raise AppError("PROTAGONIST_NOT_FOUND")
+            protagonist = {"id": hero["character_id"], "name": hero["name"]}
+        else:
+            protagonist = {"id": None, "name": (req.protagonist_name or "").strip() or "나"}
+
+        session_id = f"play_{uuid.uuid4().hex[:12]}"
+        session = {
+            "uid": uid, "content_id": req.content_id, "pointer": pointer, "chapters": total,
+            "protagonist": protagonist, "facts": [], "states": {}, "present": [], "seen": [],
+            "recent": [], "turn": 0, "last_scene": None, "is_adult": bool(meta.get("is_adult")),
+            "created_at": _now(), "updated_at": _now(),
+        }
+        self.repo.create(session_id, session)
+        return await self._advance(session_id, session, OPENING_ACTION)
+
+    # ── 턴 ───────────────────────────────────────────────
+
+    def _load(self, uid: str, session_id: str) -> dict:
+        s = self.repo.get(session_id)
+        if s is None:
+            raise AppError("SESSION_NOT_FOUND")
+        if s["uid"] != uid:
+            raise AppPermissionError("NOT_SESSION_OWNER")
+        return s
+
+    async def turn(self, uid: str, req: PlayTurnRequest) -> dict:
+        session = self._load(uid, req.session_id)
+        session.pop("session_id", None)
+        if req.choice is not None:
+            choices = (session.get("last_scene") or {}).get("choices") or []
+            if req.choice >= len(choices):
+                raise AppError("INVALID_CHOICE")
+            action, cost, tx, refund = choices[req.choice], TEXT_COIN_COST, "text", "text_refund"
+        else:
+            action, cost, tx, refund = req.text.strip(), CUSTOM_TEXT_COIN_COST, "custom_text", "custom_text_refund"
+            if self.moderate and not session.get("is_adult"):
+                if not await self.moderate(uid, action, session["content_id"]):
+                    raise AppError("INPUT_BLOCKED")
+        if self.check_limit:
+            self.check_limit(uid)
+        charged = self.charge(uid, -cost, tx, session["content_id"]) if self.charge else None
+        try:
+            return await self._advance(req.session_id, session, action)
+        except Exception:
+            if charged and self.charge:
+                try:
+                    self.charge(uid, cost, refund, session["content_id"])
+                except Exception:
+                    logger.error(f"play refund failed (uid={uid})", exc_info=True)
+            raise
+
+    # ── 장면 만들기 ──────────────────────────────────────
+
+    def _user_prompt(self, session: dict, canon_ctx: str, chars_by_id: dict[str, dict], action: str) -> str:
+        hero = session["protagonist"]
+        parts = [f"# 원작 맥락 (원작 {session['pointer']}회 시점)\n{canon_ctx or '(없음)'}"]
+        if session["facts"]:
+            parts.append("# 판의 사실 (원작보다 우선)\n" + "\n".join(f"- {f}" for f in session["facts"]))
+        parts.append(f"# 주인공\n{hero['name']}" + (" (원작 인물)" if hero["id"] else " (원작 밖 인물)"))
+        states = []
+        for cid in session["present"]:
+            st, c = session["states"].get(cid), chars_by_id.get(cid)
+            if st and c:
+                states.append(f"- {c['name']}: " + ", ".join(f"{k} {st[k]}" for k in STATS))
+        if states:
+            parts.append("# 지금 장면 인물의 감정·주인공을 향한 마음 (0~100)\n" + "\n".join(states))
+        if session["recent"]:
+            parts.append("# 최근 장면\n" + "\n".join(
+                f"- [행동] {r['action']} → {r['narration']}" for r in session["recent"][-RECENT_SCENES:]))
+        parts.append(f"# 이번 행동\n{action}")
+        return "\n\n".join(parts)
+
+    async def _scene(self, system: str, user: str) -> Scene:
+        last: Exception | None = None
+        for _ in (1, 2):
+            try:
+                return Scene.model_validate(parse_json(await self.llm(system, user, 4096)))
+            except (ValueError, ValidationError, json.JSONDecodeError) as e:
+                last = e
+                logger.warning(f"play scene parse failed: {e}")
+        raise AppError("SCENE_GENERATION_FAILED") from last
+
+    async def _advance(self, session_id: str, session: dict, action: str) -> dict:
+        from app.shared.self_model import self_model_requested
+
+        chars = await self.characters(session["content_id"])
+        by_id = {c["character_id"]: c for c in chars}
+        idx = self._index(chars)
+        hero = session["protagonist"]
+        last = session.get("last_scene") or {}
+        names = [by_id[cid]["name"] for cid in session["present"] if cid in by_id]
+        if hero["id"] in by_id:
+            names.append(by_id[hero["id"]]["name"])
+        canon_ctx = await assemble(
+            self.store, session["content_id"], session["pointer"],
+            scene_text=f"{last.get('narration', '')}\n{action}", names=names,
+            budget=SELF_MODEL_BUDGET if self_model_requested() else BUDGET, embed=self.embed)
+        scene = await self._scene(SYSTEM, self._user_prompt(session, canon_ctx, by_id, action))
+
+        # 시점: 앞으로만, 한 턴 최대 +3, 원작 회 수 이내
+        if scene.chapter > session["pointer"]:
+            session["pointer"] = min(scene.chapter, session["pointer"] + MAX_POINTER_STEP, session["chapters"])
+        session["facts"] = (session["facts"] + [f.strip() for f in scene.facts if f.strip()])[-MAX_FACTS:]
+
+        present = []
+        for n in scene.present + [d.speaker for d in scene.dialogue]:
+            c = idx.get(n.strip())
+            if c and c["character_id"] != hero["id"] and c["character_id"] not in present:
+                present.append(c["character_id"])
+        for ch in scene.changes:
+            c = idx.get(ch.character.strip())
+            if not c or c["character_id"] == hero["id"]:
+                continue
+            st = session["states"].setdefault(c["character_id"], {k: BASE_STAT for k in STATS})
+            for k in STATS:
+                st[k] = _clamp(st[k] + max(-20, min(20, getattr(ch, k))))
+        for cid in present:
+            session["states"].setdefault(cid, {k: BASE_STAT for k in STATS})
+        new_chars = [cid for cid in present if cid not in session["seen"]]
+        session["seen"] += new_chars
+        session["present"] = present
+
+        out_scene = {
+            "narration": scene.narration,
+            "dialogue": [{"speaker": d.speaker, "character_id": (idx.get(d.speaker.strip()) or {}).get("character_id"),
+                          "text": d.text, "emotion": d.emotion} for d in scene.dialogue],
+            "choices": scene.choices,
+        }
+        session["turn"] += 1
+        session["last_scene"] = out_scene
+        session["recent"] = (session["recent"] + [{"action": action, "narration": scene.narration[:400]}])[-RECENT_SCENES:]
+        session["updated_at"] = _now()
+        self.repo.save(session_id, session)
+        self.repo.add_turn(session_id, session["turn"], {"action": action, "scene": out_scene,
+                                                         "pointer": session["pointer"], "at": session["updated_at"]})
+        return {
+            "session_id": session_id, "turn": session["turn"], "pointer": session["pointer"],
+            "chapters": session["chapters"], "scene": out_scene,
+            "present": [{"character_id": cid, "name": by_id[cid]["name"], **session["states"][cid]} for cid in present],
+            "new_characters": [{"character_id": cid, "name": by_id[cid]["name"]} for cid in new_chars],
+            "facts": session["facts"][-5:],
+        }
+
+    # ── 목록·조회·삭제 ───────────────────────────────────
+
+    def list_sessions(self, uid: str) -> list[dict]:
+        return [{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn",
+                                       "protagonist", "updated_at")} for s in self.repo.list_for_user(uid)]
+
+    def get_session(self, uid: str, session_id: str) -> dict:
+        s = self._load(uid, session_id)
+        return {k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn", "protagonist",
+                                      "facts", "states", "present", "last_scene", "updated_at")}
+
+    def delete_session(self, uid: str, session_id: str) -> None:
+        self._load(uid, session_id)
+        self.repo.delete(session_id)
