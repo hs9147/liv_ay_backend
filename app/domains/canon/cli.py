@@ -57,7 +57,6 @@ async def _profiles(a) -> None:
         pub = db.collection("contents_public").document(cid).get()
         adult = bool((pub.to_dict() or {}).get("is_adult")) if pub.exists else False
         llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
-        made = await build_profiles(store, cid, llm, only_missing=True)
         canon = data.get("canon") or {}
         if not any(canon.get("chapter_titles") or []):
             chapters = sorted(await store.get("canon_chapters", cid), key=lambda c: c["chapter_no"])
@@ -65,6 +64,9 @@ async def _profiles(a) -> None:
             if any(titles):
                 db.collection("contents_private").document(cid).set({"canon": {"chapter_titles": titles}}, merge=True)
             print(cid, f"chapter_titles={sum(1 for t in titles if t)}/{len(titles)}", flush=True)
+        if a.headings_only:
+            continue
+        made = await build_profiles(store, cid, llm, only_missing=True)
         if (a.refresh_world or not canon.get("world")) and canon.get("source_url"):
             chapters = await store.get("canon_chapters", cid)
             world = await build_world(download_source(canon["source_url"]),
@@ -117,6 +119,7 @@ def main() -> None:
     pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트·세계 노트·회 소제목을 채운다")
     pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
     pr.add_argument("--refresh-world", action="store_true", help="세계 노트가 있어도 다시 쓴다")
+    pr.add_argument("--headings-only", action="store_true", help="회 소제목만 채운다")
     asyncio.run(_main(ap.parse_args()))
 
 
