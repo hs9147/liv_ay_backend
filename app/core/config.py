@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     # 화풍별 체크포인트(비우면 위 기본 체크포인트로 그린다). 세미리얼 기본 설정은 DreamShaper XL Turbo 기준
     self_image_checkpoint_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_REALISTIC")
     self_image_checkpoint_semi_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC")
+    # 리얼애니(애니+실사 혼합 2.5D) 후보군 — 실사처럼 장부로 고른다
+    self_image_checkpoint_real_anime: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_REAL_ANIME")
     # 성인 모델 후보(쉼표로 여러 개). NSFW 필터를 해제한 어드민만 화풍별로 골라 쓸 수 있다
     self_image_checkpoint_adult: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_ADULT")
     self_image_checkpoint_adult_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_ADULT_REALISTIC")

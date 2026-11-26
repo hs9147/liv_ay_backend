@@ -16,6 +16,7 @@ def _settings(base_url, image_url=None, tts_url=None):
         ai_provider_gameplay="vertex",
         self_image_url=image_url, self_image_checkpoint=None, self_image_timeout=5.0,
         self_image_checkpoint_realistic=None, self_image_checkpoint_semi_realistic=None,
+        self_image_checkpoint_real_anime=None,
         self_image_checkpoint_adult=None, self_image_checkpoint_adult_realistic=None,
         self_image_checkpoint_adult_semi_realistic=None,
         self_model_token=None,
@@ -411,6 +412,34 @@ def test_self_image_uses_chosen_checkpoint_and_guards_adult_models(mocker, monke
     plain = _in_fresh_context(lambda: run(igs.ImageStyle.ANIME, "anime=noob", False))
     assert plain["override_settings"]["sd_model_checkpoint"] == "anime.safetensors"
     assert "loli" not in plain["negative_prompt"]
+
+
+def test_real_anime_draws_from_its_pool_with_tag_settings(mocker, monkeypatch):
+    igs, svc = _image_service(mocker)
+    sd = mocker.patch.object(igs, "sd_generate", mocker.AsyncMock(return_value="data:image/png;base64,X"))
+    mocker.patch.object(igs.settings, "self_image_checkpoint_real_anime",
+                        "RaemuXLv3.safetensors,yomama25DIllustrious_illustriousV20.safetensors", create=True)
+
+    async def run(target):
+        self_model.request_self_model()
+        await svc._call_provider("1girl, cafe", "", target, igs.ImageStyle.REAL_ANIME)
+        return sd.await_args.args[0]
+
+    # 장부에 인물을 잘한다고 적힌 yomama가 인물 그림을 맡는다
+    char = _in_fresh_context(lambda: run(igs.ImageTarget.CHARACTER))
+    assert char["override_settings"]["sd_model_checkpoint"] == "yomama25DIllustrious_illustriousV20.safetensors"
+    assert char["prompt"].endswith(igs.SDXL_QUALITY_REAL_ANIME[0]) and char["cfg_scale"] == 6.0
+    # 장부에 없는 종류는 적은 순서대로
+    bg = _in_fresh_context(lambda: run(igs.ImageTarget.BACKGROUND))
+    assert bg["override_settings"]["sd_model_checkpoint"] == "RaemuXLv3.safetensors"
+
+
+def test_real_anime_is_listed_as_its_own_style(monkeypatch):
+    st = _settings("http://pc:11434", image_url="http://pc:7860")
+    st.self_image_checkpoint_real_anime = "a.safetensors,b.safetensors"
+    monkeypatch.setattr(self_model, "get_settings", lambda: st)
+    assert self_model.image_models() == [{"style": "real_anime", "name": "a, b", "choices": [
+        {"name": "a", "adult": False}, {"name": "b", "adult": False}]}]
 
 
 def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):

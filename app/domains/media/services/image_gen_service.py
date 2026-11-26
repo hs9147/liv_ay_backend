@@ -81,6 +81,10 @@ def strip_nationality(text: str) -> str:
     return re.sub(r"(^|\n)\s*,\s*", r"\1", out).strip()
 
 
+# 자체 모델 화풍 칸 — 이 밖의 화풍은 애니 칸으로 그린다
+_SELF_FAMILY = {ImageStyle.REALISTIC: "realistic", ImageStyle.SEMI_REALISTIC: "semi_realistic",
+                ImageStyle.REAL_ANIME: "real_anime"}
+
 # 성인 모델로 그릴 때 늘 붙이는 부정어(끌 수 없음)
 SDXL_ADULT_MODEL_NEG = "child, loli, shota, underage, young-looking, teenager, school uniform"
 SDXL_QUALITY_ANIME = ("masterpiece, high score, great score, absurdres",
@@ -89,6 +93,9 @@ SDXL_QUALITY_ANIME = ("masterpiece, high score, great score, absurdres",
 SDXL_QUALITY_REALISTIC = ("RAW photo, high quality, sharp focus, natural skin texture",
                           "cartoon, anime, illustration, painting, deformed, bad anatomy, lowres, worst quality, "
                           "watermark, text")
+SDXL_QUALITY_REAL_ANIME = ("realistic, 2.5D, masterpiece, best quality, very aesthetic, absurdres",
+                           "lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, "
+                           "manga, comic, monochrome, text, watermark")
 SDXL_QUALITY_SEMI = ("high quality, detailed, cinematic lighting",
                      "lowres, worst quality, deformed, bad anatomy, watermark, text")
 ANIMAGINE_HEIGHT = 1216
@@ -541,6 +548,7 @@ class ImageGenService:
             ImageStyle.ANIME:          settings.image_model_anime,
             ImageStyle.WEBTOON:        settings.image_model_webtoon,
             ImageStyle.SEMI_REALISTIC: settings.image_model_semi_realistic,
+            ImageStyle.REAL_ANIME:     settings.image_model_semi_realistic,   # 평소 공급자에는 세미리얼 모델로
             ImageStyle.REALISTIC:      settings.image_model_realistic,
             ImageStyle.COMICS:         settings.image_model_comics,
             ImageStyle.DIORAMA:        settings.image_model_diorama,
@@ -648,7 +656,7 @@ class ImageGenService:
                             target: ImageTarget | None = None) -> tuple[str | None, dict, tuple[str, str]]:
         """화풍별 (체크포인트, 샘플링, 품질 태그). 어드민이 이 화풍에 고른 체크포인트가 있으면 그것으로,
         없으면 칸 설정으로. 화풍 체크포인트가 없으면 기본(애니) 것으로."""
-        family = {ImageStyle.REALISTIC: "realistic", ImageStyle.SEMI_REALISTIC: "semi_realistic"}.get(style, "anime")
+        family = _SELF_FAMILY.get(style, "anime")
         chosen = chosen_checkpoint(family)
         if chosen:
             logger.info(f"self image {family}: {chosen['file']} (chosen{', adult' if chosen['adult'] else ''})")
@@ -662,6 +670,16 @@ class ImageGenService:
                 logger.info(f"self image realistic: {choice} for {target.value if target else '-'} ({why})")
             checkpoint, sampling, quality = choice, {
                 "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
+        elif family == "real_anime" and (chosen or settings.self_image_checkpoint_real_anime):
+            if chosen:
+                choice = chosen["file"]
+            else:
+                # 리얼애니도 후보군: 장부로 고르고 남긴다
+                choice, why = pick_checkpoint(checkpoint_candidates(settings.self_image_checkpoint_real_anime),
+                                              target.value if target else None)
+                logger.info(f"self image real_anime: {choice} for {target.value if target else '-'} ({why})")
+            checkpoint, sampling, quality = choice, {
+                "steps": 28, "cfg_scale": 6.0, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REAL_ANIME
         elif family == "semi_realistic" and (chosen or settings.self_image_checkpoint_semi_realistic):
             checkpoint, sampling, quality = (chosen["file"] if chosen else settings.self_image_checkpoint_semi_realistic), {
                 "steps": 30, "cfg_scale": 5.0, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_SEMI
@@ -684,7 +702,7 @@ class ImageGenService:
 
     @staticmethod
     def _is_adult_checkpoint(style: ImageStyle, checkpoint: str | None) -> bool:
-        family = {ImageStyle.REALISTIC: "realistic", ImageStyle.SEMI_REALISTIC: "semi_realistic"}.get(style, "anime")
+        family = _SELF_FAMILY.get(style, "anime")
         for fam in (family, "anime"):
             c = chosen_checkpoint(fam)
             if c and c["file"] == checkpoint:
@@ -720,6 +738,7 @@ class ImageGenService:
             ImageStyle.ANIME:          settings.sdwebui_model_anime,
             ImageStyle.WEBTOON:        settings.sdwebui_model_webtoon,
             ImageStyle.SEMI_REALISTIC: settings.sdwebui_model_semi_realistic,
+            ImageStyle.REAL_ANIME:     settings.sdwebui_model_semi_realistic,
             ImageStyle.REALISTIC:      settings.sdwebui_model_realistic,
             ImageStyle.COMICS:         settings.sdwebui_model_comics,
             ImageStyle.DIORAMA:        settings.sdwebui_model_diorama,

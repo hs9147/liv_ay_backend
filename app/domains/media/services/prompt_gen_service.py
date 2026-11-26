@@ -40,6 +40,7 @@ _STYLE_NAMES = {
     ImageStyle.WEBTOON:        "korean webtoon style, manhwa, clean lineart.",
     ImageStyle.COMICS:         "american comic book style, comic shading.",
     ImageStyle.SEMI_REALISTIC: "semi realistic digital art.",
+    ImageStyle.REAL_ANIME:     "2.5D art blending anime and realism.",
     ImageStyle.REALISTIC:      "realistic, professional photography.",
     ImageStyle.DIORAMA:        "watercolor illustration, painterly style, soft brush strokes.",
     ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
@@ -79,10 +80,14 @@ _SDXL_TAGS_CLAUSE = (
 )
 
 
+# 태그를 잘 따르는 애니 계열 체크포인트로 그리는 화풍(리얼애니 후보도 애니 기반 병합)
+_SDXL_TAG_STYLES = {ImageStyle.ANIME, ImageStyle.REAL_ANIME}
+
+
 def _sdxl_clause(sdxl: bool, style: ImageStyle) -> str:
     if not sdxl:
         return ""
-    return _SDXL_TXT2IMG_CLAUSE + _SDXL_NO_NATIONALITY + (_SDXL_TAGS_CLAUSE if style == ImageStyle.ANIME else "")
+    return _SDXL_TXT2IMG_CLAUSE + _SDXL_NO_NATIONALITY + (_SDXL_TAGS_CLAUSE if style in _SDXL_TAG_STYLES else "")
 
 
 def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
@@ -389,7 +394,7 @@ class PromptGenService:
 
         if sdxl:
             system = (_SYS_SCENE_SDXL + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
-                      + (_SDXL_SCENE_TAGS if style == ImageStyle.ANIME else ""))
+                      + (_SDXL_SCENE_TAGS if style in _SDXL_TAG_STYLES else ""))
         else:
             system = _SYS_SCENE + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)

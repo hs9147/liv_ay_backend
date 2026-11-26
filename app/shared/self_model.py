@@ -261,6 +261,16 @@ SELF_IMAGE_LEDGER: dict[str, dict] = {
     "DreamShaperXL_Turbo_v2_1": {
         "good": set(), "weak": set(),
         "note": "터보라 빠르다(8단계). 낮은 CFG라 부정 프롬프트가 약하다"},
+    # 리얼애니(애니+실사 혼합 2.5D) 후보 — 2026-11-27 인상착의만 쓴 셀카 비교
+    "yomama25DIllustrious_illustriousV20": {
+        "good": {"character", "closeup", "cover"}, "weak": set(),
+        "note": "가장 깔끔한 2.5D. 세 사람 모두 설정을 따르고 성인 얼굴"},
+    "RaemuXLv3": {
+        "good": set(), "weak": set(),
+        "note": "Animagine 3.1 + RealCartoon 병합. 빛 번짐·파티클 효과가 과함"},
+    "WillowbarkXL_V1": {
+        "good": set(), "weak": set(),
+        "note": "회화풍 2.5D. 인물이 서양 인상·나이 들어 보이는 경향"},
     "zavychromaxl_v80": {
         "good": {"character", "closeup", "cover"}, "weak": set(),
         "note": "다듬은 실사 인물. 사용자 실사 선호(2026-11-27). 장면·배경은 아직 안 봄"},
@@ -295,6 +305,7 @@ def _slots() -> tuple[tuple[str, list[str], list[str]], ...]:
          checkpoint_candidates(s.self_image_checkpoint_adult_realistic)),
         ("semi_realistic", checkpoint_candidates(s.self_image_checkpoint_semi_realistic),
          checkpoint_candidates(s.self_image_checkpoint_adult_semi_realistic)),
+        ("real_anime", checkpoint_candidates(s.self_image_checkpoint_real_anime), []),
     )
 
 

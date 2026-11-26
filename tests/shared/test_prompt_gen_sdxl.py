@@ -82,3 +82,9 @@ def test_strip_nationality_keeps_appearance_and_outfit_names():
         "an 18-year-old woman, black bob"
     assert strip_nationality("1girl, solo, korean, french braid, japanese clothes, chinese dress") == \
         "1girl, solo, french braid, japanese clothes, chinese dress"
+
+
+def test_real_anime_scene_uses_tags_and_its_own_style_lead(monkeypatch):
+    seen = _capture(monkeypatch, {"opening": "cafe", "characters": ["1girl, black hair"]})
+    positive, _ = asyncio.run(PromptGenService().scene_prompt({"situation": "s"}, CHARS, ImageStyle.REAL_ANIME, sdxl=True))
+    assert "Danbooru" in seen["system"] and positive.startswith("2.5D art blending anime and realism.")

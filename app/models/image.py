@@ -8,6 +8,7 @@ class ImageStyle(str, Enum):
     ANIME = "anime"
     WEBTOON = "webtoon"
     SEMI_REALISTIC = "semi_realistic"
+    REAL_ANIME = "real_anime"    # 리얼애니: 애니+실사 혼합 2.5D. 지금은 자체 모델(어드민)에서만 고를 수 있다
     REALISTIC = "realistic"
     COMICS = "comics"
     DIORAMA = "diorama"
@@ -39,6 +40,7 @@ STYLE_PROMPT_MAP = {
     ImageStyle.ANIME:          "masterpiece, best quality, anime style, vibrant colors",
     ImageStyle.WEBTOON:        "masterpiece, best quality, webtoon style, clean lines, flat colors, illustration",
     ImageStyle.SEMI_REALISTIC: "masterpiece, best quality, semi-realistic, detailed, soft shading",
+    ImageStyle.REAL_ANIME:     "masterpiece, best quality, realistic, 2.5D, anime, detailed face, soft shading",
     ImageStyle.REALISTIC:      "masterpiece, best quality, photorealistic, detailed, cinematic lighting",
 }
 
@@ -46,6 +48,7 @@ STYLE_NEGATIVE_MAP = {
     ImageStyle.ANIME:          "lowres, bad anatomy, bad hands, missing fingers, worst quality, text, watermark, signature",
     ImageStyle.WEBTOON:        "lowres, painterly, realistic, worst quality, text, watermark, signature",
     ImageStyle.SEMI_REALISTIC: "lowres, fully cartoon, worst quality, blurry, text, watermark, signature",
+    ImageStyle.REAL_ANIME:     "lowres, worst quality, blurry, manga, comic, monochrome, text, watermark, signature",
     ImageStyle.REALISTIC:      "lowres, cartoon, anime, worst quality, blurry, text, watermark, signature",
 }
 
