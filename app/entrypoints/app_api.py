@@ -51,7 +51,8 @@ app.add_middleware(
     # allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key"],
+    # X-Livay-Self-Model: 어드민 '자체 모델 사용'. 빠지면 웹에서 켜는 순간 모든 요청이 preflight에서 막힌다
+    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key", "X-Livay-Self-Model"],
 )
 
 # 요청 관측 — id·지연·상태코드를 구조화 로그로 (Cloud Logging/Trace 상관)
