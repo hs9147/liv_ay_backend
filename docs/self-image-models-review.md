@@ -42,3 +42,12 @@ XXMix_9realistic SDXL(중국 작가)은 diffusers 형식만 있어 Forge에 바�
 
 - `webui-user.bat`의 `--ckpt-dir C:\livay-models\sd`가 인자 파싱에서 역슬래시가 빠져 모델을 못 찾았다. 11-26부터 Forge가 내려받은 realisticVision(SD1.5)으로만 그렸다. `C:/livay-models/sd`로 고침.
 - Forge(2024-08판)는 API의 `override_settings`를 적용하지 않아 화풍별 체크포인트가 바뀌지 않았다. `modules/processing.py`의 `process_images`가 그리는 동안만 적용하고 되돌리게, `modules/sd_models.py`의 `forge_model_reload`가 불러올 모델을 다시 정하게 패치했다(원본 `*.bak-20261127`). 체크포인트를 바꿀 때 20~90초 더 걸린다.
+
+## 자체 모델용 프롬프트 (2026-11-27)
+
+표지·장면 프롬프트 지시문은 참조 이미지를 쓰는 모델(FLUX Kontext·Imagen) 기준이라, 자체 모델(SDXL txt2img)에서는 인물이 "reference image #1"로만 적혀 외모가 빠지거나 "Place the character from the first image" 같은 문장이 붙었다. 여러 인물을 넣으면 SDXL이 외모를 섞어 한 사람으로 그렸다.
+
+- 자체 모델은 **1인만 그린다**. 표지·장면 모두 맨 앞 인물 한 명만 넘기고, 배경이 아니면 1인 태그(solo)를 붙인다.
+- 장면은 1인 SDXL 전용 지시문(`_SYS_SCENE_SDXL`)으로 만든다. 다른 인물은 언급하지 않고, 외모를 직접 쓴다. 애니는 Danbooru 태그로 쓴다.
+- 표지는 참조 번호 없이 외모를 직접 쓰도록 지시를 덧붙인다(`_sdxl_clause`).
+- 원래 공급자로 그릴 때는 바뀌지 않는다.

@@ -231,8 +231,9 @@ def test_image_uses_self_model_when_requested(mocker):
         self_model.request_self_model()
         assert await svc._call_provider("cat", "", igs.ImageTarget.SCENE) == "data:image/png;base64,X"
     _in_fresh_context(run)
-    assert sd.await_args.args[0]["prompt"].startswith("cat, masterpiece")      # 장면은 solo를 붙이지 않는다
-    assert "solo" not in sd.await_args.args[0]["prompt"]
+    # 자체 모델은 1인만 그린다: 장면에도 1인 태그가 붙는다
+    assert sd.await_args.args[0]["prompt"].startswith("solo, single character")
+    assert "cat, masterpiece" in sd.await_args.args[0]["prompt"]
 
 
 def test_self_image_portrait_is_solo_and_blocks_extra_people(mocker):

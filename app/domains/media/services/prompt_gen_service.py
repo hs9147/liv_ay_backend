@@ -36,7 +36,7 @@ def _char_visuals_indexed(chars: list[dict]) -> list[dict]:
 
 
 _STYLE_NAMES = {
-    ImageStyle.ANIME:          "high qualty japanese animation.",
+    ImageStyle.ANIME:          "high quality japanese animation.",
     ImageStyle.WEBTOON:        "korean webtoon style, manhwa, clean lineart.",
     ImageStyle.COMICS:         "american comic book style, comic shading.",
     ImageStyle.SEMI_REALISTIC: "semi realistic digital art.",
@@ -45,6 +45,29 @@ _STYLE_NAMES = {
     ImageStyle.PIXEL_ART:      "SD, chibi character, pixel art.",
     ImageStyle.GAME_CG:       "AAA game cinematic, 3d modeling, CGI.",
 }
+
+
+# 자체 모델(PC의 SDXL txt2img)은 참조 이미지를 받지 않는다. 그럴 때 프롬프트 지시를 이것으로 덮는다.
+_SDXL_TXT2IMG_CLAUSE = (
+    " IMPORTANT — the target is Stable Diffusion XL text-to-image with NO reference images: ignore any earlier "
+    "instruction about reference images or img2img. Describe every character's appearance explicitly in the prompt "
+    "(gender, age group, hair color and style, eye color, outfit, expression), and never mention reference images. "
+    "Depict exactly one person — this model cannot draw several distinct characters in one image. "
+    "Only the single input character appears: mention no other people anywhere, including the opening sentence, "
+    "and describe what that one character is doing."
+)
+# Animagine 같은 애니 SDXL은 문장보다 태그를 잘 따른다
+_SDXL_TAGS_CLAUSE = (
+    " Write every prompt text — including the opening and each character entry — as comma-separated Danbooru-style "
+    "tags only, no sentences, overriding the earlier instruction about sentences (e.g. \"1girl, solo, adult, black hair, bob cut, blunt bangs, grey eyes, cream sweater, "
+    "smile, indoors, night\")."
+)
+
+
+def _sdxl_clause(sdxl: bool, style: ImageStyle) -> str:
+    if not sdxl:
+        return ""
+    return _SDXL_TXT2IMG_CLAUSE + (_SDXL_TAGS_CLAUSE if style == ImageStyle.ANIME else "")
 
 
 def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
@@ -171,7 +194,7 @@ _ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool, style: ImageStyle) -> str:
     """AI의 구조적 응답(opening + 캐릭터별 문장)을 FLUX Kontext(multi img2img)용 지시형 프롬프트로 조합.
 
-    high qualty japanese animation.
+    high quality japanese animation.
 
     Two students confront each other tensely in a sunlit classroom.
 
@@ -187,12 +210,14 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool,
     if len(descs) != n:
         logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
 
-    parts: list[str] = [_STYLE_NAMES.get(style, "high qualty japanese animation.")]
+    parts: list[str] = [_STYLE_NAMES.get(style, "high quality japanese animation.")]
     if opening:
         if not opening.endswith("."):
             opening += "."
         parts.append(opening)
     for visual, desc in zip(char_visuals, descs):
+        if isinstance(desc, dict):          # 모델이 문자열 대신 필드로 나눠 돌려줄 때가 있다
+            desc = ", ".join(str(v) for v in desc.values() if v)
         desc = str(desc).strip()
         if not desc:
             continue
@@ -216,6 +241,24 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool,
     #     + ("" if is_adult else " Keep exposure minimal.")
     # )
     return "\n\n".join(parts)
+
+# 자체 모델(참조 이미지 없는 SDXL txt2img, 1인) 장면 — 덧붙임 지시로는 위 지시문을 이기지 못해 따로 둔다
+_SYS_SCENE_SDXL = (
+    "You write prompts for Stable Diffusion XL text-to-image. It draws exactly ONE person and gets no reference images. "
+    "Given a scene and exactly one character as JSON (input may be in any language), return JSON:\n"
+    "- \"opening\": the setting and what this one character is doing there, taken from 'situation' and 'outcome' "
+    "(location, time of day, lighting, posture/action). Mention NO other people at all, even if the situation has them.\n"
+    "- \"characters\": a list with exactly one plain string describing that character: expression, gender, age group, hair "
+    "color and style, eye color, outfit, posture. Follow the character's data for hair and outfit.\n"
+    "Output shape: {\"opening\": \"...\", \"characters\": [\"...\"]}\n"
+    "Never use names. All output in English."
+)
+_SDXL_SCENE_TAGS = (
+    " Write both fields as comma-separated Danbooru-style tags only, no sentences "
+    "(e.g. opening \"cafe, window, table, coffee cup, spring, sunlight, sitting, waving\", "
+    "character \"1girl, solo, adult, smile, black hair, bob cut, blunt bangs, grey eyes, cream sweater\")."
+)
+
 
 _SYS_VIDEO = (
     "You are an expert AI image and video generation prompt engineer, specialized in image-to-video (I2V) and img2img animation workflows. "
@@ -242,17 +285,20 @@ class PromptGenService:
         style: ImageStyle,
         is_adult: bool = False,
         era: str = "",
+        sdxl: bool = False,
     ) -> tuple[str, str]:
-
+        """sdxl=True: 자체 모델(참조 이미지 없는 SDXL txt2img)용 — 인물 외모를 프롬프트에 직접 쓴다."""
+        # 자체 모델은 1인만 그린다(여러 인물을 그리면 외모가 섞인다) — 맨 앞 인물만
+        chars = chars_static[:1 if sdxl else MAX_CHAR_REFS]
         user_data = {
             "title": title,
             "synopsis": synopsis[:400],
-            "characters": _char_visuals_indexed(chars_static[:MAX_CHAR_REFS]),
+            "characters": [_char_visual(c) for c in chars] if sdxl else _char_visuals_indexed(chars),
         }
         if era:
             user_data["era"] = era
         user = json.dumps(user_data, ensure_ascii=False)
-        system = _SYS_COVER + _adult_clause(is_adult) + _style_clause(style)
+        system = _SYS_COVER + _adult_clause(is_adult) + _style_clause(style) + _sdxl_clause(sdxl, style)
         data = await self._call(system, user, max_tokens=512, is_adult=is_adult)
 
         return data.get("positive", ""), data.get("negative", STYLE_NEGATIVE_MAP.get(style, ""))
@@ -285,7 +331,9 @@ class PromptGenService:
         era: str = "",
         world_state: dict | None = None,
         nationality: str = "",
+        sdxl: bool = False,
     ) -> tuple[str, str]:
+        """sdxl=True: 자체 모델(참조 이미지 없는 SDXL txt2img)용 — 참조 이미지 번호 없이 외모를 직접 쓴다."""
         ws = world_state or {}
         current_site = ws.get("current_site") or {}
         current_time = ws.get("current_time") or {}
@@ -300,11 +348,12 @@ class PromptGenService:
         outcome = (scene.get("outcome_description") or "")[-300:]
         if outcome:
             user_data["outcome"] = outcome
-        chars_info = chars_info[:MAX_CHAR_REFS]
+        # 자체 모델은 1인만 그린다(여러 인물을 그리면 외모가 섞인다) — 맨 앞 인물만
+        chars_info = chars_info[:1 if sdxl else MAX_CHAR_REFS]
         # 참조 이미지가 있는 캐릭터를 앞에 배치 (stable sort → 상대 순서 유지로 ref_urls 순서와 일치)
         chars_info = sorted(chars_info, key=lambda c: 0 if c.get("base_image_url") else 1)
         action_map = _collect_char_actions(scene)
-        char_visuals = _char_visuals_indexed(chars_info)
+        char_visuals = [_char_visual(c) for c in chars_info] if sdxl else _char_visuals_indexed(chars_info)
         for visual, char in zip(char_visuals, chars_info):
             race = _resolve_race(char.get("race", ""), nationality)
             if race:
@@ -321,7 +370,11 @@ class PromptGenService:
         if time_period:
             user_data["time_period"] = time_period
 
-        system = _SYS_SCENE + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
+        if sdxl:
+            system = (_SYS_SCENE_SDXL + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
+                      + (_SDXL_SCENE_TAGS if style == ImageStyle.ANIME else ""))
+        else:
+            system = _SYS_SCENE + _adult_clause(is_adult, explicit_disclaimer=False) + _style_clause(style)
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
@@ -372,7 +425,7 @@ class PromptGenService:
         image_prompt = (data.get("image_prompt") or "").strip()
         if image_prompt:
             # 이미지 스타일을 키프레임 프롬프트 맨 앞에 추가
-            image_prompt = f"{_STYLE_NAMES.get(style, 'high qualty japanese animation.')}\n\n{image_prompt}"
+            image_prompt = f"{_STYLE_NAMES.get(style, 'high quality japanese animation.')}\n\n{image_prompt}"
         # 등장인물 성인/허구 고지 문구는 프롬프트에서 제외 (필요 시 아래 주석 해제)
         # disclaimer = (
         #     "All characters depicted are adults (18+) years old. Fictional characters and scenario, not real."

@@ -217,6 +217,7 @@ class ImageGenService:
             title, synopsis, chars_static, style,
             is_adult=is_adult,
             era=self._get_era(content_id),
+            sdxl=self._self_image_on(),
         )
         await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
 
@@ -278,6 +279,7 @@ class ImageGenService:
             is_adult=is_adult,
             era=self._get_era(content_id),
             nationality=_UI_LANGUAGE_NATIONALITY.get(src["session"].get("language") or "ko", "Korean"),
+            sdxl=self._self_image_on(),
         )
         await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
         tx = self.credit.apply_gem(uid=uid, amount=-SCENE_IMAGE_GEM_COST, rate=0,
@@ -561,6 +563,11 @@ class ImageGenService:
             return False
         return _classify_model_family(model_id) not in _SD_FAMILY_KEYS
 
+    @staticmethod
+    def _self_image_on() -> bool:
+        """이번 요청을 자체 이미지 모델(참조 이미지 없는 SDXL)이 그리는가 — 프롬프트를 그에 맞게 만든다."""
+        return self_model_requested() and bool(settings.self_image_url)
+
     async def _call_provider(
         self,
         positive: str,
@@ -575,7 +582,7 @@ class ImageGenService:
         w = ANIMAGINE_WIDTH
         h = ANIMAGINE_HEIGHT
 
-        if self_model_requested() and settings.self_image_url:
+        if self._self_image_on():
             try:
                 return await self._call_self_image(positive, negative, w, h, style, target=target)
             except SelfModelUnavailable as e:
@@ -642,7 +649,9 @@ class ImageGenService:
                                style: ImageStyle = ImageStyle.ANIME, target: ImageTarget | None = None) -> str:
         """자체 이미지(PC의 SD WebUI, SDXL). 화풍별 체크포인트로 그리고, 참조 이미지(ref_urls)는 쓰지 않는다."""
         checkpoint, sampling, quality = self._self_image_profile(style, target)
-        positive, negative = self._sdxl_prompts(positive, negative, target, quality)
+        # 자체 모델은 1인만 그린다: 배경이 아니면 어떤 그림이든 1인 태그를 붙인다
+        solo_target = target if target == ImageTarget.BACKGROUND else ImageTarget.CHARACTER
+        positive, negative = self._sdxl_prompts(positive, negative, solo_target, quality)
         payload: dict = {"prompt": positive, "negative_prompt": negative,
                          "width": int(w), "height": int(h), **sampling}
         if checkpoint:
