@@ -334,10 +334,6 @@ def test_self_image_picks_checkpoint_by_style(mocker):
     mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "DreamShaperXL_Turbo_v2_1.safetensors", create=True)
     turbo = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
     assert (turbo["steps"], turbo["cfg_scale"]) == (8, 2.0)
-    # 실사 후보군: 요청마다 후보 중 하나로, 터보면 터보 설정으로
-    mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "x_turbo.safetensors, y.safetensors", create=True)
-    seen = {_in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))["override_settings"]["sd_model_checkpoint"] for _ in range(30)}
-    assert seen == {"x_turbo.safetensors", "y.safetensors"}
 
 
 def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):
@@ -371,3 +367,14 @@ def test_other_http_errors_still_raise(monkeypatch):
     _mock_client(monkeypatch, lambda req: httpx.Response(401))
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(self_model.call_ollama("", "hi"))
+
+
+def test_pick_checkpoint_follows_the_ledger(monkeypatch):
+    monkeypatch.setattr(self_model, "SELF_IMAGE_LEDGER", {
+        "fast": {"good": set(), "weak": {"character"}},
+        "faces": {"good": {"character"}, "weak": set()},
+    })
+    pool = ["fast.safetensors", "faces.safetensors"]
+    assert self_model.pick_checkpoint(pool, "character") == ("faces.safetensors", "good at character")
+    assert self_model.pick_checkpoint(pool, "background") == ("fast.safetensors", "not marked weak")
+    assert self_model.pick_checkpoint(["fast.safetensors"], "character") == ("fast.safetensors", "all marked weak")

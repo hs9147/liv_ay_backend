@@ -7,10 +7,20 @@
 | 칸 | 체크포인트 | 이유 |
 |---|---|---|
 | 애니 (`SELF_IMAGE_CHECKPOINT`) | animagine-xl-4.0-opt | 그대로 |
-| 실사 (`SELF_IMAGE_CHECKPOINT_REALISTIC`) | 후보군: DreamShaperXL_Turbo_v2_1, leosamsHelloworldXL_helloworldXL70, zavychromaxl_v80 | 후보군으로 운영(쉼표로 적고 요청마다 하나를 무작위로). DreamShaper는 세미리얼 칸에서 실사로 나와 옮겨 옴. majicMIX는 SD1.5라 크기·설정이 달라 뺌 |
+| 실사 (`SELF_IMAGE_CHECKPOINT_REALISTIC`) | 후보군: DreamShaperXL_Turbo_v2_1, leosamsHelloworldXL_helloworldXL70, zavychromaxl_v80 | 후보군으로 운영(쉼표로 적고, 아래 장부에서 그 그림 종류를 잘한다고 적힌 후보로 그림). DreamShaper는 세미리얼 칸에서 실사로 나와 옮겨 옴. majicMIX는 SD1.5라 크기·설정이 달라 뺌 |
 | 세미리얼 (`SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC`) | realcartoonXL_v6 (확정) | 매끈하고 살짝 그림 같은 2.5D로 실사·애니 사이에 가장 맞음 |
 
 터보 체크포인트(이름에 `turbo`)는 어느 칸에 있든 8단계·CFG 2·DPM++ SDE Karras로 그린다(`_self_image_profile`).
+
+## 실사 후보 장부
+
+`app/shared/self_model.py`의 `SELF_IMAGE_LEDGER`에 후보마다 잘하는 것(`good`)·못하는 것(`weak`)을 그림 종류(character, closeup, cover, scene, background)로 적는다. 고르는 순서: 잘한다고 적힌 후보 → 못한다고 적히지 않은 후보 → 첫 후보. 그림마다 `self image realistic: <체크포인트> for <종류> (<이유>)`가 로그에 남는다. 결과를 보고 장부와 이 문서를 함께 고친다. 확인한 것만 적는다.
+
+| 후보 | 잘함 | 못함 | 메모 |
+|---|---|---|---|
+| leosamsHelloworldXL_helloworldXL70 | character, closeup, cover | — | 동양인 얼굴이 가장 자연스럽고 깔끔함 |
+| DreamShaperXL_Turbo_v2_1 | (미확인) | — | 터보라 빠름. 낮은 CFG라 부정 프롬프트가 약함. 미확인 종류는 첫 후보인 이 모델이 맡음 |
+| zavychromaxl_v80 | (미확인) | — | 다듬은 실사 인물. 장면·배경은 아직 안 봄 |
 
 ## 모델별 결과
 

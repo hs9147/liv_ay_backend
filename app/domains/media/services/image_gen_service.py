@@ -10,7 +10,6 @@
 """
 import io
 import uuid
-import random
 import logging
 import httpx
 import base64
@@ -20,7 +19,7 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import get_settings
-from app.shared.self_model import SelfModelUnavailable, checkpoint_candidates, sd_generate, self_model_requested
+from app.shared.self_model import SelfModelUnavailable, checkpoint_candidates, pick_checkpoint, sd_generate, self_model_requested
 from app.core.errors import AppError, AppPermissionError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
@@ -610,11 +609,15 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
-    def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict, tuple[str, str]]:
+    def _self_image_profile(self, style: ImageStyle,
+                            target: ImageTarget | None = None) -> tuple[str | None, dict, tuple[str, str]]:
         """화풍별 (체크포인트, 샘플링, 품질 태그). 화풍 체크포인트가 없으면 기본(애니) 것으로."""
         if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
-            # 실사는 후보군으로 운영: 요청마다 후보 중 하나로 그린다
-            checkpoint, sampling, quality = random.choice(checkpoint_candidates(settings.self_image_checkpoint_realistic)), {
+            # 실사는 후보군: 장부(SELF_IMAGE_LEDGER)에 이 그림 종류를 잘한다고 적힌 후보로 그리고, 고른 것을 남긴다
+            choice, why = pick_checkpoint(checkpoint_candidates(settings.self_image_checkpoint_realistic),
+                                          target.value if target else None)
+            logger.info(f"self image realistic: {choice} for {target.value if target else '-'} ({why})")
+            checkpoint, sampling, quality = choice, {
                 "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
         elif style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
             checkpoint, sampling, quality = settings.self_image_checkpoint_semi_realistic, {
@@ -638,7 +641,7 @@ class ImageGenService:
     async def _call_self_image(self, positive: str, negative: str, w: int, h: int,
                                style: ImageStyle = ImageStyle.ANIME, target: ImageTarget | None = None) -> str:
         """자체 이미지(PC의 SD WebUI, SDXL). 화풍별 체크포인트로 그리고, 참조 이미지(ref_urls)는 쓰지 않는다."""
-        checkpoint, sampling, quality = self._self_image_profile(style)
+        checkpoint, sampling, quality = self._self_image_profile(style, target)
         positive, negative = self._sdxl_prompts(positive, negative, target, quality)
         payload: dict = {"prompt": positive, "negative_prompt": negative,
                          "width": int(w), "height": int(h), **sampling}

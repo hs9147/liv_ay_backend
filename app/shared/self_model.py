@@ -233,6 +233,35 @@ def checkpoint_candidates(value: str | None) -> list[str]:
     return [c.strip() for c in (value or "").split(",") if c.strip()]
 
 
+# 실사 후보 장부 — 무엇을 잘하고 못하는지. 확인한 것만 적는다(2026-11-27 인물 셀카 비교).
+# 새로 확인하면 여기와 docs/self-image-models-review.md를 함께 고친다. 키는 확장자 뺀 체크포인트 이름.
+SELF_IMAGE_LEDGER: dict[str, dict] = {
+    "leosamsHelloworldXL_helloworldXL70": {
+        "good": {"character", "closeup", "cover"}, "weak": set(),
+        "note": "동양인 얼굴이 가장 자연스럽고 깔끔하다"},
+    "DreamShaperXL_Turbo_v2_1": {
+        "good": set(), "weak": set(),
+        "note": "터보라 빠르다(8단계). 낮은 CFG라 부정 프롬프트가 약하다"},
+    "zavychromaxl_v80": {
+        "good": set(), "weak": set(),
+        "note": "다듬은 실사 인물. 장면·배경은 아직 안 봄"},
+}
+
+
+def pick_checkpoint(candidates: list[str], target: str | None) -> tuple[str, str]:
+    """장부에서 이 그림 종류(target)를 잘한다고 적힌 후보 → 못한다고 적히지 않은 후보 → 첫 후보 순으로 고른다.
+    반환: (체크포인트, 고른 이유)."""
+    def entry(c: str) -> dict:
+        return SELF_IMAGE_LEDGER.get(c.rsplit(".", 1)[0], {})
+    for c in candidates:
+        if target and target in entry(c).get("good", ()):
+            return c, f"good at {target}"
+    for c in candidates:
+        if not (target and target in entry(c).get("weak", ())):
+            return c, "not marked weak"
+    return candidates[0], "all marked weak"
+
+
 def image_models() -> list[dict]:
     """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지. 설정된 것만, 기본(애니)부터.
     후보가 여럿인 칸은 이름을 쉼표로 잇는다."""
