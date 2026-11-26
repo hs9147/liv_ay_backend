@@ -224,15 +224,17 @@ async def build_pending(contents: "CanonContents", only: list[str] | None = None
     building·ready는 건드리지 않는다 — 다른 짓기가 돌고 있거나 이미 끝난 것이다.
     """
     report = []
-    for doc in contents.db.collection("contents_private").stream():
-        canon = (doc.to_dict() or {}).get("canon") or {}
-        if (only and doc.id not in only) or canon.get("status") not in PENDING or not canon.get("source_url"):
+    # 목록을 먼저 다 읽는다. 스트림을 연 채로 몇 분씩 지으면 Firestore가 스트림을 끊는다(운영 실측).
+    docs = [(d.id, d.to_dict() or {}) for d in contents.db.collection("contents_private").stream()]
+    for doc_id, data in docs:
+        canon = data.get("canon") or {}
+        if (only and doc_id not in only) or canon.get("status") not in PENDING or not canon.get("source_url"):
             continue
-        row = {"content_id": doc.id}
+        row = {"content_id": doc_id}
         try:
             text = contents.download(canon["source_url"])
-            contents._priv(doc.id).set({"canon": {"status": "building"}}, merge=True)
-            result = await contents.build(doc.id, text)
+            contents._priv(doc_id).set({"canon": {"status": "building"}}, merge=True)
+            result = await contents.build(doc_id, text)
             row.update(status="ready", chapters=result["chapters"], characters=result["characters"],
                        failed_chapters=result["failed_chapters"])
         except Exception as e:          # build()가 failed를 남긴다
