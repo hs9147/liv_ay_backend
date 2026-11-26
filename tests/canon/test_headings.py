@@ -11,7 +11,7 @@ def test_headings_in_chapter_order_batched_and_cleaned():
         assert system == HEADINGS_SYSTEM
         nos = [int(line[1:line.index("회]")]) for line in user.splitlines()]
         calls.append(nos)
-        return json.dumps({"titles": {str(n): f"「제목{n}」" for n in nos if n != 3}}, ensure_ascii=False)
+        return json.dumps({"titles": {(f"{n}회" if n % 2 else str(n)): f"「제목{n}」" for n in nos if n != 3}}, ensure_ascii=False)
 
     rows = [(n, f"{n}회 줄거리") for n in range(1, BATCH + 6)]
     rows[4] = (5, "")                       # 줄거리 없는 회는 묻지 않는다

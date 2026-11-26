@@ -5,6 +5,7 @@
 """
 import asyncio
 import logging
+import re
 
 from app.domains.canon.build import Llm, parse_json
 
@@ -41,8 +42,10 @@ async def build_headings(summaries: list[tuple[int, str]], llm: Llm) -> list[str
         except Exception as e:          # 소제목은 없어도 플레이할 수 있다
             logger.warning(f"canon headings failed for {part[0][0]}~{part[-1][0]}: {e}")
             return
+        # 모델이 키를 "1회"·"제1회"처럼 쓰기도 한다 — 숫자만 본다
+        by_no = {int(m.group()): t for k, t in titles.items() if (m := re.search(r"\d+", str(k)))}
         for no, _ in part:
-            t = titles.get(str(no)) or titles.get(no) or ""
+            t = by_no.get(no) or ""
             if isinstance(t, str):
                 out[no - 1] = _clean(t)
 
