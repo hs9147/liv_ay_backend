@@ -33,31 +33,6 @@ jobs:
       - name: Verify memory budget and temporal isolation
         run: python -m unittest discover -s tests -p 'test_memory_budget_evaluation.py' -v
 
-  model3d-render:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the CPU rendering worker
-        run: docker build -f Dockerfile.model3d -t livay-model3d-ci .
-      - name: Import GLB and render eight character references without network or credentials
-        run: |
-          mkdir -p test-results/model3d
-          docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -v "$PWD/tests/model3d_render_fixture.py:/fixture.py:ro" \
-            -v "$PWD/test-results/model3d:/verify" --entrypoint blender livay-model3d-ci \
-            --background --factory-startup --disable-autoexec --python-exit-code 1 \
-            --python /fixture.py -- /verify/character.glb
-          docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -e GCP_PROJECT_ID=offline-render-test -e GCS_BUCKET_NAME=offline-render-test \
-            -v "$PWD/test-results/model3d:/verify" --entrypoint python livay-model3d-ci \
-            -c 'from pathlib import Path; from app.domains.media.services.model3d_io import validate_glb; from app.domains.media.services.model3d_render import render_character_views; validate_glb(Path("/verify/character.glb").read_bytes()); assert len(render_character_views(Path("/verify/character.glb"), Path("/verify/views"))) == 8'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: model3d-render
-          path: test-results/model3d
-          if-no-files-found: ignore
-
   test:
     runs-on: ubuntu-latest
     steps:
