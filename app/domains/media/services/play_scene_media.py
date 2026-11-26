@@ -9,6 +9,7 @@ from app.domains.canon.store import get_canon_store
 from app.domains.media.services.canon_media_service import build_service as build_canon_media
 from app.domains.play.repo import FirestoreSessionRepo
 from app.models.image import MAX_CHAR_REFS
+from app.shared.moderation_service import nsfw_unfiltered
 
 
 async def play_scene_inputs(db, uid: str, session_id: str) -> dict:
@@ -60,7 +61,8 @@ async def play_scene_inputs(db, uid: str, session_id: str) -> dict:
     return {
         "session": session, "content_id": content_id, "scene": scene, "chars_info": chars_info,
         "ref_urls": [c["base_image_url"] for c in chars_info if c["base_image_url"]],
-        "is_adult": bool(session.get("is_adult")),
+        # 성인 작품이거나 이 판 참가자 모두가 NSFW 필터를 해제했으면 안전 호출·모델 안전 설정을 푼다
+        "is_adult": bool(session.get("is_adult")) or all(nsfw_unfiltered(db, m) for m in session.get("members") or [uid]),
         "scene_id": f"{session_id}:{session.get('turn', 0)}",
     }
 

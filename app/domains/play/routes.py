@@ -38,7 +38,11 @@ def production_wiring(db) -> dict:
                 out[snap.id] = snap.to_dict()
         return out
 
-    return {"charge": charge, "moderate": moderate, "media": media,
+    def unfiltered(uid: str) -> bool:
+        from app.shared.moderation_service import nsfw_unfiltered
+        return nsfw_unfiltered(db, uid)
+
+    return {"charge": charge, "moderate": moderate, "media": media, "unfiltered": unfiltered,
             "check_limit": lambda uid: monitor.check_limit(uid, RequestType.GAME_NEXT)}
 
 

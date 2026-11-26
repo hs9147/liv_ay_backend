@@ -48,3 +48,22 @@ def test_play_free_text_skips_safety_call_when_unfiltered(mocker):
     check = mocker.patch("app.shared.moderation_service.check_text")
     assert asyncio.run(deps["moderate"]("u", "자유 행동", "c")) is True
     check.assert_not_called()
+
+
+@pytest.mark.parametrize("members,unfiltered,expected", [
+    (["u1"], {"u1"}, True),
+    (["u1", "u2"], {"u1"}, False),        # 한 명이라도 필터를 켰으면 안전 설정 유지
+    (["u1", "u2"], {"u1", "u2"}, True),
+    (["u1"], set(), False),
+])
+def test_scene_media_relaxes_only_when_whole_table_unfiltered(mocker, members, unfiltered, expected):
+    from app.domains.media.services import play_scene_media as psm
+    session = {"members": members, "content_id": "c", "present": [], "is_adult": False,
+               "last_scene": {"narration": "밤", "dialogue": []}}
+    mocker.patch.object(psm, "FirestoreSessionRepo").return_value.get.return_value = session
+    store = mocker.Mock(get=mocker.AsyncMock(return_value=[]))
+    mocker.patch.object(psm, "get_canon_store", return_value=store)
+    mocker.patch.object(psm, "build_canon_media").return_value.get_many.return_value = {}
+    mocker.patch.object(psm, "nsfw_unfiltered", side_effect=lambda db, uid: uid in unfiltered)
+    out = asyncio.run(psm.play_scene_inputs(mocker.Mock(), "u1", "s"))
+    assert out["is_adult"] is expected

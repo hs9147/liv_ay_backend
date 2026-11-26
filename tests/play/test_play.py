@@ -33,8 +33,9 @@ class ScriptedLlm:
     def __init__(self, *scenes):
         self.scenes, self.prompts = list(scenes), []
 
-    async def __call__(self, system, user, max_tokens):
+    async def __call__(self, system, user, max_tokens, is_adult=False):
         self.prompts.append(user)
+        self.adult_flags = getattr(self, "adult_flags", []) + [is_adult]
         s = self.scenes.pop(0)
         return s if isinstance(s, str) else json.dumps(s, ensure_ascii=False)
 
@@ -48,14 +49,14 @@ class Ledger:
         return {"ok": True}
 
 
-def make(llm, status="ready", chapters=3, is_adult=False, allowed=True):
+def make(llm, status="ready", chapters=3, is_adult=False, allowed=True, unfiltered=None):
     ledger = Ledger()
 
     async def moderate(uid, text, cid):
         return allowed
     e = PlayEngine(_library(), MemorySessionRepo(),
                    lambda cid: {"canon": {"status": status, "chapters": chapters}, "is_adult": is_adult},
-                   llm=llm, embed=fake_embed, charge=ledger, moderate=moderate, check_limit=lambda uid: None)
+                   llm=llm, embed=fake_embed, charge=ledger, moderate=moderate, check_limit=lambda uid: None, unfiltered=unfiltered)
     return e, ledger
 
 
@@ -246,3 +247,31 @@ def test_simultaneous_turns_keep_first_and_refund_second():
         asyncio.run(e.turn("u2", PlayTurnRequest(session_id=sid, choice=0)))
     assert ex.value.code == "TURN_CONFLICT"
     assert ledger.rows == [("u2", -3, "text"), ("u2", 3, "text_refund")]
+
+
+# ── NSFW 필터를 해제한 사람에게는 모델 안전 설정도 풀린다 ─────────────────
+def test_model_safety_stays_on_by_default():
+    llm = ScriptedLlm(scene())
+    start(make(llm)[0])
+    assert llm.adult_flags == [False]
+
+
+def test_adult_content_relaxes_model_safety():
+    llm = ScriptedLlm(scene())
+    start(make(llm, is_adult=True)[0])
+    assert llm.adult_flags == [True]
+
+
+def test_unfiltered_player_relaxes_model_safety():
+    llm = ScriptedLlm(scene())
+    start(make(llm, unfiltered=lambda uid: uid == "u1")[0])
+    assert llm.adult_flags == [True]
+
+
+def test_one_filtered_member_keeps_safety_for_the_whole_table():
+    llm = ScriptedLlm(scene(), scene())
+    e, _ = make(llm, unfiltered=lambda uid: uid == "u1")
+    sid = start(e, max_players=2)["session_id"]
+    e.repo.sessions[sid]["members"].append("u2")     # 필터를 켠 사람이 같은 판에 있다
+    asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
+    assert llm.adult_flags == [True, False]

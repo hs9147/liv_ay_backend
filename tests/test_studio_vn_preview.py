@@ -67,7 +67,7 @@ class BothLlm:
         self.canon, self.play = FakeLlm(), ScriptedLlm(*scenes)
         self.builds = 0
 
-    async def __call__(self, system, user, max_tokens):
+    async def __call__(self, system, user, max_tokens, is_adult=False):
         if "진행자" in system:
             return await self.play(system, user, max_tokens)
         if "회의 원문만" in system:

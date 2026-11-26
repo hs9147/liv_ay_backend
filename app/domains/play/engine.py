@@ -75,12 +75,15 @@ class PlayEngine:
                  llm: Llm = default_llm, embed: Embed = default_embed,
                  charge: Charge | None = None, moderate: Moderate | None = None,
                  check_limit: Callable[[str], None] | None = None,
-                 media: Callable[[str, list[str]], dict[str, dict]] | None = None):
+                 media: Callable[[str, list[str]], dict[str, dict]] | None = None,
+                 unfiltered: Callable[[str], bool] | None = None):
         """meta(content_id) -> {"canon": {...}, "is_adult": bool, "start_chapter": int}
         media(content_id, character_ids) -> {character_id: {"status", "image_url", "voice"}} (만들어진 것만)"""
         self.store, self.repo, self.meta, self.media = store, repo, meta, media
         self.llm, self.embed = llm, embed
         self.charge, self.moderate, self.check_limit = charge, moderate, check_limit
+        # unfiltered(uid): 성인 인증 후 NSFW 필터를 해제했는가 — 해제했으면 모델 안전 설정도 푼다
+        self.unfiltered = unfiltered
         self._chars: dict[str, tuple[float, list[dict]]] = {}
 
     # ── 인물 ─────────────────────────────────────────────
@@ -211,11 +214,18 @@ class PlayEngine:
         parts.append(f"# 이번 행동\n{action}")
         return "\n\n".join(parts)
 
-    async def _scene(self, system: str, user: str) -> Scene:
+    def _relaxed(self, session: dict) -> bool:
+        """모델 안전 설정을 풀어도 되는가: 성인 작품이거나, 이 판의 모든 참가자가 NSFW 필터를
+        해제했을 때. 장면은 같은 판 사람 모두가 보므로 한 사람 설정으로 풀지 않는다."""
+        if session.get("is_adult"):
+            return True
+        return bool(self.unfiltered) and all(self.unfiltered(m) for m in session.get("members") or [])
+
+    async def _scene(self, system: str, user: str, is_adult: bool = False) -> Scene:
         last: Exception | None = None
         for _ in (1, 2):
             try:
-                return Scene.model_validate(parse_json(await self.llm(system, user, 4096)))
+                return Scene.model_validate(parse_json(await self.llm(system, user, 4096, is_adult=is_adult)))
             except (ValueError, ValidationError, json.JSONDecodeError) as e:
                 last = e
                 logger.warning(f"play scene parse failed: {e}")
@@ -234,7 +244,8 @@ class PlayEngine:
             self.store, session["content_id"], session["pointer"],
             scene_text=f"{last.get('narration', '')}\n{action}", names=names,
             budget=SELF_MODEL_BUDGET if self_model_requested() else BUDGET, embed=self.embed)
-        scene = await self._scene(SYSTEM, self._user_prompt(session, canon_ctx, by_id, action))
+        scene = await self._scene(SYSTEM, self._user_prompt(session, canon_ctx, by_id, action),
+                                  is_adult=self._relaxed(session))
 
         # 시점: 앞으로만, 한 턴 최대 +3, 원작 회 수 이내
         if scene.chapter > session["pointer"]:
