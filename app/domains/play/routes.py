@@ -90,7 +90,19 @@ async def join(session_id: str, req: PlayJoinRequest, user: AuthenticatedUser = 
 
 @router.get("/sessions")
 async def list_sessions(user: AuthenticatedUser = Depends(get_current_user)):
-    return {"sessions": get_engine().list_sessions(user.uid)}
+    """진행 중인 판. 홈 카드용으로 콘텐츠 제목·표지를 붙인다."""
+    from app.core.firebase import get_db
+    sessions = get_engine().list_sessions(user.uid)
+    ids = sorted({s["content_id"] for s in sessions})
+    pubs = {}
+    if ids:
+        db = get_db()
+        pubs = {d.id: (d.to_dict() or {}) for d in db.get_all(
+            [db.collection("contents_public").document(i) for i in ids]) if d.exists}
+    for s in sessions:
+        pub = pubs.get(s["content_id"], {})
+        s["title"], s["thumbnail_url"] = pub.get("title", ""), pub.get("thumbnail_url")
+    return {"sessions": sessions}
 
 
 @router.get("/sessions/{session_id}")
