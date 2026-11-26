@@ -14,6 +14,7 @@ from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
 from app.domains.trust.routes import auth, admin, support
 from app.domains.play import routes as play_routes
+from app.domains.canon import routes as canon_routes
 
 settings = get_settings()
 configure_logging("app-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -83,6 +84,7 @@ app.include_router(auth.router,    prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
 app.include_router(game.router,    prefix="/api/v1")
 app.include_router(play_routes.router, prefix="/api/v1")
+app.include_router(canon_routes.router, prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
 app.include_router(admin.router,   prefix="/api/v1")
 # media 라우트(image·media·audio·generation)는 **여기 없다.** 전부 media-api가

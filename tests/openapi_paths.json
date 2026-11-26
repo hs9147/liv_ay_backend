@@ -129,6 +129,24 @@
       "DELETE",
       "POST"
     ],
+    "/api/v1/canon/contents": [
+      "POST"
+    ],
+    "/api/v1/canon/contents/{content_id}": [
+      "GET"
+    ],
+    "/api/v1/canon/contents/{content_id}/build": [
+      "POST"
+    ],
+    "/api/v1/canon/contents/{content_id}/characters": [
+      "GET"
+    ],
+    "/api/v1/canon/contents/{content_id}/characters/{character_id}": [
+      "PATCH"
+    ],
+    "/api/v1/canon/contents/{content_id}/settings": [
+      "PATCH"
+    ],
     "/api/v1/content": [
       "POST"
     ],

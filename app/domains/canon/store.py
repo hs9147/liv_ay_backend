@@ -24,6 +24,10 @@ COLUMNS = {
 }
 
 
+# 창작자가 다듬을 수 있는 인물 카드 칸
+EDITABLE = ("description", "faction")
+
+
 class CanonStore(Protocol):
     async def clear(self, content_id: str) -> None: ...
     async def put(self, table: str, rows: list[dict]) -> None: ...
@@ -31,6 +35,7 @@ class CanonStore(Protocol):
                   chapter_to: int | None = None) -> list[dict]: ...
     async def match_chunks(self, content_id: str, embedding: list[float], top_k: int,
                            max_chapter: int) -> list[dict]: ...
+    async def update_character(self, content_id: str, character_id: str, fields: dict) -> bool: ...
 
 
 def _chapter_col(table: str) -> str | None:
@@ -68,6 +73,17 @@ class PostgresCanonStore:
             sql += f" AND {col} <= ${len(args)}"
         async with self.pool.acquire() as conn:
             return [dict(r) for r in await conn.fetch(sql, *args)]
+
+    async def update_character(self, content_id, character_id, fields):
+        cols = [c for c in fields if c in EDITABLE]
+        if not cols:
+            return False
+        sets = ", ".join(f"{c} = ${i + 3}" for i, c in enumerate(cols))
+        async with self.pool.acquire() as conn:
+            r = await conn.execute(
+                f"UPDATE canon_characters SET {sets} WHERE content_id = $1 AND character_id = $2",
+                content_id, character_id, *[fields[c] for c in cols])
+        return r.endswith(" 1")
 
     async def match_chunks(self, content_id, embedding, top_k, max_chapter):
         async with self.pool.acquire() as conn:
@@ -114,6 +130,14 @@ class SupabaseCanonStore:
                 return out
             start += self._PAGE
 
+    async def update_character(self, content_id, character_id, fields):
+        data = {c: v for c, v in fields.items() if c in EDITABLE}
+        if not data:
+            return False
+        r = (self.sb.table("canon_characters").update(data)
+             .eq("content_id", content_id).eq("character_id", character_id).execute())
+        return bool(r.data)
+
     async def match_chunks(self, content_id, embedding, top_k, max_chapter):
         return self.sb.rpc("match_canon_chunks", {
             "query_embedding": embedding, "match_count": top_k,
@@ -154,6 +178,13 @@ class MemoryCanonStore:
                 if r["content_id"] == content_id
                 and not (col and chapter_from is not None and r[col] < chapter_from)
                 and not (col and chapter_to is not None and r[col] > chapter_to)]
+
+    async def update_character(self, content_id, character_id, fields):
+        for r in self.tables["canon_characters"]:
+            if r["content_id"] == content_id and r["character_id"] == character_id:
+                r.update({c: v for c, v in fields.items() if c in EDITABLE})
+                return True
+        return False
 
     async def match_chunks(self, content_id, embedding, top_k, max_chapter):
         def sim(e):
