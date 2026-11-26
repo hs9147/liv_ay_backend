@@ -34,6 +34,7 @@ MAIL_API_KEY=mail-api-key:latest,\
 MAIL_TEMPLATE_ID_VERIFY=mail-template-id-verify:latest,\
 SUPABASE_URL=supabase-url:latest,\
 SUPABASE_KEY=supabase-key:latest,\
+SELF_MODEL_TOKEN=self-model-token:latest,\
 ANDROID_PACKAGE_NAME=android-package-name:latest,\
 GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest,\
 APPLE_BUNDLE_ID=apple-bundle-id:latest,\

@@ -52,6 +52,7 @@ steps:
       # RAG (Supabase 벡터 스토어)
       - --set-secrets=SUPABASE_URL=supabase-url:latest
       - --set-secrets=SUPABASE_KEY=supabase-key:latest
+      - --set-secrets=SELF_MODEL_TOKEN=self-model-token:latest
       # 인앱결제 검증 (Google Play / App Store)
       - --set-secrets=ANDROID_PACKAGE_NAME=android-package-name:latest
       - --set-secrets=GOOGLE_PLAY_KEY_JSON=google-play-key-json:latest

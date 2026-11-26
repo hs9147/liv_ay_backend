@@ -27,7 +27,8 @@ ENV_VARS_FILE="env.production.yaml"
 SECRETS="\
 GCP_PROJECT_ID=liv-ay-project-id:latest,\
 GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
-FAL_API_KEY=fal-api-key:latest"
+FAL_API_KEY=fal-api-key:latest,\
+SELF_MODEL_TOKEN=self-model-token:latest"
 
 step() { echo; echo "[$1] $2"; }
 

@@ -308,3 +308,21 @@ def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):
     _mock_client(monkeypatch, handler)
     asyncio.run(self_model.call_ollama("", "hi"))
     assert seen == ["Bearer tok"]
+
+
+def test_gateway_502_means_pc_off_and_falls_back(monkeypatch):
+    """공개 입구 뒤에서 PC가 꺼져 있으면 Caddy가 502를 준다 — 연결 실패와 똑같이 다룬다."""
+    s = _settings("https://ai.example/ollama", image_url="https://ai.example/sd")
+    monkeypatch.setattr(self_model, "get_settings", lambda: s)
+    _mock_client(monkeypatch, lambda req: httpx.Response(502))
+    with pytest.raises(self_model.SelfModelUnavailable):
+        asyncio.run(self_model.call_ollama("", "hi"))
+    with pytest.raises(self_model.SelfModelUnavailable):
+        asyncio.run(self_model.sd_generate({"prompt": "cat"}))
+
+
+def test_other_http_errors_still_raise(monkeypatch):
+    monkeypatch.setattr(self_model, "get_settings", lambda: _settings("https://ai.example/ollama"))
+    _mock_client(monkeypatch, lambda req: httpx.Response(401))
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(self_model.call_ollama("", "hi"))

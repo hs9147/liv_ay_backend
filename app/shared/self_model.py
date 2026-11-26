@@ -76,6 +76,18 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
+# 공개 입구(Caddy) 뒤에서는 PC·Mac이 꺼져 있으면 연결 실패 대신 이 코드가 온다
+_GATEWAY_DOWN = (502, 503, 504)
+
+
+def _ok(resp: httpx.Response) -> httpx.Response:
+    """장비가 꺼져 있다는 응답은 SelfModelUnavailable로, 그 밖의 오류는 그대로 올린다."""
+    if resp.status_code in _GATEWAY_DOWN:
+        raise SelfModelUnavailable(f"self model gateway {resp.status_code}")
+    resp.raise_for_status()
+    return resp
+
+
 def _timeout() -> httpx.Timeout:
     s = get_settings()
     return httpx.Timeout(s.ollama_timeout, connect=s.ollama_connect_timeout)
@@ -129,8 +141,7 @@ async def call_ollama(
                 resp = await client.post(url, json=_payload(system_prompt, user_message, max_output_tokens, fmt, False))
         except _CONNECT_ERRORS as e:
             raise SelfModelUnavailable(f"Ollama unreachable: {e}") from e
-    resp.raise_for_status()
-    data = resp.json()
+    data = _ok(resp).json()
     text = ((data.get("message") or {}).get("content") or "").strip()
     logger.info(
         f"Ollama tokens: model={data.get('model')}, max_output_tokens={max_output_tokens}, "
@@ -152,6 +163,8 @@ async def stream_ollama(system_prompt: str, user_message: str, max_output_tokens
         except _CONNECT_ERRORS as e:
             raise SelfModelUnavailable(f"Ollama unreachable: {e}") from e
         try:
+            if resp.status_code in _GATEWAY_DOWN:
+                raise SelfModelUnavailable(f"self model gateway {resp.status_code}")
             resp.raise_for_status()
             async for line in resp.aiter_lines():
                 if not line:
@@ -178,12 +191,11 @@ async def sd_generate(payload: dict, mode: str = "txt2img") -> str:
         try:
             async with httpx.AsyncClient(headers=_headers(), timeout=httpx.Timeout(s.self_image_timeout, connect=s.ollama_connect_timeout)) as client:
                 # 내려 둔 체크포인트를 다시 올린다(올라와 있으면 아무 일도 없다)
-                await client.post(f"{base}/sdapi/v1/reload-checkpoint", json={})
+                _ok(await client.post(f"{base}/sdapi/v1/reload-checkpoint", json={}))
                 resp = await client.post(f"{base}/sdapi/v1/{mode}", json=payload)
         except _CONNECT_ERRORS as e:
             raise SelfModelUnavailable(f"SD WebUI unreachable: {e}") from e
-    resp.raise_for_status()
-    return f"data:image/png;base64,{resp.json()['images'][0]}"
+    return f"data:image/png;base64,{_ok(resp).json()['images'][0]}"
 
 
 # Qwen3-TTS가 받는 언어 이름
@@ -205,8 +217,7 @@ def speech_sync(text: str, instruct: str, speed: float, lang: str) -> bytes:
             )
     except _CONNECT_ERRORS as e:
         raise SelfModelUnavailable(f"TTS server unreachable: {e}") from e
-    resp.raise_for_status()
-    return resp.content
+    return _ok(resp).content
 
 
 async def _reachable(url: str) -> bool:
