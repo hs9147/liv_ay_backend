@@ -61,16 +61,16 @@ def test_scene_character_given_as_fields_is_joined(monkeypatch):
     assert positive.endswith("black bob, sweater.") and "{" not in positive
 
 
-def test_sdxl_prompts_forbid_nationality_words(monkeypatch):
+def test_sdxl_prompts_forbid_mixed_heritage_words(monkeypatch):
     seen = _capture(monkeypatch, {"positive": "p"})
     asyncio.run(PromptGenService().cover_prompt("t", "s", CHARS, ImageStyle.REALISTIC, sdxl=True))
-    assert "Never write nationality" in seen["system"]
+    assert "Never write mixed-heritage" in seen["system"]
     seen = _capture(monkeypatch, {"opening": "o", "characters": ["c"]})
     positive, _ = asyncio.run(PromptGenService().scene_prompt({"situation": "s"}, CHARS, ImageStyle.ANIME, sdxl=True))
-    assert "Never write nationality" in seen["system"] and "japanese" not in positive.lower()
+    assert "Never write mixed-heritage" in seen["system"] and "japanese" not in positive.lower()
     seen = _capture(monkeypatch, {"positive": "p"})
     asyncio.run(PromptGenService().cover_prompt("t", "s", CHARS, ImageStyle.REALISTIC))
-    assert "Never write nationality" not in seen["system"]
+    assert "Never write mixed-heritage" not in seen["system"]
 
 
 def test_strip_nationality_keeps_appearance_and_outfit_names():
@@ -88,3 +88,20 @@ def test_real_anime_scene_uses_tags_and_its_own_style_lead(monkeypatch):
     seen = _capture(monkeypatch, {"opening": "cafe", "characters": ["1girl, black hair"]})
     positive, _ = asyncio.run(PromptGenService().scene_prompt({"situation": "s"}, CHARS, ImageStyle.REAL_ANIME, sdxl=True))
     assert "Danbooru" in seen["system"] and positive.startswith("2.5D art blending anime and realism.")
+
+
+def test_strip_nationality_keeps_one_word_for_models_that_take_it():
+    from app.domains.media.services.image_gen_service import strip_nationality
+    assert strip_nationality("an adult half-Korean half-Russian woman, mixed Korean and Slavic facial features, silver hair",
+                             keep_single=True) == "an adult Korean woman, silver hair"
+    assert strip_nationality("an 18-year-old Japanese-French woman, black bob", keep_single=True) == \
+        "an 18-year-old Japanese woman, black bob"
+    assert strip_nationality("1girl, solo, korean, biracial, french braid", keep_single=True) == \
+        "1girl, solo, korean, french braid"
+
+
+def test_ledger_decides_nationality_per_checkpoint():
+    from app.shared.self_model import keeps_nationality
+    assert keeps_nationality("WillowbarkXL_V1.safetensors") and keeps_nationality("realcartoonXL_v6.safetensors")
+    assert not keeps_nationality("yomama25DIllustrious_illustriousV20.safetensors")
+    assert not keeps_nationality("animagine-xl-4.0-opt.safetensors") and not keeps_nationality(None)

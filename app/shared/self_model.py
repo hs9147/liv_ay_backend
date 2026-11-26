@@ -251,7 +251,8 @@ def checkpoint_candidates(value: str | None) -> list[str]:
     return [c.strip() for c in (value or "").split(",") if c.strip()]
 
 
-# 실사 후보 장부 — 무엇을 잘하고 못하는지. 확인한 것만 적는다(2026-11-27 인물 셀카 비교).
+# 체크포인트 장부 — 무엇을 잘하고 못하는지, 국적 한 단어를 프롬프트에 남길지(nationality: True면 남김,
+# 적지 않았으면 지움). 후보군 칸(실사·리얼애니)은 good/weak로 고른다. 확인한 것만 적는다(2026-11-27 인물 셀카 비교).
 # 같은 종류를 잘하는 후보가 여럿이면 SELF_IMAGE_CHECKPOINT_REALISTIC에 적은 순서(선호순)로 고른다.
 # 새로 확인하면 여기와 docs/self-image-models-review.md를 함께 고친다. 키는 확장자 뺀 체크포인트 이름.
 SELF_IMAGE_LEDGER: dict[str, dict] = {
@@ -264,17 +265,26 @@ SELF_IMAGE_LEDGER: dict[str, dict] = {
     # 리얼애니(애니+실사 혼합 2.5D) 후보 — 2026-11-27 인상착의만 쓴 셀카 비교
     "yomama25DIllustrious_illustriousV20": {
         "good": {"character", "closeup", "cover"}, "weak": set(),
-        "note": "가장 깔끔한 2.5D. 세 사람 모두 설정을 따르고 성인 얼굴"},
+        "note": "가장 깔끔한 2.5D. 세 사람 모두 설정을 따르고 성인 얼굴. 국적어를 넣어도 차이가 작아 지움"},
     "RaemuXLv3": {
-        "good": set(), "weak": set(),
-        "note": "Animagine 3.1 + RealCartoon 병합. 빛 번짐·파티클 효과가 과함"},
+        "good": set(), "weak": set(), "nationality": True,
+        "note": "Animagine 3.1 + RealCartoon 병합. 빛 번짐·파티클 효과가 과함. 국적어가 없으면 서양 인상"},
     "WillowbarkXL_V1": {
-        "good": set(), "weak": set(),
-        "note": "회화풍 2.5D. 인물이 서양 인상·나이 들어 보이는 경향"},
+        "good": set(), "weak": set(), "nationality": True,
+        "note": "회화풍 2.5D. 국적어가 없으면 서양 인상·나이 들어 보임, 넣으면 동양인 성인 얼굴"},
+    # 세미리얼 — 국적어가 없으면 서양·남아시아 인상으로 흐르고, 한 단어를 넣으면 동양인 얼굴
+    "realcartoonXL_v6": {"good": set(), "weak": set(), "nationality": True, "note": "세미리얼 칸"},
+    "waiREALCN_v110": {"good": set(), "weak": set(), "nationality": True, "note": "성인 세미리얼 후보"},
+    "waiREALMIX_v11": {"good": set(), "weak": set(), "nationality": True, "note": "성인 세미리얼 후보"},
     "zavychromaxl_v80": {
         "good": {"character", "closeup", "cover"}, "weak": set(),
         "note": "다듬은 실사 인물. 사용자 실사 선호(2026-11-27). 장면·배경은 아직 안 봄"},
 }
+
+
+def keeps_nationality(checkpoint: str | None) -> bool:
+    """이 체크포인트로 그릴 때 국적 한 단어를 프롬프트에 남기는가(장부에 nationality: True)."""
+    return bool(checkpoint) and bool(SELF_IMAGE_LEDGER.get(checkpoint.rsplit(".", 1)[0], {}).get("nationality"))
 
 
 def pick_checkpoint(candidates: list[str], target: str | None) -> tuple[str, str]:

@@ -48,11 +48,13 @@ _STYLE_NAMES = {
 }
 
 
-# SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않고 인상착의로만 묘사한다(국적어가 얼굴·화풍을 엉뚱하게 끌고 간다)
+# SD 모델 프롬프트의 국적 표현: 혼혈·복합 국적은 얼굴을 엉뚱하게 끌고 가 쓰지 않고, 국적은 한 단어까지만.
+# 그 한 단어를 남길지는 그리는 체크포인트마다 다르다(그리기 직전 strip_nationality가 장부를 보고 정한다).
 _SDXL_NO_NATIONALITY = (
-    " Never write nationality, ethnicity, race or heritage words (e.g. Korean, Japanese, Chinese, Russian, French, "
-    "Asian, European, Slavic, half-..., mixed heritage), even if the character data has them — describe only visible "
-    "features instead: face shape, eye shape (e.g. monolid), skin tone, hair, eye color, build."
+    " Never write mixed-heritage phrasing (half-..., mixed heritage, X-Y compound nationalities, descent). "
+    "If the character data states a nationality, write it as ONE plain word (for mixed heritage, the first one "
+    "listed, e.g. Japanese-French -> Japanese); otherwise write none. Always also describe the visible features: "
+    "face shape, eye shape (e.g. monolid), skin tone, hair, eye color, build."
 )
 # 같은 이유로 자체 모델 장면의 화풍 머리말에서도 국적어를 뺀다
 _STYLE_NAMES_SDXL = {

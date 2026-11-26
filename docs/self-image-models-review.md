@@ -94,6 +94,15 @@ XXMix_9realistic SDXL(중국 작가)은 diffusers 형식만 있어 Forge에 바�
 - 성인 모델로 그릴 때는 어려 보이는 외형을 막는 부정어(`SDXL_ADULT_MODEL_NEG`: child, loli, shota, underage, young-looking, teenager, school uniform)를 늘 붙인다. 끌 수 없다.
 - 고른 모델은 그 화풍의 샘플링·품질 태그로 그린다(실사 칸 장부 고르기는 건너뜀).
 
-## 국적 표현 금지 (2026-11-27)
+## 국적 표현 (2026-11-27, 모델별)
 
-SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않고 인상착의로만 묘사한다. 표지·장면 지시문(`_SDXL_NO_NATIONALITY`)이 금지하고, 자체 모델 장면 머리말에서 국적어를 뺐으며(`_STYLE_NAMES_SDXL`), 그리기 직전 `strip_nationality`가 남은 표현을 지운다(french braid·japanese clothes 같은 옷·머리 이름은 남김).
+- **혼혈·복합 국적·혈통 문구는 늘 쓰지 않는다**(half-Korean half-Russian, Japanese-French, mixed heritage, descent). 얼굴을 서양 인상·엉뚱한 나이로 끌고 갔다.
+- **국적 한 단어는 체크포인트마다 다르다.** 장부(`SELF_IMAGE_LEDGER`)에 `nationality: True`인 체크포인트는 남기고(복합 국적은 첫 국적 하나로), 적지 않은 체크포인트는 지우고 인상착의로만 그린다.
+- 지시문(`_SDXL_NO_NATIONALITY`)은 혼혈 문구를 금지하고 국적은 한 단어까지만 쓰게 하며, 그리기 직전 `strip_nationality(keep_single=...)`가 장부대로 맞춘다. 자체 모델 장면 머리말에서는 국적어를 뺐다(`_STYLE_NAMES_SDXL`). french braid·japanese clothes 같은 옷·머리 이름은 남긴다.
+
+| 남김 (`nationality: True`) | 근거 |
+|---|---|
+| RaemuXLv3, WillowbarkXL_V1 | 국적어가 없으면 서양 인상(Willowbark는 나이 들어 보임), 넣으면 동양인 성인 얼굴 |
+| realcartoonXL_v6, waiREALCN_v110, waiREALMIX_v11 | 국적어가 없으면 서양·남아시아 인상, 한 단어를 넣으면 동양인 얼굴 |
+
+그 밖(애니 animagine·NoobAI·WAI-NSFW, 실사 zavychroma·leosam·dreamshaper·asianRealism, 리얼애니 yomama)은 지운다. yomama는 넣어도 차이가 작았고, 나머지는 아직 비교하지 않았다. 비교하면 장부와 이 표를 함께 고친다.

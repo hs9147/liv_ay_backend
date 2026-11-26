@@ -20,7 +20,8 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import get_settings
-from app.shared.self_model import (SelfModelUnavailable, checkpoint_candidates, chosen_checkpoint, pick_checkpoint,
+from app.shared.self_model import (SelfModelUnavailable, checkpoint_candidates, chosen_checkpoint, keeps_nationality,
+                                   pick_checkpoint,
                                    sd_generate, self_model_requested)
 from app.core.errors import AppError, AppPermissionError
 from app.models.image import (
@@ -57,23 +58,31 @@ SDXL_SOLO_TARGETS = {ImageTarget.CHARACTER, ImageTarget.CLOSEUP}
 SDXL_SOLO_POS = "solo, single character, one person only, upper body portrait"
 SDXL_SOLO_NEG = ("2girls, 2boys, multiple girls, multiple boys, multiple people, group, crowd, twins, clone, "
                  "duplicate, multiple views, split screen, collage, character sheet")
-# SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않는다(인상착의로만). 지시문을 어겨도 그리기 직전에 지운다.
+# SD 모델 프롬프트의 국적·혈통 표현. 혼혈·복합 국적·혈통 문구는 늘 지우고, 국적 한 단어는 장부에서
+# 그 체크포인트가 받는다고 적힌 경우만 남긴다(self_model.keeps_nationality). 지시문을 어겨도 여기서 맞춘다.
 # 옷·머리 모양 이름(french braid, chinese clothes, japanese clothes 등)은 남긴다.
-_NATIONALITY = re.compile(
-    r"\b(?:half[- ])?(?:korean|japanese|chinese|taiwanese|thai|vietnamese|filipina|filipino|indian|russian|french|"
-    r"german|italian|spanish|british|english|american|european|asian|east asian|caucasian|slavic|nordic|"
-    r"scandinavian|latina|latino|african|arab|mixed[- ]race|biracial)"
-    r"(?:[- ](?:korean|japanese|chinese|russian|french|american|european|asian|slavic))*"
-    r"(?!\s+(?:braids?|clothes|dress|architecture|garden|food|tea|castle|house|room|style|lantern|umbrella|sword))\b",
-    re.I)
+_NAT = (r"(?:korean|japanese|chinese|taiwanese|thai|vietnamese|filipina|filipino|indian|russian|french|"
+        r"german|italian|spanish|british|english|american|european|asian|east asian|caucasian|slavic|nordic|"
+        r"scandinavian|latina|latino|african|arab)")
+_NOT_PERSON = r"(?!\s+(?:braids?|clothes|dress|architecture|garden|food|tea|castle|house|room|style|lantern|umbrella|sword))"
+# half-Korean half-Russian, Japanese-French → 첫 국적 하나
+_COMPOUND = re.compile(rf"\b(?:half[- ])?({_NAT})(?:[- ](?:half[- ])?{_NAT})+\b{_NOT_PERSON}", re.I)
+_HALF = re.compile(rf"\bhalf[- ]({_NAT})\b", re.I)
+_NATIONALITY = re.compile(rf"\b(?:{_NAT}|mixed[- ]race|biracial)\b{_NOT_PERSON}", re.I)
+_MIXED_WORDS = re.compile(r"\b(?:mixed[- ]race|biracial)\b", re.I)
 _HERITAGE = re.compile(
     r"\b(?:of\s+)?mixed\s+(?:[\w-]+\s+){0,4}(?:heritage|descent|ethnicity|(?:facial\s+)?features)\b"
     r"|\b(?:of\s+)?[\w-]+\s+(?:heritage|descent)\b", re.I)
 
 
-def strip_nationality(text: str) -> str:
-    """SD 프롬프트에서 국적·혈통 표현을 지운다. 지운 자리에 남는 빈 항목·겹친 쉼표·공백을 정리한다."""
-    out = _NATIONALITY.sub("", _HERITAGE.sub("", text))
+def strip_nationality(text: str, keep_single: bool = False) -> str:
+    """SD 프롬프트의 국적·혈통 표현을 정리한다. keep_single이면 국적 한 단어는 남기고(복합 국적은 첫 국적으로),
+    아니면 국적어를 모두 지운다. 지운 자리에 남는 빈 항목·겹친 쉼표·공백을 정리한다."""
+    out = _HERITAGE.sub("", text)
+    if keep_single:
+        out = _MIXED_WORDS.sub("", _HALF.sub(r"\1", _COMPOUND.sub(r"\1", out)))
+    else:
+        out = _NATIONALITY.sub("", _COMPOUND.sub("", out))
     out = re.sub(r"\(\s*\)", "", out)
     out = re.sub(r"\s*,\s*(?:,\s*)+", ", ", out)
     out = re.sub(r"[ \t]{2,}", " ", out)
@@ -715,7 +724,8 @@ class ImageGenService:
         checkpoint, sampling, quality = self._self_image_profile(style, target)
         # 자체 모델은 1인만 그린다: 배경이 아니면 어떤 그림이든 1인 태그를 붙인다
         solo_target = target if target == ImageTarget.BACKGROUND else ImageTarget.CHARACTER
-        positive, negative = self._sdxl_prompts(strip_nationality(positive), negative, solo_target, quality)
+        positive = strip_nationality(positive, keep_single=keeps_nationality(checkpoint))
+        positive, negative = self._sdxl_prompts(positive, negative, solo_target, quality)
         if self._is_adult_checkpoint(style, checkpoint):
             # 성인 모델은 성인 인물만: 어려 보이는 외형은 어떤 설정에서도 막는다
             negative = f"{negative}, {SDXL_ADULT_MODEL_NEG}" if negative else SDXL_ADULT_MODEL_NEG
