@@ -13,8 +13,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 SHELL_SCRIPTS = ["deploy.sh", "deploy-studio.sh",
-                 "deploy-universe.sh", "deploy-world.sh", "deploy-media.sh",
-                 "deploy-model3d.sh"]
+                 "deploy-universe.sh", "deploy-world.sh", "deploy-media.sh"]
 
 
 def test_every_deploy_script_asks_for_zero_idle_instances():

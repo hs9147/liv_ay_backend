@@ -240,6 +240,6 @@ def test_내부_라우트는_media에만_있다():
     def paths(a):
         return {r.path for r in a.routes}
 
-    for p in ("/api/v1/internal/pool-background", "/api/v1/internal/generate-image"):
+    for p in ("/api/v1/internal/generate-image",):
         assert p in paths(media_api)
         assert p not in paths(app_api)

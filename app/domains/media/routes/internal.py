@@ -32,28 +32,6 @@ class PoolBackgroundRequest(BaseModel):
     time_period: str = "day"
 
 
-@router.post("/pool-background")
-async def generate_pool_background(
-    body: PoolBackgroundRequest,
-    _caller: str = Depends(verify_internal_caller),
-):
-    """멀티 배경 풀을 채운다 (과금 없음 — 사용자 요청이 아닌 백엔드 자체 동작).
-
-    이미 캐시에 있거나 다른 요청이 굽고 있으면 서비스가 None을 돌려준다. 그것도
-    정상이라 200으로 답한다 — 부르는 쪽은 결과를 쓰지 않는다.
-    """
-    url = await ImageGenService(get_db()).generate_pool_background(
-        content_id=body.content_id,
-        era=body.era,
-        location=body.location,
-        world_state=body.world_state,
-        style=body.style,
-        scene_data=body.scene_data,
-        time_period=body.time_period,
-    )
-    return {"image_url": url}
-
-
 class GenerateImageRequest(BaseModel):
     prompt: str
     negative_prompt: str = ""

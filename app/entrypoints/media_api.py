@@ -32,7 +32,7 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.idempotency import install_idempotency
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.media.routes import audio, canon_media, generation, image, internal, media, model3d
+from app.domains.media.routes import audio, canon_media, generation, image, internal, media
 
 settings = get_settings()
 configure_logging("media-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -75,10 +75,6 @@ install_request_observability(app, "media-api")
 # 라우트가 이리 왔으니 보호도 같이 와야 한다. 안 따라오면 사용자가 그림 하나 값으로
 # 두 번 낸다. 구현은 core에 하나, 경로만 여기서 정한다.
 _IDEMPOTENT_PATHS = {
-    "/api/v1/game/generate/image",
-    "/api/v1/game/generate/video",
-    "/api/v1/image/generate/character",
-    "/api/v1/image/generate/character/closeup",
     "/api/v1/content/generate/cover",
     "/api/v1/audio/bgm/generate",
 }
@@ -89,10 +85,8 @@ install_idempotency(app, _IDEMPOTENT_PATHS.__contains__)
 # 돌고 있고, 그건 `content`·`game`이 이미지 생성을 in-process로 부르기 때문이다.
 app.include_router(image.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api/v1")
-app.include_router(model3d.router, prefix="/api/v1")
 # 생성 엔드포인트 — 경로는 `/game/generate/*`·`/content/generate/cover` 그대로다.
 # 배포된 앱이 그 주소로 부르고 있어서 바꾸지 않았다(media/routes/generation.py 서문).
-app.include_router(generation.scene_router, prefix="/api/v1")
 app.include_router(generation.cover_router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(canon_media.router, prefix="/api/v1")

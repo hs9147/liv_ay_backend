@@ -74,8 +74,7 @@ def test_the_author_facing_image_paths_all_mark_the_content():
     import inspect
     from app.domains.media.services import image_gen_service as mod
 
-    for name in ("generate_character", "generate_character_closeup",
-                 "generate_cover", "apply_media"):
+    for name in ("generate_cover", "apply_media"):
         src = inspect.getsource(getattr(mod.ImageGenService, name))
         assert "mark_images(" in src, f"{name}이 표시를 남기지 않는다"
 
@@ -95,9 +94,8 @@ def test_the_player_scene_image_path_does_not_mark_the_content():
 
 def test_every_media_library_record_says_it_is_ai_generated():
     import inspect
-    from app.domains.media.services import image_gen_service, video_gen_service
+    from app.domains.media.services import image_gen_service
 
-    for mod, cls in ((image_gen_service, "ImageGenService"),
-                     (video_gen_service, "VideoGenService")):
+    for mod, cls in ((image_gen_service, "ImageGenService"),):
         src = inspect.getsource(getattr(getattr(mod, cls), "_save_media_metadata"))
         assert '"ai_generated": True' in src, cls

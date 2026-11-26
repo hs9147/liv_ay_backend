@@ -221,49 +221,6 @@ async def get_theme_bgm_prompt(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/bgm/prompt/character")
-async def get_character_bgm_prompt(
-    body: CharacterBgmPromptRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    db = get_db()
-    pub_doc = db.collection("contents_public").document(body.content_id).get()
-    if not pub_doc.exists:
-        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
-    pub_data = pub_doc.to_dict() or {}
-    if pub_data.get("author_uid") != current_user.uid:
-        raise HTTPException(status_code=403, detail="ACCESS_DENIED")
-
-    priv_doc = db.collection("contents_private").document(body.content_id).get()
-    if not priv_doc.exists:
-        raise HTTPException(status_code=404, detail="CONTENT_NOT_FOUND")
-    priv_data = priv_doc.to_dict() or {}
-
-    characters = priv_data.get("characters") or []
-    char = next((c for c in characters if c.get("character_id") == body.character_id), None)
-    if not char:
-        raise HTTPException(status_code=404, detail="CHARACTER_NOT_FOUND")
-
-    static = char.get("static") or {}
-    behavioral = char.get("behavioral") or {}
-    name = static.get("name", "")
-
-    from app.domains.media.services.prompt_gen_service import PromptGenService
-    prompt_gen = PromptGenService()
-    try:
-        result = await prompt_gen.character_bgm_prompt(
-            name=name,
-            static=static,
-            behavioral=behavioral,
-            emotion=body.emotion,
-            is_adult=bool(pub_data.get("is_adult", False)),
-        )
-        return result
-    except Exception as e:
-        logger.error(f"Failed to generate character BGM prompt: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @router.post("/bgm/generate")
 async def generate_bgm(
     body: BgmGenerateRequest,

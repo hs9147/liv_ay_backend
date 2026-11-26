@@ -58,12 +58,3 @@ def test_video_metadata_args_carry_the_same_standard_value():
     # 이게 빠지면 mp4 muxer가 태그를 조용히 버린다.
     assert "use_metadata_tags" in args
 
-
-def test_the_video_mux_passes_the_metadata_args():
-    """mux는 이미 컨테이너를 다시 쓰므로 표시가 공짜다 — 붙어 있는지만 본다."""
-    import inspect
-
-    from app.domains.media.services.video_gen_service import VideoGenService
-
-    src = inspect.getsource(VideoGenService._run_ffmpeg_mux)
-    assert "ffmpeg_metadata_args()" in src

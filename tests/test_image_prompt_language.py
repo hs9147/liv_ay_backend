@@ -89,34 +89,6 @@ def test_fal_background_payload_preserves_negative_prompt():
 
 
 @pytest.mark.asyncio
-async def test_curated_pool_background_uses_description_without_scene_rewrite():
-    svc = _service()
-    svc.bg_pool = MagicMock()
-    svc.bg_pool.get_image_url.return_value = None
-    svc.bg_pool.mark_generating.return_value = True
-    svc.prompt_gen.scene_prompt = AsyncMock()
-    svc._get_is_adult = MagicMock(return_value=False)
-    svc._call_provider = AsyncMock(return_value="https://example.com/generated.png")
-    svc._load_from_url = AsyncMock(return_value=b"webp")
-    svc._save_to_storage = AsyncMock(return_value="https://example.com/pool.webp")
-
-    result = await svc.generate_pool_background(
-        content_id="cnt_test", era="판타지", location="루멘 잡화점 앞",
-        world_state={}, style=ImageStyle.ANIME,
-        scene_data={"background_description": "A timber-and-stone supply shop fills the frame."},
-    )
-
-    assert result == "https://example.com/pool.webp"
-    svc.prompt_gen.scene_prompt.assert_not_awaited()
-    args, kwargs = svc._call_provider.await_args
-    assert "A timber-and-stone supply shop fills the frame." in args[0]
-    assert "루멘 잡화점 앞" in args[0]
-    assert "traffic signs" in args[1]
-    assert args[2] == ImageTarget.BACKGROUND
-    assert kwargs["quality"] == "low"
-
-
-@pytest.mark.asyncio
 async def test_vertex_background_uses_gemini_image_response():
     svc = _service()
     client = MagicMock()

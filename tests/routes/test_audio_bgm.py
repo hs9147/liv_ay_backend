@@ -60,54 +60,6 @@ def test_get_theme_bgm_prompt(mock_prompt, mock_db):
 
 
 @patch("app.domains.media.routes.audio.get_db")
-@patch("app.domains.media.services.prompt_gen_service.PromptGenService.character_bgm_prompt")
-def test_get_character_bgm_prompt(mock_prompt, mock_db):
-    mock_client = MagicMock()
-    mock_db.return_value = mock_client
-    
-    mock_pub = MagicMock()
-    mock_pub.exists = True
-    mock_pub.to_dict.return_value = {
-        "author_uid": "test_user_id",
-        "is_adult": False
-    }
-    
-    mock_priv = MagicMock()
-    mock_priv.exists = True
-    mock_priv.to_dict.return_value = {
-        "characters": [
-            {
-                "character_id": "char_123",
-                "static": {"name": "Hero"},
-                "behavioral": {}
-            }
-        ]
-    }
-    mock_client.collection.return_value.document.return_value.get.side_effect = [mock_pub, mock_priv]
-    
-    mock_prompt.return_value = {
-        "title": "Heroic Theme",
-        "genre": "Orchestral",
-        "style": "brass, cinematic",
-        "mood": "epic",
-        "song_structure": "Intro -> Verse -> Chorus",
-        "prompt": "An epic orchestral BGM."
-    }
-
-    response = client.post(
-        "/api/v1/audio/bgm/prompt/character",
-        json={
-            "content_id": "content_123",
-            "character_id": "char_123",
-            "emotion": "희"
-        }
-    )
-    
-    assert response.status_code == 200
-    assert response.json()["title"] == "Heroic Theme"
-
-
-@patch("app.domains.media.routes.audio.get_db")
 @patch("app.domains.media.services.bgm_gen_service.BgmGenService.generate_bgm")
 def test_generate_bgm_success(mock_gen, mock_db):
     mock_client = MagicMock()

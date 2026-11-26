@@ -272,9 +272,6 @@
     "/api/v1/audio/bgm/generate": [
       "POST"
     ],
-    "/api/v1/audio/bgm/prompt/character": [
-      "POST"
-    ],
     "/api/v1/audio/bgm/prompt/theme": [
       "POST"
     ],
@@ -290,32 +287,14 @@
     "/api/v1/content/generate/cover": [
       "POST"
     ],
-    "/api/v1/game/generate/image": [
-      "POST"
-    ],
-    "/api/v1/game/generate/video": [
-      "POST"
-    ],
-    "/api/v1/image/generate/character": [
-      "POST"
-    ],
-    "/api/v1/image/generate/character/closeup": [
-      "POST"
-    ],
     "/api/v1/image/styles": [
       "GET"
     ],
     "/api/v1/internal/generate-image": [
       "POST"
     ],
-    "/api/v1/internal/pool-background": [
-      "POST"
-    ],
     "/api/v1/media/clear": [
       "POST"
-    ],
-    "/api/v1/media/content/{content_id}/character/{character_id}": [
-      "GET"
     ],
     "/api/v1/media/content/{content_id}/cover": [
       "GET"
@@ -330,34 +309,6 @@
       "POST"
     ],
     "/api/v1/media/{media_id}/stamped": [
-      "POST"
-    ],
-    "/api/v1/model3d/characters": [
-      "POST"
-    ],
-    "/api/v1/model3d/contents/{content_id}/characters/{character_id}/binding": [
-      "DELETE"
-    ],
-    "/api/v1/model3d/jobs/{job_id}": [
-      "DELETE",
-      "GET"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/advance": [
-      "POST"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/apply": [
-      "POST"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/model": [
-      "GET"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/recover": [
-      "POST"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/renders": [
-      "PUT"
-    ],
-    "/api/v1/model3d/jobs/{job_id}/resume": [
       "POST"
     ],
     "/health": [
@@ -447,9 +398,6 @@
   },
   "studio": {
     "/api/v1/audio/bgm/generate": [
-      "POST"
-    ],
-    "/api/v1/audio/bgm/prompt/character": [
       "POST"
     ],
     "/api/v1/audio/bgm/prompt/theme": [

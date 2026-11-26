@@ -14,27 +14,21 @@ import logging
 import httpx
 import base64
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 
 from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-import urllib.parse
-
 from app.core.config import get_settings
 from app.shared.self_model import SelfModelUnavailable, sd_generate, self_model_requested
 from app.core.errors import AppError
-from app.utils.scene import fetch_session_scene, fetch_multi_instance_scene
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
-    STYLE_PROMPT_MAP, STYLE_NEGATIVE_MAP,
     MAX_CHAR_REFS,
 )
 from app.models.transaction import TransactionType
 from app.domains.media.services.prompt_gen_service import PromptGenService
 from app.shared.ai_provenance import mark_images
 from app.shared.media_storage import upload_bytes
-from app.shared.multi_display_scene import update_multi_background
 from app.shared.credit_engine import CreditEngine
 from app.shared.monitor_service import MonitorService
 from app.shared.background_image_pool import BackgroundImagePoolService
@@ -169,179 +163,7 @@ class ImageGenService:
             raise AppError("MODERATION_UNAVAILABLE")
 
     # ── 캐릭터 이미지 (creator dashboard, 1보석) ─────────
-    async def generate_character(
-        self,
-        uid: str,
-        content_id: str,
-        style: ImageStyle,
-        character_id: str,
-    ) -> dict:
-
-        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
-
-        is_adult = self._get_is_adult(content_id)
-        positive, negative = await self._build_prompt(
-            content_id, ImageTarget.CHARACTER, character_id, style, uid=uid,
-        )
-        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
-
-        tx = self.credit.apply_gem(
-            uid=uid,
-            amount=-IMAGE_GEM_COST,
-            rate=0,
-            tx_type=TransactionType.IMAGE_GEN,
-            content_id=content_id,
-        )
-        gem_balance = tx["balance_after"]
-
-        try:
-            logger.debug("[prompt] character image: %s", positive)
-            raw_url = await self._call_provider(positive, negative, ImageTarget.CHARACTER, style, is_adult=is_adult)
-            webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
-
-            try:
-                self._expire_previous_in_use(uid, "character", content_id, character_id or "")
-                await self._save_media_metadata(
-                    uid=uid,
-                    media_type="character",
-                    url=gs_url,
-                    scene_id="",
-                    content_id=content_id,
-                    character_id=character_id or "",
-                    in_use=True,
-                )
-            except Exception as _me:
-                logger.warning(f"Failed to save character image to media library: {_me}")
-
-            if character_id:
-                try:
-                    priv_doc = self.db.collection("contents_private").document(content_id).get()
-                    if priv_doc.exists:
-                        characters = (priv_doc.to_dict() or {}).get("characters", [])
-                        for char in characters:
-                            if char.get("character_id") == character_id:
-                                static = char.setdefault("static", {})
-                                static["base_image_url"] = gs_url
-                                # 전신 이미지가 바뀌면 그걸 참조로 생성됐던 클로즈업은 더 이상
-                                # 일치하지 않으므로 함께 무효화한다 (전신·클로즈업은 세트로 움직임).
-                                static["closeup_image_url"] = ""
-                                break
-                        self.db.collection("contents_private").document(content_id).update({"characters": characters})
-                        mark_images(self.db, content_id)
-                except Exception as _ue:
-                    logger.warning(f"Failed to update character base_image_url: {_ue}")
-
-            logger.info(f"Character image generated: {gs_url}")
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
-            return {
-                "image_url": gs_url,
-                "gem_spent": IMAGE_GEM_COST,
-                "gem_balance": gem_balance,
-                "style": style,
-            }
-
-        except Exception as e:
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
-            handle_generation_failure(
-                self.db, self.credit, uid, content_id, e,
-                refund_amount=IMAGE_GEM_COST, refund_tx_type=TransactionType.IMAGE_GEN_REFUND,
-                fail_label="Character image generation",
-            )
-
     # ── 캐릭터 클로즈업(버스트샷) 이미지 생성 (전신 이미지 img2img 참조, 스타일 입력 없이 원본 유지, 1보석) ──
-    async def generate_character_closeup(
-        self,
-        uid: str,
-        content_id: str,
-        character_id: str,
-    ) -> dict:
-        style = ImageStyle.ANIME  # 스타일 입력을 받지 않음: 원본 이미지 스타일 유지가 목적이라 값 자체는 라우팅용으로만 사용
-        priv_doc = self.db.collection("contents_private").document(content_id).get()
-        if not priv_doc.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        priv_data = priv_doc.to_dict() or {}
-        char = next(
-            (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
-            None,
-        )
-        if not char:
-            raise AppError("CHARACTER_NOT_FOUND")
-        static = char.get("static") or {}
-        base_image_url = static.get("base_image_url")
-        if not base_image_url:
-            raise AppError("FULL_BODY_IMAGE_REQUIRED")
-
-        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
-
-        is_adult = self._get_is_adult(content_id)
-        positive, negative = await self.prompt_gen.character_closeup_prompt(
-            static, is_adult=is_adult,
-        )
-        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
-
-        tx = self.credit.apply_gem(
-            uid=uid,
-            amount=-CHARACTER_CLOSEUP_GEM_COST,
-            rate=0,
-            tx_type=TransactionType.CHARACTER_CLOSEUP_GEN,
-            content_id=content_id,
-        )
-        gem_balance = tx["balance_after"]
-
-        try:
-            logger.debug("[prompt] character closeup image: %s", positive)
-            raw_url = await self._call_provider(
-                positive, negative, ImageTarget.CLOSEUP, style,
-                ref_urls=[base_image_url], is_adult=is_adult,
-            )
-            webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.CHARACTER)
-
-            try:
-                paired_media_id = self._find_in_use_media_id(uid, "character", content_id, character_id)
-                self._expire_previous_in_use(uid, "character_closeup", content_id, character_id or "")
-                await self._save_media_metadata(
-                    uid=uid,
-                    media_type="character_closeup",
-                    url=gs_url,
-                    scene_id="",
-                    content_id=content_id,
-                    character_id=character_id or "",
-                    in_use=True,
-                    paired_media_id=paired_media_id or "",
-                )
-            except Exception as _me:
-                logger.warning(f"Failed to save character closeup image to media library: {_me}")
-
-            try:
-                characters = priv_data.get("characters", [])
-                for c in characters:
-                    if c.get("character_id") == character_id:
-                        c.setdefault("static", {})["closeup_image_url"] = gs_url
-                        break
-                self.db.collection("contents_private").document(content_id).update({"characters": characters})
-                mark_images(self.db, content_id)
-            except Exception as _ue:
-                logger.warning(f"Failed to update character closeup_image_url: {_ue}")
-
-            logger.info(f"Character closeup image generated: {gs_url}")
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
-            return {
-                "image_url": gs_url,
-                "gem_spent": CHARACTER_CLOSEUP_GEM_COST,
-                "gem_balance": gem_balance,
-                "style": style,
-            }
-
-        except Exception as e:
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
-            handle_generation_failure(
-                self.db, self.credit, uid, content_id, e,
-                refund_amount=CHARACTER_CLOSEUP_GEM_COST, refund_tx_type=TransactionType.CHARACTER_CLOSEUP_GEN_REFUND,
-                fail_label="Character closeup image generation",
-            )
-
     # ── 표지 이미지 생성 (content creation, 1~3보석: 캐릭터 참조 0명 1보석/1명 2보석/2명 이상 3보석) ──
     async def generate_cover(
         self,
@@ -359,13 +181,7 @@ class ImageGenService:
         if not priv_doc.exists:
             raise AppError("CONTENT_NOT_FOUND")
         priv_data = priv_doc.to_dict() or {}
-
-        char_map = {c.get("character_id"): c for c in priv_data.get("characters", [])}
-        selected = [char_map[cid] for cid in character_ids[:MAX_CHAR_REFS] if cid in char_map]
-        chars_static = [c.get("static", {}) for c in selected]
-        ref_urls: list[str] = [
-            s.get("base_image_url") for s in chars_static if s.get("base_image_url")
-        ][:MAX_CHAR_REFS]
+        chars_static, ref_urls = await self._canon_cover_characters(content_id, character_ids[:MAX_CHAR_REFS])
 
         gem_cost = min(len(ref_urls) + 1, COVER_IMAGE_GEM_COST_MAX)
 
@@ -427,175 +243,7 @@ class ImageGenService:
             )
 
     # ── 장면 이미지 생성 (gameplay, 3보석) ────────────────
-    async def _generate_image(
-        self,
-        uid: str,
-        session_id: str,
-        scene_id: str,
-        style: ImageStyle,
-        instance_id: str | None = None,
-        party_id: str | None = None,
-        reference_mode: str = "auto",
-    ) -> dict:
-        if instance_id and party_id:
-            scene_data, content_id, layer2_state, session_data = fetch_multi_instance_scene(self.db, instance_id, party_id, uid=uid)
-        else:
-            scene_data, content_id, layer2_state, session_data = fetch_session_scene(self.db, session_id)
-
-        game_language = session_data.get("game_language") or "ko"
-
-        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
-
-        is_adult = self._get_is_adult(content_id)
-        char_states = layer2_state.get("char_states", {})
-        all_chars_info = self._get_scene_chars_info(content_id, scene_data, char_states)
-        # background 위치(배경 인물)는 장면 이미지 프롬프트에서 제외하고, 나머지 중 최대 4명만 사용
-        chars_info = [c for c in all_chars_info if c.get("position") != "background"][:MAX_CHAR_REFS]
-        # position에 front가 포함되면 클로즈업(버스트샷), 그 외(rear 등)는 전신샷을 참조로 사용
-        from app.domains.media.services.model3d_references import character_references
-        ref_urls, reference_model_ids = await character_references(
-            self.db, content_id, chars_info, reference_mode)
-        if reference_model_ids and self._resolve_provider(ImageTarget.SCENE) not in ("fal", "replicate", "sdwebui"):
-            raise AppError("MODEL3D_REFERENCE_PROVIDER_UNSUPPORTED")
-        positive, negative = await self.prompt_gen.scene_prompt(
-            scene_data, chars_info, style,
-            is_adult=is_adult,
-            era=self._get_era(content_id),
-            world_state=layer2_state.get("world_state", {}),
-            nationality=_UI_LANGUAGE_NATIONALITY.get(game_language, "Korean"),
-        )
-        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
-
-        tx = self.credit.apply_gem(
-            uid=uid,
-            amount=-SCENE_IMAGE_GEM_COST,
-            rate=0,
-            tx_type=TransactionType.SCENE_IMAGE_GEN,
-            content_id=content_id,
-        )
-        gem_balance = tx["balance_after"]
-
-        try:
-            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style, ref_urls=ref_urls, is_adult=is_adult)
-            webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, uid, content_id, ImageTarget.SCENE)
-
-            media_id = await self._save_media_metadata(
-                uid=uid,
-                media_type="image",
-                url=gs_url,
-                scene_id=scene_id,
-                content_id=content_id,
-                reference_model_ids=reference_model_ids,
-            )
-
-            if instance_id and party_id:
-                self._update_multi_background(instance_id, party_id, gs_url, uid=uid)
-            else:
-                try:
-                    self.db.collection("gameSessions").document(session_id).update({
-                        "current_scene.background_image_url": gs_url,
-                        "display_scene.background_image_url": gs_url,
-                    })
-                except Exception as _se:
-                    logger.warning(f"Failed to update session background_image_url: {_se}")
-
-            logger.info(f"Scene image generated: {gs_url}")
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
-            return {
-                "image_url": gs_url,
-                "gem_spent": SCENE_IMAGE_GEM_COST,
-                "gem_balance": gem_balance,
-                "style": style,
-                "media_id": media_id,
-                "reference_model_ids": reference_model_ids,
-            }
-
-        except Exception as e:
-            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
-            handle_generation_failure(
-                self.db, self.credit, uid, content_id, e,
-                refund_amount=SCENE_IMAGE_GEM_COST, refund_tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
-                fail_label="Scene image generation",
-            )
-
-    def _update_multi_background(self, instance_id: str, party_id: str, image_url: str, uid: str = "") -> None:
-        """장면 이미지 생성 결과를 요청 사용자의 display_scene에만 반영한다.
-
-        **저장 위치는 game의 것이라 여기서 만들지 않는다.** 예전에는 party_service의
-        private 경로 헬퍼를 건너와 불렀는데, 그러면 저장 구조가 두 도메인에 적혀 있게
-        되고 game이 그것을 바꿔도 media는 모른다. 포트로 뒤집었다.
-        """
-        if not uid:
-            return
-        update_multi_background(self.db, instance_id, uid, image_url)
-
     # ── 멀티 배경 이미지 생성 (백엔드 자체 동작, 0 보석) ──────
-    async def generate_pool_background(
-        self,
-        content_id: str,
-        era: str,
-        location: str,
-        world_state: dict,
-        style: ImageStyle,
-        scene_data: dict | None = None,
-        time_period: str = "day",
-    ) -> Optional[str]:
-        """멀티플레이 배경 이미지를 글로벌 풀에서 조회하거나 새로 생성한다.
-
-        - 과금 없음 (사용자 요청이 아닌 백엔드 자체 동작)
-        - 캐릭터 없는 순수 배경
-        - (era, location, style, time_period) 키로 콘텐츠 무관 공용 캐시
-        - 중복 생성 방지 (in_progress 가드)
-
-        반환: 배경 이미지 URL (이미 생성 중이거나 실패 시 None)
-        """
-        # 풀 조회 (캐시 히트 시 즉시 반환)
-        pooled_url = self.bg_pool.get_image_url(era, location, style, time_period)
-        if pooled_url:
-            return pooled_url
-
-        # 중복 생성 방지: 다른 요청이 이미 생성 중이면 생성하지 않음
-        if not self.bg_pool.mark_generating(era, location, style, time_period):
-            return None
-
-        try:
-            background_description = str((scene_data or {}).get("background_description") or "").strip()[:700]
-            if background_description:
-                # 검증된 장소 묘사는 장면용 LLM이 재해석하지 않도록 원문을 우선한다.
-                positive = (
-                    f"Environment-only {style.value} illustration of {location} in {era}. "
-                    f"{background_description} "
-                    "The described place is the main subject. Empty environment, no people, "
-                    "no lettering, no signage, no modern objects."
-                )
-                negative = STYLE_NEGATIVE_MAP.get(style, "")
-            else:
-                positive, negative = await self.prompt_gen.scene_prompt(
-                    scene_data or {}, [], style,
-                    is_adult=self._get_is_adult(content_id),
-                    era=era,
-                    world_state=world_state,
-                )
-                positive += f" Environment-only view of {location} in {era}; no people or lettering."
-            negative = ", ".join(filter(None, [
-                negative, "people, person, characters, text, letters, writing, signs, "
-                "modern traffic signs, power lines, satellite dishes",
-            ]))
-            # 재사용 배경 풀. flux-general은 배제 프롬프트 효력을 위해 28스텝 사용.
-            raw_url = await self._call_provider(positive, negative, ImageTarget.BACKGROUND, style, ref_urls=[], is_adult=self._get_is_adult(content_id), quality="low")
-            webp_bytes = await self._load_from_url(raw_url)
-            gs_url = await self._save_to_storage(webp_bytes, "_pool", content_id, ImageTarget.SCENE)
-
-            self.bg_pool.add_image_to_pool(era, location, style, gs_url, time_period)
-            logger.info(f"Pool background generated: {era}/{location}/{style.value}/{time_period} -> {gs_url}")
-            return gs_url
-        except Exception as e:
-            logger.error(f"Pool background generation failed: {e}")
-            # 생성 중 플래그 해제 → 다음 시도가 막히지 않도록
-            self.bg_pool.clear_generating(era, location, style, time_period)
-            return None
-
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
     async def _save_media_metadata(
@@ -680,7 +328,6 @@ class ImageGenService:
     ) -> dict:
         """media_library 항목을 콘텐츠에 적용.
         - cover: contents_public.thumbnail_url 갱신
-        - character: characters[].static.base_image_url 갱신
         기존 사용 중 이미지는 24시간 만료로 전환, 이 항목은 expires_at=None으로 설정.
 
         content_id/target/character_id가 주어지면 미디어의 원본 대상이 아니라 해당
@@ -710,45 +357,6 @@ class ImageGenService:
         if eff_type == "cover":
             self._expire_previous_in_use(uid, "cover", eff_content)
             self.db.collection("contents_public").document(eff_content).update({"thumbnail_url": url})
-
-        elif eff_type == "character":
-            if not eff_char:
-                raise AppError("MEDIA_CHARACTER_ID_MISSING")
-            self._expire_previous_in_use(uid, "character", eff_content, eff_char)
-            priv_doc = self.db.collection("contents_private").document(eff_content).get()
-            if not priv_doc.exists:
-                raise AppError("CONTENT_NOT_FOUND")
-            characters = (priv_doc.to_dict() or {}).get("characters", [])
-            updated = False
-            for char in characters:
-                if char.get("character_id") == eff_char:
-                    static = char.setdefault("static", {})
-                    static["base_image_url"] = url
-                    static["closeup_image_url"] = ""  # 전신 이미지가 바뀌면 클로즈업도 함께 무효화
-                    updated = True
-                    break
-            if not updated:
-                raise AppError("CHARACTER_NOT_FOUND")
-            self.db.collection("contents_private").document(eff_content).update({"characters": characters})
-
-        elif eff_type == "character_closeup":
-            if not eff_char:
-                raise AppError("MEDIA_CHARACTER_ID_MISSING")
-            self._expire_previous_in_use(uid, "character_closeup", eff_content, eff_char)
-            priv_doc = self.db.collection("contents_private").document(eff_content).get()
-            if not priv_doc.exists:
-                raise AppError("CONTENT_NOT_FOUND")
-            characters = (priv_doc.to_dict() or {}).get("characters", [])
-            updated = False
-            for char in characters:
-                if char.get("character_id") == eff_char:
-                    static = char.setdefault("static", {})
-                    static["closeup_image_url"] = url
-                    updated = True
-                    break
-            if not updated:
-                raise AppError("CHARACTER_NOT_FOUND")
-            self.db.collection("contents_private").document(eff_content).update({"characters": characters})
 
         else:
             raise AppError("UNSUPPORTED_MEDIA_TYPE", media_type=eff_type)
@@ -794,81 +402,32 @@ class ImageGenService:
             self._expire_previous_in_use(uid, "cover", content_id)
             self.db.collection("contents_public").document(content_id).update({"thumbnail_url": ""})
 
-        elif target == "character":
-            if not character_id:
-                raise AppError("MEDIA_CHARACTER_ID_MISSING")
-            self._expire_previous_in_use(uid, "character", content_id, character_id)
-            priv_doc = self.db.collection("contents_private").document(content_id).get()
-            if not priv_doc.exists:
-                raise AppError("CONTENT_NOT_FOUND")
-            characters = (priv_doc.to_dict() or {}).get("characters", [])
-            updated = False
-            for char in characters:
-                if char.get("character_id") == character_id:
-                    static = char.setdefault("static", {})
-                    static["base_image_url"] = ""
-                    static["closeup_image_url"] = ""  # 전신 이미지가 없어지면 클로즈업도 함께 무효화
-                    updated = True
-                    break
-            if not updated:
-                raise AppError("CHARACTER_NOT_FOUND")
-            self.db.collection("contents_private").document(content_id).update({"characters": characters})
-
-        elif target == "character_closeup":
-            if not character_id:
-                raise AppError("MEDIA_CHARACTER_ID_MISSING")
-            self._expire_previous_in_use(uid, "character_closeup", content_id, character_id)
-            priv_doc = self.db.collection("contents_private").document(content_id).get()
-            if not priv_doc.exists:
-                raise AppError("CONTENT_NOT_FOUND")
-            characters = (priv_doc.to_dict() or {}).get("characters", [])
-            updated = False
-            for char in characters:
-                if char.get("character_id") == character_id:
-                    static = char.setdefault("static", {})
-                    static["closeup_image_url"] = ""
-                    updated = True
-                    break
-            if not updated:
-                raise AppError("CHARACTER_NOT_FOUND")
-            self.db.collection("contents_private").document(content_id).update({"characters": characters})
-
         else:
             raise AppError("UNKNOWN_TARGET", target=target)
 
         return {"content_id": content_id, "target": target, "url": ""}
 
     # ── 프롬프트 빌드 (캐릭터/배경) ───────────────────────────
-    async def _build_prompt(
-        self,
-        content_id: str,
-        target: ImageTarget,
-        character_id: Optional[str],
-        style: ImageStyle,
-        uid: str = "",
-    ) -> tuple[str, str]:
-        priv_doc = self.db.collection("contents_private").document(content_id).get()
-        if not priv_doc.exists:
-            raise AppError("CONTENT_NOT_FOUND")
-        priv_data = priv_doc.to_dict() or {}
-
-        if not character_id:
-            raise AppError("CHARACTER_ID_REQUIRED")
-        char = next(
-            (c for c in priv_data.get("characters", []) if c.get("character_id") == character_id),
-            None,
-        )
-        if not char:
-            raise AppError("CHARACTER_NOT_FOUND")
-        ch = char.get("static") or {}
-        era = priv_data.get("background", {}).get("era", "")
-        provider = self._resolve_provider(target)
-        model_id = self._resolve_model_id(provider, target, style)
-        use_natural_language = self._uses_natural_language_prompt(provider, model_id)
-        return await self.prompt_gen.character_prompt(
-            ch, style, era=era, use_natural_language=use_natural_language, is_adult=self._get_is_adult(content_id),
-            nationality=self._get_nationality(uid) if uid else "",
-        )
+    async def _canon_cover_characters(self, content_id: str, character_ids: list[str]) -> tuple[list[dict], list[str]]:
+        """표지에 넣을 원작 인물: 카드(이름·소개) + 장면에서 만들어 둔 초상화·목소리(성별·나이대)."""
+        if not character_ids:
+            return [], []
+        from app.domains.canon.store import get_canon_store
+        store = get_canon_store()
+        cards = {c["character_id"]: c for c in (await store.get("canon_characters", content_id) if store else [])}
+        media_coll = self.db.collection("contents_private").document(content_id).collection("canon_media")
+        statics, refs = [], []
+        for cid in character_ids:
+            card = cards.get(cid)
+            if not card:
+                continue
+            media = (media_coll.document(cid).get().to_dict() or {})
+            voice = media.get("voice") or {}
+            statics.append({"name": card["name"], "gender": voice.get("gender", ""),
+                            "age_group": voice.get("age_group", ""), "appearance": card.get("description", "")})
+            if media.get("status") == "ready" and media.get("image_url"):
+                refs.append(media["image_url"])
+        return statics, refs[:MAX_CHAR_REFS]
 
     def _get_is_adult(self, content_id: str) -> bool:
         pub_doc = self.db.collection("contents_public").document(content_id).get()

@@ -110,17 +110,6 @@ class Settings(BaseSettings):
     local_api_url: str | None = Field(default=None, env="LOCAL_API_URL")
     replicate_api_token: str | None = Field(default=None, env="REPLICATE_API_TOKEN")
     fal_api_key: str | None = Field(default=None, env="FAL_API_KEY")
-    # 3D 자산 생성은 관리자 운영 API다. 사용자 젬 가격을 임의로 정하지 않는다.
-    # 기본은 Studio GPU 렌더. blender 모드만 Cloud Tasks/별도 worker가 필요하다.
-    model3d_enabled: bool = Field(default=False, env="MODEL3D_ENABLED")
-    model3d_references_enabled: bool = Field(default=False, env="MODEL3D_REFERENCES_ENABLED")
-    model3d_fal_model: str = Field(default="fal-ai/trellis-2", env="MODEL3D_FAL_MODEL")
-    model3d_renderer: str = Field(default="client", pattern="^(client|blender)$", env="MODEL3D_RENDERER")
-    model3d_worker_url: str | None = Field(default=None, env="MODEL3D_WORKER_URL")
-    model3d_queue: str = Field(default="liv-ay-model3d", env="MODEL3D_QUEUE")
-    model3d_blender_binary: str = Field(default="blender", env="MODEL3D_BLENDER_BINARY")
-    model3d_poll_seconds: int = Field(default=240, ge=1, le=300, env="MODEL3D_POLL_SECONDS")
-    model3d_render_timeout: int = Field(default=180, ge=1, le=240, env="MODEL3D_RENDER_TIMEOUT")
     huggingface_endpoint: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT")
     huggingface_endpoint_background: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT_BACKGROUND")
     huggingface_endpoint_cover: str | None = Field(default=None, env="HUGGINGFACE_ENDPOINT_COVER")

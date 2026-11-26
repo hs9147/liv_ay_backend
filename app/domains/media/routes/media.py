@@ -64,29 +64,6 @@ async def get_cover_images(
     return {"items": items}
 
 
-# ── 캐릭터 이미지 목록 ────────────────────────────────────────────
-@router.get("/content/{content_id}/character/{character_id}")
-async def get_character_images(
-    content_id: str,
-    character_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """특정 콘텐츠의 특정 캐릭터 이미지 목록 조회."""
-    db = get_db()
-    docs = list(
-        db.collection("media_library")
-        .where(filter=FieldFilter("uid", "==", current_user.uid))
-        .where(filter=FieldFilter("content_id", "==", content_id))
-        .where(filter=FieldFilter("character_id", "==", character_id))
-        .where(filter=FieldFilter("type", "==", "character"))
-        .limit(50)
-        .stream()
-    )
-    items = [_format_item(doc.id, doc.to_dict() or {}) for doc in docs]
-    items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
-    return {"items": items}
-
-
 # ── 이전 이미지 적용 ─────────────────────────────────────────────
 @router.post("/{media_id}/apply")
 async def apply_media(

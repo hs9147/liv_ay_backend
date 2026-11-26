@@ -15,72 +15,19 @@ media 안에 있는 모양이 됐다. 어색하지만 **어색한 것은 이름�
 뒤다. 그때 app-api가 media 의존성을 던다.
 """
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 
 from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from app.domains.media.services.image_gen_service import ImageGenService
-from app.domains.media.services.video_gen_service import VideoGenService
-from app.models.image import CoverGenRequest, ImageStyle
-from app.models.model3d import ReferenceMode
+from app.models.image import CoverGenRequest
 
-scene_router = APIRouter(prefix="/game", tags=["media-generation"])
 cover_router = APIRouter(prefix="/content", tags=["media-generation"])
-
-
-class SceneMediaRequest(BaseModel):
-    session_id: str = ""
-    instance_id: str = ""
-    party_id: str = ""
-    scene_id: str
-    style: ImageStyle = ImageStyle.ANIME
-    reference_mode: ReferenceMode = "auto"
 
 
 def _gem_status(e: ValueError) -> int:
     return 402 if getattr(e, "code", None) in (
         "INSUFFICIENT_GEM_BALANCE", "INSUFFICIENT_COIN_BALANCE") else 400
-
-
-@scene_router.post("/generate/image")
-async def generate_scene_image(
-    body: SceneMediaRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """장면 이미지 생성 (2보석)"""
-    try:
-        return await ImageGenService(get_db())._generate_image(
-            uid=current_user.uid,
-            session_id=body.session_id,
-            scene_id=body.scene_id,
-            style=body.style,
-            instance_id=body.instance_id or None,
-            party_id=body.party_id or None,
-            reference_mode=body.reference_mode,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=_gem_status(e), detail=error_detail(e))
-
-
-@scene_router.post("/generate/video")
-async def generate_scene_video(
-    body: SceneMediaRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """장면 동영상 생성 (10보석)"""
-    try:
-        return await VideoGenService(get_db()).generate(
-            uid=current_user.uid,
-            session_id=body.session_id,
-            scene_id=body.scene_id,
-            style=body.style,
-            instance_id=body.instance_id or None,
-            party_id=body.party_id or None,
-            reference_mode=body.reference_mode,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=_gem_status(e), detail=error_detail(e))
 
 
 @cover_router.post("/generate/cover")
