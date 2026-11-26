@@ -28,7 +28,9 @@ SECRETS="\
 GCP_PROJECT_ID=liv-ay-project-id:latest,\
 GCS_BUCKET_NAME=liv-ay-gcs-bucket:latest,\
 FAL_API_KEY=fal-api-key:latest,\
-SELF_MODEL_TOKEN=self-model-token:latest"
+SELF_MODEL_TOKEN=self-model-token:latest,\
+SUPABASE_URL=supabase-url:latest,\
+SUPABASE_KEY=supabase-key:latest"
 
 step() { echo; echo "[$1] $2"; }
 
