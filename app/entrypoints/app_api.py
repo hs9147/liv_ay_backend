@@ -8,8 +8,7 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.idempotency import install_idempotency
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.game.routes import game, multi
-from app.domains.content.routes import content, content_stream, deeplink
+from app.domains.content.routes import content, deeplink
 from app.domains.commerce.routes import credit
 from app.domains.commerce.routes import shop as shop_router
 from app.domains.trust.routes import auth, admin, support
@@ -65,15 +64,11 @@ install_request_observability(app, "app-api")
 # 걸어 뒀다(media_api.py). 옮기면서 안 따라갔으면 재시도 한 번에 보석이 두 번 빠진다.
 _IDEMPOTENT_PATHS = {
     "/api/v1/play/turn",
-    "/api/v1/game/next",
-    "/api/v1/game/hint",
 }
 
 
 def _is_idempotent_path(path: str) -> bool:
-    if path in _IDEMPOTENT_PATHS:
-        return True
-    return path.startswith("/api/v1/multi/") and (path.endswith("/next") or path.endswith("/solo"))
+    return path in _IDEMPOTENT_PATHS
 
 
 install_idempotency(app, _is_idempotent_path)
@@ -82,7 +77,6 @@ install_idempotency(app, _is_idempotent_path)
 # 라우터 등록
 app.include_router(auth.router,    prefix="/api/v1")
 app.include_router(content.router, prefix="/api/v1")
-app.include_router(game.router,    prefix="/api/v1")
 app.include_router(play_routes.router, prefix="/api/v1")
 app.include_router(canon_routes.router, prefix="/api/v1")
 app.include_router(credit.router,  prefix="/api/v1")
@@ -91,8 +85,6 @@ app.include_router(admin.router,   prefix="/api/v1")
 # 가진다 — 그래야 이 이미지가 requirements/media.txt를 지지 않는다(③ 분리 B단계 종료).
 # 앱은 MEDIA_API_BASE_URL로 그쪽을 직접 부른다.
 app.include_router(shop_router.router,  prefix="/api/v1")
-app.include_router(multi.router,        prefix="/api/v1")
-app.include_router(content_stream.router, prefix="/api/v1")
 app.include_router(support.router,        prefix="/api/v1")
 app.include_router(deeplink.router)
 

@@ -147,23 +147,8 @@
     "/api/v1/canon/contents/{content_id}/settings": [
       "PATCH"
     ],
-    "/api/v1/content": [
-      "POST"
-    ],
     "/api/v1/content/authors/trending": [
       "GET"
-    ],
-    "/api/v1/content/draft": [
-      "POST"
-    ],
-    "/api/v1/content/extract-structure": [
-      "POST"
-    ],
-    "/api/v1/content/extract-structure-async": [
-      "POST"
-    ],
-    "/api/v1/content/generate-episode-stream": [
-      "POST"
     ],
     "/api/v1/content/list": [
       "GET"
@@ -171,13 +156,7 @@
     "/api/v1/content/me/list": [
       "GET"
     ],
-    "/api/v1/content/me/{content_id}": [
-      "GET"
-    ],
     "/api/v1/content/rate": [
-      "POST"
-    ],
-    "/api/v1/content/regenerate-episode-stream": [
       "POST"
     ],
     "/api/v1/content/search/trending": [
@@ -185,33 +164,14 @@
     ],
     "/api/v1/content/{content_id}": [
       "DELETE",
-      "GET",
-      "PATCH"
+      "GET"
     ],
     "/api/v1/content/{content_id}/block": [
       "DELETE",
       "POST"
     ],
-    "/api/v1/content/{content_id}/characters/merge": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/characters/merge-candidates": [
-      "GET"
-    ],
-    "/api/v1/content/{content_id}/duplicate": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/episodes/{episode_id}": [
-      "DELETE"
-    ],
     "/api/v1/content/{content_id}/evaluate": [
       "POST"
-    ],
-    "/api/v1/content/{content_id}/extraction/cancel": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/extraction/progress": [
-      "GET"
     ],
     "/api/v1/content/{content_id}/register": [
       "POST"
@@ -219,25 +179,10 @@
     "/api/v1/content/{content_id}/report": [
       "POST"
     ],
-    "/api/v1/content/{content_id}/restore-snapshot": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/sequel": [
-      "POST"
-    ],
     "/api/v1/content/{content_id}/share": [
       "POST"
     ],
-    "/api/v1/content/{content_id}/snapshot": [
-      "POST"
-    ],
     "/api/v1/content/{content_id}/unpublish": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/whatif/events": [
-      "POST"
-    ],
-    "/api/v1/content/{content_id}/whatif/story": [
       "POST"
     ],
     "/api/v1/content/{id}/publish": [
@@ -271,142 +216,6 @@
       "POST"
     ],
     "/api/v1/credit/transactions": [
-      "GET"
-    ],
-    "/api/v1/game/end": [
-      "POST"
-    ],
-    "/api/v1/game/hint": [
-      "POST"
-    ],
-    "/api/v1/game/join": [
-      "POST"
-    ],
-    "/api/v1/game/next": [
-      "POST"
-    ],
-    "/api/v1/game/next-stream": [
-      "POST"
-    ],
-    "/api/v1/game/ready": [
-      "POST"
-    ],
-    "/api/v1/game/sessions": [
-      "GET"
-    ],
-    "/api/v1/game/sessions/{session_id}": [
-      "DELETE"
-    ],
-    "/api/v1/game/sessions/{session_id}/name": [
-      "POST"
-    ],
-    "/api/v1/game/start": [
-      "POST"
-    ],
-    "/api/v1/game/start-stream": [
-      "POST"
-    ],
-    "/api/v1/multi/notifications/unread-counts": [
-      "POST"
-    ],
-    "/api/v1/multi/room/content/{content_id}": [
-      "GET"
-    ],
-    "/api/v1/multi/room/create": [
-      "POST"
-    ],
-    "/api/v1/multi/room/join/code/{room_code}": [
-      "POST"
-    ],
-    "/api/v1/multi/room/{instance_id}": [
-      "DELETE",
-      "GET"
-    ],
-    "/api/v1/multi/room/{instance_id}/content": [
-      "GET"
-    ],
-    "/api/v1/multi/room/{instance_id}/join": [
-      "POST"
-    ],
-    "/api/v1/multi/room/{instance_id}/leave": [
-      "POST"
-    ],
-    "/api/v1/multi/room/{instance_id}/notifications": [
-      "GET"
-    ],
-    "/api/v1/multi/room/{instance_id}/start": [
-      "POST"
-    ],
-    "/api/v1/multi/room/{instance_id}/start-stream": [
-      "POST"
-    ],
-    "/api/v1/multi/room/{instance_id}/stream": [
-      "GET",
-      "OPTIONS"
-    ],
-    "/api/v1/multi/{instance_id}/dm": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/dm/{target_uid}": [
-      "GET"
-    ],
-    "/api/v1/multi/{instance_id}/messages/read": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/create": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/character": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/chat": [
-      "GET",
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/join": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/kick/{target_uid}": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/leave": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/media": [
-      "GET",
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/next": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/next-stream": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/ready": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/rename": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/solo": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/timeout": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/vote/expel/{target_uid}": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/party/{party_id}/vote/{vote_id}": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/rename": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/report": [
-      "POST"
-    ],
-    "/api/v1/multi/{instance_id}/solo-scene": [
       "GET"
     ],
     "/api/v1/play/sessions": [

@@ -140,17 +140,3 @@ def test_구현이_실패해도_그림은_이미_만들어졌다():
 
     port.update_multi_background(FakeDB(), "inst", "u1", "https://cdn/bg.png")  # 던지지 않는다
 
-
-def test_game이_자기를_등록한다():
-    """포트만 있고 등록이 없으면 배경이 영영 안 바뀌는데 아무 오류도 안 난다.
-
-    이미 import된 모듈은 다시 import해도 아무 일이 없어서, 그냥 import하고 확인하면
-    **검사 순서에 따라 통과한다.** 다시 불러와 모듈 본문을 실제로 태운다."""
-    import importlib
-
-    from app.domains.game.services import party_service
-
-    port._updater = None
-    importlib.reload(party_service)
-
-    assert port._updater is party_service._set_display_scene_background

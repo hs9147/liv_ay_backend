@@ -11,7 +11,6 @@ import pytest
 from fastapi import HTTPException
 
 from app.core import internal_auth as mod
-from app.domains.game.services import party_service
 from app.models.image import ImageStyle
 
 TOKEN = "Bearer oidc-token"
@@ -185,45 +184,6 @@ def test_곁가지_호출은_아예_못_불러도_남기고_넘어간다(monkeyp
 
     assert "metadata server unreachable" in caplog.text
 
-
-# ── 갈림길: MEDIA_API_URL이 비면 예전 그대로 ────────────────────
-
-def _fill(monkeypatch, url):
-    monkeypatch.setattr(
-        party_service, "get_settings", lambda: type("S", (), {"media_api_url": url})())
-    svc = party_service.PartyService.__new__(party_service.PartyService)
-    svc.db = None
-    return svc._fill_pool_background(
-        content_id="c1", era="중세", location="북부 성문", world_state={},
-        style=ImageStyle.GAME_CG, scene_data={}, time_period="night",
-    )
-
-
-def test_주소가_비면_예전처럼_직접_굽는다(monkeypatch):
-    """media-api를 띄우기 전에도, 로컬에서도 돌아야 한다."""
-    coro = _fill(monkeypatch, None)
-    try:
-        assert coro.__qualname__.endswith("generate_pool_background")
-    finally:
-        coro.close()
-
-
-def test_주소가_있으면_넘긴다(monkeypatch):
-    sent = {}
-
-    async def fake_call(url, payload):
-        sent.update(url=url, payload=payload)
-
-    monkeypatch.setattr(party_service, "call_internal_quietly", fake_call)
-
-    asyncio.run(_fill(monkeypatch, "https://media/api/v1/"))
-
-    assert sent["url"] == "https://media/api/v1/internal/pool-background"
-    # enum 그대로 실으면 안 된다. ImageStyle은 str을 상속해서 `==` 비교로는
-    # 구분이 안 되니 타입을 본다.
-    assert type(sent["payload"]["style"]) is str
-    assert sent["payload"]["style"] == ImageStyle.GAME_CG.value
-    assert sent["payload"]["location"] == "북부 성문"
 
 
 # ── 같은 갈림길, 스튜디오 쪽 ────────────────────────────────────

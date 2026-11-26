@@ -52,6 +52,14 @@ async def moderate(uid: str, text: str, is_adult: bool) -> None:
         raise AppError("INPUT_BLOCKED")
 
 
+def assert_app_editable(content_id: str) -> None:
+    """A-4 단일 원본: Studio가 맡은 콘텐츠는 앱에서 고치지 못한다(고치는 곳은 Studio 하나)."""
+    from app.core.firebase import get_db
+    doc = get_db().collection("contents_public").document(content_id).get()
+    if doc.exists and (doc.to_dict() or {}).get("managed_by_studio"):
+        raise AppPermissionError("STUDIO_MANAGED_CONTENT")
+
+
 def _http(e: Exception) -> HTTPException:
     if isinstance(e, AppPermissionError):
         return HTTPException(status_code=403, detail=error_detail(e))
@@ -74,6 +82,7 @@ async def create(req: CreateRequest, user: AuthenticatedUser = Depends(get_curre
 @router.post("/contents/{content_id}/build", status_code=202)
 async def rebuild(content_id: str, user: AuthenticatedUser = Depends(get_current_user)):
     try:
+        assert_app_editable(content_id)
         svc = get_contents()
         start_background_build(svc, content_id, svc.prepare_rebuild(user.uid, content_id))
         return {"content_id": content_id, "status": "building"}
@@ -102,6 +111,7 @@ async def characters(content_id: str, q: str = "", offset: int = 0, limit: int =
 async def update_card(content_id: str, character_id: str, body: CardUpdate,
                       user: AuthenticatedUser = Depends(get_current_user)):
     try:
+        assert_app_editable(content_id)
         fields = body.model_dump(exclude_none=True)
         if fields:
             await moderate(user.uid, "\n".join(fields.values()), False)
@@ -114,6 +124,7 @@ async def update_card(content_id: str, character_id: str, body: CardUpdate,
 @router.patch("/contents/{content_id}/settings")
 async def update_settings(content_id: str, body: SettingsUpdate, user: AuthenticatedUser = Depends(get_current_user)):
     try:
+        assert_app_editable(content_id)
         if body.title is not None or body.synopsis is not None:
             await moderate(user.uid, f"{body.title or ''}\n{body.synopsis or ''}", bool(body.is_adult))
         get_contents().update_settings(user.uid, content_id, **body.model_dump(exclude_none=True))

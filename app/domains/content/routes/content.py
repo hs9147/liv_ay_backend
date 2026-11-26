@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Optional
@@ -7,14 +6,9 @@ from app.core.dependencies import get_current_user, get_current_user_optional, A
 from app.core.errors import error_detail
 from app.core.firebase import get_db
 from google.cloud.firestore_v1.base_query import FieldFilter
-from app.models.content import (
-    ContentCreateRequest, ContentDraftRequest, ContentStructureExtractRequest,
-    ContentDetail, ContentUpdateRequest,
-    RatingRequest, ReportRequest,
-)
+from app.models.content import ContentDetail, RatingRequest, ReportRequest
 from app.domains.content.services.content_service import (
-    ContentService, _get_tier_limits, check_and_upgrade_creator_grade, ExtractionInProgressError,
-    _is_extraction_stale, _localized_genre, _localized_era, _localized_synopsis,
+    ContentService, _get_tier_limits, _localized_genre, _localized_era, _localized_synopsis,
 )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -39,126 +33,6 @@ async def _assert_content_text_allowed(
             detail={"code": "CONTENT_MODERATION_BLOCKED", "params": {
                 "categories": [{"key": d.key, "confidence": d.confidence} for d in mod.category_details],
             }},
-        )
-
-
-async def _moderate_context_bg(
-    db, uid: str, content_id: str, context: str, is_adult: Optional[bool],
-) -> None:
-    """본문(context) 백그라운드 모더레이션 — 저장 응답을 지연시키지 않는다.
-    차단 시 moderation_flagged 표시(퍼블리시에서 차단), 통과 시 플래그 해제.
-    성인 콘텐츠는 모더레이션 건너뜀."""
-    if is_adult is None:
-        pub = db.collection("contents_public").document(content_id).get().to_dict() or {}
-        is_adult = bool(pub.get("is_adult", False))
-    if is_adult:
-        return
-    from app.shared.moderation_service import check_text
-    mod = await check_text(db, uid, "content_context", context, is_adult=False, content_id=content_id)
-    if mod.error:
-        return
-    try:
-        db.collection("contents_public").document(content_id).update({
-            "moderation_flagged": not mod.allowed,
-            "moderation_categories": [
-                {"key": d.key, "confidence": d.confidence} for d in mod.category_details
-            ] if not mod.allowed else [],
-        })
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"moderation_flagged update failed: {e}")
-
-
-# ── Context 구조 추출 ───────────────────────
-
-@router.post("/extract-structure")
-async def extract_content_structure(
-    body: ContentStructureExtractRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """Context에서 캐릭터·사건을 AI로 추출 후 저장. 결과는 콘텐츠 상세 조회로 확인."""
-    db = get_db()
-
-    from app.models.monitor import RequestType
-    from app.shared.monitor_service import MonitorService
-    monitor = MonitorService(db)
-    try:
-        monitor.check_and_increment(current_user.uid, RequestType.CONTENT_EXTRACT)
-    except ValueError as e:
-        raise HTTPException(status_code=429, detail=error_detail(e))
-
-    # 추출 시작 전 입력 텍스트 모더레이션 (성인 콘텐츠는 절대 금지선 판정 필수)
-    await _assert_content_text_allowed(
-        db, current_user.uid,
-        f"{body.title or ''}\n{body.synopsis or ''}\n{body.context}",
-        is_adult=body.is_adult, surface="content_context", content_id=body.content_id,
-    )
-
-    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
-    # 무료 추출은 등급과 무관하게 크리에이터 한도로 고정
-    creator_limits = _get_tier_limits({"creator_grade": {"grade": "creator"}})
-    max_chars = min(body.max_characters, creator_limits["max_characters"])
-    max_events_allowed = min(body.max_events, creator_limits["max_events"])
-
-    svc = get_content_service()
-    try:
-        content_id, context_url = svc.prepare_extraction(
-            uid=current_user.uid,
-            title=body.title or "",
-            synopsis=body.synopsis or "",
-            context=body.context,
-            content_id=body.content_id,
-            user_data=user_data,
-        )
-    except ExtractionInProgressError as e:
-        raise HTTPException(status_code=409, detail=error_detail(e))
-    except (ValueError, PermissionError, RuntimeError) as e:
-        raise HTTPException(status_code=403 if isinstance(e, PermissionError) else 400, detail=error_detail(e))
-    svc.set_extracting_flag(content_id, True)
-
-    from app.shared.content_structure_extract_service import (
-        ContentStructureExtractionError,
-        ContentStructureExtractService,
-    )
-    extract_svc = ContentStructureExtractService()
-
-    success = False
-    try:
-        result = await extract_svc.extract(
-            context=body.context,
-            title=body.title,
-            synopsis=body.synopsis,
-            genre=body.genre,
-            era=body.era,
-            max_characters=max_chars,
-            max_events=max_events_allowed,
-            source_language=body.source_language,
-        )
-        success = True
-
-        svc.auto_save_extraction(
-            uid=current_user.uid,
-            title=body.title or "",
-            synopsis=body.synopsis or "",
-            context=body.context,
-            extraction_result=result,
-            content_id=content_id,
-            context_url=context_url,
-            era=body.era,
-            genre=body.genre,
-            background_description=body.background_description,
-            is_adult=body.is_adult,
-        )
-
-        return {"content_id": content_id}
-    except ContentStructureExtractionError as e:
-        svc.set_extracting_flag(content_id, False)
-        raise HTTPException(status_code=502, detail=error_detail(e))
-    finally:
-        monitor.log_request(
-            current_user.uid,
-            RequestType.CONTENT_EXTRACT,
-            success=success,
         )
 
 
@@ -350,7 +224,6 @@ async def my_contents(
             "status": d.get("status", "published" if d.get("is_published") else "registered" if d.get("is_registered") else "saved"),
             "thumbnail_url": d.get("thumbnail_url"),
             "is_adult": d.get("is_adult", False),
-            "is_extracting": bool(d.get("is_extracting")) and not _is_extraction_stale(d),
             "eval_score": d.get("eval_score", 0),
             "max_players": d.get("max_players", 1),
             "avg_rating": d.get("avg_rating", 0.0),
@@ -374,49 +247,7 @@ async def my_contents(
 
 # ── 임시저장 ───────────────────────────
 
-@router.post("/draft")
-async def save_draft_content(
-    body: ContentDraftRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """미완성 콘텐츠를 draft 상태로 저장합니다."""
-    _assert_not_studio_managed(body.content_id)
-    svc = get_content_service()
-    db = get_db()
-    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
-    try:
-        content_id, characters, character_ids = svc.save_draft_content(
-            current_user.uid,
-            body,
-            user_data=user_data,
-        )
-        return {
-            "content_id": content_id,
-            "status": "draft",
-            "characters": characters,
-            "character_ids": character_ids,
-            "message": "임시저장되었습니다.",
-        }
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
-
-
 # ── 내 콘텐츠 상세 ───────────────────────────
-
-@router.get("/me/{content_id}")
-async def get_my_content(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """작성/편집용 콘텐츠 상세 조회 (draft/saved/registered/published)."""
-    svc = get_content_service()
-    try:
-        return svc.get_my_content(current_user.uid, content_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
 
 # ── 상세 ────────────────────────────────────
 
@@ -439,114 +270,6 @@ async def get_content(
         raise HTTPException(status_code=403, detail=error_detail(e))
 
 
-# ── 생성 ────────────────────────────────────
-
-def _assert_not_studio_managed(content_id: str | None) -> None:
-    """A-4 단일 원본: Studio 관할(managed_by_studio) 콘텐츠는 앱 사용자 편집 경로를 차단.
-    admin·모더레이션 경로는 대상이 아니다 (마커는 편집권 표시)."""
-    if not content_id:
-        return
-    doc = get_db().collection("contents_public").document(content_id).get()
-    if doc.exists and (doc.to_dict() or {}).get("managed_by_studio"):
-        raise HTTPException(status_code=403, detail={"code": "STUDIO_MANAGED_CONTENT", "params": {}})
-
-
-@router.post("", status_code=201)
-async def create_content(
-    body: ContentCreateRequest,
-    background_tasks: BackgroundTasks,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """콘텐츠 생성"""
-    _assert_not_studio_managed(body.content_id)
-    svc = get_content_service()
-    db = get_db()
-
-    # 저장 전 제목/시놉시스 동기 판정 (짧아 지연 미미). 본문은 백그라운드 판정.
-    await _assert_content_text_allowed(
-        db, current_user.uid,
-        f"{body.title}\n{body.synopsis}",
-        is_adult=body.is_adult, surface="content_meta", content_id=body.content_id,
-    )
-
-    user_data = db.collection("users").document(current_user.uid).get().to_dict() or {}
-    try:
-        content_id = svc.create_content(current_user.uid, body, user_data=user_data)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-    background_tasks.add_task(
-        _moderate_context_bg, db, current_user.uid, content_id, body.context, body.is_adult,
-    )
-    if body.scenes:
-        background_tasks.add_task(_index_scene_chunks_bg, db, content_id, body.scenes)
-    background_tasks.add_task(_record_tutorial_bg, db, current_user.uid, "first_content_create")
-
-    return {
-        "content_id": content_id,
-        "status": "saved",
-        "message": "콘텐츠가 저장되었습니다. 흥행 기대치 평가 후 등록 가능합니다.",
-    }
-
-
-def _record_tutorial_bg(db, uid: str, step_id: str) -> None:
-    from app.shared.credit_engine import CreditEngine
-    CreditEngine(db).record_tutorial_step(uid, step_id)
-
-
-async def _index_scene_chunks_bg(db, content_id: str, scenes: list[dict]) -> None:
-    from app.shared.rag_service import RagService
-    rag_svc = RagService(db)
-    await rag_svc.index_scene_chunks(content_id, scenes)
-
-
-# ── 수정 ────────────────────────────────────
-
-@router.patch("/{content_id}")
-async def update_content(
-    content_id: str,
-    body: ContentUpdateRequest,
-    background_tasks: BackgroundTasks,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """콘텐츠 수정. 공개/등록 콘텐츠 수정 시 saved 상태로 변경."""
-    _assert_not_studio_managed(content_id)
-    svc = get_content_service()
-    try:
-        char_ids = svc.update_content(current_user.uid, content_id, body)
-        if body.context is not None:
-            # 본문 변경 시 백그라운드 재판정 (차단 시 플래그, 정상화 시 해제)
-            background_tasks.add_task(
-                _moderate_context_bg, get_db(), current_user.uid, content_id,
-                body.context, body.is_adult,
-            )
-        return {"message": "수정되었습니다.", "character_ids": char_ids}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-
-# ── 복제 ────────────────────────────────────
-
-@router.post("/{content_id}/duplicate", status_code=201)
-async def duplicate_content(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """콘텐츠 복제 — draft 상태로 신규 생성."""
-    svc = get_content_service()
-    try:
-        return svc.duplicate_content(current_user.uid, content_id)
-    except ValueError as e:
-        status = 409 if "slot" in str(e).lower() else 404
-        raise HTTPException(status_code=status, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-
 # ── 삭제 ────────────────────────────────────
 
 @router.delete("/{content_id}")
@@ -563,94 +286,6 @@ async def delete_content(
         raise HTTPException(status_code=404, detail=error_detail(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=error_detail(e))
-
-
-# ── 편집 스냅샷 ────────────────────────────────
-
-@router.post("/{content_id}/snapshot")
-async def save_snapshot(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """편집 진입 시 현재 상태를 스냅샷으로 저장"""
-    svc = get_content_service()
-    try:
-        svc.save_entry_snapshot(current_user.uid, content_id)
-        return {"message": "Snapshot saved"}
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-
-@router.post("/{content_id}/restore-snapshot")
-async def restore_snapshot(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """스냅샷으로 복원 (편집 취소)"""
-    svc = get_content_service()
-    try:
-        restored = svc.restore_entry_snapshot(current_user.uid, content_id)
-        return {"restored": restored}
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-
-# ── 에피소드 삭제 ──────────────────────────────
-
-@router.delete("/{content_id}/episodes/{episode_id}")
-async def delete_episode(
-    content_id: str,
-    episode_id: str,
-    background_tasks: BackgroundTasks,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """에피소드 삭제 + RAG 정리"""
-    svc = get_content_service()
-    try:
-        result = svc.delete_episode(current_user.uid, content_id, episode_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=error_detail(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-
-    background_tasks.add_task(_cleanup_episode_rag, content_id, episode_id)
-    return result
-
-
-async def _cleanup_episode_rag(content_id: str, episode_id: str) -> None:
-    """에피소드의 RAG scene_chunks + embeddings 정리"""
-    try:
-        db = get_db()
-        scenes_col = db.collection("scene_chunks").document(content_id).collection("scenes")
-        docs = scenes_col.where("scene_id", ">=", f"{episode_id}_s").where(
-            "scene_id", "<=", f"{episode_id}_s￿"
-        ).stream()
-        batch = db.batch()
-        count = 0
-        for doc in docs:
-            batch.delete(doc.reference)
-            count += 1
-        if count:
-            batch.commit()
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Episode RAG cleanup failed: {e}")
-
-    try:
-        from app.core.supabase_client import get_supabase
-        sb = get_supabase()
-        if sb:
-            sb.rpc(
-                "delete_episode_scene_embeddings",
-                {"p_content_id": content_id, "p_episode_id_prefix": f"{episode_id}_s%"}
-            ).execute()
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Episode embedding cleanup failed: {e}")
 
 
 # ── 평가 ────────────────────────────────────
@@ -710,81 +345,6 @@ class SequelRequest(BaseModel):
     sequel_request: str = Field(..., min_length=1, max_length=1000)
 
 
-async def _whatif_charge_run(uid, content_id, amount, tx_type, refund_type, coro_factory):
-    """monitor 한도 확인 + 보석 charge(실패 시 자동 환불)로 whatif 작업 실행."""
-    from app.core.errors import AppError
-    from app.models.monitor import RequestType
-    from app.shared.monitor_service import MonitorService
-    from app.shared.credit_engine import CreditEngine
-    from app.shared.credit_guard import charge
-
-    db = get_db()
-    try:
-        MonitorService(db).check_and_increment(uid, RequestType.WHATIF)
-    except ValueError as e:
-        raise HTTPException(status_code=429, detail=error_detail(e))
-    try:
-        async with charge(
-            CreditEngine(db), uid=uid, amount=amount, currency="gem",
-            tx_type=tx_type, refund_type=refund_type, content_id=content_id,
-        ):
-            return await coro_factory(db)
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except AppError as e:
-        code = getattr(e, "code", "")
-        if code == "INSUFFICIENT_GEM_BALANCE":
-            raise HTTPException(status_code=402, detail=error_detail(e))
-        raise HTTPException(status_code=400, detail=error_detail(e))
-
-
-@router.post("/{content_id}/whatif/events")
-async def whatif_events(
-    content_id: str,
-    body: WhatIfEventsRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """What if 1단계: 변경 설정에 따라 사건 재구성 (보석 1). 등록된 콘텐츠면 복제본에서 진행."""
-    from app.models.transaction import TransactionType
-    from app.domains.game.services.whatif_service import WhatIfService
-    return await _whatif_charge_run(
-        current_user.uid, content_id, 1,
-        TransactionType.WHATIF_EVENTS, TransactionType.WHATIF_EVENTS_REFUND,
-        lambda db: WhatIfService(db).rebuild_events(current_user.uid, content_id, body.change_request),
-    )
-
-
-@router.post("/{content_id}/whatif/story")
-async def whatif_story(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """What if 2단계: 재구성된 사건 초안에 맞춰 스토리(시놉시스·장면 설명) 재작성 (보석 2)."""
-    from app.models.transaction import TransactionType
-    from app.domains.game.services.whatif_service import WhatIfService
-    return await _whatif_charge_run(
-        current_user.uid, content_id, 2,
-        TransactionType.WHATIF_STORY, TransactionType.WHATIF_STORY_REFUND,
-        lambda db: WhatIfService(db).rewrite_story(current_user.uid, content_id),
-    )
-
-
-@router.post("/{content_id}/sequel")
-async def write_sequel(
-    content_id: str,
-    body: SequelRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """속편 작성: 캐릭터 인계 + 이어지는 이야기 생성 (보석 2). 등록된 콘텐츠면 복제본에서 진행."""
-    from app.models.transaction import TransactionType
-    from app.domains.game.services.whatif_service import WhatIfService
-    return await _whatif_charge_run(
-        current_user.uid, content_id, 2,
-        TransactionType.SEQUEL_WRITE, TransactionType.SEQUEL_WRITE_REFUND,
-        lambda db: WhatIfService(db).write_sequel(current_user.uid, content_id, body.sequel_request),
-    )
-
-
 # ── 작품 등록 ──────────────────────────────────────
 
 @router.post("/{content_id}/register")
@@ -833,7 +393,6 @@ async def publish_content(
         raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=error_detail(e))
-
 
 
 @router.post("/{content_id}/unpublish")
@@ -932,48 +491,6 @@ async def unblock_content(
 class MergeCharactersRequest(BaseModel):
     char_a_id: str
     char_b_id: str
-
-
-@router.post("/{content_id}/characters/merge", status_code=200)
-async def merge_characters(
-    content_id: str,
-    body: MergeCharactersRequest,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """캐릭터 A를 캐릭터 B에 병합. A는 제거되고 B가 존재 유지.
-
-    A의 호칭·미보유 static/behavioral 정보·관계·이벤트 참조·트리거 조건이 B로 이전된다.
-    """
-    try:
-        get_content_service().merge_characters(
-            content_id=content_id,
-            author_uid=current_user.uid,
-            char_a_id=body.char_a_id,
-            char_b_id=body.char_b_id,
-        )
-        return {"merged": True, "char_a_id": body.char_a_id, "char_b_id": body.char_b_id}
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
-
-
-@router.get("/{content_id}/characters/merge-candidates")
-async def get_character_merge_candidates(
-    content_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-):
-    """짧은 이름이 정확히 하나의 긴 실명에만 포함되는 캐릭터 병합 후보 목록.
-    자동 병합하지 않으며, 사용자가 항목별로 확인 후 /characters/merge로 반영한다."""
-    try:
-        candidates = get_content_service().find_character_merge_candidates(
-            content_id=content_id, author_uid=current_user.uid,
-        )
-        return {"candidates": candidates}
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=error_detail(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=error_detail(e))
 
 
 # 표지 이미지 생성(`/content/generate/cover`)은 media 도메인이 갖는다.
