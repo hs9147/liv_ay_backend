@@ -58,7 +58,7 @@ async def _profiles(a) -> None:
         llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
         made = await build_profiles(store, cid, llm, only_missing=True)
         canon = data.get("canon") or {}
-        if not canon.get("world") and canon.get("source_url"):
+        if (a.refresh_world or not canon.get("world")) and canon.get("source_url"):
             chapters = await store.get("canon_chapters", cid)
             world = await build_world(download_source(canon["source_url"]),
                                       [(c["chapter_no"], c["summary"]) for c in chapters],
@@ -109,6 +109,7 @@ def main() -> None:
     ba.add_argument("--only", nargs="+", help="이 콘텐츠만")
     pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트·세계 노트를 채운다")
     pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
+    pr.add_argument("--refresh-world", action="store_true", help="세계 노트가 있어도 다시 쓴다")
     asyncio.run(_main(ap.parse_args()))
 
 
