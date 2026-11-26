@@ -19,10 +19,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import error_detail
 from app.core.firebase import get_db
+from pydantic import BaseModel
+
 from app.domains.media.services.image_gen_service import ImageGenService
-from app.models.image import CoverGenRequest
+from app.domains.media.services.video_gen_service import VideoGenService
+from app.models.image import CoverGenRequest, ImageStyle
 
 cover_router = APIRouter(prefix="/content", tags=["media-generation"])
+# 원작 도서관 플레이의 장면 그림·영상(2026-11-26 되살림). 예전 `/game/generate/*`는 옛 세션
+# 모양에 묶여 있어 되살리지 않고, 새 판 주소 아래에 둔다.
+play_router = APIRouter(prefix="/play/sessions", tags=["media-generation"])
+
+
+class PlaySceneMediaRequest(BaseModel):
+    style: ImageStyle = ImageStyle.ANIME
 
 
 def _gem_status(e: ValueError) -> int:
@@ -43,4 +53,34 @@ async def generate_cover_image(
     except ValueError as e:
         code = getattr(e, "code", None)
         status = 404 if code == "CONTENT_NOT_FOUND" else _gem_status(e)
+        raise HTTPException(status_code=status, detail=error_detail(e))
+
+
+@play_router.post("/{session_id}/scene-image")
+async def generate_play_scene_image(
+    session_id: str,
+    body: PlaySceneMediaRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """지금 장면 그림 (2💎). 장면 인물의 초상화를 참조로 그린다."""
+    try:
+        return await ImageGenService(get_db()).generate_play_scene(current_user.uid, session_id, body.style)
+    except ValueError as e:
+        code = getattr(e, "code", None)
+        status = 404 if code == "SESSION_NOT_FOUND" else _gem_status(e)
+        raise HTTPException(status_code=status, detail=error_detail(e))
+
+
+@play_router.post("/{session_id}/scene-video")
+async def generate_play_scene_video(
+    session_id: str,
+    body: PlaySceneMediaRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """지금 장면 영상 (10💎). 키프레임 → img2vid, 장면 대사를 인물 목소리로 입힌다."""
+    try:
+        return await VideoGenService(get_db()).generate(current_user.uid, session_id, body.style)
+    except ValueError as e:
+        code = getattr(e, "code", None)
+        status = 404 if code == "SESSION_NOT_FOUND" else _gem_status(e)
         raise HTTPException(status_code=status, detail=error_detail(e))

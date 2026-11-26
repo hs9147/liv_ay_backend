@@ -246,6 +246,40 @@ class ImageGenService:
     # ── 멀티 배경 이미지 생성 (백엔드 자체 동작, 0 보석) ──────
     # ── 장면 프롬프트 빌드 ────────────────────────────────
     # ── 미디어 메타데이터 Firestore 저장 ─────────────────
+    async def generate_play_scene(self, uid: str, session_id: str, style: ImageStyle) -> dict:
+        """원작 도서관 플레이 세션의 지금 장면 그림 (2보석). 장면 인물의 초상화를 참조로 쓴다."""
+        from app.domains.media.services.play_scene_media import play_scene_inputs, set_scene_background
+
+        src = await play_scene_inputs(self.db, uid, session_id)
+        content_id, is_adult = src["content_id"], src["is_adult"]
+        self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
+        positive, negative = await self.prompt_gen.scene_prompt(
+            src["scene"], src["chars_info"], style,
+            is_adult=is_adult,
+            era=self._get_era(content_id),
+            nationality=_UI_LANGUAGE_NATIONALITY.get(src["session"].get("language") or "ko", "Korean"),
+        )
+        await self._assert_prompt_moderation(uid, content_id, positive, is_adult)
+        tx = self.credit.apply_gem(uid=uid, amount=-SCENE_IMAGE_GEM_COST, rate=0,
+                                   tx_type=TransactionType.SCENE_IMAGE_GEN, content_id=content_id)
+        try:
+            raw_url = await self._call_provider(positive, negative, ImageTarget.SCENE, style,
+                                                ref_urls=src["ref_urls"] or None, is_adult=is_adult)
+            url = await self._save_to_storage(await self._load_from_url(raw_url), uid, content_id, ImageTarget.SCENE)
+            media_id = await self._save_media_metadata(
+                uid=uid, media_type="image", url=url, scene_id=src["scene_id"], content_id=content_id)
+            set_scene_background(self.db, session_id, url)
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=True, content_id=content_id)
+            return {"image_url": url, "gem_spent": SCENE_IMAGE_GEM_COST, "gem_balance": tx["balance_after"],
+                    "style": style, "media_id": media_id}
+        except Exception as e:
+            self.monitor.log_request(uid, RequestType.IMAGE_GEN, success=False, content_id=content_id)
+            handle_generation_failure(
+                self.db, self.credit, uid, content_id, e,
+                refund_amount=SCENE_IMAGE_GEM_COST, refund_tx_type=TransactionType.SCENE_IMAGE_GEN_REFUND,
+                fail_label="Play scene image generation",
+            )
+
     async def _save_media_metadata(
         self,
         uid: str,

@@ -311,6 +311,12 @@
     "/api/v1/media/{media_id}/stamped": [
       "POST"
     ],
+    "/api/v1/play/sessions/{session_id}/scene-image": [
+      "POST"
+    ],
+    "/api/v1/play/sessions/{session_id}/scene-video": [
+      "POST"
+    ],
     "/health": [
       "GET"
     ]

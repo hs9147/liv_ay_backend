@@ -89,6 +89,7 @@ app.include_router(media.router, prefix="/api/v1")
 # 생성 엔드포인트 — 경로는 `/game/generate/*`·`/content/generate/cover` 그대로다.
 # 배포된 앱이 그 주소로 부르고 있어서 바꾸지 않았다(media/routes/generation.py 서문).
 app.include_router(generation.cover_router, prefix="/api/v1")
+app.include_router(generation.play_router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
 app.include_router(canon_media.router, prefix="/api/v1")
 # 내부 호출 전용 — app-api가 서비스 계정 토큰으로 부른다. app-api에는 마운트하지
