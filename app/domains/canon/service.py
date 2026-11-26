@@ -131,6 +131,7 @@ class CanonContents:
             "chapters": result["chapters"], "characters": result["characters"],
             "overview": result["overview"], "failed_chapters": result["failed_chapters"],
             "world": result.get("world") or {},
+            "chapter_titles": result.get("chapter_titles") or [],
             "built_at": _now().isoformat(),
         }}, merge=True)
         self._pub(content_id).set({"updated_at": _now()}, merge=True)
@@ -141,7 +142,7 @@ class CanonContents:
     def status(self, uid: str, content_id: str) -> dict:
         canon = self._readable(uid, content_id).get("canon") or {}
         return {k: canon.get(k) for k in ("status", "chapters", "characters", "overview",
-                                          "failed_chapters", "start_chapter", "built_at")}
+                                          "failed_chapters", "start_chapter", "built_at", "chapter_titles")}
 
     async def characters(self, uid: str, content_id: str, q: str = "", offset: int = 0,
                          limit: int = 50) -> dict:

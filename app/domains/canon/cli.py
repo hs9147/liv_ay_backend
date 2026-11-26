@@ -41,6 +41,7 @@ async def _profiles(a) -> None:
 
     from app.core.firebase import get_db, init_firebase
     from app.domains.canon.build import default_llm
+    from app.domains.canon.headings import build_headings
     from app.domains.canon.profile import build_profiles
     from app.domains.canon.service import download_source
     from app.domains.canon.store import get_canon_store
@@ -58,6 +59,12 @@ async def _profiles(a) -> None:
         llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
         made = await build_profiles(store, cid, llm, only_missing=True)
         canon = data.get("canon") or {}
+        if not any(canon.get("chapter_titles") or []):
+            chapters = sorted(await store.get("canon_chapters", cid), key=lambda c: c["chapter_no"])
+            titles = await build_headings([(c["chapter_no"], c["summary"]) for c in chapters], llm)
+            if any(titles):
+                db.collection("contents_private").document(cid).set({"canon": {"chapter_titles": titles}}, merge=True)
+            print(cid, f"chapter_titles={sum(1 for t in titles if t)}/{len(titles)}", flush=True)
         if (a.refresh_world or not canon.get("world")) and canon.get("source_url"):
             chapters = await store.get("canon_chapters", cid)
             world = await build_world(download_source(canon["source_url"]),
@@ -107,7 +114,7 @@ def main() -> None:
     b.add_argument("--budget", type=int, default=30_000)
     ba = sub.add_parser("build-all", help="원문만 있거나 실패한 콘텐츠를 전부 짓는다")
     ba.add_argument("--only", nargs="+", help="이 콘텐츠만")
-    pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트·세계 노트를 채운다")
+    pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트·세계 노트·회 소제목을 채운다")
     pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
     pr.add_argument("--refresh-world", action="store_true", help="세계 노트가 있어도 다시 쓴다")
     asyncio.run(_main(ap.parse_args()))
