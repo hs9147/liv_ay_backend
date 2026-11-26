@@ -13,6 +13,12 @@ class PlayStartRequest(BaseModel):
     protagonist_id: Optional[str] = None      # 원작 인물로 플레이(canon character_id)
     protagonist_name: Optional[str] = None    # 원작 밖 인물로 플레이
     start_chapter: Optional[int] = Field(default=None, ge=1)   # 비우면 콘텐츠 설정(없으면 1회)
+    max_players: int = Field(default=1, ge=1, le=4)             # 2 이상이면 함께하기(초대로 참가)
+
+
+class PlayJoinRequest(BaseModel):
+    protagonist_id: Optional[str] = None
+    protagonist_name: Optional[str] = None
 
 
 class PlayTurnRequest(BaseModel):

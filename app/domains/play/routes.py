@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import AppError, AppPermissionError, error_detail
-from app.domains.play.models import PlayStartRequest, PlayTurnRequest
+from app.domains.play.models import PlayJoinRequest, PlayStartRequest, PlayTurnRequest
 
 router = APIRouter(prefix="/play", tags=["play"])
 
@@ -76,6 +76,14 @@ async def start(req: PlayStartRequest, user: AuthenticatedUser = Depends(get_cur
 async def turn(req: PlayTurnRequest, user: AuthenticatedUser = Depends(get_current_user)):
     try:
         return await get_engine().turn(user.uid, req)
+    except (AppError, AppPermissionError) as e:
+        raise _http(e)
+
+
+@router.post("/sessions/{session_id}/join")
+async def join(session_id: str, req: PlayJoinRequest, user: AuthenticatedUser = Depends(get_current_user)):
+    try:
+        return await get_engine().join(user.uid, session_id, req)
     except (AppError, AppPermissionError) as e:
         raise _http(e)
 

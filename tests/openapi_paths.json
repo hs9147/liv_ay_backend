@@ -416,6 +416,9 @@
       "DELETE",
       "GET"
     ],
+    "/api/v1/play/sessions/{session_id}/join": [
+      "POST"
+    ],
     "/api/v1/play/start": [
       "POST"
     ],

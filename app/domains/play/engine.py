@@ -5,6 +5,8 @@
 - 판의 사실(facts)은 원작보다 우선한다. 최대 100개, 오래된 것부터 버린다.
 - 감정·관계 수치는 canon character_id 기준, 0~100.
 - 처음 장면에 나온 인물은 `seen`에 남기고 응답의 `new_characters`로 알린다(이미지·목소리 생성용).
+- 함께하기: 한 판에 최대 4명, 각자 주인공이 있다. 누구든 턴을 내고 낸 사람이 낸다(과금).
+  둘이 같은 턴을 동시에 내면 먼저 저장한 쪽만 남고 나머지는 TURN_CONFLICT로 환불된다.
 예전 콘텐츠 데이터(characters·events·scenes)는 보지 않는다.
 """
 from datetime import datetime, timezone
@@ -20,7 +22,7 @@ from app.core.errors import AppError, AppPermissionError
 from app.domains.canon.assemble import assemble
 from app.domains.canon.build import Embed, Llm, default_embed, default_llm, parse_json
 from app.domains.canon.store import CanonStore
-from app.domains.play.models import STATS, PlayStartRequest, PlayTurnRequest, Scene
+from app.domains.play.models import STATS, PlayJoinRequest, PlayStartRequest, PlayTurnRequest, Scene
 from app.domains.play.repo import SessionRepo
 
 logger = logging.getLogger(__name__)
@@ -109,24 +111,45 @@ class PlayEngine:
         total = int(canon.get("chapters") or 1)
         pointer = min(req.start_chapter or meta.get("start_chapter") or 1, total)
 
-        if req.protagonist_id:
-            hero = next((c for c in await self.characters(req.content_id)
-                         if c["character_id"] == req.protagonist_id), None)
-            if hero is None:
-                raise AppError("PROTAGONIST_NOT_FOUND")
-            protagonist = {"id": hero["character_id"], "name": hero["name"]}
-        else:
-            protagonist = {"id": None, "name": (req.protagonist_name or "").strip() or "나"}
-
+        protagonist = await self._protagonist(req.content_id, req.protagonist_id, req.protagonist_name)
         session_id = f"play_{uuid.uuid4().hex[:12]}"
         session = {
-            "uid": uid, "content_id": req.content_id, "pointer": pointer, "chapters": total,
-            "protagonist": protagonist, "facts": [], "states": {}, "present": [], "seen": [],
+            "host_uid": uid, "members": [uid], "players": {uid: protagonist}, "max_players": req.max_players,
+            "content_id": req.content_id, "pointer": pointer, "chapters": total,
+            "facts": [], "states": {}, "present": [], "seen": [],
             "recent": [], "turn": 0, "last_scene": None, "is_adult": bool(meta.get("is_adult")),
             "created_at": _now(), "updated_at": _now(),
         }
         self.repo.create(session_id, session)
         return await self._advance(session_id, session, OPENING_ACTION)
+
+    async def _protagonist(self, content_id: str, protagonist_id: str | None, name: str | None) -> dict:
+        if protagonist_id:
+            hero = next((c for c in await self.characters(content_id) if c["character_id"] == protagonist_id), None)
+            if hero is None:
+                raise AppError("PROTAGONIST_NOT_FOUND")
+            return {"id": hero["character_id"], "name": hero["name"]}
+        return {"id": None, "name": (name or "").strip() or "나"}
+
+    async def join(self, uid: str, session_id: str, req: PlayJoinRequest) -> dict:
+        """초대받은 판에 들어간다. 장면은 만들지 않는다(다음 턴부터 함께)."""
+        s = self.repo.get(session_id)
+        if s is None:
+            raise AppError("SESSION_NOT_FOUND")
+        s.pop("session_id", None)
+        if uid in s["members"]:
+            return self.get_session(uid, session_id)
+        if len(s["members"]) >= s["max_players"]:
+            raise AppError("SESSION_FULL")
+        hero = await self._protagonist(s["content_id"], req.protagonist_id, req.protagonist_name)
+        if any(hero["id"] and p["id"] == hero["id"] for p in s["players"].values()) or \
+                any(p["name"] == hero["name"] for p in s["players"].values()):
+            raise AppError("PROTAGONIST_TAKEN")
+        s["members"].append(uid)
+        s["players"][uid] = hero
+        if not self.repo.save_if(session_id, s, s["turn"]):
+            raise AppError("TURN_CONFLICT")
+        return self.get_session(uid, session_id)
 
     # ── 턴 ───────────────────────────────────────────────
 
@@ -134,8 +157,8 @@ class PlayEngine:
         s = self.repo.get(session_id)
         if s is None:
             raise AppError("SESSION_NOT_FOUND")
-        if s["uid"] != uid:
-            raise AppPermissionError("NOT_SESSION_OWNER")
+        if uid not in s["members"]:
+            raise AppPermissionError("NOT_SESSION_MEMBER")
         return s
 
     async def turn(self, uid: str, req: PlayTurnRequest) -> dict:
@@ -154,6 +177,8 @@ class PlayEngine:
         if self.check_limit:
             self.check_limit(uid)
         charged = self.charge(uid, -cost, tx, session["content_id"]) if self.charge else None
+        if len(session["members"]) > 1:
+            action = f"{session['players'][uid]['name']}: {action}"
         try:
             return await self._advance(req.session_id, session, action)
         except Exception:
@@ -167,11 +192,12 @@ class PlayEngine:
     # ── 장면 만들기 ──────────────────────────────────────
 
     def _user_prompt(self, session: dict, canon_ctx: str, chars_by_id: dict[str, dict], action: str) -> str:
-        hero = session["protagonist"]
         parts = [f"# 원작 맥락 (원작 {session['pointer']}회 시점)\n{canon_ctx or '(없음)'}"]
         if session["facts"]:
             parts.append("# 판의 사실 (원작보다 우선)\n" + "\n".join(f"- {f}" for f in session["facts"]))
-        parts.append(f"# 주인공\n{hero['name']}" + (" (원작 인물)" if hero["id"] else " (원작 밖 인물)"))
+        heroes = [f"- {h['name']}" + (" (원작 인물)" if h["id"] else " (원작 밖 인물)")
+                  for h in session["players"].values()]
+        parts.append(("# 주인공\n" if len(heroes) == 1 else "# 주인공 일행 (함께 플레이)\n") + "\n".join(heroes))
         states = []
         for cid in session["present"]:
             st, c = session["states"].get(cid), chars_by_id.get(cid)
@@ -201,11 +227,9 @@ class PlayEngine:
         chars = await self.characters(session["content_id"])
         by_id = {c["character_id"]: c for c in chars}
         idx = self._index(chars)
-        hero = session["protagonist"]
+        heroes = {h["id"] for h in session["players"].values() if h["id"]}
         last = session.get("last_scene") or {}
-        names = [by_id[cid]["name"] for cid in session["present"] if cid in by_id]
-        if hero["id"] in by_id:
-            names.append(by_id[hero["id"]]["name"])
+        names = [by_id[cid]["name"] for cid in [*session["present"], *heroes] if cid in by_id]
         canon_ctx = await assemble(
             self.store, session["content_id"], session["pointer"],
             scene_text=f"{last.get('narration', '')}\n{action}", names=names,
@@ -220,11 +244,11 @@ class PlayEngine:
         present = []
         for n in scene.present + [d.speaker for d in scene.dialogue]:
             c = idx.get(n.strip())
-            if c and c["character_id"] != hero["id"] and c["character_id"] not in present:
+            if c and c["character_id"] not in heroes and c["character_id"] not in present:
                 present.append(c["character_id"])
         for ch in scene.changes:
             c = idx.get(ch.character.strip())
-            if not c or c["character_id"] == hero["id"]:
+            if not c or c["character_id"] in heroes:
                 continue
             st = session["states"].setdefault(c["character_id"], {k: BASE_STAT for k in STATS})
             for k in STATS:
@@ -241,11 +265,13 @@ class PlayEngine:
                           "text": d.text, "emotion": d.emotion} for d in scene.dialogue],
             "choices": scene.choices,
         }
+        expected = session["turn"]
         session["turn"] += 1
         session["last_scene"] = out_scene
         session["recent"] = (session["recent"] + [{"action": action, "narration": scene.narration[:400]}])[-RECENT_SCENES:]
         session["updated_at"] = _now()
-        self.repo.save(session_id, session)
+        if not self.repo.save_if(session_id, session, expected):
+            raise AppError("TURN_CONFLICT")
         self.repo.add_turn(session_id, session["turn"], {"action": action, "scene": out_scene,
                                                          "pointer": session["pointer"], "at": session["updated_at"]})
         media = self.media(session["content_id"], present) if (self.media and present) else {}
@@ -263,14 +289,25 @@ class PlayEngine:
     # ── 목록·조회·삭제 ───────────────────────────────────
 
     def list_sessions(self, uid: str) -> list[dict]:
-        return [{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn",
-                                       "protagonist", "updated_at")} for s in self.repo.list_for_user(uid)]
+        return [{**{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn",
+                                          "max_players", "updated_at")},
+                 "protagonist": s["players"].get(uid), "players": len(s["members"])}
+                for s in self.repo.list_for_user(uid)]
 
     def get_session(self, uid: str, session_id: str) -> dict:
         s = self._load(uid, session_id)
-        return {k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn", "protagonist",
-                                      "facts", "states", "present", "last_scene", "updated_at")}
+        return {**{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn", "host_uid",
+                                         "max_players", "facts", "states", "present", "last_scene", "updated_at")},
+                "protagonist": s["players"].get(uid), "players": list(s["players"].values())}
 
     def delete_session(self, uid: str, session_id: str) -> None:
-        self._load(uid, session_id)
-        self.repo.delete(session_id)
+        """방장은 판을 지우고, 함께하던 사람은 판에서 나간다."""
+        s = self._load(uid, session_id)
+        s.pop("session_id", None)
+        if s["host_uid"] == uid:
+            self.repo.delete(session_id)
+            return
+        s["members"].remove(uid)
+        s["players"].pop(uid, None)
+        if not self.repo.save_if(session_id, s, s["turn"]):
+            raise AppError("TURN_CONFLICT")

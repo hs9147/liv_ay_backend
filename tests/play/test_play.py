@@ -193,3 +193,56 @@ def test_routes_map_errors(mocker):
     assert r.status_code == 400 and r.json()["detail"]["code"] == "CANON_NOT_READY"
     assert c.get("/api/v1/play/sessions/none").status_code == 404
     assert c.get("/api/v1/play/sessions").json() == {"sessions": []}
+
+
+# ── 함께하기 ──────────────────────────────────────────────
+
+from app.domains.play.models import PlayJoinRequest  # noqa: E402
+
+
+def test_join_turns_and_prompt_lists_party():
+    e, ledger = make(ScriptedLlm(scene(), scene(present=["관우", "장비"])))
+    chars = asyncio.run(e.characters("c1"))
+    zhang = next(c for c in chars if c["name"] == "장비")
+    sid = start(e, protagonist_name="떠돌이", max_players=2)["session_id"]
+    view = asyncio.run(e.join("u2", sid, PlayJoinRequest(protagonist_id=zhang["character_id"])))
+    assert [p["name"] for p in view["players"]] == ["떠돌이", "장비"] and view["protagonist"]["name"] == "장비"
+    r = asyncio.run(e.turn("u2", PlayTurnRequest(session_id=sid, choice=0)))
+    assert "# 주인공 일행 (함께 플레이)" in e.llm.prompts[1] and "장비: 술을 따른다" in e.llm.prompts[1]
+    assert [p["name"] for p in r["present"]] == ["관우"]          # 플레이어 인물(장비)은 빠진다
+    assert ledger.rows == [("u2", -3, "text")]                  # 낸 사람이 낸다
+    assert {s["session_id"] for s in e.list_sessions("u2")} == {sid}
+
+
+def test_join_full_taken_and_member_leave():
+    e, _ = make(ScriptedLlm(scene()))
+    sid = start(e, protagonist_name="떠돌이", max_players=2)["session_id"]
+    with pytest.raises(AppError) as ex:
+        asyncio.run(e.join("u2", sid, PlayJoinRequest(protagonist_name="떠돌이")))
+    assert ex.value.code == "PROTAGONIST_TAKEN"
+    asyncio.run(e.join("u2", sid, PlayJoinRequest(protagonist_name="나그네")))
+    with pytest.raises(AppError) as ex:
+        asyncio.run(e.join("u3", sid, PlayJoinRequest()))
+    assert ex.value.code == "SESSION_FULL"
+    e.delete_session("u2", sid)                                   # 나가기
+    assert e.repo.get(sid)["members"] == ["u1"]
+    e.delete_session("u1", sid)                                   # 방장이 지우기
+    assert e.repo.get(sid) is None
+
+
+def test_simultaneous_turns_keep_first_and_refund_second():
+    e, ledger = make(ScriptedLlm(scene(), scene(), scene()))
+    sid = start(e, max_players=2)["session_id"]
+    asyncio.run(e.join("u2", sid, PlayJoinRequest(protagonist_name="나그네")))
+    real_save = e.repo.save_if
+
+    def racing_save(session_id, data, expected):
+        # 이 저장 직전에 다른 사람이 먼저 턴을 저장했다
+        e.repo.sessions[session_id]["turn"] = expected + 1
+        e.repo.save_if = real_save
+        return real_save(session_id, data, expected)
+    e.repo.save_if = racing_save
+    with pytest.raises(AppError) as ex:
+        asyncio.run(e.turn("u2", PlayTurnRequest(session_id=sid, choice=0)))
+    assert ex.value.code == "TURN_CONFLICT"
+    assert ledger.rows == [("u2", -3, "text"), ("u2", 3, "text_refund")]
