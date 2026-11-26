@@ -2015,22 +2015,15 @@ class ContentService:
             if _now() < next_allowed:
                 raise CooldownError(next_allowed, eval_detail)
 
-        characters = priv_data.get("characters", [])
-        max_players = pub_data.get("max_players", 1)
-        if max_players <= 1:
-            has_protagonist = any(c.get("is_protagonist") for c in characters)
-            if not has_protagonist:
-                raise AppError("PROTAGONIST_NOT_DESIGNATED")
-        else:
-            playable_count = sum(
-                1 for c in characters
-                if (c.get("static") or {}).get("is_playable", True)
-            )
-            if playable_count < max_players:
-                raise AppError(
-                    "PLAYABLE_CHARACTERS_INSUFFICIENT",
-                    playable_count=playable_count, max_players=max_players,
-                )
+        canon = priv_data.get("canon") or {}
+        if canon.get("status") != "ready":
+            raise AppError("CANON_NOT_READY", status=canon.get("status") or "missing")
+        from app.domains.canon.store import get_canon_store
+        store = get_canon_store()
+        if store is None:
+            raise AppError("CANON_STORE_UNAVAILABLE")
+        canon_arcs = await store.get("canon_arcs", content_id)
+        canon_characters = await store.get("canon_characters", content_id)
 
         # 참고: 한도 확인/카운터 증가(check_and_increment)는 라우트
         # (POST /content/{id}/evaluate)에서 이미 수행한다. 여기서 또 하면
@@ -2045,9 +2038,9 @@ class ContentService:
         eval_svc = ContentEvalService()
         try:
             scores, eval_cost_krw = await eval_svc.evaluate(
-                characters=priv_data.get("characters", []),
-                relationships=priv_data.get("initial_relations", []),
-                events=priv_data.get("events", []),
+                overview=canon.get("overview", ""),
+                arcs=canon_arcs,
+                characters=canon_characters,
                 ui_language=ui_language,
             )
         except EvalFailedError:

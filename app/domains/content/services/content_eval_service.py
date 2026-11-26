@@ -10,23 +10,24 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-EVAL_PROMPT_TEMPLATE = """You are a professional editor who reviews visual-novel game content.
-Based on the structured content information below, score four criteria from 0 to 25 each and determine content suitability.
+EVAL_PROMPT_TEMPLATE = """You are a professional editor who reviews interactive-story content built on a source novel.
+Players enter the story world as a protagonist and play freely along the source timeline.
+Based on the content information below, score four criteria from 0 to 25 each and determine content suitability.
 
-[Characters]
+[Story overview]
+{overview}
+
+[Story arcs]
+{arcs_info}
+
+[Main characters]
 {characters_info}
 
-[Relationships]
-{relationships_info}
-
-[Event list]
-{events_info}
-
 [Scoring criteria]
-1. Originality (25): Does the premise and event structure break away from common cliches?
-2. Immersion (25): Do the event progression and character backgrounds provoke the reader's curiosity?
-3. Character appeal (25): Are the characters' looks, personalities, backgrounds, and relationships three-dimensional?
-4. Interactivity (25): Does the event structure offer ample room for player choice and intervention?
+1. Originality (25): Is the premise fresh and distinctive?
+2. Immersion (25): Do the plot and world provoke the reader's curiosity and keep them engaged?
+3. Character appeal (25): Are the characters distinct, memorable and three-dimensional?
+4. Interactivity (25): Does the world and cast offer ample room for a player to act, choose and diverge?
 
 [Suitability check]
 If the content includes adult-only material (sexual description, excessive violence, adult themes), set is_adult_content to true.
@@ -54,14 +55,13 @@ class EvalFailedError(Exception):
 class ContentEvalService:
 
     async def evaluate(
-        self, characters: list, relationships: list, events: list, ui_language: str = "ko"
+        self, overview: str, arcs: list[dict], characters: list[dict], ui_language: str = "ko"
     ) -> tuple[dict, float]:
-        """Vertex AI Gemini로 흥행 기대치 채점. (scores, cost_krw) 반환.
+        """원작 도서관(줄거리·대목·주요 인물)으로 흥행 기대치 채점. (scores, cost_krw).
         AI 호출/파싱 실패 시 EvalFailedError."""
-        content_info = self._build_content_info(characters, relationships, events)
         target_language = _LANGUAGE_NAMES.get(ui_language, _LANGUAGE_NAMES["ko"])
-        prompt = EVAL_PROMPT_TEMPLATE.format(target_language=target_language, **content_info)
-
+        prompt = EVAL_PROMPT_TEMPLATE.format(target_language=target_language,
+                                             **self._build_content_info(overview, arcs, characters))
         try:
             raw, cost_krw = await self._call_vertex_ai(prompt)
             scores = self._parse_scores(raw)
@@ -75,44 +75,23 @@ class ContentEvalService:
         )
         return scores, cost_krw
 
-    def _build_content_info(self, characters: list, relationships: list, events: list) -> dict:
-        char_lines = []
-        for char in characters:
-            s = char.get("static") or {}
-            b = char.get("behavioral") or {}
-            parts = [
-                f"{s.get('name', '?')} ({s.get('gender', '?')}, {s.get('age_group') or s.get('age', '?')})",
-            ]
-            for field in ("personality", "job", "appearance", "face", "atmosphere", "speech_style", "talent"):
-                val = s.get(field, "")
-                if val:
-                    parts.append(f"  {field}: {val}")
-            for field in ("background", "values", "desires", "restrictions", "abilities", "trauma"):
-                val = b.get(field, "")
-                if val:
-                    parts.append(f"  {field}: {val}")
-            if s.get("secret"):
-                parts.append(f"  secret: {s['secret']}")
-            char_lines.append("\n".join(parts))
+    MAX_CHARACTERS = 30
 
-        rel_lines = []
-        for r in relationships:
-            a = r.get("char_a", "?")
-            b_name = r.get("char_b", "?")
-            dims = [f"{k}={r[k]}" for k in ("affection", "hostility", "trust", "fear") if r.get(k)]
-            rel_lines.append(f"{a} → {b_name}: {', '.join(dims) or 'neutral'}")
-
-        event_lines = []
-        for ev in events:
-            name = ev.get("name", "")
-            summary = ev.get("summary", "")
-            priority_label = {0: "urgent", 1: "main", 2: "sub", 3: "daily"}.get(ev.get("priority", 1), "main")
-            event_lines.append(f"[{priority_label}] {name}: {summary}")
-
+    def _build_content_info(self, overview: str, arcs: list[dict], characters: list[dict]) -> dict:
+        top = sorted(characters, key=lambda c: -c.get("appearances", 0))[:self.MAX_CHARACTERS]
+        char_lines = [
+            " · ".join(p for p in (
+                c.get("name", "?") + (f" ({', '.join(c.get('aliases') or [])})" if c.get("aliases") else ""),
+                c.get("faction", ""), c.get("description", ""),
+                f"chapters {c.get('first_chapter')}-{c.get('last_chapter')}") if p)
+            for c in top
+        ]
+        arc_lines = [f"[{a['chapter_from']}-{a['chapter_to']}] {a['summary']}"
+                     for a in sorted(arcs, key=lambda a: a["arc_no"]) if a.get("summary")]
         return {
-            "characters_info": "\n\n".join(char_lines) or "(none)",
-            "relationships_info": "\n".join(rel_lines) or "(none)",
-            "events_info": "\n".join(event_lines) or "(none)",
+            "overview": overview or "(none)",
+            "arcs_info": "\n".join(arc_lines) or "(none)",
+            "characters_info": "\n".join(char_lines) or "(none)",
         }
 
     async def _call_vertex_ai(self, prompt: str) -> tuple[str, float]:
