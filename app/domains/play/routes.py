@@ -44,8 +44,17 @@ def get_engine():
         r = await check_text(db, uid, "custom_text", text, is_adult=False, content_id=content_id)
         return r.allowed or bool(r.error)   # 판정 실패는 통과(기존 정책)
 
+    def media(content_id: str, ids: list[str]) -> dict:
+        """media-api가 만든 초상화·목소리(contents_private/{id}/canon_media)."""
+        coll = db.collection("contents_private").document(content_id).collection("canon_media")
+        out = {}
+        for snap in db.get_all([coll.document(i) for i in ids]):
+            if snap.exists and (snap.to_dict() or {}).get("status") == "ready":
+                out[snap.id] = snap.to_dict()
+        return out
+
     return PlayEngine(store, FirestoreSessionRepo(db), meta, charge=charge, moderate=moderate,
-                      check_limit=lambda uid: monitor.check_limit(uid, RequestType.GAME_NEXT))
+                      check_limit=lambda uid: monitor.check_limit(uid, RequestType.GAME_NEXT), media=media)
 
 
 def _http(e: Exception) -> HTTPException:

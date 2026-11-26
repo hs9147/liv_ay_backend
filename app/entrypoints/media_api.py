@@ -32,7 +32,7 @@ from app.core.config import get_settings
 from app.core.firebase import init_firebase
 from app.core.idempotency import install_idempotency
 from app.core.observability import configure_logging, install_request_observability
-from app.domains.media.routes import audio, generation, image, internal, media, model3d
+from app.domains.media.routes import audio, canon_media, generation, image, internal, media, model3d
 
 settings = get_settings()
 configure_logging("media-api", debug=settings.debug, project_id=settings.gcp_project_id)
@@ -95,6 +95,7 @@ app.include_router(model3d.router, prefix="/api/v1")
 app.include_router(generation.scene_router, prefix="/api/v1")
 app.include_router(generation.cover_router, prefix="/api/v1")
 app.include_router(audio.router, prefix="/api/v1")
+app.include_router(canon_media.router, prefix="/api/v1")
 # 내부 호출 전용 — app-api가 서비스 계정 토큰으로 부른다. app-api에는 마운트하지
 # 않는다(자기 자신을 부를 일이 없다: MEDIA_API_URL이 비면 in-process로 간다).
 app.include_router(internal.router, prefix="/api/v1")

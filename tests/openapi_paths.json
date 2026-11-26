@@ -472,6 +472,9 @@
     "/api/v1/audio/tts": [
       "POST"
     ],
+    "/api/v1/canon/media": [
+      "POST"
+    ],
     "/api/v1/content/generate/cover": [
       "POST"
     ],

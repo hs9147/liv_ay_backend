@@ -72,9 +72,11 @@ class PlayEngine:
     def __init__(self, store: CanonStore, repo: SessionRepo, meta: Callable[[str], dict],
                  llm: Llm = default_llm, embed: Embed = default_embed,
                  charge: Charge | None = None, moderate: Moderate | None = None,
-                 check_limit: Callable[[str], None] | None = None):
-        """meta(content_id) -> {"canon": {...}, "is_adult": bool, "start_chapter": int}"""
-        self.store, self.repo, self.meta = store, repo, meta
+                 check_limit: Callable[[str], None] | None = None,
+                 media: Callable[[str, list[str]], dict[str, dict]] | None = None):
+        """meta(content_id) -> {"canon": {...}, "is_adult": bool, "start_chapter": int}
+        media(content_id, character_ids) -> {character_id: {"status", "image_url", "voice"}} (만들어진 것만)"""
+        self.store, self.repo, self.meta, self.media = store, repo, meta, media
         self.llm, self.embed = llm, embed
         self.charge, self.moderate, self.check_limit = charge, moderate, check_limit
         self._chars: dict[str, tuple[float, list[dict]]] = {}
@@ -246,10 +248,14 @@ class PlayEngine:
         self.repo.save(session_id, session)
         self.repo.add_turn(session_id, session["turn"], {"action": action, "scene": out_scene,
                                                          "pointer": session["pointer"], "at": session["updated_at"]})
+        media = self.media(session["content_id"], present) if (self.media and present) else {}
         return {
             "session_id": session_id, "turn": session["turn"], "pointer": session["pointer"],
             "chapters": session["chapters"], "scene": out_scene,
-            "present": [{"character_id": cid, "name": by_id[cid]["name"], **session["states"][cid]} for cid in present],
+            # image_url·voice가 없으면 아직 안 만든 것 — 앱이 /canon/media로 만들게 한다
+            "present": [{"character_id": cid, "name": by_id[cid]["name"], **session["states"][cid],
+                         "image_url": (media.get(cid) or {}).get("image_url"),
+                         "voice": (media.get(cid) or {}).get("voice")} for cid in present],
             "new_characters": [{"character_id": cid, "name": by_id[cid]["name"]} for cid in new_chars],
             "facts": session["facts"][-5:],
         }
