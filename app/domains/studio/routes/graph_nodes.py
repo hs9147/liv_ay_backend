@@ -402,7 +402,7 @@ async def import_content(
 
     이관 뒤 그 작품의 편집 원본은 Studio 하나이고, 재발행은 같은 content_id를 고친다."""
     try:
-        return StudioNodeImportService(get_db()).import_content(current_user.uid, content_id)
+        return await StudioNodeImportService(get_db()).import_content(current_user.uid, content_id)
     except (ValueError, PermissionError) as e:
         raise _http_error(e)
 

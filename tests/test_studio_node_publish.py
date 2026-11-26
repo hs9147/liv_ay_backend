@@ -1,4 +1,4 @@
-"""StudioNodePublish — Work 노드 → contents_* 매핑·발행. create_content은 mock."""
+"""StudioNodePublish — Work 노드 → 원문 + 원작 도서관 발행. 콘텐츠 생성 포트는 가짜."""
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -7,7 +7,8 @@ import pytest
 from app.core.errors import AppError, AppPermissionError
 from app.domains.studio.services.node_publish_service import (
     StudioNodePublishService,
-    build_publish_request,
+    publish_meta,
+    studio_source_text,
 )
 from app.models.studio import StudioGraphNodeCreateRequest, StudioGraphNodeUpdateRequest
 
@@ -19,142 +20,35 @@ from tests.test_studio_node_graph_service import FakeDB, FakeSupabase
 import app.entrypoints.studio_api  # noqa: F401,E402
 
 
-# ── build_publish_request (순수 매핑) ────────────────────────
+# ── 발행 메타·원문 (순수 함수) ───────────────────────────────
 
-def test_build_derives_initial_relations_from_char_states():
-    work = {"type": "work", "title": "달빛", "synopsis": "복수극",
-            "refs": [{"node_id": "c1"}, {"node_id": "c2"}, {"node_id": "s1"}]}
-    by_id = {
-        "c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}, "is_protagonist": True},
-        "c2": {"node_id": "c2", "type": "character", "static": {"name": "세라"}},
-        "s1": {"node_id": "s1", "type": "scene", "order": 0, "character_refs": ["c1"]},
-    }
-    # 최초(min-scene) 관계: 리나 → 세라
-    char_states = {"c1": {"relationships": {"c2": {"affection": 60, "hostility": 10,
-                                                   "trust": 40, "fear": 5}}}, "c2": {}}
-    scene_bodies = {"s1": {"text": "본문", "summary": "요약"}}
-
-    out = build_publish_request(work, by_id, char_states, scene_bodies)
-
-    assert out["title"] == "달빛"
-    assert out["initial_relations"] == [
-        {"char_a": "리나", "char_b": "세라", "affection": 60, "hostility": 10, "trust": 40, "fear": 5}]
-    # context 합본 + offset/size
-    assert out["context"] == "본문"
-    assert out["scenes"][0]["offset"] == 0 and out["scenes"][0]["size"] == len("본문")
-    assert out["scenes"][0]["canonical_characters"] == ["리나"]
-    assert {c["static"]["name"] for c in out["characters"]} == {"리나", "세라"}
+def test_publish_meta_requires_title_and_defaults_synopsis():
+    assert publish_meta({"type": "work", "title": " 달빛 ", "is_adult": 1}) == \
+        {"title": "달빛", "synopsis": "달빛", "is_adult": True}
+    with pytest.raises(AppError):
+        publish_meta({"type": "work", "title": ""})
+    with pytest.raises(AppError):
+        publish_meta({"type": "scene", "title": "x"})
 
 
-def test_build_carries_the_theme_bgm_the_author_picked():
-    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
-            "publish_settings": {"audio": {"theme_bgm": {
-                "url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}}}
-    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
-             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
-
-    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
-
-    assert out["audio_settings"] == {
-        "theme_bgm": {"url": "https://cdn/track.mp3", "catalog_item_id": "bgm_01"}}
-
-
-def test_build_leaves_audio_empty_when_nothing_was_picked():
-    # 빈 dict가 맞는 답이다 — 런타임은 audio_settings가 비면 BGM 힌트를 내지 않는다.
-    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
-    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
-             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
-    bodies = {"s1": {"text": "본문"}}
-
-    for settings in ({}, {"audio": {}}, {"audio": {"theme_bgm": {"url": "  "}}}):
-        work["publish_settings"] = settings
-        out = build_publish_request(work, by_id, {"c1": {}}, bodies)
-        assert out["audio_settings"] == {}, settings
+def test_source_text_puts_lore_first_and_scenes_as_chapters_in_order():
+    by_id = {"w": {"node_id": "w", "type": "world", "lore_text": "세계 설정"},
+             "s2": {"node_id": "s2", "type": "scene", "order": 2, "title": "재회"},
+             "s1": {"node_id": "s1", "type": "scene", "order": 1, "title": ""},
+             "c": {"node_id": "c", "type": "character"}}
+    work = {"refs": [{"node_id": n} for n in ("s2", "w", "s1", "c")]}
+    out = studio_source_text(work, by_id, {"s1": {"text": "첫 장면"}, "s2": {"text": "둘째 장면"}})
+    assert out == "세계 설정\n\n제1회\n첫 장면\n\n제2회 재회\n둘째 장면"
+    from app.domains.canon.segment import split_chapters
+    assert [c.title for c in split_chapters(out)] == ["제1회", "제2회 재회"]
 
 
-def test_build_turns_character_bgm_node_ids_into_names():
-    """키가 층마다 다르다 — 스튜디오는 node_id, 발행 페이로드는 이름, 런타임은 char_ id.
-
-    발행이 node_id를 그대로 흘리면 `create_content`의 이름→id 해소가 걸리지 않고,
-    인물별 BGM이 오류 없이 조용히 울리지 않는다.
-    """
-    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
-            "publish_settings": {"audio": {
-                "theme_bgm": {"url": "https://cdn/t.mp3"},
-                "character_bgm": {
-                    "c1": {"희": {"url": "https://cdn/joy.mp3"}, "노": {"url": "  "}},
-                    "nd_gone": {"희": {"url": "https://cdn/ghost.mp3"}}}}}}
-    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
-             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
-
-    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
-
-    assert out["audio_settings"] == {
-        "theme_bgm": {"url": "https://cdn/t.mp3"},
-        # 이름으로 바뀌고, 빈 url과 이 Work가 참조하지 않는 인물은 빠진다.
-        "character_bgm": {"리나": {"희": {"url": "https://cdn/joy.mp3"}}},
-    }
+def test_source_text_needs_some_body():
+    with pytest.raises(AppError):
+        studio_source_text({"refs": []}, {}, {})
 
 
-def test_build_carries_the_multiplayer_settings_the_author_chose():
-    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}],
-            "publish_settings": {"multiplayer": {
-                "max_players": 4, "game_mode": "async", "conflict_resolution": "majority",
-                "turn_time_limit": 30, "party_size_limit": 2,
-                "individual_activity_allowed": True, "game_rules": "밤에는 이동 금지",
-                "unknown_key": "무시된다"}}}
-    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
-             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
-
-    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
-
-    assert out["max_players"] == 4
-    assert out["game_mode"] == "async"
-    assert out["conflict_resolution"] == "majority"
-    assert out["turn_time_limit"] == 30
-    assert out["individual_activity_allowed"] is True
-    assert out["game_rules"] == "밤에는 이동 금지"
-    # 모르는 키는 버린다 — ContentCreateRequest가 모르는 필드를 받고 터지지 않게.
-    assert "unknown_key" not in out
-
-
-def test_build_leaves_multiplayer_alone_when_the_author_said_nothing():
-    # 빠져 있는 것과 1인으로 정한 것은 같은 결과지만 같은 뜻이 아니다. 안 정했으면
-    # 아무 키도 넣지 않고, 기본값 판단은 ContentCreateRequest에 맡긴다.
-    work = {"type": "work", "title": "달빛", "refs": [{"node_id": "c1"}, {"node_id": "s1"}]}
-    by_id = {"c1": {"node_id": "c1", "type": "character", "static": {"name": "리나"}},
-             "s1": {"node_id": "s1", "type": "scene", "order": 0}}
-
-    out = build_publish_request(work, by_id, {"c1": {}}, {"s1": {"text": "본문"}})
-
-    for field in ("max_players", "game_mode", "turn_time_limit", "party_size_limit"):
-        assert field not in out, field
-
-
-def test_build_requires_title_and_characters():
-    with pytest.raises(AppError) as e:
-        build_publish_request({"type": "work", "title": "", "refs": []}, {}, {}, {})
-    assert e.value.code == "STUDIO_PUBLISH_VALIDATION"
-
-
-def test_build_context_concat_with_world_lore():
-    work = {"type": "work", "title": "T", "refs": [{"node_id": "w1"}, {"node_id": "c1"},
-                                                   {"node_id": "s1"}, {"node_id": "s2"}]}
-    by_id = {
-        "w1": {"node_id": "w1", "type": "world", "lore_text": "설정", "era": "고대"},
-        "c1": {"node_id": "c1", "type": "character", "static": {"name": "A"}},
-        "s1": {"node_id": "s1", "type": "scene", "order": 0},
-        "s2": {"node_id": "s2", "type": "scene", "order": 1},
-    }
-    bodies = {"s1": {"text": "씬1"}, "s2": {"text": "씬2"}}
-    out = build_publish_request(work, by_id, {"c1": {}}, bodies)
-    assert out["context"] == "설정\n\n씬1\n\n씬2"
-    assert out["background"]["era"] == "고대"
-    # 두 번째 씬 offset = len("설정")+2 + len("씬1")+2
-    assert out["scenes"][1]["offset"] == len("설정") + 2 + len("씬1") + 2
-
-
-# ── 서비스 발행 (create_content mock) ────────────────────────
+# ── 서비스 발행 (콘텐츠 생성 포트는 가짜) ─────────────────────
 
 UID = "uid1"
 
@@ -162,7 +56,7 @@ UID = "uid1"
 @pytest.fixture
 def svc():
     db = FakeDB()
-    db.collection("users").document(UID).set({"subscription": {"plan": "pro"}})
+    db.collection("users").document(UID).set({"subscription": {"plan": "pro"}, "nickname": "작가"})
     return StudioNodePublishService(db, FakeSupabase())
 
 
@@ -170,78 +64,51 @@ def _seed_work(svc):
     g = svc.graph
     c1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "리나"}}))
     c2 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={"static": {"name": "세라"}}))
-    g.update_node(UID, c1["node_id"], StudioGraphNodeUpdateRequest(
-        base_updated_at=c1["updated_at"],
-        data={"variables": [{"order": 0, "delta": {"relationships": {
-            c2["node_id"]: {"affection": 50, "hostility": 0, "trust": 30, "fear": 0}}}}]}))
     scene_text = ("리나는 창백한 달빛 아래에서 오랜 원수인 세라와 마침내 마주쳤다. "
                   "가슴 깊이 묵혀 두었던 복수의 감정이 조용히, 그러나 뜨겁게 피어올랐다.")
     s1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="scene", order=0,
-                                                         data={"text": scene_text, "summary": "조우"}))
+                                                         data={"title": "조우", "text": scene_text, "summary": "조우"}))
     work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
         "kind": "vn", "title": "달빛", "synopsis": "리나의 복수극 이야기입니다",
         "refs": [{"node_id": c1["node_id"]}, {"node_id": c2["node_id"]}, {"node_id": s1["node_id"]}]}))
     return work, c2["node_id"]
 
 
-def test_publish_calls_create_content_and_sets_marker(svc):
-    work, sera_id = _seed_work(svc)
-    cid = "cnt_1"
-    svc.db.collection("contents_public").document(cid).set({})
-    svc.db.collection("contents_private").document(cid).set({})
-
-    captured = {}
-    def _fake_create(self, uid, req, user_data=None):
-        captured["req"] = req
+def _fake_creator(svc, cid, captured=None):
+    def create(db, uid, **kw):
+        if captured is not None:
+            captured.update(kw)
+        db.collection("contents_public").document(cid).set({})
+        db.collection("contents_private").document(cid).set({})
         return cid
+    return patch("app.shared.content_publishing._creator", create)
 
-    with patch("app.domains.content.services.content_service.ContentService.create_content", _fake_create):
+
+def test_publish_sends_source_text_and_sets_marker(svc):
+    work, _ = _seed_work(svc)
+    captured = {}
+    with _fake_creator(svc, "cnt_1", captured):
         out = svc.publish(UID, work["node_id"])
 
-    assert out["content_id"] == cid and out["publish_no"] == 1
-    # A-4 마커 + studio_meta 기록
-    assert svc.db.collection("contents_public").document(cid).get().to_dict()["managed_by_studio"] is True
-    meta = svc.db.collection("contents_private").document(cid).get().to_dict()["studio_meta"]
+    assert out == {"content_id": "cnt_1", "publish_no": 1, "source_version_no": out["source_version_no"],
+                   "status": "building"}
+    assert captured["content_id"] is None and captured["title"] == "달빛" and captured["nickname"] == "작가"
+    assert captured["text"].startswith("제1회 조우\n리나는 창백한 달빛")
+    assert svc.db.collection("contents_public").document("cnt_1").get().to_dict()["managed_by_studio"] is True
+    meta = svc.db.collection("contents_private").document("cnt_1").get().to_dict()["studio_meta"]
     assert meta["source_work_id"] == work["node_id"] and meta["publish_no"] == 1
-    # initial_relations가 최초 관계에서 도출되어 create_content로 전달됨
-    rels = captured["req"].initial_relations
-    assert rels and rels[0].char_a == "리나" and rels[0].char_b == "세라"
-    # Work 노드에 발행 이력
     published = svc.graph.get_node(UID, work["node_id"])["studio"]["published"]
-    assert published[0]["content_id"] == cid
+    assert published[0]["content_id"] == "cnt_1"
 
 
-def test_publish_copies_assets_and_substitutes_urls(svc):
-    g = svc.graph
-    asset = g.create_node(UID, StudioGraphNodeCreateRequest(type="asset", data={
-        "kind": "character_base",
-        "gcs_url": "https://storage.googleapis.com/test-bucket/studio_assets/uid1/nd_a.png"}))
-    c1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="character", data={
-        "static": {"name": "리나", "base_image": asset["node_id"]}}))
-    scene_text = ("리나는 창백한 달빛 아래에서 오랜 원수와 마주쳤다. "
-                  "가슴 깊이 묵혀 두었던 복수의 감정이 조용히 피어올랐다.")
-    s1 = g.create_node(UID, StudioGraphNodeCreateRequest(type="scene", order=0,
-                                                         data={"text": scene_text, "summary": "조우"}))
-    work = g.create_node(UID, StudioGraphNodeCreateRequest(type="work", data={
-        "kind": "vn", "title": "달빛", "synopsis": "리나의 복수극 이야기입니다",
-        "refs": [{"node_id": c1["node_id"]}, {"node_id": s1["node_id"]}]}))
-
-    cid = "cnt_asset"
-    svc.db.collection("contents_public").document(cid).set({})
-    # create_content이 캐릭터를 contents_private에 기록한다고 가정
-    svc.db.collection("contents_private").document(cid).set({"characters": [{"static": {"name": "리나"}}]})
-
-    copied = "https://storage.googleapis.com/test-bucket/contents/uid1/cnt_asset/assets/a.png"
-    with patch("app.domains.content.services.content_service.ContentService.create_content",
-               lambda self, uid, req, user_data=None: cid), \
-         patch.object(StudioNodePublishService, "_copy_asset", lambda self, src, dest: copied):
+def test_republish_replaces_the_source_of_the_same_content(svc):
+    work, _ = _seed_work(svc)
+    with _fake_creator(svc, "cnt_1"):
         svc.publish(UID, work["node_id"])
-
-    priv = svc.db.collection("contents_private").document(cid).get().to_dict()
-    assert priv["characters"][0]["static"]["base_image_url"] == copied
-    # 발행물에 studio_assets/ URL 0건
-    import json as _json
-    assert "studio_assets/" not in _json.dumps(priv, default=str)
+    captured = {}
+    with _fake_creator(svc, "cnt_1", captured):
+        out = svc.publish(UID, work["node_id"])
+    assert captured["content_id"] == "cnt_1" and out["publish_no"] == 2
 
 
 def test_publish_rejects_non_work_node(svc):
@@ -280,8 +147,7 @@ def test_evaluate_and_register_go_to_the_content_implementation(svc):
     cid = "cnt_9"
     svc.db.collection("contents_public").document(cid).set({})
     svc.db.collection("contents_private").document(cid).set({})
-    with patch("app.domains.content.services.content_service.ContentService.create_content",
-               lambda self, uid, req, user_data=None: cid):
+    with _fake_creator(svc, cid):
         svc.publish(UID, work["node_id"])
 
     seen = {}
@@ -360,8 +226,7 @@ def test_cooldown_comes_back_as_an_answer_not_an_error(svc):
     cid = "cnt_10"
     svc.db.collection("contents_public").document(cid).set({})
     svc.db.collection("contents_private").document(cid).set({})
-    with patch("app.domains.content.services.content_service.ContentService.create_content",
-               lambda self, uid, req, user_data=None: cid):
+    with _fake_creator(svc, cid):
         svc.publish(UID, work["node_id"])
 
     later = datetime.now(timezone.utc) + timedelta(minutes=42)
@@ -380,10 +245,7 @@ def test_cooldown_comes_back_as_an_answer_not_an_error(svc):
 # ── 해제 (결정 5) ────────────────────────────────────────────
 
 def _publish_once(svc, work, content_id):
-    svc.db.collection("contents_public").document(content_id).set({})
-    svc.db.collection("contents_private").document(content_id).set({})
-    with patch("app.domains.content.services.content_service.ContentService.create_content",
-               lambda self, uid, req, user_data=None: content_id):
+    with _fake_creator(svc, content_id):
         return svc.publish(UID, work["node_id"])
 
 
@@ -474,80 +336,28 @@ def test_deleting_something_that_was_never_published_releases_nothing(svc):
 
 from app.domains.studio.services.node_publish_service import diff_against_published  # noqa: E402
 
-_CTX = "설정문\n\n첫 씬 본문\n\n둘째 씬"
-
-
-def _published(**overrides):
-    """지금 나가 있는 발행물 (contents_public / contents_private)."""
-    pub = {"title": "달빛", "synopsis": "복수극", "is_adult": False}
-    priv = {
-        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
-        "scenes": [{"offset": 5, "size": len("첫 씬 본문")},
-                   {"offset": 5 + len("첫 씬 본문") + 2, "size": len("둘째 씬")}],
-        "events": [{"name": "재회"}],
-        "audio_settings": {}, "max_players": 1,
-    }
-    priv.update(overrides.pop("priv", {}))
-    pub.update(overrides.pop("pub", {}))
-    return pub, priv
-
-
-def _payload(**overrides):
-    """지금 발행하면 나갈 것."""
-    out = {
-        "title": "달빛", "synopsis": "복수극", "is_adult": False,
-        "characters": [{"static": {"name": "리나"}}, {"static": {"name": "세라"}}],
-        "scenes": [{"text": "첫 씬 본문"}, {"text": "둘째 씬"}],
-        "events": [{"name": "재회"}],
-        "audio_settings": {}, "max_players": 1,
-    }
-    out.update(overrides)
-    return out
+_META = {"title": "달빛", "synopsis": "복수극", "is_adult": False}
+_PUB = {"title": "달빛", "synopsis": "복수극", "is_adult": False}
+_SRC = "설정문\n\n제1회\n첫 씬 본문\n\n제2회\n둘째 씬"
 
 
 def test_nothing_changed_says_nothing_changed():
-    pub, priv = _published()
-    assert diff_against_published(_payload(), pub, priv, _CTX) == []
+    assert diff_against_published(_META, _SRC, _PUB, _SRC) == []
 
 
-def test_a_reworded_scene_of_the_same_length_is_still_a_change():
+def test_a_reworded_chapter_of_the_same_length_is_still_a_change():
     """길이만 비교하면 이걸 놓친다 — 발행 직전에 가장 하면 안 되는 거짓말이다."""
-    pub, priv = _published()
-    same_length = "첫 씬 각색"
-    assert len(same_length) == len("첫 씬 본문")
-
-    changes = diff_against_published(
-        _payload(scenes=[{"text": same_length}, {"text": "둘째 씬"}]), pub, priv, _CTX)
-
-    assert changes == [{"field": "scenes", "before": 2, "after": 2, "changed": 1}]
+    reworded = _SRC.replace("첫 씬 본문", "첫 씬 각색")
+    assert diff_against_published(_META, reworded, _PUB, _SRC) == \
+        [{"field": "chapters", "before": 2, "after": 2, "changed": 1}]
 
 
-def test_scalar_fields_report_both_sides():
-    pub, priv = _published()
-    changes = diff_against_published(_payload(title="달빛 아래", is_adult=True), pub, priv, _CTX)
-
+def test_scalar_fields_and_added_chapters_report_both_sides():
+    longer = _SRC + "\n\n제3회\n셋째 씬"
+    changes = diff_against_published({**_META, "title": "달빛 아래", "is_adult": True}, longer, _PUB, _SRC)
     assert {"field": "title", "from": "달빛", "to": "달빛 아래"} in changes
     assert {"field": "is_adult", "from": False, "to": True} in changes
-
-
-def test_cast_and_events_report_what_came_and_went():
-    pub, priv = _published()
-    changes = diff_against_published(
-        _payload(characters=[{"static": {"name": "리나"}}, {"static": {"name": "하나"}}],
-                 events=[]),
-        pub, priv, _CTX)
-
-    assert {"field": "characters", "added": ["하나"], "removed": ["세라"]} in changes
-    assert {"field": "events", "added": [], "removed": ["재회"]} in changes
-
-
-def test_settings_the_author_never_set_are_not_reported_as_changes():
-    # 안 정한 항목은 발행 때 서버 기본값이 들어간다 — 그건 작가가 바꾼 것이 아니다.
-    pub, priv = _published(priv={"game_mode": "sync", "party_size_limit": 1})
-    assert diff_against_published(_payload(), pub, priv, _CTX) == []
-
-    changed = diff_against_published(_payload(max_players=4), pub, priv, _CTX)
-    assert {"field": "multiplayer", "changed": True} in changed
+    assert {"field": "chapters", "before": 2, "after": 3, "changed": 0} in changes
 
 
 def test_diff_before_the_first_publish_says_so(svc):
@@ -717,8 +527,7 @@ def test_ebook_history_lives_apart_from_vn_history(svc):
     svc.db.collection("contents_private").document(cid).set({})
 
     work, _ = _seed_work(svc)
-    with patch("app.domains.content.services.content_service.ContentService.create_content",
-               lambda self, uid, req, user_data=None: cid):
+    with _fake_creator(svc, cid):
         svc.publish(UID, work["node_id"])
     svc.publish_ebook(UID, work["node_id"])
 
@@ -1084,12 +893,9 @@ def test_provenance_stays_in_the_studio(svc):
     svc.db.collection("contents_private").document(cid).set({})
 
     captured = {}
-    def _fake_create(self, uid, req, user_data=None):
-        captured["req"] = req
-        return cid
-
-    with patch("app.domains.content.services.content_service.ContentService.create_content", _fake_create):
+    with _fake_creator(svc, cid, captured):
         svc.publish(UID, work["node_id"])
 
-    dumped = captured["req"].model_dump_json()
+    import json as _json
+    dumped = _json.dumps(captured, ensure_ascii=False)
     assert "provenance" not in dumped and "secret-world" not in dumped

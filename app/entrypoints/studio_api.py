@@ -29,11 +29,10 @@ from app.domains.studio.routes import (
 # 도메인끼리 직접 import하지 않으므로 구현 연결은 이 조립 지점의 책임이다.
 # (이 배포 단위는 content 라우터를 마운트하지 않아 등록이 저절로 일어나지 않는다)
 from app.domains.content.services.content_service import (
-    create_content_for_publishing,
     evaluate_content_for_studio,
     register_content_for_studio,
-    prepare_content_for_preview,
 )
+from app.domains.canon.service import create_for_studio
 from app.domains.content.services.comic_service import publish_comic_for_studio
 from app.domains.content.services.ebook_service import publish_ebook_for_studio
 from app.domains.content.services.reel_service import publish_reel_for_studio
@@ -46,27 +45,15 @@ from app.shared.content_publishing import (
     register_reel_publisher,
 )
 
-from app.domains.game.services.studio_preview_service import StudioPreviewGameService
+from app.domains.play.preview import delete_preview as _delete_vn_preview
+from app.domains.play.preview import next_preview as _next_vn_preview
+from app.domains.play.preview import start_preview as _start_vn_preview
 from app.shared.vn_preview import register_vn_preview
-
-
-async def _start_vn_preview(db, uid, work_id, payload):
-    public, private = prepare_content_for_preview(uid, payload)
-    return await StudioPreviewGameService(db, uid).start_preview(work_id, public, private)
-
-
-async def _next_vn_preview(db, uid, session_id, choice_id, custom_text):
-    return await StudioPreviewGameService(db, uid).next_preview(session_id, choice_id, custom_text)
-
-
-def _delete_vn_preview(db, uid, session_id):
-    return StudioPreviewGameService(db, uid).delete_preview(session_id)
-
 
 register_vn_preview(_start_vn_preview, _next_vn_preview, _delete_vn_preview)
 
 register_reel_synthesizer(TTSService().synthesize)
-register_content_creator(create_content_for_publishing)
+register_content_creator(create_for_studio)
 register_content_evaluator(evaluate_content_for_studio)
 register_content_registrar(register_content_for_studio)
 register_ebook_publisher(publish_ebook_for_studio)

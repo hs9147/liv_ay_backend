@@ -95,6 +95,18 @@ class CanonContents:
         })
         return content_id
 
+    def replace_source(self, uid: str, content_id: str, title: str, synopsis: str, is_adult: bool,
+                       text: str) -> None:
+        """다시 발행: 원문을 갈아 끼우고 다시 짓게 한다. 공개 중이면 저장 상태로 돌린다."""
+        self._owned(uid, content_id)
+        if not text.strip():
+            raise AppError("SOURCE_EMPTY")
+        url = self.upload(content_id, text.strip())
+        self._pub(content_id).set({"title": title, "synopsis": synopsis, "is_adult": is_adult,
+                                   "status": "saved", "is_published": False, "updated_at": _now()},
+                                  merge=True)
+        self._priv(content_id).set({"canon": {"source_url": url, "status": "building"}}, merge=True)
+
     def prepare_rebuild(self, uid: str, content_id: str) -> str:
         """이미 올라간 원문으로 다시 짓기(이관된 콘텐츠 포함). 원문을 돌려준다."""
         _, priv = self._owned(uid, content_id)
@@ -159,6 +171,33 @@ class CanonContents:
             # 공개 콘텐츠를 고치면 다시 저장 상태로(기존 규칙)
             self._pub(content_id).set({**pub, "status": "saved", "is_published": False, "updated_at": _now()},
                                       merge=True)
+
+
+_builds: set = set()   # 백그라운드 짓기가 GC되지 않게 잡아 둔다
+
+
+def start_background_build(svc: CanonContents, content_id: str, text: str) -> None:
+    """지금 돌고 있는 이벤트 루프에 짓기를 띄운다(요청 처리 중에 부른다)."""
+    import asyncio
+    task = asyncio.get_running_loop().create_task(svc.build(content_id, text))
+    _builds.add(task)
+    task.add_done_callback(_builds.discard)
+
+
+def create_for_studio(db, author_uid: str, *, content_id: str | None, title: str, synopsis: str,
+                      is_adult: bool, text: str, nickname: str = "") -> str:
+    """Studio 발행 포트 구현: 새로 만들거나 원문을 갈아 끼우고, 도서관을 백그라운드로 짓는다."""
+    from app.domains.canon.store import get_canon_store
+    store = get_canon_store()
+    if store is None:
+        raise AppError("CANON_STORE_UNAVAILABLE")
+    svc = CanonContents(db, store)
+    if content_id:
+        svc.replace_source(author_uid, content_id, title, synopsis, is_adult, text)
+    else:
+        content_id = svc.create(author_uid, nickname, title, synopsis, is_adult, text)
+    start_background_build(svc, content_id, text)
+    return content_id
 
 
 async def build_content(content_id: str, text: str, max_chapters: int | None = None) -> dict:

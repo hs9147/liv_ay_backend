@@ -16,21 +16,22 @@ class SessionRepo(Protocol):
 
 
 class FirestoreSessionRepo:
-    def __init__(self, db):
-        self.db = db
+    def __init__(self, db, collection: str = COLLECTION, extra: dict | None = None):
+        """extra: 저장할 때마다 덧붙일 칸(Studio 미리보기의 uid·expires_at 등)."""
+        self.db, self.collection, self.extra = db, collection, extra or {}
 
     def _ref(self, session_id: str):
-        return self.db.collection(COLLECTION).document(session_id)
+        return self.db.collection(self.collection).document(session_id)
 
     def create(self, session_id, data):
-        self._ref(session_id).set(data)
+        self._ref(session_id).set({**data, **self.extra})
 
     def get(self, session_id):
         snap = self._ref(session_id).get()
         return {**snap.to_dict(), "session_id": snap.id} if snap.exists else None
 
     def save(self, session_id, data):
-        self._ref(session_id).set(data)
+        self._ref(session_id).set({**data, **self.extra})
 
     def save_if(self, session_id, data, expected_turn):
         """함께하기에서 두 사람이 같은 턴을 동시에 내면 먼저 저장한 쪽만 남는다."""
@@ -42,7 +43,7 @@ class FirestoreSessionRepo:
             snap = ref.get(transaction=tx)
             if not snap.exists or (snap.to_dict() or {}).get("turn") != expected_turn:
                 return False
-            tx.set(ref, data)
+            tx.set(ref, {**data, **self.extra})
             return True
         return _tx(self.db.transaction())
 
@@ -50,7 +51,7 @@ class FirestoreSessionRepo:
         self._ref(session_id).collection("turns").document(f"{turn:05d}").set(data)
 
     def list_for_user(self, uid, limit=50):
-        q = (self.db.collection(COLLECTION).where("members", "array_contains", uid)
+        q = (self.db.collection(self.collection).where("members", "array_contains", uid)
              .order_by("updated_at", direction="DESCENDING").limit(limit))
         return [{**d.to_dict(), "session_id": d.id} for d in q.stream()]
 

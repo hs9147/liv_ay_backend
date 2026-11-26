@@ -1,9 +1,8 @@
-"""원문 → 노드 시드 생성 온램프 (스키마 명세 v3.0 §5).
+"""원문 → 노드 시드 생성 온램프.
 
-원문(context) → 기존 구조 추출(`ContentStructureExtractService`, AI 소유) → 노드 그래프
-시드(character/scene/event + 큐레이션 Work). 여기는 **매핑만** — AI 호출은 기존 서비스.
-추출은 1회 시드이고 이후 노드가 정본(재추출 강제 아님).
-단일 언어(K5): title/synopsis는 primary_locale 값만 사용, scene/event는 원문 그대로.
+원문(context) → 원작 도서관 짓기(메모리, `CanonBuilder`) → 노드 그래프 시드
+(회=scene, 인물 카드=character, 사건=event + 큐레이션 Work). 여기는 **매핑만**이다.
+추출은 1회 시드이고 이후 노드가 정본이다(재추출 강제 아님).
 """
 import logging
 
@@ -17,79 +16,58 @@ logger = logging.getLogger(__name__)
 
 
 class StudioNodeExtractService:
-    def __init__(self, db: Client, sb=None):
+    def __init__(self, db: Client, sb=None, llm=None):
+        """llm: 도서관 짓기에 쓸 LLM(테스트 주입용, 비우면 기본 Vertex)."""
         self.graph = StudioNodeGraphService(db, sb)
+        self.llm = llm
 
     async def extract_to_nodes(self, uid: str, *, context: str, source_language: str,
                                max_characters: int, max_events: int, work_kind: str = "vn",
                                into_work_id: str | None = None) -> dict:
-        # 무거운 AI 의존성은 지연 임포트 (기존 content 라우트와 동일 패턴)
-        from app.shared.content_structure_extract_service import ContentStructureExtractService
-        result = await ContentStructureExtractService().extract(
-            context=context,
-            source_language=source_language,
-            max_characters=max_characters,
-            max_events=max_events,
-        )
-        return self._materialize(uid, result, work_kind, source_language, into_work_id)
+        # 무거운 AI 의존성은 지연 임포트. 임베딩은 노드 시드에 쓰지 않으므로 만들지 않는다.
+        from app.domains.canon.build import CanonBuilder
+        from app.domains.canon.store import MemoryCanonStore
 
-    def _materialize(self, uid: str, result: dict, work_kind: str, primary: str,
-                     into_work_id: str | None = None) -> dict:
+        async def no_embed(texts):
+            return [None] * len(texts)
+        store = MemoryCanonStore()
+        builder = CanonBuilder(store, llm=self.llm, embed=no_embed) if self.llm else CanonBuilder(store, embed=no_embed)
+        result = await builder.build("extract", context)
+        library = {t: await store.get(t, "extract") for t in ("canon_chapters", "canon_characters", "canon_events")}
+        return self._materialize(uid, context, library, result, work_kind, max_characters, max_events,
+                                 into_work_id)
+
+    def _materialize(self, uid: str, context: str, library: dict, result: dict, work_kind: str,
+                     max_characters: int, max_events: int, into_work_id: str | None = None) -> dict:
         # 생성형 AI 산출물 표시의 근거 — 이 노드들은 AI 추출을 거쳐 나왔다.
-        #
-        # **"AI가 썼다"는 뜻이 아니다.** 본문은 작가가 붙여넣은 원문이고(위 §6 "원문
-        # 그대로"), AI가 한 일은 인물·씬·사건으로 나눈 것이다. 다만 나누는 과정에서
-        # 모델이 원문을 그대로 옮겼는지는 **증명할 수 없으므로**, AI를 거쳤다는
-        # 사실까지만 기록한다. 작가가 쓴 글을 "AI 생성"으로 표시하면 그것도 허위표시다.
+        # **"AI가 썼다"는 뜻이 아니다.** 본문은 작가가 붙여넣은 원문이고 AI는 나누기만 했다.
         origin = {"kind": "ai_extract"}
 
         def _create(node_type: str, data: dict, order=None) -> dict:
             return self.graph.create_node(uid, StudioGraphNodeCreateRequest(
                 type=node_type, order=order, data=data), origin=origin)
 
-        char_nodes = [
-            _create("character", {
-                "static": ch.get("static") or {},
-                "behavioral": ch.get("behavioral") or {},
-                "is_protagonist": bool(ch.get("is_protagonist")),
-            })
-            for ch in result.get("characters") or []
-        ]
-        char_ids = [n["node_id"] for n in char_nodes]
-        name_to_id = {(n.get("static") or {}).get("name"): n["node_id"]
-                      for n in char_nodes if (n.get("static") or {}).get("name")}
+        cards = sorted(library["canon_characters"], key=lambda c: (-c["appearances"], c["first_chapter"]))
+        char_ids = [_create("character", {
+            "static": {"name": c["name"], "intro": c["description"], "titles": c["aliases"], "job": c["faction"]},
+            "behavioral": {}, "is_protagonist": False,
+        })["node_id"] for c in cards[:max_characters]]
 
-        # 추출 scene_id → 신규 노드 ID (event.scene_refs 재결선용)
-        scene_map: dict[str, str] = {}
+        chapter_scene: dict[int, str] = {}
         scene_ids: list[str] = []
-        for i, sc in enumerate(result.get("scenes") or []):
-            node = _create("scene", {
-                "text": sc.get("text") or "",
-                "summary": sc.get("summary") or "",
-                "event_stage_labels": sc.get("event_stage_labels") or [],
-            }, order=i)
+        for i, ch in enumerate(sorted(library["canon_chapters"], key=lambda c: c["chapter_no"])):
+            node = _create("scene", {"text": context[ch["start_pos"]:ch["end_pos"]].strip(),
+                                     "summary": ch["summary"]}, order=i)
             scene_ids.append(node["node_id"])
-            if sc.get("scene_id"):
-                scene_map[sc["scene_id"]] = node["node_id"]
+            chapter_scene[ch["chapter_no"]] = node["node_id"]
 
-        event_ids = [
-            _create("event", {
-                "name": ev.get("name") or "",
-                "description": ev.get("summary") or "",
-                "priority": ev.get("priority", 1),
-                "scene_refs": [scene_map[s] for s in (ev.get("scene_ids") or []) if s in scene_map],
-                "stage_range": ev.get("stage_range") or [],
-            })["node_id"]
-            for ev in result.get("events") or []
-        ]
+        events = sorted(library["canon_events"], key=lambda e: (e["chapter_no"], e["event_no"]))[:max_events]
+        event_ids = [_create("event", {
+            "name": e["summary"][:40], "description": e["summary"], "priority": 1,
+            "scene_refs": [chapter_scene[e["chapter_no"]]] if e["chapter_no"] in chapter_scene else [],
+        })["node_id"] for e in events]
 
-        # initial_relations → 캐릭터 변수 시드: 최초(order 0) 관계 델타 (E9와 동형).
-        # 최초(min)=initial_relations, 최종(max)=속편 (v3.0 §2.2). 방향성 a→b.
-        self._seed_relations(uid, result.get("initial_relations") or [], name_to_id, char_nodes)
-
-        # 큐레이션 Work 노드 — 시드된 노드들을 참조 (v1.0 story 노드 역할)
-        title = (result.get("title_i18n") or {}).get(primary, "")
-        synopsis = (result.get("synopsis_i18n") or {}).get(primary, "")
+        title, synopsis = "", result.get("overview", "")
         refs = [{"node_id": n} for n in scene_ids + event_ids + char_ids]
 
         if into_work_id:
@@ -115,20 +93,5 @@ class StudioNodeExtractService:
             "created": {"character": len(char_ids), "scene": len(scene_ids),
                         "event": len(event_ids), "work": 1},
             "scene_node_ids": scene_ids,  # 호출측(라우트)의 RAG 인덱싱 스케줄용
-            "warnings": list(result.get("warnings") or []),
+            "warnings": [f"chapter {n}: extraction failed" for n in result.get("failed_chapters") or []],
         }
-
-    def _seed_relations(self, uid, relations, name_to_id, char_nodes) -> None:
-        node_by_id = {n["node_id"]: n for n in char_nodes}
-        rels_by_a: dict[str, dict] = {}
-        for rel in relations:
-            a, b = name_to_id.get(rel.get("char_a")), name_to_id.get(rel.get("char_b"))
-            if not a or not b:
-                continue
-            rels_by_a.setdefault(a, {})[b] = {
-                "affection": rel.get("affection", 0), "hostility": rel.get("hostility", 0),
-                "trust": rel.get("trust", 0), "fear": rel.get("fear", 0)}
-        for a_id, rels in rels_by_a.items():
-            self.graph.update_node(uid, a_id, StudioGraphNodeUpdateRequest(
-                base_updated_at=node_by_id[a_id]["updated_at"],
-                data={"variables": [{"order": 0, "delta": {"relationships": rels}}]}))

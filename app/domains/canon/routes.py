@@ -1,5 +1,4 @@
 """/api/v1/canon — 원문 올리기, 짓기 상태, 인물 카드 다듬기, 시작 시점."""
-import asyncio
 import logging
 from typing import Optional
 
@@ -8,13 +7,12 @@ from pydantic import BaseModel, Field
 
 from app.core.dependencies import AuthenticatedUser, get_current_user
 from app.core.errors import AppError, AppPermissionError, error_detail
-from app.domains.canon.service import MAX_SOURCE_CHARS, CanonContents
+from app.domains.canon.service import MAX_SOURCE_CHARS, CanonContents, start_background_build
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/canon", tags=["canon"])
 
 _NOT_FOUND = {"CONTENT_NOT_FOUND", "CHARACTER_NOT_FOUND"}
-_builds: set[asyncio.Task] = set()   # 백그라운드 짓기가 GC되지 않게 잡아 둔다
 
 
 class CreateRequest(BaseModel):
@@ -54,12 +52,6 @@ async def moderate(uid: str, text: str, is_adult: bool) -> None:
         raise AppError("INPUT_BLOCKED")
 
 
-def _start_build(svc: CanonContents, content_id: str, text: str) -> None:
-    task = asyncio.create_task(svc.build(content_id, text))
-    _builds.add(task)
-    task.add_done_callback(_builds.discard)
-
-
 def _http(e: Exception) -> HTTPException:
     if isinstance(e, AppPermissionError):
         return HTTPException(status_code=403, detail=error_detail(e))
@@ -73,7 +65,7 @@ async def create(req: CreateRequest, user: AuthenticatedUser = Depends(get_curre
         svc = get_contents()
         nickname = ((svc.db.collection("users").document(user.uid).get().to_dict()) or {}).get("nickname", "")
         content_id = svc.create(user.uid, nickname, req.title, req.synopsis, req.is_adult, req.text)
-        _start_build(svc, content_id, req.text)
+        start_background_build(svc, content_id, req.text)
         return {"content_id": content_id, "status": "building"}
     except (AppError, AppPermissionError) as e:
         raise _http(e)
@@ -83,7 +75,7 @@ async def create(req: CreateRequest, user: AuthenticatedUser = Depends(get_curre
 async def rebuild(content_id: str, user: AuthenticatedUser = Depends(get_current_user)):
     try:
         svc = get_contents()
-        _start_build(svc, content_id, svc.prepare_rebuild(user.uid, content_id))
+        start_background_build(svc, content_id, svc.prepare_rebuild(user.uid, content_id))
         return {"content_id": content_id, "status": "building"}
     except (AppError, AppPermissionError) as e:
         raise _http(e)

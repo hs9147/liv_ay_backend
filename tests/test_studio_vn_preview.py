@@ -1,14 +1,15 @@
+"""Studio VN 미리보기 — 초안 원문으로 임시 도서관을 짓고 같은 플레이 엔진으로 돌린다."""
 from copy import deepcopy
+import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from app.core.errors import AppError, AppPermissionError
-from app.domains.content.services.content_service import prepare_content_for_preview
-from app.domains.game.services.game_service import GameService
-from app.domains.game.services.studio_preview_service import StudioPreviewGameService
-from app.models.monitor import RequestType
+from app.domains.canon.store import MemoryCanonStore
+from app.domains.play import preview
+from tests.canon.test_canon import TEXT, FakeLlm, fake_embed
+from tests.play.test_play import Ledger, ScriptedLlm, scene
 from tests.test_studio_node_graph_service import svc as graph_service, UID  # noqa: F401
 
 
@@ -23,7 +24,8 @@ class Snapshot:
 class Ref:
     def __init__(self, coll, key): self.coll, self.id = coll, key
     def get(self): return Snapshot(self)
-    def set(self, data): self.coll.docs[self.id] = deepcopy(data)
+    def set(self, data, merge=False):
+        self.coll.docs[self.id] = {**self.coll.docs.get(self.id, {}), **deepcopy(data)} if merge else deepcopy(data)
     def update(self, updates):
         data = self.coll.docs[self.id]
         for key, value in updates.items():
@@ -58,153 +60,124 @@ class DB:
     def collection(self, key): return self.colls.setdefault(key, Collection())
 
 
+
+class BothLlm:
+    """도서관 짓기에는 회 추출을, 장면 만들기에는 장면 JSON을 돌려준다."""
+    def __init__(self, *scenes):
+        self.canon, self.play = FakeLlm(), ScriptedLlm(*scenes)
+        self.builds = 0
+
+    async def __call__(self, system, user, max_tokens):
+        if "진행자" in system:
+            return await self.play(system, user, max_tokens)
+        if "회의 원문만" in system:
+            self.builds += 1
+        return await self.canon(system, user, max_tokens)
+
+
+from app.domains.play.repo import FirestoreSessionRepo  # noqa: E402
+
+
+class FakeTxRepo(FirestoreSessionRepo):
+    """가짜 DB에는 트랜잭션이 없어 비교 후 저장으로 흉내 낸다."""
+    def save_if(self, session_id, data, expected_turn):
+        cur = self._ref(session_id).get()
+        if not cur.exists or (cur.to_dict() or {}).get("turn") != expected_turn:
+            return False
+        self._ref(session_id).set({**data, **self.extra})
+        return True
+
+
 @pytest.fixture
-def service(monkeypatch):
-    monkeypatch.setattr("app.domains.game.services.game_service.assert_not_banned", lambda *a: None)
-    s = StudioPreviewGameService(DB(), "author")
-    s.monitor = Mock()
-    s._generate_scene = AsyncMock(return_value=({"situation": "Shared engine", "dialogue": [], "choices": []}, 0, [], None, None, None, {}))
-    s._get_coin_balance = Mock(return_value=100)
-    return s
+def env(monkeypatch):
+    db, ledger, llm = DB(), Ledger(), BothLlm(scene(), scene(), scene())
+    monkeypatch.setattr(preview, "OVERRIDES", {
+        "store": MemoryCanonStore(), "llm": llm, "embed": fake_embed, "repo_cls": FakeTxRepo,
+        "wiring": {"charge": ledger, "moderate": None, "check_limit": None, "media": None}})
+    return db, ledger, llm
 
 
-def content():
-    return prepare_content_for_preview("author", {"title": "Draft", "synopsis": "Draft story",
-        "context": "A sufficiently long story context with characters and background. " * 2,
-        "characters": [{"static": {"name": "Hero", "gender": "male"}, "is_protagonist": True}],
-        "background": {"era": "modern", "time_of_day": "morning", "description": "A town"}, "events": [], "scenes": []})
+PAYLOAD = {"title": "삼국지 초안", "is_adult": False, "text": TEXT}
 
 
-@pytest.mark.asyncio
-async def test_start_uses_real_engine_with_sealed_private_snapshot(service):
-    public, private = content()
-    result = await service.start_preview("work", public, private)
-    session = service._owned_session(result["session_id"])
-    assert result["first_scene"]["situation"] == "Shared engine"
-    assert session["players"] == ["author"] and session["studio_work_id"] == "work"
-    assert session["layer2_state"]["char_states"]  # actual shared state initialisation
-    assert not service.db.collection("gameSessions").docs
-    assert not service.db.collection("contents_public").docs
-    assert not service.db.collection("contents_private").docs
-    assert not service.db.collection("plays").docs
-    service.monitor.check_limit.assert_called_once_with("author", RequestType.GAME_NEXT)
-    service.monitor.record_usage.assert_called_once_with("author", RequestType.GAME_NEXT)
-    private["context"] = "Changed after start"
-    loaded = service._load_content(session["content_id"])[1]
-    assert loaded["context"] != private["context"]
-    loaded["context"] = "Mutated returned copy"
-    assert service._load_content(session["content_id"])[1]["context"] != loaded["context"]
+def test_start_builds_draft_library_once_and_plays(env):
+    db, ledger, llm = env
+    first = asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))
+    assert first["scene"]["narration"] and first["pointer"] == 1 and ledger.rows == []
+    builds = llm.builds
+    asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))
+    assert llm.builds == builds                      # 원문이 그대로면 다시 짓지 않는다
+    draft = db.collection("studioVnDrafts").document(preview.preview_content_id("author", "work")).get().to_dict()
+    assert draft["uid"] == "author" and draft["canon"]["status"] == "ready" and draft["expires_at"]
+    session = db.collection("studioVnSessions").document(first["session_id"]).get().to_dict()
+    assert session["uid"] == "author" and session["expires_at"]   # 기존 정리 작업이 지운다
 
 
-@pytest.mark.asyncio
-async def test_restart_and_close_remove_snapshot_and_nested_history(service):
-    first = await service.start_preview("work", *content())
-    session = service._owned_session(first["session_id"])
-    history = service._session_ref(first["session_id"]).collection("history")
-    history.document("turn").set({"text": "Private"})
-    second = await service.start_preview("work", *content())
-    assert not history.docs
-    assert not service._draft_ref(session["content_id"]).get().exists
-    assert not service._session_ref(first["session_id"]).get().exists
-    service.delete_preview(second["session_id"])
-    assert not service.db.collection("studioVnDrafts").docs
-    assert not service.db.collection("studioVnSessions").docs
+def test_changed_source_rebuilds(env):
+    db, _, llm = env
+    asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))
+    builds = llm.builds
+    asyncio.run(preview.start_preview(db, "author", "work", {**PAYLOAD, "text": TEXT + "\n추가"}))
+    assert llm.builds > builds
 
 
-@pytest.mark.asyncio
-async def test_failed_initial_generation_leaves_no_orphans(service):
-    service._generate_scene.side_effect = RuntimeError("AI unavailable")
-    with pytest.raises(RuntimeError): await service.start_preview("work", *content())
-    assert not service.db.collection("studioVnDrafts").docs
-    assert not service.db.collection("studioVnSessions").docs
-    service.monitor.record_usage.assert_not_called()
+def test_next_charges_like_play_and_enforces_owner(env):
+    db, ledger, _ = env
+    sid = asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))["session_id"]
+    asyncio.run(preview.next_preview(db, "author", sid, choice_id=0))
+    assert ledger.rows == [("author", -3, "text")]
+    with pytest.raises(AppPermissionError):
+        asyncio.run(preview.next_preview(db, "intruder", sid, choice_id=0))
+    with pytest.raises(AppError) as e:
+        asyncio.run(preview.next_preview(db, "author", "missing", choice_id=0))
+    assert e.value.code == "STUDIO_PREVIEW_NOT_FOUND"
 
 
-@pytest.mark.asyncio
-async def test_start_quota_failure_does_not_call_ai_or_leave_snapshot(service):
-    service.monitor.check_limit.side_effect = AppError("DAILY_LIMIT_EXCEEDED")
-    with pytest.raises(AppError): await service.start_preview("work", *content())
-    service._generate_scene.assert_not_called()
-    assert not service.db.collection("studioVnDrafts").docs
+def test_close_removes_session_and_is_quiet_when_gone(env):
+    db, _, _ = env
+    sid = asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))["session_id"]
+    preview.delete_preview(db, "author", sid)
+    assert sid not in db.collection("studioVnSessions").docs
+    preview.delete_preview(db, "author", sid)        # 이미 없으면 조용히
 
 
-@pytest.mark.asyncio
-async def test_next_reuses_shared_engine_and_enforces_owner(service, monkeypatch):
-    result = await service.start_preview("work", *content())
-    next_scene = AsyncMock(return_value={"situation": "Next"})
-    monkeypatch.setattr(GameService, "next_scene", next_scene)
-    assert await service.next_preview(result["session_id"], 2) == {"situation": "Next"}
-    uid, req = next_scene.call_args.args
-    assert uid == "author" and req.choice_id == 2 and req.session_id == result["session_id"]
-    other = StudioPreviewGameService(service.db, "other")
-    with pytest.raises(AppPermissionError): await other.next_preview(result["session_id"], 2)
-    with pytest.raises(AppPermissionError): other.delete_preview(result["session_id"])
-    assert next_scene.await_count == 1
-
-
-@pytest.mark.asyncio
-async def test_expired_snapshot_rejected_but_close_allowed(service):
-    result = await service.start_preview("work", *content())
-    session = service._owned_session(result["session_id"])
-    service._draft_ref(session["content_id"]).update({"expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
-    with pytest.raises(AppError, match="STUDIO_PREVIEW_EXPIRED"): service._load_content(session["content_id"])
-    other = StudioPreviewGameService(service.db, "other")
-    with pytest.raises(AppPermissionError): other._load_content(session["content_id"])
-    service.delete_preview(result["session_id"])
-
-
-def test_no_author_reward_or_revenue_for_preview(service):
-    service.credit = Mock(); service.settlement = Mock()
-    service._record_play_turn("author", "single")
-    service._distribute_revenue(content_id="draft", consumer_uid="author", gems_consumed=2)
-    assert not service.credit.mock_calls and not service.settlement.mock_calls
-
-
-def test_content_normalisation_keeps_ids_and_single_player_private():
-    public, private = content()
-    assert public["author_uid"] == "author" and public["ratings_enabled"] is False
-    assert private["character_ids"] == [private["characters"][0]["character_id"]]
-    assert private["max_players"] == 1
-
-
-@pytest.mark.asyncio
-async def test_owner_cleanup_removes_only_their_preview_data(service):
+def test_owner_cleanup_removes_only_their_preview_data(env):
     from app.shared.vn_preview import delete_owner_preview_data
-    result = await service.start_preview("work", *content())
-    service._session_ref(result["session_id"]).collection("history").document("turn").set({"text": "private"})
-    service.db.collection("studioVnDrafts").document("other").set({"uid": "other"})
-    delete_owner_preview_data(service.db, "author")
-    assert not service.db.collection("studioVnSessions").docs
-    assert list(service.db.collection("studioVnDrafts").docs) == ["other"]
+    db, _, _ = env
+    asyncio.run(preview.start_preview(db, "author", "work", PAYLOAD))
+    db.collection("studioVnDrafts").document("other").set({"uid": "other"})
+    delete_owner_preview_data(db, "author")
+    assert not db.collection("studioVnSessions").docs
+    assert list(db.collection("studioVnDrafts").docs) == ["other"]
 
 
-def test_expiry_cleanup_preserves_live_sessions_and_removes_nested_history(service):
+def test_expiry_cleanup_preserves_live_sessions_and_removes_nested_history():
     from app.shared.vn_preview import delete_expired_preview_data
+    db = DB()
     now = datetime.now(timezone.utc)
-    sessions = service.db.collection("studioVnSessions")
+    sessions = db.collection("studioVnSessions")
     sessions.document("old").set({"uid": "author", "expires_at": now - timedelta(seconds=1)})
-    history = sessions.document("old").collection("history")
+    history = sessions.document("old").collection("turns")
     history.document("turn").set({"text": "private"})
     sessions.document("live").set({"expires_at": now + timedelta(hours=1)})
-    service.db.collection("studioVnDrafts").document("old").set({"expires_at": now - timedelta(seconds=1)})
-    delete_expired_preview_data(service.db, now)
+    db.collection("studioVnDrafts").document("old").set({"expires_at": now - timedelta(seconds=1)})
+    delete_expired_preview_data(db, now)
     assert list(sessions.docs) == ["live"] and not history.docs
-    assert not service.db.collection("studioVnDrafts").docs
+    assert not db.collection("studioVnDrafts").docs
 
 
-def test_payload_includes_reverse_event_scenes_and_their_characters(graph_service):
+def test_payload_is_the_publish_source_of_the_expanded_draft(graph_service):
     from app.models.studio import StudioGraphNodeCreateRequest
     from app.domains.studio.services.vn_preview_service import StudioVnPreviewService
     def create(kind, data): return graph_service.create_node(UID, StudioGraphNodeCreateRequest(type=kind, data=data))
     char = create("character", {"static": {"name": "Hero", "gender": "male"}})
     event = create("event", {"name": "Opening"})
-    scene = create("scene", {"title": "Scene", "event_ref": event["node_id"],
-                             "character_refs": [char["node_id"]], "text": "Full body " * 20})
+    create("scene", {"title": "Scene", "event_ref": event["node_id"],
+                     "character_refs": [char["node_id"]], "text": "Full body " * 20})
     work = create("work", {"kind": "vn", "title": "Draft", "refs": [{"node_id": event["node_id"]}]})
-    preview = StudioVnPreviewService(graph_service.db, graph_service.sb)
-    payload = preview.payload(UID, work["node_id"])
-    assert len(payload["characters"]) == 1
-    assert payload["characters"][0]["static"]["name"] == "Hero"
-    assert "Full body" in payload["context"] and payload["scenes"][0]["scene_id"] == scene["node_id"]
+    service = StudioVnPreviewService(graph_service.db, graph_service.sb)
+    payload = service.payload(UID, work["node_id"])
+    assert payload["title"] == "Draft" and payload["is_adult"] is False
+    assert payload["text"].startswith("제1회 Scene\nFull body")
     assert len(graph_service.list_nodes(UID)) == 4  # no publication or node copy
-    with pytest.raises(AppPermissionError): preview.payload("other", work["node_id"])
+    with pytest.raises(AppPermissionError): service.payload("other", work["node_id"])

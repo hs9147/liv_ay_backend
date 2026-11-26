@@ -1,9 +1,9 @@
-"""초안 노드 → 기존 발행 매핑 → 공유 VN 엔진. 발행 부수 효과는 호출하지 않는다."""
+"""초안 노드 → 원문(발행과 같은 규칙) → 미리보기 엔진. 발행 부수 효과는 호출하지 않는다."""
 from copy import deepcopy
 
 from app.core.errors import AppError
 from app.domains.studio.services.node_graph_service import StudioNodeGraphService
-from app.domains.studio.services.node_publish_service import StudioNodePublishService, build_publish_request
+from app.domains.studio.services.node_publish_service import StudioNodePublishService, publish_meta, studio_source_text
 
 
 def _ids(refs):
@@ -34,6 +34,7 @@ class StudioVnPreviewService:
         expanded = deepcopy(work)
         expanded["refs"] = [{"node_id": nid} for nid in sorted(selected)]
         publisher = StudioNodePublishService(self.graph.db, self.graph.sb)
-        nodes, states, bodies = publisher._gather(uid, expanded)
-        return build_publish_request(expanded, nodes, states, bodies,
-                                     asset_url=publisher._gather_asset_urls(uid, nodes))
+        nodes, bodies = publisher._gather(uid, expanded)
+        meta = publish_meta(expanded)
+        return {"title": meta["title"], "is_adult": meta["is_adult"],
+                "text": studio_source_text(expanded, nodes, bodies)}

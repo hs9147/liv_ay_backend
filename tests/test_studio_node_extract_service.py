@@ -1,10 +1,10 @@
-"""StudioNodeExtractService — 원문→노드 시드 온램프. 추출 엔진은 mock, 매핑을 검증."""
+"""StudioNodeExtractService — 원문→노드 시드 온램프. 도서관 LLM은 가짜, 매핑을 검증."""
 import asyncio
 from types import SimpleNamespace
 
 import pytest
 
-import app.shared.content_structure_extract_service as extract_mod
+from tests.canon.test_canon import TEXT, FakeLlm
 from app.domains.studio.services.node_extract_service import StudioNodeExtractService
 
 
@@ -146,94 +146,53 @@ class FakeSupabase:
 
 UID = "uid1"
 
-CANNED = {
-    "characters": [
-        {"static": {"name": "리나"}, "behavioral": {"goals": "복수"}, "is_protagonist": True},
-        {"static": {"name": "세라"}, "behavioral": {}, "is_protagonist": False},
-    ],
-    "scenes": [
-        {"scene_id": "s1", "text": "본문1", "summary": "요약1", "event_stage_labels": [1]},
-        {"scene_id": "s2", "text": "본문2", "summary": "요약2"},
-    ],
-    "events": [{"name": "결전", "summary": "설명", "priority": 1,
-                "scene_ids": ["s1", "s2"], "stage_range": [0, 6]}],
-    "initial_relations": [{"char_a": "리나", "char_b": "세라",
-                           "affection": 60, "hostility": 10, "trust": 40, "fear": 5}],
-    "warnings": [],
-    "title_i18n": {"ko": "달빛"},
-    "synopsis_i18n": {"ko": "시놉"},
-}
-
 
 @pytest.fixture
-def svc(monkeypatch):
-    async def _fake_extract(self, **kwargs):
-        return CANNED
-    monkeypatch.setattr(extract_mod.ContentStructureExtractService, "extract", _fake_extract)
-    return StudioNodeExtractService(FakeDB(), FakeSupabase())
+def svc():
+    return StudioNodeExtractService(FakeDB(), FakeSupabase(), llm=FakeLlm())
 
 
-def _run(svc):
+def _run(svc, max_characters=10, max_events=20):
     return asyncio.run(svc.extract_to_nodes(
-        UID, context="x" * 200, source_language="ko", max_characters=10, max_events=20))
+        UID, context=TEXT, source_language="ko", max_characters=max_characters, max_events=max_events))
 
 
-def test_extract_creates_seed_nodes(svc):
+def test_extract_creates_seed_nodes_from_library(svc):
     out = _run(svc)
-    assert out["created"] == {"character": 2, "scene": 2, "event": 1, "work": 1}
-    assert out["work_node_id"].startswith("nd_")
+    assert out["created"] == {"character": 7, "scene": 3, "event": 3, "work": 1}
+    assert out["work_node_id"].startswith("nd_") and out["warnings"] == []
 
 
-def test_initial_relations_seeded_as_character_variable(svc):
-    """관계 = scene id 변수(E9 동형). 최초(min)=initial_relations, 최종=속편."""
+def test_limits_keep_most_frequent_characters_and_first_events(svc):
+    out = _run(svc, max_characters=2, max_events=1)
+    assert out["created"]["character"] == 2 and out["created"]["event"] == 1
+    names = {(c.get("static") or {}).get("name") for c in svc.graph.list_nodes(UID, "character")}
+    assert "장비" in names                     # 두 회에 나온 인물이 먼저
+
+
+def test_chapters_become_scenes_and_events_point_at_their_chapter(svc):
     _run(svc)
     graph = svc.graph
-    by_name = {(c.get("static") or {}).get("name"): c for c in graph.list_nodes(UID, "character")}
-    rina_id, sera_id = by_name["리나"]["node_id"], by_name["세라"]["node_id"]
-    # 리나 노드의 order-0 관계 변수에 세라를 향한 관계가 시드됨
-    state = graph.character_state(UID, rina_id, mode="display")
-    rel = state["state"]["relationships"][sera_id]
-    assert rel == {"affection": 60, "hostility": 10, "trust": 40, "fear": 5}
+    scenes = sorted(graph.list_nodes(UID, "scene"), key=lambda n: n.get("order") or 0)
+    assert graph.get_node(UID, scenes[0]["node_id"])["text"].startswith("第一回")
+    assert graph.get_node(UID, scenes[0]["node_id"])["summary"].startswith("유비")
+    taoyuan = next(e for e in graph.list_nodes(UID, "event") if e["description"] == "도원결의")
+    assert taoyuan["scene_refs"] == [scenes[0]["node_id"]]
 
 
-def test_event_scene_refs_remapped_to_node_ids(svc):
+def test_character_card_mapping_and_work_meta(svc):
     _run(svc)
-    graph = svc.graph
-    scenes = graph.list_nodes(UID, "scene")
-    scene_ids = {s["node_id"] for s in scenes}
-    event = graph.list_nodes(UID, "event")[0]
-    # 추출 scene_id("s1","s2")가 신규 scene 노드 ID로 재결선됨
-    assert len(event["scene_refs"]) == 2
-    assert set(event["scene_refs"]) == scene_ids
-
-
-def test_scene_text_in_supabase_and_work_meta(svc):
-    _run(svc)
-    graph = svc.graph
-    scene = graph.list_nodes(UID, "scene")[0]
-    assert graph.get_node(UID, scene["node_id"])["text"] in {"본문1", "본문2"}
-    work = graph.list_nodes(UID, "work")[0]
-    assert work["kind"] == "vn" and work["title"] == "달빛"
-    assert len(work["refs"]) == 5  # 2 scene + 1 event + 2 character
-
-
-def test_character_archetype_seeded(svc):
-    _run(svc)
-    rina = next(c for c in svc.graph.list_nodes(UID, "character")
-                if (c.get("static") or {}).get("name") == "리나")
-    assert rina["static"] == {"name": "리나"} and rina["is_protagonist"] is True
+    guan = next(c for c in svc.graph.list_nodes(UID, "character")
+                if (c.get("static") or {}).get("name") == "관우")
+    assert guan["static"] == {"name": "관우", "intro": "붉은 얼굴의 장수", "titles": ["운장"], "job": "의용군"}
+    work = svc.graph.list_nodes(UID, "work")[0]
+    assert work["kind"] == "vn" and work["synopsis"] and len(work["refs"]) == 13
 
 
 def test_every_extracted_node_carries_the_ai_origin(svc):
-    """생성형 AI 산출물 표시의 근거 — 추출로 생긴 노드 전부에 남아야 한다.
-
-    하나라도 빠지면 발행 때 그 축이 안 세어지고, 표시가 조용히 빠진다. Work까지
-    포함해 확인하는 이유는 큐레이션 Work도 AI가 묶은 것이기 때문이다.
-    """
+    """생성형 AI 산출물 표시의 근거 — 추출로 생긴 노드 전부에 남아야 한다."""
     _run(svc)
-    graph = svc.graph
-    nodes = graph.list_nodes(UID)
-
-    assert nodes, "추출이 노드를 하나도 만들지 않았다"
+    nodes = svc.graph.list_nodes(UID)
+    assert nodes
     for node in nodes:
         assert (node.get("origin") or {}).get("kind") == "ai_extract", node["node_id"]

@@ -12,13 +12,11 @@ from typing import Any, Callable, Optional, Protocol
 
 from google.cloud.firestore import Client
 
-from app.models.content import ContentCreateRequest
-
-
 class ContentCreator(Protocol):
+    """원문 하나로 콘텐츠를 만들거나(content_id=None) 원문을 갈아 끼우고 도서관을 짓는다."""
     def __call__(
-        self, db: Client, author_uid: str, req: ContentCreateRequest,
-        user_data: Optional[dict] = None,
+        self, db: Client, author_uid: str, *, content_id: Optional[str], title: str, synopsis: str,
+        is_adult: bool, text: str, nickname: str = "",
     ) -> str: ...
 
 
@@ -31,8 +29,8 @@ def register_content_creator(fn: ContentCreator) -> None:
 
 
 def create_content(
-    db: Client, author_uid: str, req: ContentCreateRequest,
-    user_data: Optional[dict] = None,
+    db: Client, author_uid: str, *, content_id: Optional[str], title: str, synopsis: str,
+    is_adult: bool, text: str, nickname: str = "",
 ) -> str:
     """등록된 구현으로 콘텐츠를 생성하고 content_id를 반환한다.
 
@@ -42,7 +40,8 @@ def create_content(
             "content creator not registered — app.domains.content.services.content_service "
             "가 import되지 않았다"
         )
-    return _creator(db, author_uid, req, user_data)
+    return _creator(db, author_uid, content_id=content_id, title=title, synopsis=synopsis,
+                    is_adult=is_adult, text=text, nickname=nickname)
 
 
 # ── 평가·등록 (발행 다음 관문) ──────────────────────────────

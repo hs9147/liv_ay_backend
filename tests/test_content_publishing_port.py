@@ -21,19 +21,26 @@ def test_studio_api_wires_the_port():
     assert port._creator is not None
 
 
-def test_port_delegates_to_content_service():
-    import app.domains.content.services.content_service as content_service
+def test_studio_api_registers_the_canon_creator():
+    """발행 포트의 구현은 원작 도서관(원문 업로드 + 백그라운드 짓기)이다."""
+    import app.entrypoints.studio_api  # noqa: F401
+    from app.domains.canon.service import create_for_studio
 
-    req = MagicMock()
-    with patch.object(
-        content_service.ContentService, "create_content", return_value="c-1",
-    ) as create:
-        content_id = content_service.create_content_for_publishing(
-            MagicMock(), "u1", req, {"nickname": "n"},
-        )
+    assert port._creator is create_for_studio
 
-    assert content_id == "c-1"
-    create.assert_called_once_with("u1", req, user_data={"nickname": "n"})
+
+def test_port_passes_every_field_through():
+    seen = {}
+
+    def fake(db, uid, **kw):
+        seen.update(uid=uid, **kw)
+        return "c-1"
+    with patch.object(port, "_creator", fake):
+        cid = port.create_content(MagicMock(), "u1", content_id=None, title="t", synopsis="s",
+                                  is_adult=False, text="원문", nickname="n")
+    assert cid == "c-1"
+    assert seen == {"uid": "u1", "content_id": None, "title": "t", "synopsis": "s", "is_adult": False,
+                    "text": "원문", "nickname": "n"}
 
 
 def test_unregistered_port_fails_loudly():
@@ -42,7 +49,8 @@ def test_unregistered_port_fails_loudly():
     port._creator = None
     try:
         with pytest.raises(RuntimeError, match="content creator not registered"):
-            port.create_content(MagicMock(), "u1", MagicMock())
+            port.create_content(MagicMock(), "u1", content_id=None, title="t", synopsis="",
+                                is_adult=False, text="x")
     finally:
         port._creator = original
 

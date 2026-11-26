@@ -18,173 +18,33 @@ from app.domains.studio.services.node_graph_service import StudioNodeGraphServic
 
 logger = logging.getLogger(__name__)
 
-_STATIC_FIELDS = {
-    "name", "intro", "titles", "gender", "age", "race", "personality", "job",
-    "secret", "hidden", "forbidden", "appearance", "face", "body_type", "skin_tone",
-    "atmosphere", "speech_style", "talent", "age_group", "voice_profile",
-    "required_appearance", "is_playable", "base_image_url", "closeup_image_url",
-}
-_BEHAVIORAL_FIELDS = {"background", "goals", "plans", "tasks", "values", "restrictions",
-                      "desires", "abilities", "trauma"}
-
-
-def build_publish_request(work: dict, by_id: dict, char_states: dict, scene_bodies: dict,
-                          asset_url: dict | None = None) -> dict:
-    """Work 노드 → ContentCreateRequest kwargs (순수 함수 — 단위 테스트 대상).
-
-    char_states: {char node_id → character_state(display).state}  (최초 상태, 관계 포함)
-    scene_bodies: {scene node_id → {"text","summary"}}  (Supabase 원문)
-    asset_url: {asset node_id → 사용할 URL}  (발행 시 복제본 URL로 치환)
-    """
-    asset_url = asset_url or {}
+def publish_meta(work: dict) -> dict:
+    """Work → 발행 메타(제목·소개·성인). 제목은 필수, 소개가 없으면 제목."""
     if work.get("type") != "work":
         raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
-    ref_ids = [r.get("node_id") for r in (work.get("refs") or [])]
-
-    def _typed(t):
-        return [by_id[i] for i in ref_ids if by_id.get(i, {}).get("type") == t]
-
     title = (work.get("title") or "").strip()
-    synopsis = (work.get("synopsis") or "").strip()
     if not title:
         raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
+    return {"title": title, "synopsis": (work.get("synopsis") or "").strip() or title,
+            "is_adult": bool(work.get("is_adult"))}
 
-    char_nodes = _typed("character")
-    if not char_nodes:
-        raise AppError("STUDIO_PUBLISH_VALIDATION", field="characters")
 
-    characters, id_to_name = [], {}
-    for c in char_nodes:
-        raw = c.get("static") or {}
-        static = {k: v for k, v in raw.items() if k in _STATIC_FIELDS}
-        if not static.get("name"):
-            raise AppError("STUDIO_PUBLISH_VALIDATION", field=f"character:{c['node_id']}:name")
-        static.setdefault("gender", "unknown")
-        for src, dst in (("base_image", "base_image_url"), ("closeup_image", "closeup_image_url")):
-            if raw.get(src) and raw[src] in asset_url:
-                static[dst] = asset_url[raw[src]]
-        behavioral = {k: v for k, v in (c.get("behavioral") or {}).items() if k in _BEHAVIORAL_FIELDS}
-        id_to_name[c["node_id"]] = static["name"]
-        characters.append({"static": static, "behavioral": behavioral,
-                           "relationships": {}, "is_protagonist": bool(c.get("is_protagonist"))})
-
-    # initial_relations = 최초(min-scene) 관계 델타 → 이름 기준 (v3.0 §2.2)
-    initial_relations = []
-    for c in char_nodes:
-        rels = (char_states.get(c["node_id"]) or {}).get("relationships") or {}
-        for target_id, v in rels.items():
-            if target_id in id_to_name:
-                initial_relations.append({
-                    "char_a": id_to_name[c["node_id"]], "char_b": id_to_name[target_id],
-                    "affection": v.get("affection", 0), "hostility": v.get("hostility", 0),
-                    "trust": v.get("trust", 0), "fear": v.get("fear", 0)})
-
-    # context 합본: world lore + scene 본문 (offset/size 계산)
-    world = (_typed("world") or [None])[0]
-    parts, scenes = [], []
-    lore = ((world or {}).get("lore_text") or "").strip()
-    if lore:
-        parts.append(lore)
-    offset = sum(len(p) + 2 for p in parts)
-    for sc in sorted(_typed("scene"), key=lambda n: n.get("order") or 0):
-        body = scene_bodies.get(sc["node_id"]) or {}
-        text = body.get("text") or ""
-        scenes.append({
-            "scene_id": sc["node_id"], "text": text, "summary": body.get("summary") or "",
-            "characters": [],
-            "canonical_characters": [id_to_name[c] for c in (sc.get("character_refs") or [])
-                                     if c in id_to_name],
-            "character_titles": {}, "event_id": sc.get("event_ref") or "",
-            "event_stage_labels": sc.get("event_stage_labels") or [],
-            "offset": offset, "size": len(text),
-        })
-        parts.append(text)
-        offset += len(text) + 2
-    context = "\n\n".join(parts)
-    if not context.strip():
+def studio_source_text(work: dict, by_id: dict, scene_bodies: dict) -> str:
+    """Work → 원작 도서관의 원문. 세계 설정을 앞에 두고 씬을 순서대로 '제N회 제목'으로 잇는다."""
+    def typed(t):
+        return [by_id[r["node_id"]] for r in work.get("refs") or []
+                if by_id.get(r.get("node_id"), {}).get("type") == t]
+    world = (typed("world") or [None])[0]
+    parts = [lore] if (lore := ((world or {}).get("lore_text") or "").strip()) else []
+    scenes = sorted(typed("scene"), key=lambda n: n.get("order") or 0)
+    for no, sc in enumerate(scenes, start=1):
+        text = ((scene_bodies.get(sc["node_id"]) or {}).get("text") or "").strip()
+        if text:
+            parts.append(f"제{no}회 {(sc.get('title') or '').strip()}".rstrip() + "\n" + text)
+    source = "\n\n".join(parts)
+    if not source.strip():
         raise AppError("STUDIO_PUBLISH_VALIDATION", field="context")
-
-    events = [{
-        "event_id": ev["node_id"], "name": (ev.get("name") or ev["node_id"]),
-        "description": ev.get("description") or "", "triggers": ev.get("triggers") or {},
-        "priority": ev.get("priority", 1), "allow_repeat": bool(ev.get("allow_repeat")),
-        "scene_ids": ev.get("scene_refs") or [], "scene_stages": {},
-        "stage_range": ev.get("stage_range") or [], "first_occurrence_condition": None,
-    } for ev in _typed("event")]
-
-    background = {
-        "era": ((world or {}).get("era") or "현대"),
-        "time_of_day": (world or {}).get("time_of_day") or "afternoon",
-        "special": (world or {}).get("special") or "none",
-        "description": ((world or {}).get("description") or synopsis),
-    }
-    bg_img = (world or {}).get("background_image")
-    if bg_img and bg_img in asset_url:
-        background["image_url"] = asset_url[bg_img]
-
-    return {
-        "title": title, "synopsis": synopsis or title, "context": context,
-        "characters": characters, "background": background,
-        "is_adult": bool(work.get("is_adult")), "initial_relations": initial_relations,
-        "events": events, "scenes": scenes,
-        "audio_settings": _audio_settings(work, id_to_name),
-        **_multiplayer(work),
-    }
-
-
-# 앱 UGC 화면이 정하는 것과 같은 13개. 값 검증(범위·enum)은 `ContentCreateRequest`가
-# 하고, 거기서 걸리면 발행이 STUDIO_PUBLISH_VALIDATION으로 끝난다 — 여기서 다시
-# 검사하면 같은 규칙의 두 번째 사본이 된다.
-_MULTIPLAYER_FIELDS = (
-    "max_players", "game_mode", "conflict_resolution", "turn_time_limit",
-    "timeout_change", "game_rules", "allow_late_join", "party_size_limit",
-    "allow_party_change", "individual_activity_allowed", "temp_solo_allowed",
-    "character_selection", "character_selection_public",
-)
-
-
-def _multiplayer(work: dict) -> dict:
-    """작가가 정한 멀티플레이 설정. 안 정했으면 아무것도 넣지 않는다 — 그때는
-    `ContentCreateRequest`의 기본값(1인·sync·host)이 그대로 답이다."""
-    settings = (work.get("publish_settings") or {}).get("multiplayer") or {}
-    return {k: settings[k] for k in _MULTIPLAYER_FIELDS if k in settings}
-
-
-def _audio_settings(work: dict, id_to_name: dict) -> dict:
-    """작가가 고른 BGM을 발행 페이로드로 옮긴다.
-
-    **키가 층마다 다르다.** 스튜디오는 인물을 node_id로 알고, 발행 페이로드는 이름으로
-    말하며(관계·트리거와 같다), 런타임은 `create_content`가 매긴 `char_` id로 조회한다.
-    각 층은 자기가 아는 키를 쓰고 넘길 때 바꾼다 — 여기서 node_id → 이름, content 쪽에서
-    이름 → id. 중간을 건너뛰면 조회가 조용히 빗나가고 오류도 나지 않는다.
-
-    Work가 참조하지 않는 인물의 트랙은 버린다. 이름을 못 찾은 키를 그대로 두면 그것이
-    이름인 척 저쪽까지 흘러간다.
-    """
-    audio = (work.get("publish_settings") or {}).get("audio") or {}
-    out = {}
-
-    theme = audio.get("theme_bgm") or {}
-    url = (theme.get("url") or "").strip()
-    if url:
-        track = {"url": url}
-        if theme.get("catalog_item_id"):
-            track["catalog_item_id"] = theme["catalog_item_id"]
-        out["theme_bgm"] = track
-
-    char_bgm = {}
-    for node_id, tracks in (audio.get("character_bgm") or {}).items():
-        name = id_to_name.get(node_id)
-        if not name or not isinstance(tracks, dict):
-            continue
-        picked = {emotion: {"url": t["url"]} for emotion, t in tracks.items()
-                  if isinstance(t, dict) and (t.get("url") or "").strip()}
-        if picked:
-            char_bgm[name] = picked
-    if char_bgm:
-        out["character_bgm"] = char_bgm
-
-    return out
+    return source
 
 
 def ai_provenance(by_id: dict) -> dict:
@@ -217,58 +77,24 @@ def ai_provenance(by_id: dict) -> dict:
     }
 
 
-def diff_against_published(payload: dict, pub: dict, priv: dict,
-                           published_context: str) -> list[dict]:
-    """다음 발행이 **무엇을 바꾸는가** — 지금 만들 페이로드와 지금 나가 있는 발행물의 차이.
+def diff_against_published(meta: dict, source: str, pub: dict, published_source: str) -> list[dict]:
+    """다음 발행이 **무엇을 바꾸는가** — 지금 만들 원문·메타와 지금 나가 있는 발행물의 차이.
 
-    비교 대상이 노드 버전 스냅샷이 아니라 **발행물**인 이유: publish 스냅샷은 Work 노드
-    하나만 얼린다(참조하는 인물·씬은 각자의 버전을 갖는다). 그것과 비교하면 씬 본문이
-    바뀌어도 "변경 없음"이라고 말하게 된다 — 발행 직전에 가장 하면 안 되는 거짓말이다.
-
-    바뀐 것만 담는다. 빈 목록이 곧 "바뀐 것 없음"이고, 그것도 답이다.
+    비교 대상은 노드 스냅샷이 아니라 **발행물**이다(씬 본문이 바뀌었는데 "변경 없음"이라고
+    말하면 안 된다). 회 단위로 본문을 대 본다. 빈 목록이 곧 "바뀐 것 없음"이다.
     """
+    from app.domains.canon.segment import split_chapters
     changes = []
-
     for field, current in (("title", pub.get("title", "")),
                            ("synopsis", pub.get("synopsis", "")),
                            ("is_adult", bool(pub.get("is_adult")))):
-        if payload.get(field) != current:
-            changes.append({"field": field, "from": current, "to": payload.get(field)})
-
-    old_names = [((c.get("static") or {}).get("name") or "") for c in (priv.get("characters") or [])]
-    new_names = [c["static"]["name"] for c in payload.get("characters") or []]
-    added, removed = sorted(set(new_names) - set(old_names)), sorted(set(old_names) - set(new_names))
-    if added or removed:
-        changes.append({"field": "characters", "added": added, "removed": removed})
-
-    old_scenes = priv.get("scenes") or []
-    new_scenes = payload.get("scenes") or []
-    # 본문은 발행물 쪽 한 덩어리에서 offset/size로 잘라 와야 비교가 된다. 길이만 보면
-    # 같은 길이로 고친 문장을 "안 바뀜"으로 읽는다.
-    old_texts = [published_context[s.get("offset", 0):s.get("offset", 0) + s.get("size", 0)]
-                 for s in old_scenes]
-    new_texts = [s.get("text", "") for s in new_scenes]
-    changed = sum(1 for a, b in zip(old_texts, new_texts) if a != b)
-    if len(old_scenes) != len(new_scenes) or changed:
-        changes.append({"field": "scenes", "before": len(old_scenes), "after": len(new_scenes),
-                        "changed": changed})
-
-    old_events = sorted(e.get("name", "") for e in priv.get("events") or [])
-    new_events = sorted(e.get("name", "") for e in payload.get("events") or [])
-    if old_events != new_events:
-        changes.append({"field": "events",
-                        "added": sorted(set(new_events) - set(old_events)),
-                        "removed": sorted(set(old_events) - set(new_events))})
-
-    if payload.get("audio_settings", {}) != (priv.get("audio_settings") or {}):
-        changes.append({"field": "audio_settings", "changed": True})
-
-    old_multi = {k: priv[k] for k in _MULTIPLAYER_FIELDS if k in priv}
-    new_multi = {k: payload[k] for k in _MULTIPLAYER_FIELDS if k in payload}
-    # 안 정한 항목은 비교하지 않는다 — 발행 때 서버 기본값이 들어가므로 "바뀜"이 아니다.
-    if {k: v for k, v in old_multi.items() if k in new_multi} != new_multi:
-        changes.append({"field": "multiplayer", "changed": True})
-
+        if meta.get(field) != current:
+            changes.append({"field": field, "from": current, "to": meta.get(field)})
+    old = [published_source[c.start:c.end].strip() for c in split_chapters(published_source)] if published_source else []
+    new = [source[c.start:c.end].strip() for c in split_chapters(source)]
+    changed = sum(1 for a, b in zip(old, new) if a != b)
+    if len(old) != len(new) or changed:
+        changes.append({"field": "chapters", "before": len(old), "after": len(new), "changed": changed})
     return changes
 
 
@@ -330,24 +156,22 @@ class StudioNodePublishService:
         return f"{prefix}{dest_path}"
 
     def _gather(self, uid: str, work: dict):
-        """Work가 참조하는 노드들 + 최초 상태(관계) + scene 본문 수집."""
-        by_id, char_states, scene_bodies = {}, {}, {}
+        """Work가 참조하는 노드들 + scene 본문(Supabase) 수집."""
+        by_id, scene_bodies = {}, {}
         for r in work.get("refs") or []:
             nid = r.get("node_id")
             node = self.graph.get_node(uid, nid)   # scene은 Supabase 본문 병합됨
             by_id[nid] = node
-            if node.get("type") == "character":
-                char_states[nid] = self.graph.character_state(uid, nid, "display")["state"]
-            elif node.get("type") == "scene":
+            if node.get("type") == "scene":
                 scene_bodies[nid] = {"text": node.get("text", ""), "summary": node.get("summary", "")}
-        return by_id, char_states, scene_bodies
+        return by_id, scene_bodies
 
     def publish(self, uid: str, work_node_id: str) -> dict:
         work = self.graph.get_node(uid, work_node_id)
         if work.get("type") != "work":
             raise AppError("STUDIO_NODE_TYPE_MISMATCH", expected="work")
-        by_id, char_states, scene_bodies = self._gather(uid, work)
-        kwargs = build_publish_request(work, by_id, char_states, scene_bodies)
+        meta = publish_meta(work)
+        by_id, scene_bodies = self._gather(uid, work)
 
         # 재발행 판정 (기존 create_content 갱신 경로 재사용). 해제한 이력은 세지 않는다 —
         # 해제 뒤 발행은 새 content_id로 나가는 것이 결정 5다.
@@ -359,49 +183,21 @@ class StudioNodePublishService:
         # publish 버전 스냅샷 (노드 단위 버전)
         version = self.graph.create_version(uid, work_node_id, "publish")
 
-        user = self.db.collection("users").document(uid).get().to_dict() or {}
-        sub = user.get("subscription") or {}
-        grade = user.get("creator_grade") or {}
-        user_data = {
-            "nickname": user.get("nickname", ""),
-            "subscription_plan": sub.get("plan", "free"),
-            "creator_grade": grade if isinstance(grade, dict) else {"grade": str(grade)},
-        }
-
-        from pydantic import ValidationError
-
-        # 콘텐츠 생성은 도메인 경계를 넘지 않도록 shared 포트를 통해 호출한다.
+        nickname = (self.db.collection("users").document(uid).get().to_dict() or {}).get("nickname", "")
+        # 콘텐츠 = 원문 + 원작 도서관. 씬을 순서대로 '제N회 제목'으로 이어 원문을 만들고,
+        # 도서관은 포트 구현이 백그라운드로 짓는다(shared 포트 — 도메인 경계를 넘지 않는다).
         from app.shared.content_publishing import create_content
-        from app.models.content import ContentCreateRequest
-        try:  # content 스키마 제약(synopsis≥10·context≥50 등) → 발행 검증 오류로 변환
-            req = ContentCreateRequest(
-                content_id=existing["content_id"] if existing else None, **kwargs)
-        except ValidationError as e:
-            raise AppError("STUDIO_PUBLISH_VALIDATION", detail=str(e))
-        content_id = create_content(self.db, uid, req, user_data=user_data)
+        content_id = create_content(
+            self.db, uid, content_id=existing["content_id"] if existing else None,
+            title=meta["title"], synopsis=meta["synopsis"], is_adult=meta["is_adult"],
+            text=studio_source_text(work, by_id, scene_bodies), nickname=nickname)
         is_new = existing is None
 
         pub_ref = self.db.collection("contents_public").document(content_id)
         priv_ref = self.db.collection("contents_private").document(content_id)
         now = datetime.now(timezone.utc)
         try:
-            # 에셋 복제(studio_assets/ → contents/) + URL 치환 — 발행물에 studio_assets/ URL 0건
             assets = self._referenced_assets(uid, by_id)
-            asset_studio = {n["node_id"]: n["gcs_url"] for n in assets}
-            copied = {}
-            for aid, src in asset_studio.items():
-                ext = src.rsplit(".", 1)[-1] if "." in src.rsplit("/", 1)[-1] else "png"
-                copied[aid] = self._copy_asset(src, f"contents/{uid}/{content_id}/assets/{aid}.{ext}")
-            if copied:
-                rebuilt = build_publish_request(work, by_id, char_states, scene_bodies, asset_url=copied)
-                priv = priv_ref.get().to_dict() or {}
-                stored_chars = priv.get("characters") or []
-                for stored, mapped in zip(stored_chars, rebuilt["characters"]):
-                    st = stored.setdefault("static", {})
-                    st["base_image_url"] = mapped["static"].get("base_image_url")
-                    st["closeup_image_url"] = mapped["static"].get("closeup_image_url")
-                priv_ref.update({"characters": stored_chars, "background": rebuilt["background"]})
-
             # 생성형 AI 표시의 근거 — 소비 표면이 읽을 수 있게 발행 문서에 남긴다.
             # 여기 없으면 universe는 표시하고 싶어도 붙일 데이터가 없다.
             pub_ref.update({"managed_by_studio": True, "updated_at": now,  # A-4 단일 원본
@@ -427,7 +223,7 @@ class StudioNodePublishService:
 
         logger.info(f"VN published: {content_id} (no={publish_no}) from work {work_node_id} by {uid}")
         return {"content_id": content_id, "publish_no": publish_no,
-                "source_version_no": version["version_no"], "status": "saved"}
+                "source_version_no": version["version_no"], "status": "building"}
 
     def publish_ebook(self, uid: str, work_node_id: str) -> dict:
         """Work 노드 → 전자책 (총괄 확정 2026-08 — studio 산출물이 universe로).
@@ -448,7 +244,7 @@ class StudioNodePublishService:
         if not title:
             raise AppError("STUDIO_PUBLISH_VALIDATION", field="title")
 
-        by_id, _, scene_bodies = self._gather(uid, work)
+        by_id, scene_bodies = self._gather(uid, work)
         ref_ids = [r.get("node_id") for r in (work.get("refs") or [])]
         scenes = sorted(
             (by_id[i] for i in ref_ids if by_id.get(i, {}).get("type") == "scene"),
@@ -513,7 +309,7 @@ class StudioNodePublishService:
         pages = grants.verify_comic_pages(uid, work_node_id, session, page_count)
 
         layout = ((work.get("publish_settings") or {}).get("comic_layout")) or "webtoon"
-        by_id, _, _ = self._gather(uid, work)
+        by_id, _ = self._gather(uid, work)
 
         history = ((work.get("studio") or {}).get("published_comic")) or []
         live = [e for e in history if not e.get("released_at")]
@@ -565,7 +361,7 @@ class StudioNodePublishService:
         grants = StudioUploadGrantService(self.db, self.graph)
         video = grants.verify_reel_video(uid, work_node_id, session, content_type)
 
-        by_id, _, _ = self._gather(uid, work)
+        by_id, _ = self._gather(uid, work)
 
         history = ((work.get("studio") or {}).get("published_reel")) or []
         live = [e for e in history if not e.get("released_at")]
@@ -660,16 +456,14 @@ class StudioNodePublishService:
             return {"first_publish": True, "changes": []}
 
         content_id = live[-1]["content_id"]
-        by_id, char_states, scene_bodies = self._gather(uid, work)
-        payload = build_publish_request(work, by_id, char_states, scene_bodies)
-
+        by_id, scene_bodies = self._gather(uid, work)
         pub = self.db.collection("contents_public").document(content_id).get().to_dict() or {}
         priv = self.db.collection("contents_private").document(content_id).get().to_dict() or {}
         from app.shared.context_storage import download_context
-        context = download_context(priv.get("context_storage_url", ""))
-
+        published = download_context((priv.get("canon") or {}).get("source_url", ""))
         return {"first_publish": False, "content_id": content_id,
-                "changes": diff_against_published(payload, pub, priv, context)}
+                "changes": diff_against_published(publish_meta(work), studio_source_text(work, by_id, scene_bodies),
+                                                  pub, published)}
 
     def release(self, uid: str, work_node_id: str) -> dict:
         """해제 — A-4 마커를 내리고 Studio 연결을 끊는다 (결정 5).
