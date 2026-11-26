@@ -47,6 +47,21 @@ _STYLE_NAMES = {
 }
 
 
+# SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않고 인상착의로만 묘사한다(국적어가 얼굴·화풍을 엉뚱하게 끌고 간다)
+_SDXL_NO_NATIONALITY = (
+    " Never write nationality, ethnicity, race or heritage words (e.g. Korean, Japanese, Chinese, Russian, French, "
+    "Asian, European, Slavic, half-..., mixed heritage), even if the character data has them — describe only visible "
+    "features instead: face shape, eye shape (e.g. monolid), skin tone, hair, eye color, build."
+)
+# 같은 이유로 자체 모델 장면의 화풍 머리말에서도 국적어를 뺀다
+_STYLE_NAMES_SDXL = {
+    **_STYLE_NAMES,
+    ImageStyle.ANIME:   "high quality anime illustration.",
+    ImageStyle.WEBTOON: "webtoon style, manhwa, clean lineart.",
+    ImageStyle.COMICS:  "comic book style, comic shading.",
+}
+
+
 # 자체 모델(PC의 SDXL txt2img)은 참조 이미지를 받지 않는다. 그럴 때 프롬프트 지시를 이것으로 덮는다.
 _SDXL_TXT2IMG_CLAUSE = (
     " IMPORTANT — the target is Stable Diffusion XL text-to-image with NO reference images: ignore any earlier "
@@ -67,7 +82,7 @@ _SDXL_TAGS_CLAUSE = (
 def _sdxl_clause(sdxl: bool, style: ImageStyle) -> str:
     if not sdxl:
         return ""
-    return _SDXL_TXT2IMG_CLAUSE + (_SDXL_TAGS_CLAUSE if style == ImageStyle.ANIME else "")
+    return _SDXL_TXT2IMG_CLAUSE + _SDXL_NO_NATIONALITY + (_SDXL_TAGS_CLAUSE if style == ImageStyle.ANIME else "")
 
 
 def _adult_clause(is_adult: bool, explicit_disclaimer: bool = True) -> str:
@@ -191,7 +206,8 @@ _SYS_SCENE = (
 _ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth"}
 
 
-def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool, style: ImageStyle) -> str:
+def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool, style: ImageStyle,
+                           sdxl: bool = False) -> str:
     """AI의 구조적 응답(opening + 캐릭터별 문장)을 FLUX Kontext(multi img2img)용 지시형 프롬프트로 조합.
 
     high quality japanese animation.
@@ -210,7 +226,8 @@ def _assemble_scene_prompt(data: dict, char_visuals: list[dict], is_adult: bool,
     if len(descs) != n:
         logger.warning(f"scene prompt: AI returned {len(descs)} descriptions for {n} characters")
 
-    parts: list[str] = [_STYLE_NAMES.get(style, "high quality japanese animation.")]
+    names = _STYLE_NAMES_SDXL if sdxl else _STYLE_NAMES
+    parts: list[str] = [names.get(style, names[ImageStyle.ANIME])]
     if opening:
         if not opening.endswith("."):
             opening += "."
@@ -252,7 +269,7 @@ _SYS_SCENE_SDXL = (
     "color and style, eye color, outfit, posture. Follow the character's data for hair and outfit.\n"
     "Output shape: {\"opening\": \"...\", \"characters\": [\"...\"]}\n"
     "Never use names. All output in English."
-)
+) + _SDXL_NO_NATIONALITY
 _SDXL_SCENE_TAGS = (
     " Write both fields as comma-separated Danbooru-style tags only, no sentences "
     "(e.g. opening \"cafe, window, table, coffee cup, spring, sunlight, sitting, waving\", "
@@ -378,7 +395,7 @@ class PromptGenService:
         user = json.dumps(user_data, ensure_ascii=False)
         data = await self._call(system, user, max_tokens=2048, is_adult=is_adult)
 
-        positive = _assemble_scene_prompt(data, char_visuals, is_adult, style)
+        positive = _assemble_scene_prompt(data, char_visuals, is_adult, style, sdxl=sdxl)
         return positive, STYLE_NEGATIVE_MAP.get(style, "")
 
     async def scene_video_prompt(

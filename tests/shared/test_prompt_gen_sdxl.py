@@ -59,3 +59,26 @@ def test_scene_character_given_as_fields_is_joined(monkeypatch):
     _capture(monkeypatch, {"opening": "cafe", "characters": [{"hair": "black bob", "outfit": "sweater"}]})
     positive, _ = asyncio.run(PromptGenService().scene_prompt({"situation": "s"}, CHARS, ImageStyle.REALISTIC, sdxl=True))
     assert positive.endswith("black bob, sweater.") and "{" not in positive
+
+
+def test_sdxl_prompts_forbid_nationality_words(monkeypatch):
+    seen = _capture(monkeypatch, {"positive": "p"})
+    asyncio.run(PromptGenService().cover_prompt("t", "s", CHARS, ImageStyle.REALISTIC, sdxl=True))
+    assert "Never write nationality" in seen["system"]
+    seen = _capture(monkeypatch, {"opening": "o", "characters": ["c"]})
+    positive, _ = asyncio.run(PromptGenService().scene_prompt({"situation": "s"}, CHARS, ImageStyle.ANIME, sdxl=True))
+    assert "Never write nationality" in seen["system"] and "japanese" not in positive.lower()
+    seen = _capture(monkeypatch, {"positive": "p"})
+    asyncio.run(PromptGenService().cover_prompt("t", "s", CHARS, ImageStyle.REALISTIC))
+    assert "Never write nationality" not in seen["system"]
+
+
+def test_strip_nationality_keeps_appearance_and_outfit_names():
+    from app.domains.media.services.image_gen_service import strip_nationality
+    assert strip_nationality(
+        "an adult half-Korean half-Russian woman, mixed Korean and Slavic facial features, silver hair") == \
+        "an adult woman, silver hair"
+    assert strip_nationality("an 18-year-old Japanese-French woman of Korean descent, black bob") == \
+        "an 18-year-old woman, black bob"
+    assert strip_nationality("1girl, solo, korean, french braid, japanese clothes, chinese dress") == \
+        "1girl, solo, french braid, japanese clothes, chinese dress"

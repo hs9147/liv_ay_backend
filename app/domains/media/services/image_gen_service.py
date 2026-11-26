@@ -9,6 +9,7 @@
 - 실패 시 100% 보석 환불
 """
 import io
+import re
 import uuid
 import logging
 import httpx
@@ -56,6 +57,30 @@ SDXL_SOLO_TARGETS = {ImageTarget.CHARACTER, ImageTarget.CLOSEUP}
 SDXL_SOLO_POS = "solo, single character, one person only, upper body portrait"
 SDXL_SOLO_NEG = ("2girls, 2boys, multiple girls, multiple boys, multiple people, group, crowd, twins, clone, "
                  "duplicate, multiple views, split screen, collage, character sheet")
+# SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않는다(인상착의로만). 지시문을 어겨도 그리기 직전에 지운다.
+# 옷·머리 모양 이름(french braid, chinese clothes, japanese clothes 등)은 남긴다.
+_NATIONALITY = re.compile(
+    r"\b(?:half[- ])?(?:korean|japanese|chinese|taiwanese|thai|vietnamese|filipina|filipino|indian|russian|french|"
+    r"german|italian|spanish|british|english|american|european|asian|east asian|caucasian|slavic|nordic|"
+    r"scandinavian|latina|latino|african|arab|mixed[- ]race|biracial)"
+    r"(?:[- ](?:korean|japanese|chinese|russian|french|american|european|asian|slavic))*"
+    r"(?!\s+(?:braids?|clothes|dress|architecture|garden|food|tea|castle|house|room|style|lantern|umbrella|sword))\b",
+    re.I)
+_HERITAGE = re.compile(
+    r"\b(?:of\s+)?mixed\s+(?:[\w-]+\s+){0,4}(?:heritage|descent|ethnicity|(?:facial\s+)?features)\b"
+    r"|\b(?:of\s+)?[\w-]+\s+(?:heritage|descent)\b", re.I)
+
+
+def strip_nationality(text: str) -> str:
+    """SD 프롬프트에서 국적·혈통 표현을 지운다. 지운 자리에 남는 빈 항목·겹친 쉼표·공백을 정리한다."""
+    out = _NATIONALITY.sub("", _HERITAGE.sub("", text))
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"\s*,\s*(?:,\s*)+", ", ", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([,.])", r"\1", out)
+    return re.sub(r"(^|\n)\s*,\s*", r"\1", out).strip()
+
+
 # 성인 모델로 그릴 때 늘 붙이는 부정어(끌 수 없음)
 SDXL_ADULT_MODEL_NEG = "child, loli, shota, underage, young-looking, teenager, school uniform"
 SDXL_QUALITY_ANIME = ("masterpiece, high score, great score, absurdres",
@@ -672,7 +697,7 @@ class ImageGenService:
         checkpoint, sampling, quality = self._self_image_profile(style, target)
         # 자체 모델은 1인만 그린다: 배경이 아니면 어떤 그림이든 1인 태그를 붙인다
         solo_target = target if target == ImageTarget.BACKGROUND else ImageTarget.CHARACTER
-        positive, negative = self._sdxl_prompts(positive, negative, solo_target, quality)
+        positive, negative = self._sdxl_prompts(strip_nationality(positive), negative, solo_target, quality)
         if self._is_adult_checkpoint(style, checkpoint):
             # 성인 모델은 성인 인물만: 어려 보이는 외형은 어떤 설정에서도 막는다
             negative = f"{negative}, {SDXL_ADULT_MODEL_NEG}" if negative else SDXL_ADULT_MODEL_NEG
