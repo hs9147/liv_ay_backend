@@ -46,6 +46,23 @@ CHARACTER_CLOSEUP_GEM_COST = 1
 SCENE_IMAGE_GEM_COST = 2
 COVER_IMAGE_GEM_COST_MAX = 3
 ANIMAGINE_WIDTH = 832
+
+# ── 자체 SDXL 프롬프트 ────────────────────────────────────
+# SDXL은 긴 영어 문단을 75토큰 덩어리로 나눠 읽는다. 인물 묘사가 여러 덩어리에 걸치면
+# 덩어리마다 사람을 하나씩 그려 두세 명이 나온다. 한 사람 그림은 'solo'를 맨 앞에 두고
+# 여러 사람을 부정어로 막는다. 화풍(체크포인트)마다 권장 품질 태그도 붙인다.
+SDXL_SOLO_TARGETS = {ImageTarget.CHARACTER, ImageTarget.CLOSEUP}
+SDXL_SOLO_POS = "solo, single character, one person only, upper body portrait"
+SDXL_SOLO_NEG = ("2girls, 2boys, multiple girls, multiple boys, multiple people, group, crowd, twins, clone, "
+                 "duplicate, multiple views, split screen, collage, character sheet")
+SDXL_QUALITY_ANIME = ("masterpiece, high score, great score, absurdres",
+                      "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digits, cropped, "
+                      "worst quality, low quality, low score, bad score, signature, watermark, username, blurry")
+SDXL_QUALITY_REALISTIC = ("RAW photo, high quality, sharp focus, natural skin texture",
+                          "cartoon, anime, illustration, painting, deformed, bad anatomy, lowres, worst quality, "
+                          "watermark, text")
+SDXL_QUALITY_SEMI = ("high quality, detailed, cinematic lighting",
+                     "lowres, worst quality, deformed, bad anatomy, watermark, text")
 ANIMAGINE_HEIGHT = 1216
 
 _UI_LANGUAGE_NATIONALITY = {"ko": "Korean", "en": "American", "ja": "Japanese", "zh": "Chinese"}
@@ -560,7 +577,7 @@ class ImageGenService:
 
         if self_model_requested() and settings.self_image_url:
             try:
-                return await self._call_self_image(positive, negative, w, h, style)
+                return await self._call_self_image(positive, negative, w, h, style, target=target)
             except SelfModelUnavailable as e:
                 logger.warning(f"Self image model unavailable, falling back: {e}")
 
@@ -592,22 +609,31 @@ class ImageGenService:
         else:
             raise ValueError(f"Unknown image provider: {provider}")
 
-    def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict]:
-        """화풍별 (체크포인트, 샘플링). 화풍 체크포인트가 없으면 기본(애니) 체크포인트와 설정으로."""
+    def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict, tuple[str, str]]:
+        """화풍별 (체크포인트, 샘플링, 품질 태그). 화풍 체크포인트가 없으면 기본(애니) 것으로."""
         if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
             return settings.self_image_checkpoint_realistic, {
-                "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}
+                "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
         if style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
             # 터보 모델: 적은 단계·낮은 CFG(모델 카드 권장값)
             return settings.self_image_checkpoint_semi_realistic, {
-                "steps": 8, "cfg_scale": 2.0, "sampler_name": "DPM++ SDE", "scheduler": "Karras"}
+                "steps": 8, "cfg_scale": 2.0, "sampler_name": "DPM++ SDE", "scheduler": "Karras"}, SDXL_QUALITY_SEMI
         return settings.self_image_checkpoint, {
-            "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}
+            "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}, SDXL_QUALITY_ANIME
+
+    @staticmethod
+    def _sdxl_prompts(positive: str, negative: str, target: ImageTarget | None,
+                      quality: tuple[str, str]) -> tuple[str, str]:
+        solo = target in SDXL_SOLO_TARGETS
+        pos = ", ".join(p for p in ((SDXL_SOLO_POS if solo else ""), positive.strip(), quality[0]) if p)
+        neg = ", ".join(n for n in (negative.strip(), (SDXL_SOLO_NEG if solo else ""), quality[1]) if n)
+        return pos, neg
 
     async def _call_self_image(self, positive: str, negative: str, w: int, h: int,
-                               style: ImageStyle = ImageStyle.ANIME) -> str:
+                               style: ImageStyle = ImageStyle.ANIME, target: ImageTarget | None = None) -> str:
         """자체 이미지(PC의 SD WebUI, SDXL). 화풍별 체크포인트로 그리고, 참조 이미지(ref_urls)는 쓰지 않는다."""
-        checkpoint, sampling = self._self_image_profile(style)
+        checkpoint, sampling, quality = self._self_image_profile(style)
+        positive, negative = self._sdxl_prompts(positive, negative, target, quality)
         payload: dict = {"prompt": positive, "negative_prompt": negative,
                          "width": int(w), "height": int(h), **sampling}
         if checkpoint:

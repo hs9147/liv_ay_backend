@@ -212,7 +212,25 @@ def test_image_uses_self_model_when_requested(mocker):
         self_model.request_self_model()
         assert await svc._call_provider("cat", "", igs.ImageTarget.SCENE) == "data:image/png;base64,X"
     _in_fresh_context(run)
-    assert sd.await_args.args[0]["prompt"] == "cat"
+    assert sd.await_args.args[0]["prompt"].startswith("cat, masterpiece")      # 장면은 solo를 붙이지 않는다
+    assert "solo" not in sd.await_args.args[0]["prompt"]
+
+
+def test_self_image_portrait_is_solo_and_blocks_extra_people(mocker):
+    igs, svc = _image_service(mocker)
+    sd = mocker.patch.object(igs, "sd_generate", mocker.AsyncMock(return_value="data:image/png;base64,X"))
+
+    async def run(style):
+        self_model.request_self_model()
+        await svc._call_provider("a red-faced general", "text, watermark", igs.ImageTarget.CHARACTER, style)
+        return sd.await_args.args[0]
+
+    anime = _in_fresh_context(lambda: run(igs.ImageStyle.ANIME))
+    assert anime["prompt"].startswith("solo, single character") and "a red-faced general" in anime["prompt"]
+    assert anime["negative_prompt"].startswith("text, watermark, 2girls, 2boys, multiple girls")
+    assert "masterpiece" in anime["prompt"]
+    real = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
+    assert "RAW photo" in real["prompt"] and "anime" in real["negative_prompt"] and "masterpiece" not in real["prompt"]
 
 
 def test_image_falls_back_when_pc_off_and_ignores_self_when_not_requested(mocker):
