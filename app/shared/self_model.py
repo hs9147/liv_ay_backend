@@ -13,6 +13,9 @@ LLM을 부르기 전에 SD 체크포인트를 내리고, 이미지를 그리기 
 공통 규칙:
 - 어드민 요청에 `X-Livay-Self-Model: 1` 헤더가 있을 때만 이 요청에서 자체 모델을 쓴다
   (`get_current_user`가 이 컨텍스트 변수를 켠다. 일반 사용자는 헤더를 보내도 무시).
+- 이미지는 어드민이 화풍별 체크포인트를 고를 수 있다(`X-Livay-Self-Image-Model:
+  anime=<이름>;realistic=<이름>`). 고를 수 있는 것은 그 화풍 칸의 후보, NSFW 필터를 해제한
+  어드민이면 성인 모델 후보까지다. 목록에 없는 이름은 무시하고 칸 기본으로 그린다.
 - Ollama에 연결이 안 되면(PC 꺼짐) `SelfModelUnavailable`을 던지고, 부르는 쪽이
   평소 경로(Gemini)로 넘어간다. 연결된 뒤에 나는 오류는 그대로 올린다.
 - 비용은 0원으로 센다(집 PC 전기만 든다).
@@ -28,14 +31,29 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 _requested: ContextVar[bool] = ContextVar("self_model_requested", default=False)
+# 어드민이 고른 화풍별 체크포인트 이름(확장자 뺀 것)과, 성인 모델 후보까지 쓸 수 있는지
+_image_choice: ContextVar[dict | None] = ContextVar("self_image_choice", default=None)
+_adult_ok: ContextVar[bool] = ContextVar("self_image_adult_ok", default=False)
 
 
 class SelfModelUnavailable(Exception):
     """Ollama에 닿지 않음(꺼져 있거나 설정 없음) — 평소 모델로 넘어갈 신호."""
 
 
-def request_self_model() -> None:
+def request_self_model(image_choice: str | None = None, adult_ok: bool = False) -> None:
     _requested.set(True)
+    _image_choice.set(parse_image_choice(image_choice))
+    _adult_ok.set(adult_ok)
+
+
+def parse_image_choice(value: str | None) -> dict:
+    """`anime=a;realistic=b` → {"anime": "a", "realistic": "b"}"""
+    out = {}
+    for part in (value or "").split(";"):
+        style, _, name = part.partition("=")
+        if style.strip() and name.strip():
+            out[style.strip()] = name.strip()
+    return out
 
 
 def self_model_requested() -> bool:
@@ -263,24 +281,58 @@ def pick_checkpoint(candidates: list[str], target: str | None) -> tuple[str, str
     return candidates[0], "all marked weak"
 
 
-def image_models() -> list[dict]:
-    """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지. 설정된 것만, 기본(애니)부터.
-    후보가 여럿인 칸은 이름을 쉼표로 잇는다."""
+def _name(ckpt: str) -> str:
+    return ckpt.rsplit(".", 1)[0] if ckpt.endswith((".safetensors", ".ckpt")) else ckpt
+
+
+def _slots() -> tuple[tuple[str, list[str], list[str]], ...]:
+    """화풍마다 (style, 일반 후보, 성인 모델 후보), 기본(애니)부터."""
     s = get_settings()
-    pairs = (("anime", s.self_image_checkpoint), ("realistic", s.self_image_checkpoint_realistic),
-             ("semi_realistic", s.self_image_checkpoint_semi_realistic))
-    def name(ckpt: str) -> str:
-        return ckpt.rsplit(".", 1)[0] if ckpt.endswith((".safetensors", ".ckpt")) else ckpt
-    return [{"style": style, "name": ", ".join(name(c) for c in checkpoint_candidates(value))}
-            for style, value in pairs if checkpoint_candidates(value)]
+    return (
+        ("anime", checkpoint_candidates(s.self_image_checkpoint),
+         checkpoint_candidates(s.self_image_checkpoint_adult)),
+        ("realistic", checkpoint_candidates(s.self_image_checkpoint_realistic),
+         checkpoint_candidates(s.self_image_checkpoint_adult_realistic)),
+        ("semi_realistic", checkpoint_candidates(s.self_image_checkpoint_semi_realistic),
+         checkpoint_candidates(s.self_image_checkpoint_adult_semi_realistic)),
+    )
 
 
-async def status() -> dict:
+def image_choices(style: str, adult_ok: bool) -> list[dict]:
+    """이 화풍에서 고를 수 있는 체크포인트 — 일반 후보, 성인 허용이면 성인 모델 후보까지."""
+    for st, general, adult in _slots():
+        if st == style:
+            return ([{"name": _name(c), "file": c, "adult": False} for c in general]
+                    + ([{"name": _name(c), "file": c, "adult": True} for c in adult] if adult_ok else []))
+    return []
+
+
+def chosen_checkpoint(style: str) -> dict | None:
+    """이 요청에서 어드민이 이 화풍에 고른 체크포인트({name, file, adult}). 고르지 않았거나 고를 수 없는 것이면 None."""
+    want = (_image_choice.get() or {}).get(style)
+    if not want:
+        return None
+    return next((c for c in image_choices(style, _adult_ok.get()) if c["name"] == _name(want)), None)
+
+
+def image_models(adult_ok: bool = False) -> list[dict]:
+    """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지(name, 후보가 여럿이면 쉼표로 이음)와
+    고를 수 있는 것(choices). 고를 것이 있는 화풍만, 기본(애니)부터. 성인 모델은 adult_ok일 때만 싣는다."""
+    out = []
+    for style, general, _ in _slots():
+        choices = image_choices(style, adult_ok)
+        if choices:
+            out.append({"style": style, "name": ", ".join(_name(c) for c in general),
+                        "choices": [{"name": c["name"], "adult": c["adult"]} for c in choices]})
+    return out
+
+
+async def status(adult_ok: bool = False) -> dict:
     """어드민 설정 화면용: LLM이 설정됐는지·닿는지·모델이 받아져 있는지, 이미지·음성 서버가 닿는지."""
     s = get_settings()
     out = {
         "configured": bool(s.ollama_base_url), "model": s.ollama_model, "reachable": False, "model_ready": False,
-        "image": {"configured": bool(s.self_image_url), "reachable": False, "models": image_models()},
+        "image": {"configured": bool(s.self_image_url), "reachable": False, "models": image_models(adult_ok), "adult_ok": adult_ok},
         "tts": {"configured": bool(s.self_tts_url), "reachable": False},
     }
     if s.self_image_url:

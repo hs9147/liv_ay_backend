@@ -371,4 +371,6 @@ async def get_self_model_status(
     """자체 모델(Ollama) 상태 — 앱의 어드민 설정에서 켜기 전에 본다.
     어드민이 아니면 403이라, 앱은 이 응답으로 설정 칸을 보일지 정한다."""
     from app.shared import self_model
-    return await self_model.status()
+    from app.shared.moderation_service import nsfw_unfiltered
+    # 성인 모델 후보는 NSFW 필터를 해제한 어드민에게만 고를 거리로 보인다
+    return await self_model.status(adult_ok=nsfw_unfiltered(get_db(), admin.uid))

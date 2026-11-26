@@ -26,6 +26,7 @@ class AuthenticatedUser:
 async def get_current_user(
     authorization: str = Header(..., description="Bearer {Firebase ID Token}"),
     x_livay_self_model: str | None = Header(default=None, description="어드민 전용: 1이면 이 요청의 게임 AI를 자체 모델(Ollama)로"),
+    x_livay_self_image_model: str | None = Header(default=None, description="어드민 전용: 자체 이미지 화풍별 체크포인트(anime=이름;realistic=이름)"),
 ) -> AuthenticatedUser:
     """
     Firebase ID 토큰 검증 → 유저 정보 반환
@@ -67,7 +68,14 @@ async def get_current_user(
 
     if is_admin and x_livay_self_model == "1":
         from app.shared.self_model import request_self_model
-        request_self_model()
+        # 함수로 바로 부르면 기본값이 Header 객체라 문자열일 때만 본다
+        choice = x_livay_self_image_model if isinstance(x_livay_self_image_model, str) else None
+        adult_ok = False
+        if choice:
+            # 성인 모델은 NSFW 필터를 해제한 어드민만(고른 게 있을 때만 사용자 문서를 읽는다)
+            from app.shared.moderation_service import nsfw_unfiltered
+            adult_ok = nsfw_unfiltered(get_db(), uid)
+        request_self_model(choice, adult_ok)
 
     return AuthenticatedUser(
         uid=uid,
@@ -90,6 +98,7 @@ async def get_admin_user(
 async def get_current_user_optional(
     authorization: str | None = Header(default=None),
     x_livay_self_model: str | None = Header(default=None),
+    x_livay_self_image_model: str | None = Header(default=None),
 ) -> AuthenticatedUser | None:
     """로그인 없이도 접근 가능한 엔드포인트용(웹 비로그인 홈 화면 등).
     Authorization 헤더가 없거나 무효하면 None을 반환하고(차단하지 않음),
@@ -97,6 +106,7 @@ async def get_current_user_optional(
     if not authorization:
         return None
     try:
-        return await get_current_user(authorization=authorization, x_livay_self_model=x_livay_self_model)
+        return await get_current_user(authorization=authorization, x_livay_self_model=x_livay_self_model,
+                                      x_livay_self_image_model=x_livay_self_image_model)
     except HTTPException:
         return None

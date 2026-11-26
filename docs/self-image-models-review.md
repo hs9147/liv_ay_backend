@@ -33,6 +33,21 @@
 | majicMIX realistic v7 (중국 작가) | SD1.5 | 동양인 얼굴은 좋으나 어려 보이고, 512×768이라 해상도가 낮고 옷 지시를 덜 따름. SDXL 칸들과 크기·설정이 달라 들어갈 칸이 없고, 동양인 실사는 ZavyChroma·LEOSAM이 맡음 | **삭제** |
 | ZavyChroma XL v8 | SDXL | 세미리얼로 지시해도 다듬은 실사에 가까움 | 실사 후보군 1순위(사용자 선호) |
 | RealCartoon XL v6 | SDXL | 매끈한 2.5D, 실사와 애니 사이 | 세미리얼 칸 |
+| CyberRealistic XL Play v10 | SDXL | 피부 결이 거칠고 하루가 나이 들어 보임. 실사는 ZavyChroma·LEOSAM, 동양인 실사는 Asian Realism이 맡아 남는 용도가 없음 | **삭제** |
+
+## 대기 후보 (2026-11-27, 내부 성인 테스트용 검토)
+
+동양인 묘사와 내부 성인 기능 테스트(상업 이용 아님)를 보려고 받아 PC에 두었다. 기본 칸에는 넣지 않고, 성인 모델 후보(`SELF_IMAGE_CHECKPOINT_ADULT*`)로 둔다(아래 '어드민 모델 고르기'). 같은 장면(노에 연구실·하루 새벽 호텔 침대·예린 교실)으로 비교했다.
+
+| 후보 | 계열 | 결과 | 라이선스 |
+|---|---|---|---|
+| Asian Realism by Stable v2.0 | 실사 | 동양인 얼굴이 가장 자연스러움. 하루에게 동물 귀를 붙이는 등 애니 흔적이 섞임 | stable-yogi-community |
+| NoobAI-XL v1.1 | 애니 | 그림 완성도가 가장 높음. 부정 프롬프트로 막아도 체형이 강조됨 | FAIPL-1.0-SD |
+| WAI-NSFW-illustrious v14 | 애니 | 선이 깨끗하고 세 사람 모두 설정을 잘 따름 | FAIPL-1.0-SD |
+| WAI-REAL_CN v11 | 세미리얼 | 혼혈 표현("Japanese-French", "half-Korean half-Russian")이 있으면 노에가 나이 든 서양 인상으로 나옴. 혼혈 표현을 빼면 동양인 얼굴이 가장 사진에 가까움. 예린(29세)을 10대처럼 그림 | 저장소에 표기 없음 |
+| WAI-REALMIX v11 | 세미리얼 | 예린을 학교 문양 니트·짧은 치마에 어린 얼굴로 그림. 혼혈 표현을 빼면 노에가 동양인 얼굴이 되나 성숙해 보임 | 저장소에 표기 없음 |
+
+WAI 세미리얼 두 후보는 성인 설정 인물도 어리게 그리는 경향이 있어, 성인 테스트에 쓰려면 나이 표현을 보강해야 한다. 혼혈 표현이 서양 인상을 끌어오는 현상은 운영 프롬프트(캐릭터 외모 문장을 그대로 씀)에서도 생길 수 있다.
 
 받은 곳: LEOSAM `misri/leosamsHelloworldXL_helloworldXL70`, majicMIX `digiplay/majicMIX_realistic_v7`, ZavyChroma `misri/zavychromaxl_v80`, RealCartoon `jzli/realcartoonXL-v6`(모두 Hugging Face 재업로드, 원본 Civitai). 라이선스는 원본 Civitai 페이지 조건을 따른다. 상업 이용 전에 원본 조건을 다시 확인한다.
 
@@ -51,3 +66,16 @@ XXMix_9realistic SDXL(중국 작가)은 diffusers 형식만 있어 Forge에 바�
 - 장면은 1인 SDXL 전용 지시문(`_SYS_SCENE_SDXL`)으로 만든다. 다른 인물은 언급하지 않고, 외모를 직접 쓴다. 애니는 Danbooru 태그로 쓴다.
 - 표지는 참조 번호 없이 외모를 직접 쓰도록 지시를 덧붙인다(`_sdxl_clause`).
 - 원래 공급자로 그릴 때는 바뀌지 않는다.
+
+## 어드민 모델 고르기 (2026-11-27)
+
+앱의 어드민 '자체 모델 사용' 칸에서 화풍(애니·리얼·세미리얼)마다 그릴 체크포인트를 고른다. 고르지 않으면 칸 기본(위 칸 배치)으로 그린다.
+
+- 앱은 고른 것을 기기에 저장하고 `X-Livay-Self-Image-Model: anime=<이름>;realistic=<이름>` 헤더로 싣는다. 서버는 어드민이 자체 모델을 켠 요청에서만 따른다.
+- 고를 수 있는 것: 그 화풍 칸의 후보. **NSFW 필터를 해제한 어드민**(성인 인증 + NSFW 켬)이면 성인 모델 후보까지.
+  - 애니 `SELF_IMAGE_CHECKPOINT_ADULT`: waiNSFWIllustrious_v140, NoobAI-XL-v1.1
+  - 실사 `SELF_IMAGE_CHECKPOINT_ADULT_REALISTIC`: asianRealismByStable_v20FP16
+  - 세미리얼 `SELF_IMAGE_CHECKPOINT_ADULT_SEMI_REALISTIC`: waiREALCN_v110, waiREALMIX_v11
+- 목록에 없는 이름(성인 허용이 풀린 뒤의 성인 모델 등)은 무시하고 칸 기본으로 그린다.
+- 성인 모델로 그릴 때는 어려 보이는 외형을 막는 부정어(`SDXL_ADULT_MODEL_NEG`: child, loli, shota, underage, young-looking, teenager, school uniform)를 늘 붙인다. 끌 수 없다.
+- 고른 모델은 그 화풍의 샘플링·품질 태그로 그린다(실사 칸 장부 고르기는 건너뜀).

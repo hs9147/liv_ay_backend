@@ -66,6 +66,7 @@ app.add_middleware(
     allow_headers=[
         "Content-Type", "Authorization", "Accept", "Origin", "Idempotency-Key", "X-Request-Id",
         "X-Livay-Self-Model",  # 어드민 '자체 모델 사용'(이미지·음성)
+        "X-Livay-Self-Image-Model",  # 어드민이 고른 화풍별 자체 이미지 체크포인트
     ],
 )
 

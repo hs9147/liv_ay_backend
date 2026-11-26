@@ -16,6 +16,8 @@ def _settings(base_url, image_url=None, tts_url=None):
         ai_provider_gameplay="vertex",
         self_image_url=image_url, self_image_checkpoint=None, self_image_timeout=5.0,
         self_image_checkpoint_realistic=None, self_image_checkpoint_semi_realistic=None,
+        self_image_checkpoint_adult=None, self_image_checkpoint_adult_realistic=None,
+        self_image_checkpoint_adult_semi_realistic=None,
         self_model_token=None,
         self_tts_url=tts_url, self_tts_model="qwen-tts", self_tts_seed=7,
         self_tts_instruct_male="male voice", self_tts_instruct_female="female voice",
@@ -108,7 +110,7 @@ def test_status_reports_reachability_and_model(monkeypatch):
     st = asyncio.run(self_model.status())
     assert {k: st[k] for k in ("configured", "model", "reachable", "model_ready")} == \
         {"configured": True, "model": "qwen3:8b", "reachable": True, "model_ready": True}
-    assert st["image"] == {"configured": False, "reachable": False, "models": []}
+    assert st["image"] == {"configured": False, "reachable": False, "models": [], "adult_ok": False}
     monkeypatch.setattr(self_model, "get_settings", lambda: _settings(None))
     assert asyncio.run(self_model.status())["configured"] is False
 
@@ -119,8 +121,10 @@ def test_image_models_list_configured_checkpoints(monkeypatch):
     st.self_image_checkpoint_semi_realistic = "DreamShaperXL_Turbo_v2_1.safetensors"
     monkeypatch.setattr(self_model, "get_settings", lambda: st)
     assert self_model.image_models() == [
-        {"style": "anime", "name": "animagine-xl-4.0-opt"},
-        {"style": "semi_realistic", "name": "DreamShaperXL_Turbo_v2_1"},
+        {"style": "anime", "name": "animagine-xl-4.0-opt",
+         "choices": [{"name": "animagine-xl-4.0-opt", "adult": False}]},
+        {"style": "semi_realistic", "name": "DreamShaperXL_Turbo_v2_1",
+         "choices": [{"name": "DreamShaperXL_Turbo_v2_1", "adult": False}]},
     ]
 
 
@@ -128,7 +132,57 @@ def test_image_models_join_candidates(monkeypatch):
     st = _settings("http://pc:11434", image_url="http://pc:7860")
     st.self_image_checkpoint_realistic = "a.safetensors, b.safetensors"
     monkeypatch.setattr(self_model, "get_settings", lambda: st)
-    assert self_model.image_models() == [{"style": "realistic", "name": "a, b"}]
+    assert self_model.image_models() == [{"style": "realistic", "name": "a, b", "choices": [
+        {"name": "a", "adult": False}, {"name": "b", "adult": False}]}]
+
+
+def _adult_settings():
+    st = _settings("http://pc:11434", image_url="http://pc:7860")
+    st.self_image_checkpoint = "animagine.safetensors"
+    st.self_image_checkpoint_adult = "wai.safetensors, noob.safetensors"
+    st.self_image_checkpoint_adult_realistic = "asian.safetensors"
+    return st
+
+
+def test_adult_models_are_listed_only_when_allowed(monkeypatch):
+    monkeypatch.setattr(self_model, "get_settings", _adult_settings)
+    assert self_model.image_models() == [
+        {"style": "anime", "name": "animagine", "choices": [{"name": "animagine", "adult": False}]}]
+    assert self_model.image_models(adult_ok=True) == [
+        {"style": "anime", "name": "animagine", "choices": [
+            {"name": "animagine", "adult": False}, {"name": "wai", "adult": True}, {"name": "noob", "adult": True}]},
+        {"style": "realistic", "name": "", "choices": [{"name": "asian", "adult": True}]},
+    ]
+
+
+@pytest.mark.parametrize("header,adult_ok,expected", [
+    ("anime=noob;realistic=asian", True, {"anime": "noob.safetensors", "realistic": "asian.safetensors"}),
+    ("anime=noob;realistic=asian", False, {"anime": None, "realistic": None}),   # 성인 모델은 허용 없이 못 고른다
+    ("anime=animagine", False, {"anime": "animagine.safetensors", "realistic": None}),
+    ("anime=unknown", True, {"anime": None, "realistic": None}),                 # 목록에 없는 이름은 무시
+])
+def test_chosen_checkpoint_respects_the_allowed_list(monkeypatch, header, adult_ok, expected):
+    monkeypatch.setattr(self_model, "get_settings", _adult_settings)
+
+    async def run():
+        self_model.request_self_model(header, adult_ok)
+        got = {k: (self_model.chosen_checkpoint(k) or {}).get("file") for k in expected}
+        assert got == expected
+    _in_fresh_context(run)
+
+
+def test_image_choice_header_needs_nsfw_unfiltered(mocker, monkeypatch):
+    from app.core.dependencies import get_current_user
+    monkeypatch.setattr(self_model, "get_settings", _adult_settings)
+    mocker.patch("app.core.dependencies.auth.verify_id_token", return_value={"uid": "u", "admin": True})
+    mocker.patch("app.core.dependencies.get_db")
+    for unfiltered, expected in ((True, "noob.safetensors"), (False, None)):
+        mocker.patch("app.shared.moderation_service.nsfw_unfiltered", return_value=unfiltered)
+
+        async def run():
+            await get_current_user("Bearer t", x_livay_self_model="1", x_livay_self_image_model="anime=noob")
+            assert (self_model.chosen_checkpoint("anime") or {}).get("file") == expected
+        _in_fresh_context(run)
 
 
 @pytest.mark.parametrize("is_admin_claim,header,expected", [
@@ -335,6 +389,28 @@ def test_self_image_picks_checkpoint_by_style(mocker):
     mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "DreamShaperXL_Turbo_v2_1.safetensors", create=True)
     turbo = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
     assert (turbo["steps"], turbo["cfg_scale"]) == (8, 2.0)
+
+
+def test_self_image_uses_chosen_checkpoint_and_guards_adult_models(mocker, monkeypatch):
+    igs, svc = _image_service(mocker)
+    sd = mocker.patch.object(igs, "sd_generate", mocker.AsyncMock(return_value="data:image/png;base64,X"))
+    monkeypatch.setattr(self_model, "get_settings", _adult_settings)
+
+    async def run(style, header, adult_ok):
+        self_model.request_self_model(header, adult_ok)
+        await svc._call_provider("cat", "", igs.ImageTarget.SCENE, style)
+        return sd.await_args.args[0]
+
+    noob = _in_fresh_context(lambda: run(igs.ImageStyle.ANIME, "anime=noob", True))
+    assert noob["override_settings"]["sd_model_checkpoint"] == "noob.safetensors"
+    assert "loli" in noob["negative_prompt"]
+    # 실사 칸이 비어 있어도 고른 성인 실사 모델로, 실사 설정으로 그린다
+    asian = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC, "realistic=asian", True))
+    assert asian["override_settings"]["sd_model_checkpoint"] == "asian.safetensors" and asian["cfg_scale"] == 4.5
+    # 허용이 없으면 고른 성인 모델을 무시하고 칸 기본으로
+    plain = _in_fresh_context(lambda: run(igs.ImageStyle.ANIME, "anime=noob", False))
+    assert plain["override_settings"]["sd_model_checkpoint"] == "anime.safetensors"
+    assert "loli" not in plain["negative_prompt"]
 
 
 def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):

@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # 화풍별 체크포인트(비우면 위 기본 체크포인트로 그린다). 세미리얼 기본 설정은 DreamShaper XL Turbo 기준
     self_image_checkpoint_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_REALISTIC")
     self_image_checkpoint_semi_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC")
+    # 성인 모델 후보(쉼표로 여러 개). NSFW 필터를 해제한 어드민만 화풍별로 골라 쓸 수 있다
+    self_image_checkpoint_adult: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_ADULT")
+    self_image_checkpoint_adult_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_ADULT_REALISTIC")
+    self_image_checkpoint_adult_semi_realistic: str | None = Field(default=None, env="SELF_IMAGE_CHECKPOINT_ADULT_SEMI_REALISTIC")
     self_image_timeout: float = Field(default=240.0, env="SELF_IMAGE_TIMEOUT")
     # 자체 음성: Mac mini의 mlx-audio 서버(OpenAI 호환 /v1/audio/speech)에서 Qwen3-TTS VoiceDesign.
     # 목소리는 이름이 아니라 설명(instruct)으로 고르고, seed를 고정해 매번 같은 음색이 나게 한다.

@@ -19,7 +19,8 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import get_settings
-from app.shared.self_model import SelfModelUnavailable, checkpoint_candidates, pick_checkpoint, sd_generate, self_model_requested
+from app.shared.self_model import (SelfModelUnavailable, checkpoint_candidates, chosen_checkpoint, pick_checkpoint,
+                                   sd_generate, self_model_requested)
 from app.core.errors import AppError, AppPermissionError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
@@ -55,6 +56,8 @@ SDXL_SOLO_TARGETS = {ImageTarget.CHARACTER, ImageTarget.CLOSEUP}
 SDXL_SOLO_POS = "solo, single character, one person only, upper body portrait"
 SDXL_SOLO_NEG = ("2girls, 2boys, multiple girls, multiple boys, multiple people, group, crowd, twins, clone, "
                  "duplicate, multiple views, split screen, collage, character sheet")
+# 성인 모델로 그릴 때 늘 붙이는 부정어(끌 수 없음)
+SDXL_ADULT_MODEL_NEG = "child, loli, shota, underage, young-looking, teenager, school uniform"
 SDXL_QUALITY_ANIME = ("masterpiece, high score, great score, absurdres",
                       "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digits, cropped, "
                       "worst quality, low quality, low score, bad score, signature, watermark, username, blurry")
@@ -618,19 +621,28 @@ class ImageGenService:
 
     def _self_image_profile(self, style: ImageStyle,
                             target: ImageTarget | None = None) -> tuple[str | None, dict, tuple[str, str]]:
-        """화풍별 (체크포인트, 샘플링, 품질 태그). 화풍 체크포인트가 없으면 기본(애니) 것으로."""
-        if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
-            # 실사는 후보군: 장부(SELF_IMAGE_LEDGER)에 이 그림 종류를 잘한다고 적힌 후보로 그리고, 고른 것을 남긴다
-            choice, why = pick_checkpoint(checkpoint_candidates(settings.self_image_checkpoint_realistic),
-                                          target.value if target else None)
-            logger.info(f"self image realistic: {choice} for {target.value if target else '-'} ({why})")
+        """화풍별 (체크포인트, 샘플링, 품질 태그). 어드민이 이 화풍에 고른 체크포인트가 있으면 그것으로,
+        없으면 칸 설정으로. 화풍 체크포인트가 없으면 기본(애니) 것으로."""
+        family = {ImageStyle.REALISTIC: "realistic", ImageStyle.SEMI_REALISTIC: "semi_realistic"}.get(style, "anime")
+        chosen = chosen_checkpoint(family)
+        if chosen:
+            logger.info(f"self image {family}: {chosen['file']} (chosen{', adult' if chosen['adult'] else ''})")
+        if family == "realistic" and (chosen or settings.self_image_checkpoint_realistic):
+            if chosen:
+                choice = chosen["file"]
+            else:
+                # 실사는 후보군: 장부(SELF_IMAGE_LEDGER)에 이 그림 종류를 잘한다고 적힌 후보로 그리고, 고른 것을 남긴다
+                choice, why = pick_checkpoint(checkpoint_candidates(settings.self_image_checkpoint_realistic),
+                                              target.value if target else None)
+                logger.info(f"self image realistic: {choice} for {target.value if target else '-'} ({why})")
             checkpoint, sampling, quality = choice, {
                 "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
-        elif style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
-            checkpoint, sampling, quality = settings.self_image_checkpoint_semi_realistic, {
+        elif family == "semi_realistic" and (chosen or settings.self_image_checkpoint_semi_realistic):
+            checkpoint, sampling, quality = (chosen["file"] if chosen else settings.self_image_checkpoint_semi_realistic), {
                 "steps": 30, "cfg_scale": 5.0, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_SEMI
         else:
-            return settings.self_image_checkpoint, {
+            anime = chosen_checkpoint("anime")
+            return (anime["file"] if anime else settings.self_image_checkpoint), {
                 "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}, SDXL_QUALITY_ANIME
         # 터보 모델은 어느 화풍 칸에 있든 적은 단계·낮은 CFG(모델 카드 권장값)
         if "turbo" in checkpoint.lower():
@@ -645,6 +657,15 @@ class ImageGenService:
         neg = ", ".join(n for n in (negative.strip(), (SDXL_SOLO_NEG if solo else ""), quality[1]) if n)
         return pos, neg
 
+    @staticmethod
+    def _is_adult_checkpoint(style: ImageStyle, checkpoint: str | None) -> bool:
+        family = {ImageStyle.REALISTIC: "realistic", ImageStyle.SEMI_REALISTIC: "semi_realistic"}.get(style, "anime")
+        for fam in (family, "anime"):
+            c = chosen_checkpoint(fam)
+            if c and c["file"] == checkpoint:
+                return c["adult"]
+        return False
+
     async def _call_self_image(self, positive: str, negative: str, w: int, h: int,
                                style: ImageStyle = ImageStyle.ANIME, target: ImageTarget | None = None) -> str:
         """자체 이미지(PC의 SD WebUI, SDXL). 화풍별 체크포인트로 그리고, 참조 이미지(ref_urls)는 쓰지 않는다."""
@@ -652,6 +673,9 @@ class ImageGenService:
         # 자체 모델은 1인만 그린다: 배경이 아니면 어떤 그림이든 1인 태그를 붙인다
         solo_target = target if target == ImageTarget.BACKGROUND else ImageTarget.CHARACTER
         positive, negative = self._sdxl_prompts(positive, negative, solo_target, quality)
+        if self._is_adult_checkpoint(style, checkpoint):
+            # 성인 모델은 성인 인물만: 어려 보이는 외형은 어떤 설정에서도 막는다
+            negative = f"{negative}, {SDXL_ADULT_MODEL_NEG}" if negative else SDXL_ADULT_MODEL_NEG
         payload: dict = {"prompt": positive, "negative_prompt": negative,
                          "width": int(w), "height": int(h), **sampling}
         if checkpoint:
