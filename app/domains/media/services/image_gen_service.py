@@ -153,9 +153,10 @@ class ImageGenService:
         NSFW 허용(is_adult=True)은 모더레이션을 건너뛰고 AI 모델 자체 안전
         필터(사진 안전가이드라인)에 맡긴다 — 그 경우 모델이 거부해도 이미 AI
         호출 비용이 발생하므로 환불되지 않는다(호출부 UI에서 사전 안내)."""
-        if is_adult:
+        from app.shared.moderation_service import check_text, nsfw_unfiltered
+        # 성인 작품이거나, 사용자가 NSFW 필터를 해제했으면 안전 호출을 하지 않는다
+        if is_adult or nsfw_unfiltered(self.db, uid):
             return
-        from app.shared.moderation_service import check_text
         mod = await check_text(self.db, uid, "content_context", prompt, is_adult=False, content_id=content_id)
         if not mod.allowed:
             raise AppError("CONTENT_MODERATION_BLOCKED", categories=mod.categories)

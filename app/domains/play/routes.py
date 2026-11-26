@@ -23,7 +23,9 @@ def production_wiring(db) -> dict:
         return credit.apply_coin(uid=uid, amount=amount, tx_type=TransactionType(tx), content_id=content_id)
 
     async def moderate(uid, text, content_id):
-        from app.shared.moderation_service import check_text
+        from app.shared.moderation_service import check_text, nsfw_unfiltered
+        if nsfw_unfiltered(db, uid):   # NSFW 필터를 해제한 사람은 안전 호출을 하지 않는다
+            return True
         r = await check_text(db, uid, "custom_text", text, is_adult=False, content_id=content_id)
         return r.allowed or bool(r.error)   # 판정 실패는 통과(기존 정책)
 

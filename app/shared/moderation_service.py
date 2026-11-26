@@ -219,6 +219,14 @@ def _log_result(
         logger.warning(f"Moderation ai_log write failed (non-critical): {e}")
 
 
+def nsfw_unfiltered(db, uid: str) -> bool:
+    """사용자가 NSFW 필터를 해제했는가(성인 인증 + 설정 켬). 해제한 사람의 생성·입력은
+    모더레이션(안전 호출)을 부르지 않는다 — 본인이 고른 경험이고, 모델 자체 안전
+    설정은 그대로 남는다."""
+    data = db.collection("users").document(uid).get().to_dict() or {}
+    return bool(data.get("is_adult_verified")) and bool(data.get("nsfw_enabled"))
+
+
 async def check_text(
     db, uid: str, surface: str, text: str,
     is_adult: bool = False, content_id: str | None = None,
