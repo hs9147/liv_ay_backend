@@ -278,6 +278,7 @@ class VertexAIService:
 
     async def generate_json(
         self, system_prompt: str, user_message: str, max_output_tokens: int = 2048,
+        is_adult: bool = False,
     ) -> tuple[str, float]:
         """**JSON을 받아야 하는 호출.** 반환: (원문, cost_krw)
 
@@ -296,7 +297,7 @@ class VertexAIService:
         raw, cost = await self._call_gemini(
             system_prompt, user_message,
             max_output_tokens=max_output_tokens,
-            json_mime=True,
+            json_mime=True, is_adult=is_adult,
         )
         return raw.strip(), cost
 

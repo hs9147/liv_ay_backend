@@ -49,3 +49,22 @@ def test_only_limits_the_batch():
         uploads[cid] = TEXT
         db.data[("contents_private", cid)] = {"canon": {"status": "source_only", "source_url": f"gs://b/canon/{cid}/source.txt"}}
     assert [r["content_id"] for r in asyncio.run(build_pending(svc, only=["b"]))] == ["b"]
+
+
+def test_adult_work_is_built_with_the_safety_filter_relaxed():
+    """성인 작품을 기본 필터로 지으면 회 추출이 통째로 거절된다(운영 실측 5편)."""
+    from app.domains.canon.build import CanonBuilder, default_llm
+    from app.domains.canon.store import MemoryCanonStore
+    assert CanonBuilder(MemoryCanonStore(), is_adult=True).llm.keywords == {"is_adult": True}
+    assert CanonBuilder(MemoryCanonStore()).llm is default_llm
+
+    svc, db, uploads = make()
+    seen = []
+    inner = svc.builder
+    svc.builder = lambda store, is_adult=False: seen.append(is_adult) or inner(store, is_adult=is_adult)
+    uploads["a"] = TEXT
+    db.data[("contents_public", "a")] = {"is_adult": True}
+    db.data[("contents_private", "a")] = {"canon": {"status": "source_only", "source_url": "gs://b/canon/a/source.txt"}}
+    _with_stream(db)
+    asyncio.run(build_pending(svc))
+    assert seen == [True]

@@ -53,8 +53,8 @@ class FakeDb:
         return C()
 
 
-def fake_builder(store):
-    return CanonBuilder(store, FakeLlm(), fake_embed)
+def fake_builder(store, is_adult=False):
+    return CanonBuilder(store, FakeLlm(), fake_embed, is_adult=is_adult)
 
 
 def make():
@@ -84,7 +84,7 @@ def test_build_failure_marks_failed():
     cid = svc.create("u1", "", "t", "", False, TEXT)
 
     class Boom:
-        def __init__(self, store):
+        def __init__(self, store, is_adult=False):
             pass
 
         async def build(self, *a, **k):

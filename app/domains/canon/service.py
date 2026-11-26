@@ -120,7 +120,8 @@ class CanonContents:
     async def build(self, content_id: str, text: str, max_chapters: int | None = None) -> dict:
         """짓는다. 끝나면 status=ready, 실패하면 failed를 남긴다(백그라운드에서 부른다)."""
         try:
-            result = await self.builder(self.store).build(content_id, text, max_chapters=max_chapters)
+            adult = bool((self._pub(content_id).get().to_dict() or {}).get("is_adult"))
+            result = await self.builder(self.store, is_adult=adult).build(content_id, text, max_chapters=max_chapters)
         except Exception:
             logger.exception(f"canon build failed: {content_id}")
             self._priv(content_id).set({"canon": {"status": "failed"}}, merge=True)

@@ -4,6 +4,7 @@
 LLM과 임베딩은 주입한다(기본: Vertex의 generate_json, text-multilingual-embedding-002).
 """
 from dataclasses import dataclass, field
+import functools
 import json
 import logging
 import re
@@ -46,9 +47,9 @@ def parse_json(raw: str) -> dict:
     return json.loads(raw[start:] if start > 0 else raw)
 
 
-async def default_llm(system: str, user: str, max_tokens: int) -> str:
+async def default_llm(system: str, user: str, max_tokens: int, is_adult: bool = False) -> str:
     from app.shared.vertex_ai_service import VertexAIService
-    raw, _ = await VertexAIService().generate_json(system, user, max_output_tokens=max_tokens)
+    raw, _ = await VertexAIService().generate_json(system, user, max_output_tokens=max_tokens, is_adult=is_adult)
     return raw
 
 
@@ -111,7 +112,10 @@ class Registry:
 
 class CanonBuilder:
     def __init__(self, store: CanonStore, llm: Llm = default_llm, embed: Embed = default_embed,
-                 arc_size: int = ARC_SIZE):
+                 arc_size: int = ARC_SIZE, is_adult: bool = False):
+        # 성인 작품은 안전 필터를 풀어야 한다 — 안 풀면 회 추출이 통째로 거절된다.
+        if is_adult and llm is default_llm:
+            llm = functools.partial(default_llm, is_adult=True)
         self.store, self.llm, self.embed, self.arc_size = store, llm, embed, arc_size
 
     async def _extract(self, chapter: Chapter, text: str, roster: list[str]) -> dict:
