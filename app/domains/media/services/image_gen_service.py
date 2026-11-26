@@ -612,14 +612,18 @@ class ImageGenService:
     def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict, tuple[str, str]]:
         """화풍별 (체크포인트, 샘플링, 품질 태그). 화풍 체크포인트가 없으면 기본(애니) 것으로."""
         if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
-            return settings.self_image_checkpoint_realistic, {
+            checkpoint, sampling, quality = settings.self_image_checkpoint_realistic, {
                 "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
-        if style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
-            # 터보 모델: 적은 단계·낮은 CFG(모델 카드 권장값)
-            return settings.self_image_checkpoint_semi_realistic, {
-                "steps": 8, "cfg_scale": 2.0, "sampler_name": "DPM++ SDE", "scheduler": "Karras"}, SDXL_QUALITY_SEMI
-        return settings.self_image_checkpoint, {
-            "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}, SDXL_QUALITY_ANIME
+        elif style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
+            checkpoint, sampling, quality = settings.self_image_checkpoint_semi_realistic, {
+                "steps": 30, "cfg_scale": 5.0, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_SEMI
+        else:
+            return settings.self_image_checkpoint, {
+                "steps": 25, "cfg_scale": 5.0, "sampler_name": "Euler a", "scheduler": "Automatic"}, SDXL_QUALITY_ANIME
+        # 터보 모델은 어느 화풍 칸에 있든 적은 단계·낮은 CFG(모델 카드 권장값)
+        if "turbo" in checkpoint.lower():
+            sampling = {"steps": 8, "cfg_scale": 2.0, "sampler_name": "DPM++ SDE", "scheduler": "Karras"}
+        return checkpoint, sampling, quality
 
     @staticmethod
     def _sdxl_prompts(positive: str, negative: str, target: ImageTarget | None,

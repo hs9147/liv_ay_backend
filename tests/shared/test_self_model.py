@@ -323,6 +323,10 @@ def test_self_image_picks_checkpoint_by_style(mocker):
     # 세미리얼 체크포인트가 없으면 기본(애니)으로 그린다
     semi = _in_fresh_context(lambda: run(igs.ImageStyle.SEMI_REALISTIC))
     assert semi["override_settings"]["sd_model_checkpoint"] == "anime.safetensors" and semi["steps"] == 25
+    # 터보 체크포인트는 실사 칸에 있어도 터보 설정(8단계, CFG 2)으로 그린다
+    mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "DreamShaperXL_Turbo_v2_1.safetensors", create=True)
+    turbo = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
+    assert (turbo["steps"], turbo["cfg_scale"]) == (8, 2.0)
 
 
 def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):
