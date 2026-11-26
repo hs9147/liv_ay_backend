@@ -473,7 +473,9 @@ class ImageGenService:
     def _get_era(self, content_id: str) -> str:
         try:
             doc = self.db.collection("contents_private").document(content_id).get()
-            return (doc.to_dict() or {}).get("background", {}).get("era", "") if doc.exists else ""
+            # 원작 도서관의 세계 노트(영어 한 줄) — 옛 background.era는 새 작품에 없다
+            world = ((doc.to_dict() or {}).get("canon") or {}).get("world") or {} if doc.exists else {}
+            return world.get("era_en") or world.get("era") or ""
         except Exception:
             return ""
 

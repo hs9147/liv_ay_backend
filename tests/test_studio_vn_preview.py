@@ -68,7 +68,7 @@ class BothLlm:
         self.builds = 0
 
     async def __call__(self, system, user, max_tokens, is_adult=False):
-        if "진행자" in system:
+        if "이야기의 진행자다" in system:
             return await self.play(system, user, max_tokens)
         if "회의 원문만" in system:
             self.builds += 1

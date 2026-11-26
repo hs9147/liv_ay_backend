@@ -22,6 +22,7 @@ from app.core.errors import AppError, AppPermissionError
 from app.domains.canon.assemble import assemble
 from app.domains.canon.build import Embed, Llm, default_embed, default_llm, parse_json
 from app.domains.canon.store import CanonStore
+from app.domains.canon.world import world_text
 from app.domains.play.models import EMOTIONS, STATS, PlayJoinRequest, PlayStartRequest, PlayTurnRequest, Scene
 from app.domains.play.repo import SessionRepo
 
@@ -49,6 +50,8 @@ SYSTEM = """너는 원작 소설을 바탕으로 한 인터랙티브 이야기�
 - 주인공의 말과 행동은 플레이어가 정한다. 대사(dialogue)에 주인공을 넣지 않는다.
 - 인물은 '등장인물'의 [인물 노트]대로 말하고 움직인다(말투·호칭·기질·표현 방식·하지 않는 일). 노트가 없으면 원작 카드와 행적에 맞춘다.
 - '인물의 기억'(약속·응어리·빚·정·비밀)은 대사와 행동에 이어진다. 풀리지 않은 응어리는 쉽게 잊지 않는다.
+- '세계'의 시대·관습·규칙·말씨·서술의 결을 지킨다. 그 세계에 없는 물건·말·생각을 들이지 않는다.
+- 장소와 때는 이어진다. 이동하거나 시간이 흐르면 서술로 보여 주고 place·time을 바꾼다.
 출력은 JSON 하나:
 {"narration": "장면 서술(3~6문장)",
  "dialogue": [{"speaker": "인물 이름", "text": "대사", "emotion": "joy|anger|sadness|pleasure|neutral"}],
@@ -58,6 +61,8 @@ SYSTEM = """너는 원작 소설을 바탕으로 한 인터랙티브 이야기�
  "changes": [{"character": "인물 이름", "joy": 0, "anger": 0, "sadness": 0, "pleasure": 0,
               "favor": 0, "hostility": 0, "trust": 0, "fear": 0}],
  "present": ["이 장면에 있는 인물 이름"],
+ "place": "장면이 끝날 때 주인공이 있는 곳",
+ "time": "장면이 끝날 때의 때(계절·날·시간대·날씨 중 아는 것)",
  "memories": [{"character": "인물 이름", "kind": "promise|grudge|debt|bond|secret", "note": "그 인물이 주인공에 대해 오래 기억할 일 한 줄"}]}
 changes의 수치는 이번 장면에서의 증감(-20~+20)이다. joy·anger·sadness·pleasure는 지금 기분이라 시간이 지나면 가라앉고,
 favor·hostility·trust·fear는 그 인물이 주인공을 향해 쌓아 온 마음이라 오래 간다.
@@ -127,6 +132,7 @@ class PlayEngine:
             "host_uid": uid, "members": [uid], "players": {uid: protagonist}, "max_players": req.max_players,
             "content_id": req.content_id, "pointer": pointer, "chapters": total,
             "facts": [], "states": {}, "memories": {}, "present": [], "seen": [],
+            "world": world_text(canon.get("world") or {}), "place": "", "time": "",
             "recent": [], "turn": 0, "last_scene": None, "is_adult": bool(meta.get("is_adult")),
             "created_at": _now(), "updated_at": _now(),
         }
@@ -202,7 +208,13 @@ class PlayEngine:
     # ── 장면 만들기 ──────────────────────────────────────
 
     def _user_prompt(self, session: dict, canon_ctx: str, chars_by_id: dict[str, dict], action: str) -> str:
-        parts = [f"# 원작 맥락 (원작 {session['pointer']}회 시점)\n{canon_ctx or '(없음)'}"]
+        parts = []
+        if session.get("world"):
+            parts.append(f"# 세계\n{session['world']}")
+        parts.append(f"# 원작 맥락 (원작 {session['pointer']}회 시점)\n{canon_ctx or '(없음)'}")
+        if session.get("place") or session.get("time"):
+            parts.append("# 지금 장소와 때\n" + " / ".join(
+                v for v in (session.get("place"), session.get("time")) if v))
         if session["facts"]:
             parts.append("# 판의 사실 (원작보다 우선)\n" + "\n".join(f"- {f}" for f in session["facts"]))
         heroes = [f"- {h['name']}" + (" (원작 인물)" if h["id"] else " (원작 밖 인물)")
@@ -252,10 +264,13 @@ class PlayEngine:
         heroes = {h["id"] for h in session["players"].values() if h["id"]}
         last = session.get("last_scene") or {}
         names = [by_id[cid]["name"] for cid in [*session["present"], *heroes] if cid in by_id]
+        if "world" not in session:          # 세계 노트 전에 시작한 판은 한 번 채운다
+            session["world"] = world_text((self.meta(session["content_id"]).get("canon") or {}).get("world") or {})
         canon_ctx = await assemble(
             self.store, session["content_id"], session["pointer"],
             scene_text=f"{last.get('narration', '')}\n{action}", names=names,
-            budget=SELF_MODEL_BUDGET if self_model_requested() else BUDGET, embed=self.embed)
+            budget=SELF_MODEL_BUDGET if self_model_requested() else BUDGET, embed=self.embed,
+            place=session.get("place") or "")
         scene = await self._scene(SYSTEM, self._user_prompt(session, canon_ctx, by_id, action),
                                   is_adult=self._relaxed(session))
 
@@ -263,6 +278,10 @@ class PlayEngine:
         if scene.chapter > session["pointer"]:
             session["pointer"] = min(scene.chapter, session["pointer"] + MAX_POINTER_STEP, session["chapters"])
         session["facts"] = (session["facts"] + [f.strip() for f in scene.facts if f.strip()])[-MAX_FACTS:]
+        if scene.place.strip():
+            session["place"] = scene.place.strip()[:100]
+        if scene.time.strip():
+            session["time"] = scene.time.strip()[:100]
 
         present = []
         for n in scene.present + [d.speaker for d in scene.dialogue]:
@@ -296,6 +315,8 @@ class PlayEngine:
             "dialogue": [{"speaker": d.speaker, "character_id": (idx.get(d.speaker.strip()) or {}).get("character_id"),
                           "text": d.text, "emotion": d.emotion} for d in scene.dialogue],
             "choices": scene.choices,
+            "place": session.get("place") or "",
+            "time": session.get("time") or "",
         }
         expected = session["turn"]
         session["turn"] += 1
@@ -329,7 +350,8 @@ class PlayEngine:
     def get_session(self, uid: str, session_id: str) -> dict:
         s = self._load(uid, session_id)
         return {**{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn", "host_uid",
-                                         "max_players", "facts", "states", "memories", "present", "last_scene",
+                                         "max_players", "facts", "states", "memories", "present", "place", "time",
+                                         "last_scene",
                                          "updated_at")},
                 "protagonist": s["players"].get(uid), "players": list(s["players"].values())}
 

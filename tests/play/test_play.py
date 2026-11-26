@@ -157,7 +157,7 @@ def test_canon_context_stops_at_pointer():
 def test_self_model_uses_smaller_budget(monkeypatch):
     seen = {}
 
-    async def fake_assemble(store, cid, pointer, scene_text="", names=None, budget=0, embed=None):
+    async def fake_assemble(store, cid, pointer, scene_text="", names=None, budget=0, embed=None, place=""):
         seen["budget"] = budget
         return ""
     monkeypatch.setattr(eng, "assemble", fake_assemble)
@@ -299,3 +299,27 @@ def test_mood_settles_but_feelings_toward_hero_stay():
     asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
     asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
     assert st()["anger"] < 70 and st()["favor"] == 70
+
+
+# ── 세계·장소·때 ───────────────────────────────────────────────
+def test_world_place_and_time_carry_into_the_next_scene():
+    llm = ScriptedLlm(scene(place="도원", time="봄 저녁, 꽃비"), scene(place="", time=""))
+    e, _ = make(llm)
+    e.meta = lambda cid: {"canon": {"status": "ready", "chapters": 3,
+                                    "world": {"era": "후한 말", "speech": "주공·형님"}}, "is_adult": False}
+    r = start(e, protagonist_name="떠돌이")
+    assert r["scene"]["place"] == "도원" and r["scene"]["time"] == "봄 저녁, 꽃비"
+    assert "# 세계\n- 시대: 후한 말" in llm.prompts[0]
+    r2 = asyncio.run(e.turn("u1", PlayTurnRequest(session_id=r["session_id"], choice=0)))
+    assert "# 지금 장소와 때\n도원 / 봄 저녁, 꽃비" in llm.prompts[1]
+    assert r2["scene"]["place"] == "도원"                                 # 비우면 그대로 이어진다
+
+
+def test_old_session_gets_world_note_once():
+    llm = ScriptedLlm(scene(), scene())
+    e, _ = make(llm)
+    sid = start(e, protagonist_name="떠돌이")["session_id"]
+    e.repo.sessions[sid].pop("world")                                     # 세계 노트 전에 시작한 판
+    e.meta = lambda cid: {"canon": {"status": "ready", "chapters": 3, "world": {"era": "후한 말"}}}
+    asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
+    assert "시대: 후한 말" in llm.prompts[1] and e.repo.get(sid)["world"]

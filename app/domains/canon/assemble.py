@@ -7,6 +7,7 @@ from app.domains.canon.build import Embed, default_embed
 from app.domains.canon.profile import profile_text
 from app.domains.canon.segment import estimate_tokens
 from app.domains.canon.store import CanonStore
+from app.domains.canon.world import places_up_to
 
 DEFAULT_BUDGET = 30_000
 MAX_CARDS = 12
@@ -14,7 +15,7 @@ RECENT_ROLE_CHAPTERS = 20   # 인물 행적은 pointer 앞 이만큼의 회에�
 CHUNK_CANDIDATES = 12
 
 # 층별 예산 비율(남는 몫은 원문 층으로)
-SHARES = {"story": 0.10, "recent": 0.15, "cards": 0.30, "events": 0.15}
+SHARES = {"story": 0.10, "recent": 0.15, "cards": 0.30, "events": 0.15, "places": 0.05}
 
 
 def _fit(lines: list[str], budget: int, newest_first: bool = False) -> list[str]:
@@ -42,7 +43,7 @@ def _mentioned(characters: list[dict], scene_text: str, names: list[str]) -> lis
 
 async def assemble(store: CanonStore, content_id: str, pointer: int, scene_text: str = "",
                    names: list[str] | None = None, budget: int = DEFAULT_BUDGET,
-                   embed: Embed = default_embed) -> str:
+                   embed: Embed = default_embed, place: str = "") -> str:
     """도서관에서 꺼낸 컨텍스트 글. 도서관이 비어 있으면 빈 문자열이다(예전 필드로 폴백하지 않는다)."""
     chapters = await store.get("canon_chapters", content_id, chapter_to=pointer)
     if not chapters:
@@ -95,6 +96,17 @@ async def assemble(store: CanonStore, content_id: str, pointer: int, scene_text:
                 parts.append(f"[인물 노트] {note}")
             cards.append(" · ".join(p for p in parts if p))
         add("등장인물", _fit(cards, int(budget * SHARES["cards"])))
+
+    # 3.5) 장소: pointer까지 원작에 나온 주요 장소, 지금 장소에서 있었던 원작 사건
+    seen = await store.get("canon_events", content_id, chapter_to=pointer)
+    top = places_up_to(seen, pointer)
+    lines = ["주요 장소: " + ", ".join(f"{p}({n}회~)" for p, n in top)] if top else []
+    here = place.strip()
+    if here:
+        past = sorted((e for e in seen if e.get("place") and (here in e["place"] or e["place"] in here)),
+                      key=lambda e: (e["chapter_no"], e["event_no"]))[-3:]
+        lines += [f"{here}에서 있었던 일: [{e['chapter_no']}회] {e['summary']}" for e in past]
+    add("장소", _fit(lines, int(budget * SHARES["places"])))
 
     # 4) 사건: pointer와 그 앞 두 회
     events = sorted(await store.get("canon_events", content_id, chapter_from=max(1, pointer - 2), chapter_to=pointer),

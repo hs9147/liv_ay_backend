@@ -10,7 +10,7 @@
     # 원문만 올라와 있거나 실패한 콘텐츠를 전부 차례로 짓는다
     python -m app.domains.canon.cli build-all [--only <id> ...]
 
-    # 이미 지은 도서관에 인물 노트만 채운다(노트 없는 인물만, 다시 짓지 않는다)
+    # 이미 지은 도서관에 인물 노트·세계 노트만 채운다(없는 것만, 다시 짓지 않는다)
     python -m app.domains.canon.cli profiles [--only <id> ...]
 """
 import argparse
@@ -42,7 +42,9 @@ async def _profiles(a) -> None:
     from app.core.firebase import get_db, init_firebase
     from app.domains.canon.build import default_llm
     from app.domains.canon.profile import build_profiles
+    from app.domains.canon.service import download_source
     from app.domains.canon.store import get_canon_store
+    from app.domains.canon.world import build_world
     init_firebase()
     db, store = get_db(), get_canon_store()
     if store is None:
@@ -54,7 +56,18 @@ async def _profiles(a) -> None:
         pub = db.collection("contents_public").document(cid).get()
         adult = bool((pub.to_dict() or {}).get("is_adult")) if pub.exists else False
         llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
-        print(cid, await build_profiles(store, cid, llm, only_missing=True), flush=True)
+        made = await build_profiles(store, cid, llm, only_missing=True)
+        canon = data.get("canon") or {}
+        if not canon.get("world") and canon.get("source_url"):
+            chapters = await store.get("canon_chapters", cid)
+            world = await build_world(download_source(canon["source_url"]),
+                                      [(c["chapter_no"], c["summary"]) for c in chapters],
+                                      await store.get("canon_events", cid), llm)
+            if world:
+                db.collection("contents_private").document(cid).set({"canon": {"world": world}}, merge=True)
+            print(cid, f"profiles={made}", f"world={'ok' if world else 'failed'}", flush=True)
+        else:
+            print(cid, f"profiles={made}", "world=kept", flush=True)
 
 
 async def _main(a) -> None:
@@ -94,7 +107,7 @@ def main() -> None:
     b.add_argument("--budget", type=int, default=30_000)
     ba = sub.add_parser("build-all", help="원문만 있거나 실패한 콘텐츠를 전부 짓는다")
     ba.add_argument("--only", nargs="+", help="이 콘텐츠만")
-    pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트만 채운다")
+    pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트·세계 노트를 채운다")
     pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
     asyncio.run(_main(ap.parse_args()))
 

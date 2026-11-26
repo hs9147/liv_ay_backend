@@ -70,7 +70,7 @@ async def start_preview(db, uid: str, work_id: str, payload: dict) -> dict:
     if canon.get("status") != "ready" or canon.get("digest") != digest:
         extra = {k: OVERRIDES[k] for k in ("llm", "embed") if k in OVERRIDES}
         result = await CanonBuilder(store, **extra, is_adult=bool(payload.get("is_adult"))).build(content_id, text)
-        canon = {"status": "ready", "digest": digest, "chapters": result["chapters"]}
+        canon = {"status": "ready", "digest": digest, "chapters": result["chapters"], "world": result.get("world") or {}}
     ref.set({"uid": uid, "work_id": work_id, "title": payload.get("title", ""),
              "is_adult": bool(payload.get("is_adult")), "canon": canon, "expires_at": _expires()})
     return await _engine(db, uid, store).start(uid, PlayStartRequest(content_id=content_id))

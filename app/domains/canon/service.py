@@ -130,6 +130,7 @@ class CanonContents:
             "status": "ready", "version": VERSION,
             "chapters": result["chapters"], "characters": result["characters"],
             "overview": result["overview"], "failed_chapters": result["failed_chapters"],
+            "world": result.get("world") or {},
             "built_at": _now().isoformat(),
         }}, merge=True)
         self._pub(content_id).set({"updated_at": _now()}, merge=True)

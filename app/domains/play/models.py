@@ -73,6 +73,8 @@ class Scene(BaseModel):
     facts: list[str] = Field(default_factory=list)   # 이 판에서 새로 생긴, 원작과 다른 사실
     changes: list[Change] = Field(default_factory=list)
     memories: list[Memory] = Field(default_factory=list)   # 인물이 주인공에 대해 오래 기억할 일
+    place: str = ""                       # 지금 장소
+    time: str = ""                        # 지금 때(계절·날·시간대·날씨)
     present: list[str] = Field(default_factory=list)  # 이 장면에 있는 인물 이름
 
     @field_validator("choices")
