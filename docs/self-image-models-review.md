@@ -9,7 +9,7 @@
 | 애니 (`SELF_IMAGE_CHECKPOINT`) | animagine-xl-4.0-opt | 그대로 |
 | 실사 (`SELF_IMAGE_CHECKPOINT_REALISTIC`) | 후보군(선호순): zavychromaxl_v80, leosamsHelloworldXL_helloworldXL70, DreamShaperXL_Turbo_v2_1 | 후보군으로 운영(쉼표로 적고, 아래 장부에서 그 그림 종류를 잘한다고 적힌 후보로 그림). DreamShaper는 세미리얼 칸에서 실사로 나와 옮겨 옴. majicMIX는 SD1.5라 크기·설정이 달라 뺌(이후 삭제) |
 | 세미리얼 (`SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC`) | realcartoonXL_v6 (확정) | 매끈하고 살짝 그림 같은 2.5D로 실사·애니 사이에 가장 맞음 |
-| 리얼애니 (`SELF_IMAGE_CHECKPOINT_REAL_ANIME`, 화풍 id `real_anime`) | 후보군(선호순): yomama25DIllustrious_illustriousV20, RaemuXLv3, WillowbarkXL_V1 | 애니+실사 혼합 2.5D 화풍을 새로 둠(2026-11-27). 애니 기반 병합이라 태그 프롬프트, DPM++ 2M Karras·CFG 6·28단계. 실사처럼 장부로 고름. 지금은 자체 모델(어드민)에서만 고를 수 있고, 평소 공급자로 넘어가면 세미리얼 모델로 그림 |
+| 리얼애니 (`SELF_IMAGE_CHECKPOINT_REAL_ANIME`, 화풍 id `real_anime`) | 후보군(선호순): yomama25DIllustrious_illustriousV20, RaemuXLv3, WillowbarkXL_V1 | 애니+실사 혼합 2.5D 화풍을 새로 둠(2026-11-27). 애니 기반 병합이라 태그 프롬프트, DPM++ 2M Karras·CFG 6·28단계. 실사처럼 장부로 고름. 일반 사용자 화풍 목록에도 있다(2026-11-27): 평소 공급자(Vertex·fal)는 화풍을 프롬프트 문구 "2.5D art blending anime and realism."로 받고, Replicate는 세미리얼 모델로 그림 |
 
 터보 체크포인트(이름에 `turbo`)는 어느 칸에 있든 8단계·CFG 2·DPM++ SDE Karras로 그린다(`_self_image_profile`).
 

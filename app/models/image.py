@@ -8,7 +8,7 @@ class ImageStyle(str, Enum):
     ANIME = "anime"
     WEBTOON = "webtoon"
     SEMI_REALISTIC = "semi_realistic"
-    REAL_ANIME = "real_anime"    # 리얼애니: 애니+실사 혼합 2.5D. 지금은 자체 모델(어드민)에서만 고를 수 있다
+    REAL_ANIME = "real_anime"    # 리얼애니: 애니+실사 혼합 2.5D
     REALISTIC = "realistic"
     COMICS = "comics"
     DIORAMA = "diorama"
@@ -87,6 +87,8 @@ def get_style_list() -> list[StyleInfo]:
         StyleInfo(id=ImageStyle.WEBTOON,        label="웹툰",     model=s.image_model_webtoon),
         StyleInfo(id=ImageStyle.COMICS,         label="코믹스",   model=s.image_model_comics),
         StyleInfo(id=ImageStyle.SEMI_REALISTIC, label="세미리얼", model=s.image_model_semi_realistic),
+        # 평소 공급자(Vertex·fal)는 화풍을 프롬프트 문구로만 받아 모델이 따로 없다 — 세미리얼 모델 id를 보인다
+        StyleInfo(id=ImageStyle.REAL_ANIME,     label="리얼애니", model=s.image_model_semi_realistic),
         StyleInfo(id=ImageStyle.REALISTIC,      label="리얼",     model=s.image_model_realistic),
         StyleInfo(id=ImageStyle.DIORAMA,        label="회화",     model=s.image_model_diorama),
         StyleInfo(id=ImageStyle.PIXEL_ART,      label="픽셀아트", model=s.image_model_pixel_art),
