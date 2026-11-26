@@ -7,8 +7,8 @@
 | 칸 | 체크포인트 | 이유 |
 |---|---|---|
 | 애니 (`SELF_IMAGE_CHECKPOINT`) | animagine-xl-4.0-opt | 그대로 |
-| 실사 (`SELF_IMAGE_CHECKPOINT_REALISTIC`) | DreamShaperXL_Turbo_v2_1 | 세미리얼 칸에서 그림 느낌을 지시해도 실사로 나와 실사로 옮김. 터보라 8단계로 빠르다 |
-| 세미리얼 (`SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC`) | (후보 검토 중, 그동안 DreamShaperXL_Turbo_v2_1) | 아래 후보 참고 |
+| 실사 (`SELF_IMAGE_CHECKPOINT_REALISTIC`) | 후보군: DreamShaperXL_Turbo_v2_1, leosamsHelloworldXL_helloworldXL70, zavychromaxl_v80 | 후보군으로 운영(쉼표로 적고 요청마다 하나를 무작위로). DreamShaper는 세미리얼 칸에서 실사로 나와 옮겨 옴. majicMIX는 SD1.5라 크기·설정이 달라 뺌 |
+| 세미리얼 (`SELF_IMAGE_CHECKPOINT_SEMI_REALISTIC`) | realcartoonXL_v6 (확정) | 매끈하고 살짝 그림 같은 2.5D로 실사·애니 사이에 가장 맞음 |
 
 터보 체크포인트(이름에 `turbo`)는 어느 칸에 있든 8단계·CFG 2·DPM++ SDE Karras로 그린다(`_self_image_profile`).
 
@@ -19,10 +19,10 @@
 | Animagine XL 4.0 | SDXL | 캐릭터 설정을 잘 따름. 체형을 따로 막지 않으면 몸매가 강조됨 | 애니 칸 |
 | DreamShaper XL Turbo v2.1 | SDXL 터보 | CFG가 낮아 부정 프롬프트가 약하고 결과가 실사에 가까움 | 실사 칸 |
 | RealVisXL V5.0 | SDXL | 피부 결을 거칠게 그려 동양인 인물이 실제보다 나이 들어 보임. 실사는 DreamShaper, 동양인 실사는 LEOSAM이 맡아 남는 용도가 없음 | **삭제** |
-| LEOSAM HelloWorld XL 7.0 (중국 작가) | SDXL | 동양인 얼굴이 가장 자연스럽고 깔끔함 | 보관(동양인 실사 후보) |
+| LEOSAM HelloWorld XL 7.0 (중국 작가) | SDXL | 동양인 얼굴이 가장 자연스럽고 깔끔함 | 실사 후보군 |
 | majicMIX realistic v7 (중국 작가) | SD1.5 | 동양인 얼굴은 좋으나 어려 보이고, 512×768이라 해상도가 낮고 옷 지시를 덜 따름 | 보관(검토) |
-| ZavyChroma XL v8 | SDXL | 세미리얼 후보 | 검토 중 |
-| RealCartoon XL v6 | SDXL | 2.5D 세미리얼 후보 | 검토 중 |
+| ZavyChroma XL v8 | SDXL | 세미리얼로 지시해도 다듬은 실사에 가까움 | 실사 후보군 |
+| RealCartoon XL v6 | SDXL | 매끈한 2.5D, 실사와 애니 사이 | 세미리얼 칸 |
 
 받은 곳: LEOSAM `misri/leosamsHelloworldXL_helloworldXL70`, majicMIX `digiplay/majicMIX_realistic_v7`, ZavyChroma `misri/zavychromaxl_v80`, RealCartoon `jzli/realcartoonXL-v6`(모두 Hugging Face 재업로드, 원본 Civitai). 라이선스는 원본 Civitai 페이지 조건을 따른다. 상업 이용 전에 원본 조건을 다시 확인한다.
 

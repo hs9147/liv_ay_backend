@@ -124,6 +124,13 @@ def test_image_models_list_configured_checkpoints(monkeypatch):
     ]
 
 
+def test_image_models_join_candidates(monkeypatch):
+    st = _settings("http://pc:11434", image_url="http://pc:7860")
+    st.self_image_checkpoint_realistic = "a.safetensors, b.safetensors"
+    monkeypatch.setattr(self_model, "get_settings", lambda: st)
+    assert self_model.image_models() == [{"style": "realistic", "name": "a, b"}]
+
+
 @pytest.mark.parametrize("is_admin_claim,header,expected", [
     (True, "1", True), (False, "1", False), (True, None, False),
 ])
@@ -327,6 +334,10 @@ def test_self_image_picks_checkpoint_by_style(mocker):
     mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "DreamShaperXL_Turbo_v2_1.safetensors", create=True)
     turbo = _in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))
     assert (turbo["steps"], turbo["cfg_scale"]) == (8, 2.0)
+    # 실사 후보군: 요청마다 후보 중 하나로, 터보면 터보 설정으로
+    mocker.patch.object(igs.settings, "self_image_checkpoint_realistic", "x_turbo.safetensors, y.safetensors", create=True)
+    seen = {_in_fresh_context(lambda: run(igs.ImageStyle.REALISTIC))["override_settings"]["sd_model_checkpoint"] for _ in range(30)}
+    assert seen == {"x_turbo.safetensors", "y.safetensors"}
 
 
 def test_token_is_sent_as_bearer_to_self_model_servers(monkeypatch):

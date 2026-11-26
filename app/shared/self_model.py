@@ -228,13 +228,21 @@ async def _reachable(url: str) -> bool:
         return False
 
 
+def checkpoint_candidates(value: str | None) -> list[str]:
+    """화풍 칸의 체크포인트 후보들 — 쉼표로 여러 개를 적으면 요청마다 그중 하나로 그린다."""
+    return [c.strip() for c in (value or "").split(",") if c.strip()]
+
+
 def image_models() -> list[dict]:
-    """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지. 설정된 것만, 기본(애니)부터."""
+    """자체 이미지 모델 목록 — 화풍 id(style)가 어느 체크포인트로 그리는지. 설정된 것만, 기본(애니)부터.
+    후보가 여럿인 칸은 이름을 쉼표로 잇는다."""
     s = get_settings()
     pairs = (("anime", s.self_image_checkpoint), ("realistic", s.self_image_checkpoint_realistic),
              ("semi_realistic", s.self_image_checkpoint_semi_realistic))
-    return [{"style": style, "name": ckpt.rsplit(".", 1)[0] if ckpt.endswith((".safetensors", ".ckpt")) else ckpt}
-            for style, ckpt in pairs if ckpt]
+    def name(ckpt: str) -> str:
+        return ckpt.rsplit(".", 1)[0] if ckpt.endswith((".safetensors", ".ckpt")) else ckpt
+    return [{"style": style, "name": ", ".join(name(c) for c in checkpoint_candidates(value))}
+            for style, value in pairs if checkpoint_candidates(value)]
 
 
 async def status() -> dict:

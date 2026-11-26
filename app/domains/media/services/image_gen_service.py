@@ -10,6 +10,7 @@
 """
 import io
 import uuid
+import random
 import logging
 import httpx
 import base64
@@ -19,7 +20,7 @@ from google.cloud.firestore import Client
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import get_settings
-from app.shared.self_model import SelfModelUnavailable, sd_generate, self_model_requested
+from app.shared.self_model import SelfModelUnavailable, checkpoint_candidates, sd_generate, self_model_requested
 from app.core.errors import AppError, AppPermissionError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
@@ -612,7 +613,8 @@ class ImageGenService:
     def _self_image_profile(self, style: ImageStyle) -> tuple[str | None, dict, tuple[str, str]]:
         """화풍별 (체크포인트, 샘플링, 품질 태그). 화풍 체크포인트가 없으면 기본(애니) 것으로."""
         if style == ImageStyle.REALISTIC and settings.self_image_checkpoint_realistic:
-            checkpoint, sampling, quality = settings.self_image_checkpoint_realistic, {
+            # 실사는 후보군으로 운영: 요청마다 후보 중 하나로 그린다
+            checkpoint, sampling, quality = random.choice(checkpoint_candidates(settings.self_image_checkpoint_realistic)), {
                 "steps": 30, "cfg_scale": 4.5, "sampler_name": "DPM++ 2M", "scheduler": "Karras"}, SDXL_QUALITY_REALISTIC
         elif style == ImageStyle.SEMI_REALISTIC and settings.self_image_checkpoint_semi_realistic:
             checkpoint, sampling, quality = settings.self_image_checkpoint_semi_realistic, {
