@@ -234,6 +234,7 @@ def checkpoint_candidates(value: str | None) -> list[str]:
 
 
 # 실사 후보 장부 — 무엇을 잘하고 못하는지. 확인한 것만 적는다(2026-11-27 인물 셀카 비교).
+# 같은 종류를 잘하는 후보가 여럿이면 SELF_IMAGE_CHECKPOINT_REALISTIC에 적은 순서(선호순)로 고른다.
 # 새로 확인하면 여기와 docs/self-image-models-review.md를 함께 고친다. 키는 확장자 뺀 체크포인트 이름.
 SELF_IMAGE_LEDGER: dict[str, dict] = {
     "leosamsHelloworldXL_helloworldXL70": {
@@ -243,8 +244,8 @@ SELF_IMAGE_LEDGER: dict[str, dict] = {
         "good": set(), "weak": set(),
         "note": "터보라 빠르다(8단계). 낮은 CFG라 부정 프롬프트가 약하다"},
     "zavychromaxl_v80": {
-        "good": set(), "weak": set(),
-        "note": "다듬은 실사 인물. 장면·배경은 아직 안 봄"},
+        "good": {"character", "closeup", "cover"}, "weak": set(),
+        "note": "다듬은 실사 인물. 사용자 실사 선호(2026-11-27). 장면·배경은 아직 안 봄"},
 }
 
 
