@@ -17,7 +17,7 @@ media 안에 있는 모양이 됐다. 어색하지만 **어색한 것은 이름�
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.dependencies import AuthenticatedUser, get_current_user
-from app.core.errors import error_detail
+from app.core.errors import AppPermissionError, error_detail
 from app.core.firebase import get_db
 from pydantic import BaseModel
 
@@ -50,6 +50,8 @@ async def generate_cover_image(
         return await ImageGenService(get_db()).generate_cover(
             current_user.uid, body.content_id, body.character_ids, body.style,
         )
+    except AppPermissionError as e:
+        raise HTTPException(status_code=403, detail=error_detail(e))
     except ValueError as e:
         code = getattr(e, "code", None)
         status = 404 if code == "CONTENT_NOT_FOUND" else _gem_status(e)

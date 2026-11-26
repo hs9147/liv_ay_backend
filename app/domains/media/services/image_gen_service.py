@@ -20,7 +20,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import get_settings
 from app.shared.self_model import SelfModelUnavailable, sd_generate, self_model_requested
-from app.core.errors import AppError
+from app.core.errors import AppError, AppPermissionError
 from app.models.image import (
     ImageStyle, ImageTarget, ImageProvider,
     MAX_CHAR_REFS,
@@ -182,14 +182,16 @@ class ImageGenService:
         if not priv_doc.exists:
             raise AppError("CONTENT_NOT_FOUND")
         priv_data = priv_doc.to_dict() or {}
+        pub_doc = self.db.collection("contents_public").document(content_id).get()
+        pub_data = pub_doc.to_dict() if pub_doc.exists else {}
+        if pub_data.get("author_uid") != uid:          # 남의 작품 표지를 바꾸지 못한다
+            raise AppPermissionError("NOT_CONTENT_OWNER")
         chars_static, ref_urls = await self._canon_cover_characters(content_id, character_ids[:MAX_CHAR_REFS])
 
         gem_cost = min(len(ref_urls) + 1, COVER_IMAGE_GEM_COST_MAX)
 
         self.monitor.check_and_increment(uid, RequestType.IMAGE_GEN)
 
-        pub_doc = self.db.collection("contents_public").document(content_id).get()
-        pub_data = pub_doc.to_dict() if pub_doc.exists else {}
         is_adult = pub_data.get("is_adult", False)
         title = pub_data.get("title", "")
         synopsis = priv_data.get("synopsis", "") or pub_data.get("synopsis", "")

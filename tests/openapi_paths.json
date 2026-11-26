@@ -284,6 +284,12 @@
     "/api/v1/canon/media": [
       "POST"
     ],
+    "/api/v1/canon/media/redraw": [
+      "POST"
+    ],
+    "/api/v1/canon/media/{content_id}/portraits": [
+      "GET"
+    ],
     "/api/v1/content/generate/cover": [
       "POST"
     ],

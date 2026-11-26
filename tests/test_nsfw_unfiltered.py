@@ -67,3 +67,16 @@ def test_scene_media_relaxes_only_when_whole_table_unfiltered(mocker, members, u
     mocker.patch.object(psm, "nsfw_unfiltered", side_effect=lambda db, uid: uid in unfiltered)
     out = asyncio.run(psm.play_scene_inputs(mocker.Mock(), "u1", "s"))
     assert out["is_adult"] is expected
+
+
+def test_cover_is_author_only(mocker):
+    from app.core.errors import AppPermissionError
+    from app.domains.media.services.image_gen_service import ImageGenService
+    svc = ImageGenService.__new__(ImageGenService)
+    docs = {"contents_private": {"x": 1}, "contents_public": {"author_uid": "owner"}}
+    db = mocker.Mock()
+    db.collection.side_effect = lambda name: mocker.Mock(document=lambda _id: mocker.Mock(
+        get=lambda: mocker.Mock(exists=True, to_dict=lambda: docs[name])))
+    svc.db = db
+    with pytest.raises(AppPermissionError):
+        asyncio.run(svc.generate_cover("someone_else", "c", []))

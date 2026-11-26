@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Awaitable, Callable
 
-from app.core.errors import AppError
+from app.core.errors import AppError, AppPermissionError
 from app.domains.canon.build import Llm, default_llm, parse_json
 from app.domains.canon.store import CanonStore
 
@@ -29,7 +29,9 @@ SYSTEM = """너는 소설 인물의 초상화와 목소리를 정하는 아트 �
 
 NEGATIVE = "text, watermark, multiple people, cropped head, deformed hands, lowres"
 
-Paint = Callable[[str, str, str, str], Awaitable[str]]   # (uid, content_id, positive, negative) -> 이미지 URL
+Paint = Callable[..., Awaitable[str]]   # (uid, content_id, positive, negative, style="anime") -> 이미지 URL
+Charge = Callable[[str, int, str, str], dict]   # (uid, amount, tx_type, content_id)
+REDRAW_GEM_COST = 1
 
 
 def _now() -> datetime:
@@ -38,8 +40,9 @@ def _now() -> datetime:
 
 class CanonMediaService:
     def __init__(self, db, store: CanonStore, paint: Paint, llm: Llm = default_llm,
-                 count_quota: Callable[[str], None] | None = None):
+                 count_quota: Callable[[str], None] | None = None, charge: Charge | None = None):
         self.db, self.store, self.paint, self.llm, self.count_quota = db, store, paint, llm, count_quota
+        self.charge = charge
 
     def _ref(self, content_id: str, character_id: str):
         return (self.db.collection("contents_private").document(content_id)
@@ -72,24 +75,70 @@ class CanonMediaService:
             return (ref.get().to_dict() or {"status": "generating"})
         return None
 
+    def _assert_owner(self, uid: str, content_id: str) -> None:
+        pub = self.db.collection("contents_public").document(content_id).get()
+        if not pub.exists or (pub.to_dict() or {}).get("author_uid") != uid:
+            raise AppPermissionError("NOT_CONTENT_OWNER")
+
+    async def _card(self, content_id: str, character_id: str) -> dict:
+        card = next((c for c in await self.store.get("canon_characters", content_id)
+                     if c["character_id"] == character_id), None)
+        if card is None:
+            raise AppError("CHARACTER_NOT_FOUND")
+        return card
+
+    async def _spec(self, content_id: str, card: dict) -> dict:
+        overview = ((self.db.collection("contents_private").document(content_id).get().to_dict() or {})
+                    .get("canon") or {}).get("overview", "")
+        return parse_json(await self.llm(SYSTEM, (
+            f"작품 줄거리: {overview[:1500]}\n\n인물: {card['name']}"
+            f" (별칭: {', '.join(card.get('aliases') or [])})\n소속: {card.get('faction', '')}\n"
+            f"소개: {card.get('description', '')}"), 1024))
+
+    def portraits(self, uid: str, content_id: str, character_ids: list[str]) -> dict[str, str]:
+        """작가가 창작 화면에서 보는 인물 초상화(만든 것만)."""
+        self._assert_owner(uid, content_id)
+        return {cid: d["image_url"] for cid, d in self.get_many(content_id, character_ids).items()
+                if d.get("status") == "ready" and d.get("image_url")}
+
+    async def redraw(self, uid: str, content_id: str, character_id: str, style: str = "anime") -> dict:
+        """작가가 인물 초상화를 원하는 화풍으로 다시 그린다(1💎, 실패하면 돌려준다).
+        목소리는 이미 정해졌으면 그대로 둔다 — 그림만 바꾼다."""
+        self._assert_owner(uid, content_id)
+        card = await self._card(content_id, character_id)
+        if self.count_quota:
+            self.count_quota(uid)
+        if self.charge:
+            self.charge(uid, -REDRAW_GEM_COST, "image_gen", content_id)
+        try:
+            spec = await self._spec(content_id, card)
+            image_url = await self.paint(uid, content_id, (spec.get("appearance") or card["name"]).strip(),
+                                         NEGATIVE, style=style)
+        except Exception:
+            if self.charge:
+                self.charge(uid, REDRAW_GEM_COST, "image_gen_refund", content_id)
+            raise
+        ref = self._ref(content_id, character_id)
+        old = (ref.get().to_dict() or {}) if ref.get().exists else {}
+        voice = old.get("voice") or {
+            "gender": spec.get("gender") if spec.get("gender") in ("male", "female") else "female",
+            "age_group": spec.get("age_group") if spec.get("age_group") in AGES else "성인",
+            "tone": spec.get("tone") if spec.get("tone") in TONES else "차분",
+        }
+        ref.set({"status": "ready", "image_url": image_url, "voice": voice, "updated_at": _now()}, merge=True)
+        return {"character_id": character_id, "status": "ready", "image_url": image_url, "voice": voice,
+                "gem_spent": REDRAW_GEM_COST}
+
     async def ensure(self, uid: str, content_id: str, character_id: str) -> dict:
         existing = self._claim(content_id, character_id)
         if existing is not None:
             return {"character_id": character_id, **{k: existing.get(k) for k in ("status", "image_url", "voice")}}
         ref = self._ref(content_id, character_id)
         try:
-            card = next((c for c in await self.store.get("canon_characters", content_id)
-                         if c["character_id"] == character_id), None)
-            if card is None:
-                raise AppError("CHARACTER_NOT_FOUND")
+            card = await self._card(content_id, character_id)
             if self.count_quota:
                 self.count_quota(uid)
-            overview = ((self.db.collection("contents_private").document(content_id).get().to_dict() or {})
-                        .get("canon") or {}).get("overview", "")
-            spec = parse_json(await self.llm(SYSTEM, (
-                f"작품 줄거리: {overview[:1500]}\n\n인물: {card['name']}"
-                f" (별칭: {', '.join(card.get('aliases') or [])})\n소속: {card.get('faction', '')}\n"
-                f"소개: {card.get('description', '')}"), 1024))
+            spec = await self._spec(content_id, card)
             voice = {
                 "gender": spec.get("gender") if spec.get("gender") in ("male", "female") else "female",
                 "age_group": spec.get("age_group") if spec.get("age_group") in AGES else "성인",
@@ -116,10 +165,17 @@ def build_service(db) -> CanonMediaService:
         raise AppError("CANON_STORE_UNAVAILABLE")
     images = ImageGenService(db)
 
-    async def paint(uid: str, content_id: str, positive: str, negative: str) -> str:
-        raw = await images._call_provider(positive, negative, ImageTarget.CHARACTER, ImageStyle.ANIME)
+    async def paint(uid: str, content_id: str, positive: str, negative: str, style: str = "anime") -> str:
+        raw = await images._call_provider(positive, negative, ImageTarget.CHARACTER, ImageStyle(style))
         return await images._save_to_storage(await images._load_from_url(raw), uid, content_id,
                                              ImageTarget.CHARACTER)
 
+    from app.models.transaction import TransactionType
+
+    def charge(uid: str, amount: int, tx: str, content_id: str) -> dict:
+        return images.credit.apply_gem(uid=uid, amount=amount, rate=0, tx_type=TransactionType(tx),
+                                       content_id=content_id)
+
     return CanonMediaService(db, store, paint,
-                             count_quota=lambda uid: images.monitor.check_and_increment(uid, RequestType.IMAGE_GEN))
+                             count_quota=lambda uid: images.monitor.check_and_increment(uid, RequestType.IMAGE_GEN),
+                             charge=charge)

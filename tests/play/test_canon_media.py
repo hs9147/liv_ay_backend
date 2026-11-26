@@ -124,3 +124,51 @@ def test_play_response_carries_ready_media():
     e.media = lambda cid, ids: {gid: {"image_url": "gs://b/guan.webp", "voice": {"gender": "male"}}}
     r = asyncio.run(e.start("u1", PlayStartRequest(content_id="c1")))
     assert r["present"][0]["image_url"] == "gs://b/guan.webp" and r["present"][0]["voice"]["gender"] == "male"
+
+
+# ── 작가가 초상화를 화풍을 골라 다시 그린다 ────────────────────────
+def _redraw_media():
+    svc, db, store, painted = make_media()
+    db.data[("contents_public", "c1")] = {"author_uid": "u1"}
+    styles, ledger = [], []
+
+    async def paint(uid, cid, pos, neg, style="anime"):
+        styles.append(style)
+        painted.append(pos)
+        return f"gs://b/{len(painted)}.webp"
+    svc.paint = paint
+    svc.charge = lambda uid, amount, tx, cid: ledger.append((uid, amount, tx)) or {}
+    return svc, db, store, styles, ledger
+
+
+def test_author_redraws_with_style_and_keeps_voice():
+    svc, db, store, styles, ledger = _redraw_media()
+    gid = guan_id(store)
+    asyncio.run(svc.ensure("u1", "c1", gid))
+    db.sub[("contents_private", "c1", "canon_media", gid)]["voice"] = {"gender": "male", "tone": "거침"}
+    r = asyncio.run(svc.redraw("u1", "c1", gid, "realistic"))
+    assert r["image_url"] == "gs://b/2.webp" and styles[-1] == "realistic"
+    assert r["voice"]["tone"] == "거침"                                  # 목소리는 그대로
+    assert ledger == [("u1", -1, "image_gen")]
+    assert svc.portraits("u1", "c1", [gid, "nobody"]) == {gid: "gs://b/2.webp"}
+
+
+def test_only_author_can_redraw_or_list():
+    from app.core.errors import AppPermissionError
+    svc, db, store, _, ledger = _redraw_media()
+    with pytest.raises(AppPermissionError):
+        asyncio.run(svc.redraw("u2", "c1", guan_id(store)))
+    with pytest.raises(AppPermissionError):
+        svc.portraits("u2", "c1", [])
+    assert ledger == []
+
+
+def test_redraw_failure_refunds():
+    svc, db, store, _, ledger = _redraw_media()
+
+    async def boom(*a, **k):
+        raise RuntimeError("provider down")
+    svc.paint = boom
+    with pytest.raises(RuntimeError):
+        asyncio.run(svc.redraw("u1", "c1", guan_id(store)))
+    assert ledger == [("u1", -1, "image_gen"), ("u1", 1, "image_gen_refund")]
