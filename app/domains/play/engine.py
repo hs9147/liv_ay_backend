@@ -22,7 +22,7 @@ from app.core.errors import AppError, AppPermissionError
 from app.domains.canon.assemble import assemble
 from app.domains.canon.build import Embed, Llm, default_embed, default_llm, parse_json
 from app.domains.canon.store import CanonStore
-from app.domains.play.models import STATS, PlayJoinRequest, PlayStartRequest, PlayTurnRequest, Scene
+from app.domains.play.models import EMOTIONS, STATS, PlayJoinRequest, PlayStartRequest, PlayTurnRequest, Scene
 from app.domains.play.repo import SessionRepo
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,8 @@ MAX_POINTER_STEP = 3
 BUDGET = 30_000
 SELF_MODEL_BUDGET = 12_000
 BASE_STAT = 50
+MOOD_KEEP = 0.75          # 기분(희노애락)은 턴마다 기준점 쪽으로 1/4씩 돌아간다 — 마음(관계)은 그대로
+MAX_MEMORIES = 6          # 인물마다 기억은 최근 이만큼
 CHAR_CACHE_TTL = 300.0
 OPENING_ACTION = "이야기를 시작한다."
 
@@ -45,6 +47,8 @@ SYSTEM = """너는 원작 소설을 바탕으로 한 인터랙티브 이야기�
 - '원작 맥락'은 지금 시점까지의 원작이다. 그 뒤에 일어날 일을 인물이 알거나 서술에 흘리지 않는다.
 - 인물은 원작 인물 카드의 이름을 그대로 쓴다. 원작에 없는 사람이 필요하면 새 이름을 지어도 된다.
 - 주인공의 말과 행동은 플레이어가 정한다. 대사(dialogue)에 주인공을 넣지 않는다.
+- 인물은 '등장인물'의 [인물 노트]대로 말하고 움직인다(말투·호칭·기질·표현 방식·하지 않는 일). 노트가 없으면 원작 카드와 행적에 맞춘다.
+- '인물의 기억'(약속·응어리·빚·정·비밀)은 대사와 행동에 이어진다. 풀리지 않은 응어리는 쉽게 잊지 않는다.
 출력은 JSON 하나:
 {"narration": "장면 서술(3~6문장)",
  "dialogue": [{"speaker": "인물 이름", "text": "대사", "emotion": "joy|anger|sadness|pleasure|neutral"}],
@@ -53,8 +57,11 @@ SYSTEM = """너는 원작 소설을 바탕으로 한 인터랙티브 이야기�
  "facts": ["이번 장면으로 새로 확정된, 원작과 다른 사실(없으면 빈 배열)"],
  "changes": [{"character": "인물 이름", "joy": 0, "anger": 0, "sadness": 0, "pleasure": 0,
               "favor": 0, "hostility": 0, "trust": 0, "fear": 0}],
- "present": ["이 장면에 있는 인물 이름"]}
-changes의 수치는 이번 장면에서의 증감(-20~+20)이다. favor·hostility·trust·fear는 그 인물이 주인공을 향한 마음이다.
+ "present": ["이 장면에 있는 인물 이름"],
+ "memories": [{"character": "인물 이름", "kind": "promise|grudge|debt|bond|secret", "note": "그 인물이 주인공에 대해 오래 기억할 일 한 줄"}]}
+changes의 수치는 이번 장면에서의 증감(-20~+20)이다. joy·anger·sadness·pleasure는 지금 기분이라 시간이 지나면 가라앉고,
+favor·hostility·trust·fear는 그 인물이 주인공을 향해 쌓아 온 마음이라 오래 간다.
+memories는 약속·응어리·빚·정·비밀처럼 다음에 다시 만나도 남아 있을 일만 쓴다(없으면 빈 배열).
 choices는 정확히 3개."""
 
 
@@ -119,7 +126,7 @@ class PlayEngine:
         session = {
             "host_uid": uid, "members": [uid], "players": {uid: protagonist}, "max_players": req.max_players,
             "content_id": req.content_id, "pointer": pointer, "chapters": total,
-            "facts": [], "states": {}, "present": [], "seen": [],
+            "facts": [], "states": {}, "memories": {}, "present": [], "seen": [],
             "recent": [], "turn": 0, "last_scene": None, "is_adult": bool(meta.get("is_adult")),
             "created_at": _now(), "updated_at": _now(),
         }
@@ -201,13 +208,18 @@ class PlayEngine:
         heroes = [f"- {h['name']}" + (" (원작 인물)" if h["id"] else " (원작 밖 인물)")
                   for h in session["players"].values()]
         parts.append(("# 주인공\n" if len(heroes) == 1 else "# 주인공 일행 (함께 플레이)\n") + "\n".join(heroes))
-        states = []
+        states, memories = [], []
         for cid in session["present"]:
             st, c = session["states"].get(cid), chars_by_id.get(cid)
             if st and c:
                 states.append(f"- {c['name']}: " + ", ".join(f"{k} {st[k]}" for k in STATS))
+            for m in (session.get("memories") or {}).get(cid, []):
+                if c:
+                    memories.append(f"- {c['name']} [{m['kind']}] {m['note']}")
         if states:
-            parts.append("# 지금 장면 인물의 감정·주인공을 향한 마음 (0~100)\n" + "\n".join(states))
+            parts.append("# 지금 장면 인물의 기분·주인공을 향한 마음 (0~100, 기준 50)\n" + "\n".join(states))
+        if memories:
+            parts.append("# 인물의 기억 (주인공에 대해)\n" + "\n".join(memories))
         if session["recent"]:
             parts.append("# 최근 장면\n" + "\n".join(
                 f"- [행동] {r['action']} → {r['narration']}" for r in session["recent"][-RECENT_SCENES:]))
@@ -257,6 +269,9 @@ class PlayEngine:
             c = idx.get(n.strip())
             if c and c["character_id"] not in heroes and c["character_id"] not in present:
                 present.append(c["character_id"])
+        for st in session["states"].values():           # 기분은 가라앉고 마음은 남는다
+            for k in EMOTIONS:
+                st[k] = round(BASE_STAT + (st[k] - BASE_STAT) * MOOD_KEEP)
         for ch in scene.changes:
             c = idx.get(ch.character.strip())
             if not c or c["character_id"] in heroes:
@@ -266,6 +281,12 @@ class PlayEngine:
                 st[k] = _clamp(st[k] + max(-20, min(20, getattr(ch, k))))
         for cid in present:
             session["states"].setdefault(cid, {k: BASE_STAT for k in STATS})
+        mem = session.setdefault("memories", {})
+        for m in scene.memories:
+            c = idx.get(m.character.strip())
+            if c and c["character_id"] not in heroes and m.note.strip():
+                mem[c["character_id"]] = (mem.get(c["character_id"], []) + [
+                    {"kind": m.kind, "note": m.note.strip()[:200], "turn": session["turn"] + 1}])[-MAX_MEMORIES:]
         new_chars = [cid for cid in present if cid not in session["seen"]]
         session["seen"] += new_chars
         session["present"] = present
@@ -308,7 +329,8 @@ class PlayEngine:
     def get_session(self, uid: str, session_id: str) -> dict:
         s = self._load(uid, session_id)
         return {**{k: s.get(k) for k in ("session_id", "content_id", "pointer", "chapters", "turn", "host_uid",
-                                         "max_players", "facts", "states", "present", "last_scene", "updated_at")},
+                                         "max_players", "facts", "states", "memories", "present", "last_scene",
+                                         "updated_at")},
                 "protagonist": s["players"].get(uid), "players": list(s["players"].values())}
 
     def delete_session(self, uid: str, session_id: str) -> None:

@@ -190,5 +190,8 @@ class CanonBuilder:
 
         arc_text = "\n".join(f"[{a['chapter_from']}~{a['chapter_to']}회] {a['summary']}" for a in arcs if a["summary"])
         overview = parse_json(await self.llm(OVERVIEW_SYSTEM, arc_text, 4096)).get("summary", "") if arc_text else ""
+
+        from app.domains.canon.profile import build_profiles
+        profiles = await build_profiles(self.store, content_id, self.llm)
         return {"chapters": len(chapters), "characters": len(reg.people), "arcs": len(arcs),
-                "failed_chapters": failed, "overview": overview}
+                "failed_chapters": failed, "overview": overview, "profiles": profiles}

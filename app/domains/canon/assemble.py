@@ -4,6 +4,7 @@
 요약·사건·원문은 꺼내지 않는다. 인물 카드도 처음 등장한 회의 소개와 pointer까지의 행적만 쓴다.
 """
 from app.domains.canon.build import Embed, default_embed
+from app.domains.canon.profile import profile_text
 from app.domains.canon.segment import estimate_tokens
 from app.domains.canon.store import CanonStore
 
@@ -89,6 +90,9 @@ async def assemble(store: CanonStore, content_id: str, pointer: int, scene_text:
             recent = sorted(roles.get(c["character_id"], []))[-3:]
             if recent:
                 parts.append("최근 행적: " + " / ".join(f"{n}회 {r}" for n, r in recent))
+            # 지금 장면에 있는 인물은 연기할 수 있게 인물 노트를 붙인다(이름만 스친 인물은 빼서 예산을 아낀다)
+            if c["name"] in (names or []) and (note := profile_text(c)):
+                parts.append(f"[인물 노트] {note}")
             cards.append(" · ".join(p for p in parts if p))
         add("등장인물", _fit(cards, int(budget * SHARES["cards"])))
 

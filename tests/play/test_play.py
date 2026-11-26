@@ -275,3 +275,27 @@ def test_one_filtered_member_keeps_safety_for_the_whole_table():
     e.repo.sessions[sid]["members"].append("u2")     # 필터를 켠 사람이 같은 판에 있다
     asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
     assert llm.adult_flags == [True, False]
+
+
+# ── 인물의 기억과 기분 회복 ───────────────────────────────────────
+def test_memories_are_kept_and_shown_to_the_next_scene():
+    first = scene(memories=[{"character": "운장", "kind": "promise", "note": "주인공이 술을 함께 마시기로 약속했다"},
+                            {"character": "관우", "kind": "weird", "note": "이상한 종류는 정으로 둔다"}])
+    llm = ScriptedLlm(first, scene())
+    e, _ = make(llm)
+    sid = start(e, protagonist_name="떠돌이")["session_id"]
+    asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
+    mem = next(iter(e.repo.get(sid)["memories"].values()))
+    assert [m["kind"] for m in mem] == ["promise", "bond"]
+    assert "인물의 기억" in llm.prompts[1] and "술을 함께 마시기로" in llm.prompts[1]
+
+
+def test_mood_settles_but_feelings_toward_hero_stay():
+    angry = scene(changes=[{"character": "관우", "anger": 20, "favor": 20}])
+    e, _ = make(ScriptedLlm(angry, scene(), scene()))
+    sid = start(e, protagonist_name="떠돌이")["session_id"]
+    st = lambda: next(iter(e.repo.get(sid)["states"].values()))
+    assert st()["anger"] == 70 and st()["favor"] == 70
+    asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
+    asyncio.run(e.turn("u1", PlayTurnRequest(session_id=sid, choice=0)))
+    assert st()["anger"] < 70 and st()["favor"] == 70

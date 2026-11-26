@@ -17,7 +17,7 @@ COLUMNS = {
     "canon_chapters": ("content_id", "chapter_no", "title", "start_pos", "end_pos", "summary", "arc_no"),
     "canon_chunks": ("content_id", "chapter_no", "chunk_no", "text", "embedding"),
     "canon_characters": ("content_id", "character_id", "name", "aliases", "faction", "description",
-                         "first_chapter", "last_chapter", "death_chapter", "appearances"),
+                         "first_chapter", "last_chapter", "death_chapter", "appearances", "profile"),
     "canon_appearances": ("content_id", "character_id", "chapter_no", "role"),
     "canon_events": ("content_id", "chapter_no", "event_no", "summary", "characters", "place"),
     "canon_arcs": ("content_id", "arc_no", "chapter_from", "chapter_to", "summary"),
@@ -26,6 +26,8 @@ COLUMNS = {
 
 # 창작자가 다듬을 수 있는 인물 카드 칸
 EDITABLE = ("description", "faction")
+# 저장소가 고칠 수 있는 칸 — 창작자 칸 + 도서관이 만드는 인물 노트(라우트는 EDITABLE만 받는다)
+WRITABLE = EDITABLE + ("profile",)
 
 
 class CanonStore(Protocol):
@@ -75,7 +77,7 @@ class PostgresCanonStore:
             return [dict(r) for r in await conn.fetch(sql, *args)]
 
     async def update_character(self, content_id, character_id, fields):
-        cols = [c for c in fields if c in EDITABLE]
+        cols = [c for c in fields if c in WRITABLE]
         if not cols:
             return False
         sets = ", ".join(f"{c} = ${i + 3}" for i, c in enumerate(cols))
@@ -131,7 +133,7 @@ class SupabaseCanonStore:
             start += self._PAGE
 
     async def update_character(self, content_id, character_id, fields):
-        data = {c: v for c, v in fields.items() if c in EDITABLE}
+        data = {c: v for c, v in fields.items() if c in WRITABLE}
         if not data:
             return False
         r = (self.sb.table("canon_characters").update(data)
@@ -182,7 +184,7 @@ class MemoryCanonStore:
     async def update_character(self, content_id, character_id, fields):
         for r in self.tables["canon_characters"]:
             if r["content_id"] == content_id and r["character_id"] == character_id:
-                r.update({c: v for c, v in fields.items() if c in EDITABLE})
+                r.update({c: v for c, v in fields.items() if c in WRITABLE})
                 return True
         return False
 

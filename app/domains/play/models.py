@@ -51,6 +51,20 @@ class Change(BaseModel):
     fear: int = 0
 
 
+MEMORY_KINDS = ("promise", "grudge", "debt", "bond", "secret")   # 약속·응어리·빚·정·비밀
+
+
+class Memory(BaseModel):
+    character: str
+    kind: str = "bond"
+    note: str
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        return v if v in MEMORY_KINDS else "bond"
+
+
 class Scene(BaseModel):
     narration: str
     dialogue: list[Line] = Field(default_factory=list)
@@ -58,6 +72,7 @@ class Scene(BaseModel):
     chapter: int = 0                      # 지금 장면과 가장 가까운 원작의 회
     facts: list[str] = Field(default_factory=list)   # 이 판에서 새로 생긴, 원작과 다른 사실
     changes: list[Change] = Field(default_factory=list)
+    memories: list[Memory] = Field(default_factory=list)   # 인물이 주인공에 대해 오래 기억할 일
     present: list[str] = Field(default_factory=list)  # 이 장면에 있는 인물 이름
 
     @field_validator("choices")

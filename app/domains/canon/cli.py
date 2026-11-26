@@ -9,6 +9,9 @@
 
     # 원문만 올라와 있거나 실패한 콘텐츠를 전부 차례로 짓는다
     python -m app.domains.canon.cli build-all [--only <id> ...]
+
+    # 이미 지은 도서관에 인물 노트만 채운다(노트 없는 인물만, 다시 짓지 않는다)
+    python -m app.domains.canon.cli profiles [--only <id> ...]
 """
 import argparse
 import asyncio
@@ -33,9 +36,32 @@ async def _build_all(a) -> None:
     print(f"ready {sum(r['status'] == 'ready' for r in report)} / failed {sum(r['status'] == 'failed' for r in report)}")
 
 
+async def _profiles(a) -> None:
+    import functools
+
+    from app.core.firebase import get_db, init_firebase
+    from app.domains.canon.build import default_llm
+    from app.domains.canon.profile import build_profiles
+    from app.domains.canon.store import get_canon_store
+    init_firebase()
+    db, store = get_db(), get_canon_store()
+    if store is None:
+        raise RuntimeError("canon store is not configured (POSTGRES_DSN or SUPABASE_URL)")
+    docs = [(d.id, d.to_dict() or {}) for d in db.collection("contents_private").stream()]
+    for cid, data in docs:
+        if (a.only and cid not in a.only) or (data.get("canon") or {}).get("status") != "ready":
+            continue
+        pub = db.collection("contents_public").document(cid).get()
+        adult = bool((pub.to_dict() or {}).get("is_adult")) if pub.exists else False
+        llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
+        print(cid, await build_profiles(store, cid, llm, only_missing=True), flush=True)
+
+
 async def _main(a) -> None:
     if a.cmd == "build-all":
         return await _build_all(a)
+    if a.cmd == "profiles":
+        return await _profiles(a)
     text = Path(a.file).read_text(encoding="utf-8")
     if a.local:
         store = MemoryCanonStore()
@@ -68,6 +94,8 @@ def main() -> None:
     b.add_argument("--budget", type=int, default=30_000)
     ba = sub.add_parser("build-all", help="원문만 있거나 실패한 콘텐츠를 전부 짓는다")
     ba.add_argument("--only", nargs="+", help="이 콘텐츠만")
+    pr = sub.add_parser("profiles", help="지은 도서관에 인물 노트만 채운다")
+    pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
     asyncio.run(_main(ap.parse_args()))
 
 
