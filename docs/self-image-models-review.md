@@ -67,6 +67,19 @@ XXMix_9realistic SDXL(중국 작가)은 diffusers 형식만 있어 Forge에 바�
 - 표지는 참조 번호 없이 외모를 직접 쓰도록 지시를 덧붙인다(`_sdxl_clause`).
 - 원래 공급자로 그릴 때는 바뀌지 않는다.
 
+## 세미리얼 혼합(애니+실사) 후보 (2026-11-27)
+
+국적 표현 없이 인상착의로만 같은 장면(노에 연구실·하루 새벽 호텔 침대·예린 교실)을 그렸다. PC에 두고 운영 칸에는 넣지 않았다.
+
+| 후보 | 섞은 것 | 결과 | 라이선스 |
+|---|---|---|---|
+| RaemuXL v3 (`Raelina/RaemuXL`) | Animagine 3.1 + RealCartoon XL v6 | 빛 번짐·파티클 같은 효과가 과하고 노에가 서양 인상. 예린은 성인 얼굴로 무난 | FAIPL-1.0-SD |
+| WillowbarkXL V1 (`HomeOfBarks/Willowbark`) | Animagine 3 기반 2.5D 병합 | 회화풍 2.5D. 노에·하루가 서양 인상이고 하루가 나이 들어 보임. 예린은 좋음 | FAIPL-1.0-SD |
+| yomama 2.5D Illustrious v2 (`LyliaEngine/yomama25DIllustrious_illustriousV20`) | Illustrious 계열 애니+실사 | 셋 중 가장 깔끔한 2.5D. 세 사람 모두 설정을 따르고 성인 얼굴 | CDLA-Permissive-2.0 |
+| RealCartoon XL v6 (현재 칸) | — | 국적 표현을 빼자 노에·하루가 서양 인상, 예린이 남아시아 인상으로 바뀜 | — |
+
+국적 표현을 빼면 모델이 동양인 얼굴을 기본으로 그리지 않는다. 인상착의(눈매·얼굴형·코·피부톤)를 더 구체적으로 써야 한다.
+
 ## 어드민 모델 고르기 (2026-11-27)
 
 앱의 어드민 '자체 모델 사용' 칸에서 화풍(애니·리얼·세미리얼)마다 그릴 체크포인트를 고른다. 고르지 않으면 칸 기본(위 칸 배치)으로 그린다.
@@ -79,3 +92,7 @@ XXMix_9realistic SDXL(중국 작가)은 diffusers 형식만 있어 Forge에 바�
 - 목록에 없는 이름(성인 허용이 풀린 뒤의 성인 모델 등)은 무시하고 칸 기본으로 그린다.
 - 성인 모델로 그릴 때는 어려 보이는 외형을 막는 부정어(`SDXL_ADULT_MODEL_NEG`: child, loli, shota, underage, young-looking, teenager, school uniform)를 늘 붙인다. 끌 수 없다.
 - 고른 모델은 그 화풍의 샘플링·품질 태그로 그린다(실사 칸 장부 고르기는 건너뜀).
+
+## 국적 표현 금지 (2026-11-27)
+
+SD 모델 프롬프트에는 국적·혈통 표현을 쓰지 않고 인상착의로만 묘사한다. 표지·장면 지시문(`_SDXL_NO_NATIONALITY`)이 금지하고, 자체 모델 장면 머리말에서 국적어를 뺐으며(`_STYLE_NAMES_SDXL`), 그리기 직전 `strip_nationality`가 남은 표현을 지운다(french braid·japanese clothes 같은 옷·머리 이름은 남김).
