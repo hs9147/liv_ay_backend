@@ -26,7 +26,7 @@ HEADINGS_SYSTEM = """너는 소설 편집자다. 회마다 줄거리를 받아 �
 출력은 JSON 하나: {"titles": {"회 번호": "소제목", ...}} — 받은 회 번호를 빠짐없이."""
 
 
-# 결과를 드러내는 낱말 — 소제목에 들어가면 한 번 다시 짓게 하고, 그래도 들어가면 버린다(회 번호로 보인다)
+# 결과를 드러내는 낱말 — 소제목에 들어가면 주어만 남겨 한 번 다시 짓게 하고, 그래도 들어가면 버린다(회 번호로 보인다)
 SPOILER_WORDS = ("승리", "승전", "대승", "완승", "패배", "패전", "대패", "참패", "죽음", "사망", "전사", "최후",
                  "몰락", "멸망", "함락", "살해", "처형", "배신", "정체", "진실", "범인", "가해자", "결말", "반전")
 
@@ -50,7 +50,8 @@ async def build_headings(summaries: list[tuple[int, str]], llm: Llm) -> list[str
     async def batch(part: list[tuple[int, str]], retry: bool = True) -> None:
         user = "\n".join(f"[{no}회] {s}" for no, s in part)
         if not retry:
-            user += "\n\n(앞서 지은 소제목이 결과를 드러냈다. 결과 낱말 없이, 그 회의 출발점만 보이게 다시 지어라.)"
+            user += ("\n\n(앞서 지은 소제목이 결과를 드러냈다. 이번에는 주어만 남겨라 — 그 회를 이끄는 인물이나 무리를 "
+                     "가리키는 짧은 명사구만 쓰고, 무엇을 했는지·어떻게 됐는지는 빼라. 예) '우이 전투의 승리' → '손견의 군사')")
         try:
             titles = parse_json(await llm(HEADINGS_SYSTEM, user, 2048)).get("titles") or {}
         except Exception as e:          # 소제목은 없어도 플레이할 수 있다
