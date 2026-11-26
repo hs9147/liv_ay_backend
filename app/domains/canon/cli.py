@@ -6,6 +6,9 @@
 
     # 실제 콘텐츠에 짓는다(GCS·Firestore·DB)
     python -m app.domains.canon.cli build --content-id <id> --file sanguo.txt
+
+    # 원문만 올라와 있거나 실패한 콘텐츠를 전부 차례로 짓는다
+    python -m app.domains.canon.cli build-all [--only <id> ...]
 """
 import argparse
 import asyncio
@@ -17,7 +20,22 @@ from app.domains.canon.build import CanonBuilder
 from app.domains.canon.store import MemoryCanonStore
 
 
+async def _build_all(a) -> None:
+    from app.core.firebase import get_db, init_firebase
+    from app.domains.canon.service import CanonContents, build_pending
+    from app.domains.canon.store import get_canon_store
+    init_firebase()
+    store = get_canon_store()
+    if store is None:
+        raise RuntimeError("canon store is not configured (POSTGRES_DSN or SUPABASE_URL)")
+    report = await build_pending(CanonContents(get_db(), store), only=a.only)
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+    print(f"ready {sum(r['status'] == 'ready' for r in report)} / failed {sum(r['status'] == 'failed' for r in report)}")
+
+
 async def _main(a) -> None:
+    if a.cmd == "build-all":
+        return await _build_all(a)
     text = Path(a.file).read_text(encoding="utf-8")
     if a.local:
         store = MemoryCanonStore()
@@ -48,6 +66,8 @@ def main() -> None:
     b.add_argument("--pointer", type=int, help="--local일 때 이 회 시점으로 조립해 본다")
     b.add_argument("--scene", help="조립에 쓸 장면 글")
     b.add_argument("--budget", type=int, default=30_000)
+    ba = sub.add_parser("build-all", help="원문만 있거나 실패한 콘텐츠를 전부 짓는다")
+    ba.add_argument("--only", nargs="+", help="이 콘텐츠만")
     asyncio.run(_main(ap.parse_args()))
 
 

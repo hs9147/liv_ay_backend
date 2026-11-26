@@ -212,3 +212,30 @@ async def build_content(content_id: str, text: str, max_chapters: int | None = N
     db.collection("contents_private").document(content_id).set(
         {"canon": {"source_url": url, "status": "building", "version": VERSION}}, merge=True)
     return await CanonContents(db, store).build(content_id, text, max_chapters=max_chapters)
+
+
+PENDING = ("source_only", "failed")
+
+
+async def build_pending(contents: "CanonContents", only: list[str] | None = None) -> list[dict]:
+    """원문만 있거나 실패한 콘텐츠를 하나씩 짓는다. 하나가 실패해도 다음으로 넘어간다.
+
+    building·ready는 건드리지 않는다 — 다른 짓기가 돌고 있거나 이미 끝난 것이다.
+    """
+    report = []
+    for doc in contents.db.collection("contents_private").stream():
+        canon = (doc.to_dict() or {}).get("canon") or {}
+        if (only and doc.id not in only) or canon.get("status") not in PENDING or not canon.get("source_url"):
+            continue
+        row = {"content_id": doc.id}
+        try:
+            text = contents.download(canon["source_url"])
+            contents._priv(doc.id).set({"canon": {"status": "building"}}, merge=True)
+            result = await contents.build(doc.id, text)
+            row.update(status="ready", chapters=result["chapters"], characters=result["characters"],
+                       failed_chapters=result["failed_chapters"])
+        except Exception as e:          # build()가 failed를 남긴다
+            row.update(status="failed", error=f"{type(e).__name__}: {e}"[:300])
+        logger.info(f"canon build_pending: {row}")
+        report.append(row)
+    return report
