@@ -28,3 +28,17 @@ def test_headings_survive_llm_failure():
 
     assert asyncio.run(build_headings([(1, "a"), (2, "b")], llm)) == ["", ""]
     assert asyncio.run(build_headings([], llm)) == []
+
+
+def test_spoiling_titles_are_retried_once_then_dropped():
+    calls = []
+
+    async def llm(system, user, max_tokens):
+        calls.append(user)
+        if len(calls) == 1:
+            return json.dumps({"titles": {"1": "도원의 맹세", "2": "우이 전투의 승리", "3": "관우의 죽음"}}, ensure_ascii=False)
+        return json.dumps({"titles": {"2": "우이로 향하는 군사", "3": "형주의 최후"}}, ensure_ascii=False)
+
+    out = asyncio.run(build_headings([(1, "a"), (2, "b"), (3, "c")], llm))
+    assert out == ["도원의 맹세", "우이로 향하는 군사", ""]
+    assert len(calls) == 2 and "[1회]" not in calls[1] and "다시 지어라" in calls[1]

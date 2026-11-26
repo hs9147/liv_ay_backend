@@ -58,7 +58,7 @@ async def _profiles(a) -> None:
         adult = bool((pub.to_dict() or {}).get("is_adult")) if pub.exists else False
         llm = functools.partial(default_llm, is_adult=True) if adult else default_llm
         canon = data.get("canon") or {}
-        if not any(canon.get("chapter_titles") or []):
+        if a.refresh_headings or not any(canon.get("chapter_titles") or []):
             chapters = sorted(await store.get("canon_chapters", cid), key=lambda c: c["chapter_no"])
             titles = await build_headings([(c["chapter_no"], c["summary"]) for c in chapters], llm)
             if any(titles):
@@ -120,6 +120,7 @@ def main() -> None:
     pr.add_argument("--only", nargs="+", help="이 콘텐츠만")
     pr.add_argument("--refresh-world", action="store_true", help="세계 노트가 있어도 다시 쓴다")
     pr.add_argument("--headings-only", action="store_true", help="회 소제목만 채운다")
+    pr.add_argument("--refresh-headings", action="store_true", help="회 소제목이 있어도 다시 짓는다")
     asyncio.run(_main(ap.parse_args()))
 
 
