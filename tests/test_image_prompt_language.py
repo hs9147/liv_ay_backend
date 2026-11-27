@@ -133,3 +133,43 @@ async def test_load_from_url_decodes_data_uri_without_disk():
     # PIL이 디코딩 못 해도(가짜 바이트) WebP 변환 실패 시 원본 바이트로 폴백하므로 값 검증 가능
     result = await svc._load_from_url(data_uri)
     assert result == raw
+
+
+@pytest.mark.parametrize("is_adult", [False, True])
+@pytest.mark.parametrize("refs", [["https://x/a.png"], ["https://x/a.png", "https://x/b.png"]])
+def test_fal_img2img_safety_follows_nsfw_flag(monkeypatch, is_adult, refs):
+    """참조 이미지 생성도 텍스트→이미지와 같이 NSFW 플래그를 따른다(전엔 늘 꺼져 있었다)."""
+    import asyncio
+    from app.domains.media.services import image_gen_service as mod
+
+    sent = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"images": [{"url": "https://out/img.png"}]}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            sent.update(json)
+            return _Resp()
+
+    monkeypatch.setattr(mod.settings, "fal_api_key", "test-key", raising=False)
+    monkeypatch.setattr(mod.httpx, "AsyncClient", _Client)
+    url = asyncio.run(_service()._call_fal_img2img("a cat", 832, 1216, refs, is_adult=is_adult))
+    assert url == "https://out/img.png"
+    if len(refs) > 1:
+        assert sent["safety_tolerance"] == (6 if is_adult else 2)
+    else:
+        assert sent["enable_safety_checker"] is (not is_adult)

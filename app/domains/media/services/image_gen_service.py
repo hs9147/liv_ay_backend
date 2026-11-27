@@ -639,7 +639,7 @@ class ImageGenService:
             elif provider == "replicate":
                 return await self._call_replicate_img2img(positive, negative, w, h, ref_urls, style, target=target)
             elif provider == "fal":
-                return await self._call_fal_img2img(positive, w, h, ref_urls, target=target)
+                return await self._call_fal_img2img(positive, w, h, ref_urls, target=target, is_adult=is_adult)
             # elif provider == "vertex":
             #     return await self._call_vertex_imagen_img2img(positive, w, h, ref_urls)
             # ref_urls 미지원 provider는 아래 txt2img 흐름으로 fall-through
@@ -832,13 +832,16 @@ class ImageGenService:
             raise ValueError(f"Replicate img2img error: {e}")
 
     async def _call_fal_img2img(
-        self, positive: str, w: int, h: int, ref_urls: list[str], target: ImageTarget = ImageTarget.SCENE
+        self, positive: str, w: int, h: int, ref_urls: list[str], target: ImageTarget = ImageTarget.SCENE,
+        is_adult: bool = False,
     ) -> str:
+        """fal 참조 이미지 생성. 안전 검사는 텍스트→이미지(_fal_payload)와 같이 NSFW 플래그(is_adult)를 따른다:
+        NSFW 허용이면 끄고(여러 장 참조는 safety_tolerance 6), 아니면 켠다(fal 기본 2)."""
         if not settings.fal_api_key:
             raise AppError("PROVIDER_NOT_CONFIGURED")
         if len(ref_urls) > 1:
             model = settings.fal_img2img_model_multi or settings.fal_img2img_model
-            payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6}
+            payload = {"prompt": positive, "image_urls": ref_urls, "safety_tolerance": 6 if is_adult else 2}
         else:
             model = (
                 settings.fal_img2img_model_closeup
@@ -849,7 +852,7 @@ class ImageGenService:
                 "prompt": positive,
                 "image_url": ref_urls[0],
                 "num_inference_steps": 28,
-                "enable_safety_checker": False,
+                "enable_safety_checker": not is_adult,
             }
         async with httpx.AsyncClient(timeout=90) as client:
             resp = await client.post(
